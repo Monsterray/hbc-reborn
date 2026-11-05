@@ -4004,6 +4004,46 @@ restore on a refusal. Tightening it further (fixed addresses, or a hash of
 the surrounding routine) needs a dump of the IOS versions in use; the
 counts of 1 or 2 per pattern are assumed, not measured on every IOS.
 
+### PR 16: signed updates from GitHub releases (branch pr16-signed-updates)
+
+Merged: quatric's PR 16 (sdk/wiiupdate: mbedTLS HTTPS, GitHub release
+parse, a signed WAD checked against a built-in key, ES install, an Options
+row to switch the check off).
+
+Fixed after the audit:
+- Downgrades refused in wad.c; no check at all while the key is unset; the
+  download is sized first.
+- One TLS session, a host allowlist checked on every redirect hop,
+  certificate dates checked (a wrong Wii clock gives a clear error).
+- The signature-check patch scan is a pure function with exact patterns and
+  a match limit (see above).
+- release.c crashed on a release with no "body"/"tag_name".
+- https.c failed any header line over 2047 bytes; github.com's 302 carries a
+  3994-byte Content-Security-Policy, so the SHA256SUMS download failed.
+- The TLS seed (entropy.c): on the dev Wii no NAND read ever worked
+  (ISFS_Initialize was never called) and the time-base jitter had 7 distinct
+  low bytes in 256 samples. It now initialises ISFS, times 1024 IOS calls
+  per gather (246 distinct low bytes on the Wii, job 20261105-131028-e707bf),
+  and fails closed (WIIUPDATE_ERR_ENTROPY) when fewer than 2 independent
+  sources worked and fewer than 64 low bytes were distinct. ES_Sign gives
+  -1017 from a DOL; it is only a bonus source. The MAC and device ID are not
+  secret.
+
+Tested:
+- Host: tests/test_wiiupdate.py (28 tests: url, tlsverify, wad_size,
+  key_is_set, sigscan, certs.h roots); tools/check_certs_live.py for the live
+  chains; the full host suite (357 OK).
+- Dolphin: smoke, meta, options edges, transfer progress, and
+  tests/wii_wiiupdate.py --dolphin.
+- Dev Wii, read-only (tests/wiiupdate_app as a DOL): net, TLS to the 4 hosts,
+  the redirect chain, the releases/latest parse, the allowlist, memory.
+
+Not tested, and needs the owner: the install itself (ES install of a signed
+WAD on a Wii, the signature-check patch on real IOS versions), as there is no
+real update key or signed release yet (sdk/wiiupdate/README.md says how to
+make them); wad_size parsing against a real release; the Wii Menu seeing the
+installed title.
+
 ## Future work
 
 1. Add malformed ELF/DOL and XML runtime regression inputs, plus a durable

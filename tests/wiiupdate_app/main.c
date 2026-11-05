@@ -192,11 +192,14 @@ int main(void)
 	{
 		const wiiupdate_entropy_stats *e = wiiupdate_entropy_stats_get();
 
-		result(2, "entropy", e->gathers > 0 && e->distinct_deltas >= 4, 0,
-		       "gathers=%u samples=%u distinct_deltas=%u nand_reads=%u device_id=%d mac=%d es_sign=%d",
+		result(2, "entropy", e->gathers > 0 && !e->failed_closed && e->sources_ok >= 2, 0,
+		       "gathers=%u samples=%u distinct_deltas=%u sources_ok=%u failed_closed=%u "
+		       "nand_reads=%u isfs_init=%d isfs_err=%d device_id_res=%d id=%08x mac_res=%d mac_nonzero=%u es_sign=%d",
 		       (unsigned)e->gathers, (unsigned)e->jitter_samples, (unsigned)e->distinct_deltas,
-		       (unsigned)e->isfs_reads_ok, (int)e->device_id_result, (int)e->mac_result,
-		       (int)e->es_sign_result);
+		       (unsigned)e->sources_ok, (unsigned)e->failed_closed,
+		       (unsigned)e->isfs_reads_ok, (int)e->isfs_init_result, (int)e->isfs_last_error,
+		       (int)e->device_id_result, (unsigned)e->device_id, (int)e->mac_result,
+		       (unsigned)e->mac_nonzero, (int)e->es_sign_result);
 	}
 	result(3, "wiiupdate_open", r == 0, ms, "r=%d (%s) region %u bytes at %p", r,
 	       wiiupdate_error_text(r), (unsigned)REGION_SIZE, region);

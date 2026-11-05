@@ -109,9 +109,17 @@ int wiiupdate_last_status(void);	// the HTTP status of the last reply
 const char *wiiupdate_last_host(void);
 
 // What the random seed was made of (entropy.c), for the log.
+// A gather fails (wiiupdate_open: WIIUPDATE_ERR_ENTROPY) when fewer than 2
+// sources worked and its IOS timings have fewer distinct low bytes than this.
+// Chosen from the dev Wii (see entropy.c).
+#define WIIUPDATE_ENTROPY_MIN_DISTINCT 64
+// Results are libogc codes: 0 is success for device_id_result and mac_result.
+// distinct_deltas counts the IOS-call timings only, per gather (max 256).
 typedef struct {
 	u32 gathers, jitter_samples, distinct_deltas, isfs_reads_ok;
 	s32 device_id_result, mac_result, es_sign_result;
+	s32 isfs_init_result, isfs_last_error;
+	u32 device_id, mac_nonzero, sources_ok, failed_closed;
 } wiiupdate_entropy_stats;
 const wiiupdate_entropy_stats *wiiupdate_entropy_stats_get(void);
 
