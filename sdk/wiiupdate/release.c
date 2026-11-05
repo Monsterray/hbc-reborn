@@ -210,10 +210,25 @@ static bool has_digit(const char *s) {
 	return false;
 }
 
+// A JSON number that is a whole number of at most 4 GiB - 1, else 0.
+static u32 get_size(const char *p, const char *end) {
+	u64 n = 0;
+
+	if (!p)
+		return 0;
+	for (; p < end && *p >= '0' && *p <= '9'; p++) {
+		n = n * 10 + (u32) (*p - '0');
+		if (n > 0xffffffffu)
+			return 0;
+	}
+	// A fraction or an exponent is not a size.
+	return p < end && (*p == '.' || *p == 'e' || *p == 'E') ? 0 : (u32) n;
+}
+
 // The asset of release rel whose name ends in suffix (or is exactly name,
 // when that is given): its name and download URL.
 static bool find_asset(const char *rel, const char *end, const char *suffix, const char *exact,
-					   char *name, size_t name_len, char *url, size_t len) {
+					   char *name, size_t name_len, char *url, size_t len, u32 *size) {
 	const char *assets = member(rel, end, "assets"), *a;
 	bool first = true;
 
@@ -222,8 +237,11 @@ static bool find_asset(const char *rel, const char *end, const char *suffix, con
 	for (a = assets; (a = next_element(a, end, first)); first = false) {
 		if (get_string(member(a, end, "name"), end, name, name_len) &&
 				(exact ? !strcmp(name, exact) : ends_with(name, suffix)) &&
-				get_string(member(a, end, "browser_download_url"), end, url, len))
+				get_string(member(a, end, "browser_download_url"), end, url, len)) {
+			if (size)
+				*size = get_size(member(a, end, "size"), end);
 			return true;
+		}
 		a = skip_value(a, end);
 		if (!a)
 			break;
@@ -234,13 +252,13 @@ static bool find_asset(const char *rel, const char *end, const char *suffix, con
 // The release's WAD and the detached signature beside it, WADNAME.sig. A
 // release without the signature is not one HBC could install.
 static bool find_wad(const char *rel, const char *end, const char *suffix, char *url, size_t len,
-					 char *sig_url, size_t sig_len) {
+					 char *sig_url, size_t sig_len, u32 *wad_size) {
 	char name[128], sig_name[sizeof(name) + 4], ignored[128];
 
-	if (!find_asset(rel, end, suffix, NULL, name, sizeof(name), url, len))
+	if (!find_asset(rel, end, suffix, NULL, name, sizeof(name), url, len, wad_size))
 		return false;
 	snprintf(sig_name, sizeof(sig_name), "%s.sig", name);
-	return find_asset(rel, end, NULL, sig_name, ignored, sizeof(ignored), sig_url, sig_len);
+	return find_asset(rel, end, NULL, sig_name, ignored, sizeof(ignored), sig_url, sig_len, NULL);
 }
 
 int wiiupdate_newest_release(const char *json, const char *wad_suffix, wiiupdate_release *out) {
@@ -250,15 +268,17 @@ int wiiupdate_newest_release(const char *json, const char *wad_suffix, wiiupdate
 	memset(out, 0, sizeof(*out));
 	for (rel = json; (rel = next_element(rel, end, first)); first = false) {
 		char tag[sizeof(out->tag)], url[sizeof(out->wad_url)], sig[sizeof(out->sig_url)];
+		u32 size = 0;
 
 		if (get_string(member(rel, end, "tag_name"), end, tag, sizeof(tag)) && has_digit(tag) &&
 				!is_true(member(rel, end, "draft"), end) &&
 				!is_true(member(rel, end, "prerelease"), end) &&
 				(!out->tag[0] || wiiupdate_compare_versions(tag, out->tag) > 0) &&
-				find_wad(rel, end, wad_suffix, url, sizeof(url), sig, sizeof(sig))) {
+				find_wad(rel, end, wad_suffix, url, sizeof(url), sig, sizeof(sig), &size)) {
 			strcpy(out->tag, tag);
 			strcpy(out->wad_url, url);
 			strcpy(out->sig_url, sig);
+			out->wad_size = size;
 			best = rel;
 		}
 		rel = skip_value(rel, end);

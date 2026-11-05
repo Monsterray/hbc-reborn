@@ -3,15 +3,21 @@
 // of any size never has to be held twice. From libwiiupdate's
 // wiiupdate_http.c.
 //
-// Certificates are checked against the roots in certs.h, and the host
-// name too; their dates are not (hbc_mbedtls_config.h), as many Wiis' clocks
-// are wrong.
+// Certificates are checked against the roots in certs.h, their dates against
+// the Wii's clock, and the host name; a wrong clock is told apart from a bad
+// certificate (tlsverify.c). Every hop of a redirect chain has to be https on
+// a GitHub host (url.c).
+//
+// The sockets are non-blocking and polled in 10 ms slices: a real Wii's IOS
+// answers a poll for POLLOUT only when its timeout ends, even for a socket
+// that was ready, so one long poll costs the whole wait at every send.
+// (Dolphin does not do this.) A session (wiiupdate_open) seeds the random
+// generator and parses the roots once, and mbedTLS allocates from a heap the
+// caller gives it, in MEM2 and apart from the rest of HBC.
 
-#define _GNU_SOURCE	// strcasestr
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <strings.h>
 #include <errno.h>
 #include <time.h>
 
@@ -19,46 +25,139 @@
 #include <network.h>
 #include <poll.h>
 #include <ogc/lwp_watchdog.h>
+#include <ogc/lwp_heap.h>
 
 #include <mbedtls/ssl.h>
 #include <mbedtls/entropy.h>
 #include <mbedtls/ctr_drbg.h>
 #include <mbedtls/x509_crt.h>
+#include <mbedtls/platform.h>
 #include <mbedtls/platform_time.h>
 
 #include "wiiupdate.h"
 #include "certs.h"
 
-#define TIMEOUT_MS 15000
+// entropy.c
+int wiiupdate_entropy_register(mbedtls_entropy_context *ctx);
+
+#define TIMEOUT_MS 15000	// with no data
+#define POLL_SLICE_MS 10
 #define MAX_REDIRECTS 5
-#define URL_MAX 2048
+#define URL_MAX WIIUPDATE_URL_MAX
+#define IOS_O_NONBLOCK 0x04
+#define FCNTL_SETFL 4
 
 // mbedTLS's clock (MBEDTLS_PLATFORM_MS_TIME_ALT): only for its timeouts.
 mbedtls_ms_time_t mbedtls_ms_time(void) {
 	return (mbedtls_ms_time_t) ticks_to_millisecs(gettime());
 }
 
-// The Wii has no random number generator the PPC can reach: the jitter of
-// the time base around memory work, which varies with the bus and caches.
-static int wii_entropy(void *data, unsigned char *out, size_t len, size_t *olen) {
-	static volatile u32 scratch[256];
-	size_t i;
-	int k, n;
+// ---- The session ----
 
-	for (i = 0; i < len; i++) {
-		u32 acc = 0;
+static struct {
+	bool open;
+	heap_cntrl heap;
+	mbedtls_entropy_context entropy;
+	mbedtls_ctr_drbg_context drbg;
+	mbedtls_x509_crt cas;
+	mbedtls_ssl_config conf;
+} tls;
 
-		for (k = 0; k < 16; k++) {
-			u64 t0 = gettime(), t1;
+static int last_error, last_mbedtls_error;
+static u32 last_verify_flags;
 
-			for (n = 0; n < (int) (t0 & 31) + 8; n++)
-				scratch[(t0 + n * 37) & 255] += (u32) t0 ^ n;
-			t1 = gettime();
-			acc = (acc << 3 | acc >> 29) ^ (u32) (t1 - t0) ^ (u32) t1;
-		}
-		out[i] = (unsigned char) (acc ^ acc >> 8 ^ acc >> 16 ^ acc >> 24);
+int wiiupdate_last_error(void) {
+	return last_error;
+}
+
+int wiiupdate_last_mbedtls_error(void) {
+	return last_mbedtls_error;
+}
+
+u32 wiiupdate_last_verify_flags(void) {
+	return last_verify_flags;
+}
+
+// Records the first error (a cancel always wins) and returns it.
+static int fail(int err) {
+	if (!last_error || err == WIIUPDATE_ERR_CANCELLED)
+		last_error = err;
+	return last_error;
+}
+
+static void *heap_calloc(size_t n, size_t size) {
+	void *p;
+
+	if (size && n > 0xffffffffu / size)
+		return NULL;
+	p = __lwp_heap_allocate(&tls.heap, (u32) (n * size));
+	if (p)
+		memset(p, 0, n * size);
+	return p;
+}
+
+static void heap_free(void *p) {
+	if (p)
+		__lwp_heap_free(&tls.heap, p);
+}
+
+void wiiupdate_close(void) {
+	if (!tls.open)
+		return;
+	mbedtls_ssl_config_free(&tls.conf);
+	mbedtls_x509_crt_free(&tls.cas);
+	mbedtls_ctr_drbg_free(&tls.drbg);
+	mbedtls_entropy_free(&tls.entropy);
+	// Between sessions mbedTLS (the signature check) is the C library's.
+	mbedtls_platform_set_calloc_free(calloc, free);
+	tls.open = false;
+}
+
+int wiiupdate_open(void *heap, size_t size) {
+	size_t i, at;
+	int ret;
+
+	if (tls.open)
+		return WIIUPDATE_ERR_NO_SESSION;
+	last_error = last_mbedtls_error = 0;
+	last_verify_flags = 0;
+	if (!heap || size < 64 * 1024 || !__lwp_heap_init(&tls.heap, heap, (u32) (size & ~31u), 32))
+		return fail(WIIUPDATE_ERR_MEMORY);
+	mbedtls_platform_set_calloc_free(heap_calloc, heap_free);
+	tls.open = true;
+
+	mbedtls_entropy_init(&tls.entropy);
+	mbedtls_ctr_drbg_init(&tls.drbg);
+	mbedtls_x509_crt_init(&tls.cas);
+	mbedtls_ssl_config_init(&tls.conf);
+
+	if ((ret = wiiupdate_entropy_register(&tls.entropy)) ||
+			(ret = mbedtls_ctr_drbg_seed(&tls.drbg, mbedtls_entropy_func, &tls.entropy,
+										 (const u8 *) "hbc-update", 10))) {
+		last_mbedtls_error = ret;
+		wiiupdate_close();
+		return fail(WIIUPDATE_ERR_ENTROPY);
 	}
-	*olen = len;
+	for (i = 0, at = 0; i < sizeof(WIIUPDATE_CA_SIZES) / sizeof(WIIUPDATE_CA_SIZES[0]); ++i) {
+		if ((ret = mbedtls_x509_crt_parse_der_nocopy(&tls.cas, WIIUPDATE_CA_DER + at,
+													 WIIUPDATE_CA_SIZES[i])) < 0) {
+			// A root that does not parse is a broken build: no partial set.
+			last_mbedtls_error = ret;
+			wiiupdate_close();
+			return fail(WIIUPDATE_ERR_CERT_OTHER);
+		}
+		at += WIIUPDATE_CA_SIZES[i];
+	}
+	if ((ret = mbedtls_ssl_config_defaults(&tls.conf, MBEDTLS_SSL_IS_CLIENT,
+										   MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT))) {
+		last_mbedtls_error = ret;
+		wiiupdate_close();
+		return fail(WIIUPDATE_ERR_MEMORY);
+	}
+	mbedtls_ssl_conf_min_tls_version(&tls.conf, MBEDTLS_SSL_VERSION_TLS1_2);
+	mbedtls_ssl_conf_authmode(&tls.conf, MBEDTLS_SSL_VERIFY_REQUIRED);
+	mbedtls_ssl_conf_ca_chain(&tls.conf, &tls.cas, NULL);
+	mbedtls_ssl_conf_rng(&tls.conf, mbedtls_ctr_drbg_random, &tls.drbg);
 	return 0;
 }
 
@@ -67,136 +166,177 @@ static int wii_entropy(void *data, unsigned char *out, size_t len, size_t *olen)
 typedef struct {
 	s32 fd;
 	volatile int *cancel;
+	bool cancelled;
 	mbedtls_ssl_context ssl;
 	u8 buf[4096];
 	size_t pos, len;
 	bool eof;
 } conn;
 
-static struct {
-	mbedtls_entropy_context entropy;
-	mbedtls_ctr_drbg_context drbg;
-	mbedtls_x509_crt cas;
-	mbedtls_ssl_config conf;
-} tls;
-
-// In short slices, so a cancel is noticed quickly.
+// Waits for the socket (events: POLLIN or POLLOUT) in short slices, so a
+// cancel is noticed quickly. 0 when ready, -1 timed out, -2 cancelled, -3
+// socket error.
 static int wait_fd(conn *c, int events) {
-	int waited;
+	u64 start = gettime();
 
-	for (waited = 0; waited < TIMEOUT_MS; waited += 250) {
+	for (;;) {
 		struct pollsd p = { .socket = c->fd, .events = events, .revents = 0 };
-		int r;
+		s32 r;
 
-		if (*c->cancel)
+		if (*c->cancel) {
+			c->cancelled = true;
+			return -2;
+		}
+		if (ticks_to_millisecs(diff_ticks(start, gettime())) >= TIMEOUT_MS)
 			return -1;
-		r = net_poll(&p, 1, 250);
-		if (r < 0)
-			return -1;
+		r = net_poll(&p, 1, POLL_SLICE_MS);
+		if (r < 0 || (r > 0 && (p.revents & (POLLERR | POLLNVAL))))
+			return -3;
 		if (r > 0)
 			return 0;
 	}
-	return -1;
 }
 
 static int sock_send(void *ctx, const unsigned char *buf, size_t len) {
 	conn *c = ctx;
-	int r;
 
-	if (wait_fd(c, POLLOUT) < 0)
-		return MBEDTLS_ERR_SSL_TIMEOUT;
-	r = net_send(c->fd, buf, len > 16384 ? 16384 : len, 0);
-	if (r == -EAGAIN)
-		return MBEDTLS_ERR_SSL_WANT_WRITE;
-	return r < 0 ? MBEDTLS_ERR_SSL_INTERNAL_ERROR : r;
+	for (;;) {
+		int r = net_send(c->fd, buf, len > 16384 ? 16384 : len, 0), w;
+
+		if (r >= 0)
+			return r;
+		if (r != -EAGAIN)
+			return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
+		if ((w = wait_fd(c, POLLOUT)) == -1)
+			return MBEDTLS_ERR_SSL_TIMEOUT;
+		if (w < 0)
+			return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
+	}
 }
 
 static int sock_recv(void *ctx, unsigned char *buf, size_t len) {
 	conn *c = ctx;
-	int r;
 
-	if (wait_fd(c, POLLIN) < 0)
-		return MBEDTLS_ERR_SSL_TIMEOUT;
-	r = net_recv(c->fd, buf, len, 0);
-	if (r == -EAGAIN)
-		return MBEDTLS_ERR_SSL_WANT_READ;
-	return r < 0 ? MBEDTLS_ERR_SSL_INTERNAL_ERROR : r;
+	for (;;) {
+		int r = net_recv(c->fd, buf, len, 0), w;
+
+		if (r > 0)
+			return r;
+		if (r == 0)
+			return MBEDTLS_ERR_SSL_CONN_EOF;
+		if (r != -EAGAIN)
+			return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
+		if ((w = wait_fd(c, POLLIN)) == -1)
+			return MBEDTLS_ERR_SSL_TIMEOUT;
+		if (w < 0)
+			return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
+	}
 }
 
-static int tls_init(void) {
-	char personal[64];
-	size_t i, at;
+// A non-blocking connect answers at once with an IOS error number ("in
+// progress": -119 in Dolphin, which is nothing in libogc's headers); the poll
+// and SO_ERROR decide. Dolphin answers SO_ERROR with -22: then the poll is
+// all there is, and a connection that is not up fails in the handshake.
+static int tcp_connect(conn *c, const char *host) {
+	struct sockaddr_in sa;
+	u32 ip = inet_addr(host);
+	s32 r;
 
-	mbedtls_entropy_init(&tls.entropy);
-	mbedtls_ctr_drbg_init(&tls.drbg);
-	mbedtls_x509_crt_init(&tls.cas);
-	mbedtls_ssl_config_init(&tls.conf);
-	mbedtls_entropy_add_source(&tls.entropy, wii_entropy, NULL, 32, MBEDTLS_ENTROPY_SOURCE_STRONG);
+	memset(&sa, 0, sizeof(sa));
+	sa.sin_family = AF_INET;
+	sa.sin_len = 8;
+	sa.sin_port = htons(443);
+	if (ip != 0 && ip != 0xffffffffu) {
+		sa.sin_addr.s_addr = ip;	// an address: no DNS
+	} else {
+		// Blocking, with no way to cancel it: net_gethostbyname.
+		struct hostent *he = net_gethostbyname(host);
 
-	snprintf(personal, sizeof(personal), "hbc %llu %lld", gettime(), (long long) time(NULL));
-	if (mbedtls_ctr_drbg_seed(&tls.drbg, mbedtls_entropy_func, &tls.entropy,
-							  (const u8 *) personal, strlen(personal)))
-		return -1;
-	for (i = 0, at = 0; i < sizeof(WIIUPDATE_CA_SIZES) / sizeof(WIIUPDATE_CA_SIZES[0]); ++i) {
-		if (mbedtls_x509_crt_parse_der_nocopy(&tls.cas, WIIUPDATE_CA_DER + at,
-											  WIIUPDATE_CA_SIZES[i]) < 0)
-			return -1;
-		at += WIIUPDATE_CA_SIZES[i];
+		if (*c->cancel)
+			return fail(WIIUPDATE_ERR_CANCELLED);
+		if (!he || he->h_addrtype != AF_INET || he->h_length != 4 || !he->h_addr_list ||
+				!he->h_addr_list[0])
+			return fail(WIIUPDATE_ERR_DNS);
+		memcpy(&sa.sin_addr, he->h_addr_list[0], 4);
 	}
-	if (mbedtls_ssl_config_defaults(&tls.conf, MBEDTLS_SSL_IS_CLIENT,
-									MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT))
-		return -1;
-	mbedtls_ssl_conf_authmode(&tls.conf, MBEDTLS_SSL_VERIFY_REQUIRED);
-	mbedtls_ssl_conf_ca_chain(&tls.conf, &tls.cas, NULL);
-	mbedtls_ssl_conf_rng(&tls.conf, mbedtls_ctr_drbg_random, &tls.drbg);
+	c->fd = net_socket(AF_INET, SOCK_STREAM, IPPROTO_IP);
+	if (c->fd < 0) {
+		c->fd = -1;
+		return fail(WIIUPDATE_ERR_CONNECT);
+	}
+	if (net_fcntl(c->fd, FCNTL_SETFL, IOS_O_NONBLOCK) < 0) {
+		net_close(c->fd);
+		c->fd = -1;
+		return fail(WIIUPDATE_ERR_IO);
+	}
+	r = net_connect(c->fd, (struct sockaddr *) &sa, sizeof(sa));
+	if (r < 0 && r != -EISCONN) {
+		s32 soerr = 0;
+		socklen_t len = sizeof(soerr);
+		int w = wait_fd(c, POLLOUT);
+
+		if (w == 0 && net_getsockopt(c->fd, SOL_SOCKET, SO_ERROR, &soerr, &len) >= 0 && soerr)
+			w = -3;
+		if (w) {
+			net_close(c->fd);
+			c->fd = -1;
+			return fail(w == -2 ? WIIUPDATE_ERR_CANCELLED :
+						w == -1 ? WIIUPDATE_ERR_CONNECT : WIIUPDATE_ERR_IO);
+		}
+	}
 	return 0;
 }
 
-static void tls_free(void) {
-	mbedtls_ssl_config_free(&tls.conf);
-	mbedtls_x509_crt_free(&tls.cas);
-	mbedtls_ctr_drbg_free(&tls.drbg);
-	mbedtls_entropy_free(&tls.entropy);
+static int tls_error(conn *c, int ret) {
+	last_mbedtls_error = ret;
+	if (c->cancelled)
+		return fail(WIIUPDATE_ERR_CANCELLED);
+	if (ret == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED) {
+		int e;
+
+		last_verify_flags = mbedtls_ssl_get_verify_result(&c->ssl);
+		e = wiiupdate_verify_error(last_verify_flags, (s64) time(NULL));
+		return fail(e == WIIUPDATE_OK ? WIIUPDATE_ERR_CERT_OTHER : e);
+	}
+	switch (ret) {
+	case MBEDTLS_ERR_SSL_TIMEOUT:
+		return fail(WIIUPDATE_ERR_TIMEOUT);
+	case MBEDTLS_ERR_SSL_CONN_EOF:
+	case MBEDTLS_ERR_SSL_INTERNAL_ERROR:
+		return fail(WIIUPDATE_ERR_IO);
+	case MBEDTLS_ERR_SSL_ALLOC_FAILED:
+		return fail(WIIUPDATE_ERR_MEMORY);
+	default:
+		return fail(WIIUPDATE_ERR_HANDSHAKE);
+	}
 }
 
 static int conn_open(conn *c, const char *host) {
-	struct sockaddr_in sa;
-	struct hostent *he;
 	int r;
 
 	c->fd = -1;
 	c->pos = c->len = 0;
 	c->eof = false;
+	c->cancelled = false;
 	mbedtls_ssl_init(&c->ssl);
-	if (mbedtls_ssl_setup(&c->ssl, &tls.conf) || mbedtls_ssl_set_hostname(&c->ssl, host))
-		return -1;
-
-	he = net_gethostbyname(host);
-	if (*c->cancel || !he || he->h_addrtype != AF_INET || !he->h_addr_list[0])
-		return -1;
-	c->fd = net_socket(AF_INET, SOCK_STREAM, IPPROTO_IP);
-	if (c->fd < 0)
-		return -1;
-	memset(&sa, 0, sizeof(sa));
-	sa.sin_family = AF_INET;
-	sa.sin_port = htons(443);
-	memcpy(&sa.sin_addr, he->h_addr_list[0], sizeof(sa.sin_addr));
-	if (net_connect(c->fd, (struct sockaddr *) &sa, sizeof(sa)) < 0) {
-		net_close(c->fd);
-		c->fd = -1;
-		return -1;
+	if ((r = mbedtls_ssl_setup(&c->ssl, &tls.conf)) || (r = mbedtls_ssl_set_hostname(&c->ssl, host))) {
+		last_mbedtls_error = r;
+		return fail(WIIUPDATE_ERR_MEMORY);
 	}
+	if (tcp_connect(c, host) < 0)
+		return last_error;
 	mbedtls_ssl_set_bio(&c->ssl, c, sock_send, sock_recv, NULL);
-
 	while ((r = mbedtls_ssl_handshake(&c->ssl)) != 0)
 		if (*c->cancel || (r != MBEDTLS_ERR_SSL_WANT_READ && r != MBEDTLS_ERR_SSL_WANT_WRITE))
-			return -1;
+			return tls_error(c, r);
 	return 0;
 }
 
 static void conn_close(conn *c) {
 	if (c->fd >= 0) {
-		mbedtls_ssl_close_notify(&c->ssl);
+		// A close_notify is a courtesy: not after a cancel or a failure.
+		if (!*c->cancel && !last_error)
+			mbedtls_ssl_close_notify(&c->ssl);
 		net_close(c->fd);
 		c->fd = -1;
 	}
@@ -209,10 +349,13 @@ static int conn_write(conn *c, const char *data, size_t len) {
 	while (sent < len) {
 		int r = mbedtls_ssl_write(&c->ssl, (const u8 *) data + sent, len - sent);
 
-		if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE)
+		if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) {
+			if (*c->cancel)
+				return fail(WIIUPDATE_ERR_CANCELLED);
 			continue;
-		if (r <= 0 || *c->cancel)
-			return -1;
+		}
+		if (r <= 0)
+			return tls_error(c, r);
 		sent += r;
 	}
 	return 0;
@@ -227,8 +370,10 @@ static int conn_fill(conn *c) {
 	for (;;) {
 		int r;
 
-		if (*c->cancel)
+		if (*c->cancel) {
+			fail(WIIUPDATE_ERR_CANCELLED);
 			return -1;
+		}
 		r = mbedtls_ssl_read(&c->ssl, c->buf, sizeof(c->buf));
 		if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE)
 			continue;
@@ -236,15 +381,18 @@ static int conn_fill(conn *c) {
 			c->eof = true;
 			return 0;
 		}
-		if (r < 0)
+		if (r < 0) {
+			tls_error(c, r);
 			return -1;
+		}
 		c->pos = 0;
 		c->len = r;
 		return r;
 	}
 }
 
-// One line without its CR LF; a longer line than fits is cut.
+// One line without its CR LF. A longer line than fits is an error: a cut
+// Location header could be another address.
 static int conn_line(conn *c, char *out, size_t max) {
 	size_t n = 0;
 
@@ -256,8 +404,9 @@ static int conn_line(conn *c, char *out, size_t max) {
 		ch = (char) c->buf[c->pos++];
 		if (ch == '\n')
 			break;
-		if (n + 1 < max)
-			out[n++] = ch;
+		if (n + 1 >= max)
+			return -1;
+		out[n++] = ch;
 	}
 	if (n && out[n - 1] == '\r')
 		n--;
@@ -278,8 +427,10 @@ static int conn_body(conn *c, s64 len, wiiupdate_sink sink, void *ctx) {
 		n = (size_t) avail;
 		if (len > 0 && (s64) n > len)
 			n = (size_t) len;
-		if (sink(ctx, c->buf + c->pos, n) < 0)
+		if (sink(ctx, c->buf + c->pos, n) < 0) {
+			fail(WIIUPDATE_ERR_TOO_BIG);
 			return -1;
+		}
 		c->pos += n;
 		if (len > 0)
 			len -= n;
@@ -289,56 +440,68 @@ static int conn_body(conn *c, s64 len, wiiupdate_sink sink, void *ctx) {
 
 // ---- GET ----
 
-static int split_url(const char *url, char *host, size_t host_len, const char **path) {
-	size_t n;
-	char *port;
+static char lower(char c) {
+	return c >= 'A' && c <= 'Z' ? c + 32 : c;
+}
 
-	if (strncasecmp(url, "https://", 8))
-		return -1;
-	url += 8;
-	n = strcspn(url, "/?#");
-	if (n == 0 || n >= host_len)
-		return -1;
-	memcpy(host, url, n);
-	host[n] = 0;
-	port = strchr(host, ':');
-	if (port) {
-		if (strcmp(port, ":443"))
-			return -1;
-		*port = 0;
-	}
-	*path = url[n] == '/' ? url + n : "/";
-	return 0;
+// s starts with prefix (lower case), ignoring case.
+static bool has_prefix(const char *s, const char *prefix) {
+	for (; *prefix; s++, prefix++)
+		if (lower(*s) != *prefix)
+			return false;
+	return true;
+}
+
+static bool contains_chunked(const char *s) {
+	for (; *s; s++)
+		if (has_prefix(s, "chunked"))
+			return true;
+	return false;
 }
 
 int wiiupdate_https_get(const char *start_url, const char *accept, wiiupdate_sink sink,
-						void (*on_length)(void *ctx, s64 len), void *ctx,
+						int (*on_length)(void *ctx, s64 len), void *ctx,
 						volatile int *cancel) {
 	char *url = malloc(URL_MAX), *line = malloc(URL_MAX), *location = malloc(URL_MAX);
 	conn *c = malloc(sizeof(*c));
-	int result = -1, hop;
-	bool tls_up = false;
+	int result = WIIUPDATE_ERR_REDIRECTS, hop;
 
-	if (!url || !line || !location || !c)
+	last_error = last_mbedtls_error = 0;
+	last_verify_flags = 0;
+	if (!tls.open) {
+		result = fail(WIIUPDATE_ERR_NO_SESSION);
 		goto out;
-	tls_up = true;
-	if (tls_init() < 0)
+	}
+	if (!url || !line || !location || !c) {
+		result = fail(WIIUPDATE_ERR_MEMORY);
 		goto out;
-	snprintf(url, URL_MAX, "%s", start_url);
+	}
+	if (snprintf(url, URL_MAX, "%s", start_url) >= URL_MAX) {
+		result = fail(WIIUPDATE_ERR_URL);
+		goto out;
+	}
 	c->cancel = cancel;
+	c->fd = -1;
 
-	for (hop = 0; hop <= MAX_REDIRECTS && !*cancel; hop++) {
+	for (hop = 0; hop <= MAX_REDIRECTS; hop++) {
 		char host[128];
 		const char *path;
 		int req, status = 0, n;
-		bool chunked = false, bad = false;
+		bool chunked = false;
 		s64 length = -1;
 
-		if (split_url(url, host, sizeof(host), &path) < 0)
-			break;
+		if (*cancel) {
+			result = fail(WIIUPDATE_ERR_CANCELLED);
+			goto out;
+		}
+		if (wiiupdate_url_split(url, host, sizeof(host), &path) < 0 || !wiiupdate_host_allowed(host)) {
+			result = fail(WIIUPDATE_ERR_URL);
+			goto out;
+		}
 		if (conn_open(c, host) < 0) {
 			conn_close(c);
-			break;
+			result = last_error;
+			goto out;
 		}
 
 		req = snprintf(line, URL_MAX,
@@ -350,24 +513,35 @@ int wiiupdate_https_get(const char *start_url, const char *accept, wiiupdate_sin
 					   "Connection: close\r\n\r\n",
 					   path, host, accept ? accept : "*/*");
 		location[0] = 0;
-		if (req >= URL_MAX || conn_write(c, line, req) < 0 || conn_line(c, line, URL_MAX) < 0 ||
+		if (req >= URL_MAX) {
+			conn_close(c);
+			result = fail(WIIUPDATE_ERR_URL);
+			goto out;
+		}
+		if (conn_write(c, line, req) < 0 || conn_line(c, line, URL_MAX) < 0 ||
 				strncmp(line, "HTTP/1.", 7) || (status = atoi(line + 9)) < 100) {
 			conn_close(c);
-			break;
+			result = fail(WIIUPDATE_ERR_HTTP);
+			goto out;
 		}
 		for (;;) {
 			n = conn_line(c, line, URL_MAX);
 			if (n < 0) {
-				bad = true;
-				break;
+				conn_close(c);
+				result = fail(WIIUPDATE_ERR_HTTP);
+				goto out;
 			}
 			if (n == 0)
 				break;
-			if (!strncasecmp(line, "content-length:", 15)) {
-				length = strtoll(line + 15, NULL, 10);
-			} else if (!strncasecmp(line, "transfer-encoding:", 18) && strcasestr(line + 18, "chunked")) {
+			if (has_prefix(line, "content-length:")) {
+				char *end;
+
+				length = strtoll(line + 15, &end, 10);
+				if (end == line + 15 || length < 0)
+					length = -2;	// refused below
+			} else if (has_prefix(line, "transfer-encoding:") && contains_chunked(line + 18)) {
 				chunked = true;
-			} else if (!strncasecmp(line, "location:", 9)) {
+			} else if (has_prefix(line, "location:")) {
 				const char *v = line + 9;
 
 				while (*v == ' ')
@@ -375,61 +549,62 @@ int wiiupdate_https_get(const char *start_url, const char *accept, wiiupdate_sin
 				snprintf(location, URL_MAX, "%s", v);
 			}
 		}
-		if (bad) {
-			conn_close(c);
-			break;
-		}
 
-		if (status >= 300 && status < 400 && location[0]) {
+		if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
 			conn_close(c);
-			if (location[0] == '/') {
-				// The same host, an absolute path.
-				snprintf(line, URL_MAX, "https://%s%s", host, location);
-				snprintf(url, URL_MAX, "%s", line);
-			} else {
-				snprintf(url, URL_MAX, "%s", location);
+			if (!location[0] || wiiupdate_url_resolve(url, location, line, URL_MAX) < 0) {
+				// Not https, or a bad address: never followed.
+				result = fail(WIIUPDATE_ERR_URL);
+				goto out;
 			}
+			memcpy(url, line, strlen(line) + 1);
 			continue;
 		}
-		if (status != 200) {
+		if (status != 200 || length == -2) {
 			conn_close(c);
-			break;
+			result = fail(WIIUPDATE_ERR_HTTP);
+			goto out;
 		}
 
+		if (on_length && on_length(ctx, chunked ? -1 : length) < 0) {
+			conn_close(c);
+			result = fail(WIIUPDATE_ERR_TOO_BIG);
+			goto out;
+		}
+		result = 0;
 		if (chunked) {
-			if (on_length)
-				on_length(ctx, -1);
-			result = 0;
 			for (;;) {
-				s64 size;
+				char *end;
+				long long size;
 
 				if (conn_line(c, line, URL_MAX) < 0) {
-					result = -1;
+					result = fail(WIIUPDATE_ERR_HTTP);
 					break;
 				}
-				size = strtoll(line, NULL, 16);
-				if (size <= 0)
+				size = strtoll(line, &end, 16);
+				if (end == line || size < 0) {
+					result = fail(WIIUPDATE_ERR_HTTP);
+					break;
+				}
+				if (size == 0)
 					break;
 				if (conn_body(c, size, sink, ctx) < 0 || conn_line(c, line, URL_MAX) < 0) {
-					result = -1;
+					result = fail(WIIUPDATE_ERR_HTTP);
 					break;
 				}
 			}
-		} else {
-			if (on_length)
-				on_length(ctx, length);
-			result = conn_body(c, length, sink, ctx);
+		} else if (conn_body(c, length, sink, ctx) < 0) {
+			result = fail(WIIUPDATE_ERR_HTTP);
 		}
 		conn_close(c);
-		break;
+		goto out;
 	}
+	result = fail(WIIUPDATE_ERR_REDIRECTS);
 
 out:
-	if (tls_up)
-		tls_free();
 	free(c);
 	free(location);
 	free(line);
 	free(url);
-	return *cancel ? -1 : result;
+	return cancel && *cancel ? fail(WIIUPDATE_ERR_CANCELLED) : result;
 }

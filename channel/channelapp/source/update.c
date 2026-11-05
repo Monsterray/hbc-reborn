@@ -19,16 +19,20 @@
 // against UPDATE_PUBLIC_KEY, built into HBC, before anything is installed.
 // The WAD's ticket and TMD must both be for this channel's title ID and its
 // version newer than the installed one (wiiupdate_wad_install refuses
-// otherwise). With the key all zeros there is no check at all. IOS's signature check, which ES
-// needs lifted for a release's fakesigned WAD, is lifted only around the
-// install and only through nandperm.c, which shares the lock with the play
-// log and the Mii faces.
+// otherwise). With the key all zeros no signature could pass: there is no
+// check and no download. The servers' certificates are checked, dates
+// included, so a Wii with a wrong clock gets an error, not an update. IOS's
+// signature check, which ES needs lifted for a release's fakesigned WAD, is
+// lifted only around the install and only through nandperm.c, which shares
+// the lock with the play log and the Mii faces.
 
 #include <malloc.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 #include <ogcsys.h>
+#include <ogc/lwp_watchdog.h>
 
 #include "../config.h"
 
@@ -38,6 +42,7 @@
 #include "dialogs.h"
 #include "i18n.h"
 #include "nandperm.h"
+#include "blob.h"
 #include "title.h"
 #include "controls.h"
 #include "wiiupdate.h"
@@ -53,15 +58,28 @@ static const u8 update_key[WIIUPDATE_KEY_SIZE] = UPDATE_PUBLIC_KEY;
 
 // config.h leaves X and Y all zeros until the project has made its key; no
 // signature could pass, so nothing is checked or downloaded.
-static bool key_is_set(void) {
-	int i;
-
-	for (i = 1; i < WIIUPDATE_KEY_SIZE; ++i)
-		if (update_key[i])
-			return true;
-	return false;
-}
+#define key_is_set() wiiupdate_key_is_set(update_key)
 #define UPDATE_MSG_SIZE 4096
+#define UPDATE_CANCEL_WAIT_MS 500
+
+// ---- MEM2 for a worker: one blob, taken on the main thread ----
+//
+// The TLS heap (wiiupdate_open) and the buffers the worker fills share one
+// blob_alloc() region, so the big buffers are not in MEM1's heap. blob.c is a
+// stack: the region is taken before a worker starts and given back, once it
+// has been joined, before anything allocated after it.
+
+static u8 *region;
+
+static bool region_take(size_t size) {
+	region = blob_alloc(size);
+	return region != NULL;
+}
+
+static void region_give(void) {
+	blob_free(region);
+	region = NULL;
+}
 
 // ---- One worker thread at a time, its stack on the heap ----
 
@@ -69,6 +87,21 @@ static lwp_t worker = LWP_THREAD_NULL;
 static u8 *worker_stack;
 static volatile bool working;
 static volatile int cancel;
+// A worker that update_cancel gave up on: it is stuck in a DNS request, which
+// can not be cancelled. Its stack, region and buffers stay as they are until
+// it returns (reap_parked), as it still uses them.
+static bool parked;
+
+static void log_error(const char *what) {
+	const wiiupdate_entropy_stats *e = wiiupdate_entropy_stats_get();
+	int err = wiiupdate_last_error();
+
+	hlog("%s: %s (%d, mbedTLS %d, verify flags 0x%x)\n", what, wiiupdate_error_text(err), err,
+		 wiiupdate_last_mbedtls_error(), wiiupdate_last_verify_flags());
+	hlog("Update: entropy: %u gathers, %u samples, %u distinct deltas, %u NAND reads; "
+		 "device id %d, mac %d, es_sign %d\n", e->gathers, e->jitter_samples, e->distinct_deltas,
+		 e->isfs_reads_ok, e->device_id_result, e->mac_result, e->es_sign_result);
+}
 
 static bool worker_start(void *(*func)(void *)) {
 	worker_stack = memalign(32, UPDATE_THREAD_STACKSIZE);
@@ -130,32 +163,52 @@ static void wad_suffix(char *out) {
 	sprintf(out, "-%c%c%c%c.wad", t >> 24, (t >> 16) & 0xff, (t >> 8) & 0xff, t & 0xff);
 }
 
+// The region: the TLS heap, then the JSON.
 static void *check_func(void *arg) {
-	buffer b = { malloc(UPDATE_MAX_JSON), 0, UPDATE_MAX_JSON };
+	buffer b = { region + WIIUPDATE_HEAP_SIZE, 0, UPDATE_MAX_JSON };
 	char suffix[16];
 	bool newer = false;
 
 	wad_suffix(suffix);
-	if (b.data && wiiupdate_https_get(UPDATE_RELEASES, "application/vnd.github+json",
-									  to_buffer, NULL, &b, &cancel) == 0) {
-		b.data[b.len] = 0;
-		if (wiiupdate_newest_release((const char *) b.data, suffix, found) == 0) {
-			hlog("Update check: newest release %s\n", found->tag);
-			newer = wiiupdate_compare_versions(found->tag, CHANNEL_VERSION_STR) > 0;
-		} else {
-			hlog("Update check: no release with a %s\n", suffix);
+	if (wiiupdate_open(region, WIIUPDATE_HEAP_SIZE) == 0) {
+		if (wiiupdate_https_get(UPDATE_RELEASES, "application/vnd.github+json", to_buffer, NULL,
+								&b, &cancel) == 0) {
+			b.data[b.len] = 0;
+			if (wiiupdate_newest_release((const char *) b.data, suffix, found) == 0) {
+				hlog("Update check: newest release %s\n", found->tag);
+				newer = wiiupdate_compare_versions(found->tag, CHANNEL_VERSION_STR) > 0;
+			} else {
+				hlog("Update check: no release with a %s\n", suffix);
+			}
+		} else if (wiiupdate_last_error() != WIIUPDATE_ERR_CANCELLED) {
+			log_error("Update check: GitHub did not answer");
 		}
+		wiiupdate_close();
 	} else {
-		hlog("Update check: GitHub did not answer\n");
+		log_error("Update check: no TLS session");
 	}
-	free(b.data);
 	found_newer = newer;
 	working = false;
 	return NULL;
 }
 
+// A parked worker that has since returned is joined and its memory given
+// back. The region only if nothing newer holds MEM2 above it.
+static void reap_parked(void) {
+	if (!parked || working)
+		return;
+	worker_join();
+	if (blob_try_free(region)) {
+		region = NULL;
+		free(found);
+		found = NULL;
+		parked = false;
+	}
+}
+
 bool update_signal(void) {
-	if (us != UPDATE_IDLE || working || title_get_id() != MY_TITLEID || !key_is_set())
+	reap_parked();
+	if (parked || us != UPDATE_IDLE || working || title_get_id() != MY_TITLEID || !key_is_set())
 		return false;
 	found = malloc(sizeof(*found));
 	if (!found)
@@ -163,7 +216,9 @@ bool update_signal(void) {
 	cancel = 0;
 	found_newer = false;
 	us = UPDATE_CHECKING;
-	if (!worker_start(check_func)) {
+	if (!region_take(WIIUPDATE_HEAP_SIZE + UPDATE_MAX_JSON + 1) || !worker_start(check_func)) {
+		if (region)
+			region_give();
 		us = UPDATE_NONE;
 		free(found);
 		found = NULL;
@@ -178,6 +233,7 @@ bool update_busy(bool *update_available) {
 	if (working)
 		return true;
 	worker_join();
+	region_give();
 	us = found_newer ? UPDATE_FOUND : UPDATE_NONE;
 	*update_available = us == UPDATE_FOUND;
 	if (!*update_available) {
@@ -193,19 +249,15 @@ static buffer wad, sig;
 static volatile u32 step_done, step_total;
 static char install_error[128];
 
-// The WAD's buffer is the reply's Content-Length, up to UPDATE_MAX_WAD; a
-// reply without one (chunked) gets the whole maximum. A longer reply gets no
-// buffer, and its first piece stops the download.
-static void on_length(void *ctx, s64 len) {
-	u32 size = len < 0 ? UPDATE_MAX_WAD : len <= UPDATE_MAX_WAD ? (u32) len : 0;
-
-	if (len > 0 && len <= UPDATE_MAX_WAD)
+// The WAD's buffer was sized from the API's size (install()); a reply longer
+// than that is refused here, before a byte is stored. A chunked reply (-1)
+// has no size: to_buffer stops it at the end of the buffer.
+static int on_length(void *ctx, s64 len) {
+	if (len > 0 && len >= (s64) wad.max)
+		return -1;
+	if (len > 0)
 		step_total = (u32) len;
-	free(wad.data);
-	// to_buffer keeps one byte free, so one more than the body.
-	wad.data = size ? malloc(size + 1) : NULL;
-	wad.len = 0;
-	wad.max = wad.data ? size + 1 : 0;
+	return 0;
 }
 
 static int to_wad(void *ctx, const u8 *data, size_t len) {
@@ -219,10 +271,18 @@ static volatile bool download_ok;
 
 // The signature first (64 bytes), then the WAD, whose progress is shown.
 static void *download_func(void *arg) {
-	download_ok = wiiupdate_https_get(found->sig_url, "application/octet-stream", to_buffer,
-									  NULL, &sig, &cancel) == 0 && sig.len == UPDATE_SIG_SIZE &&
-				  wiiupdate_https_get(found->wad_url, "application/octet-stream", to_wad,
-									  on_length, &wad, &cancel) == 0;
+	download_ok = false;
+	if (wiiupdate_open(region, WIIUPDATE_HEAP_SIZE) == 0) {
+		download_ok = wiiupdate_https_get(found->sig_url, "application/octet-stream", to_buffer,
+										  NULL, &sig, &cancel) == 0 && sig.len == UPDATE_SIG_SIZE &&
+					  wiiupdate_https_get(found->wad_url, "application/octet-stream", to_wad,
+										  on_length, &wad, &cancel) == 0;
+		if (!download_ok && wiiupdate_last_error() != WIIUPDATE_ERR_CANCELLED)
+			log_error("Update: download failed");
+		wiiupdate_close();
+	} else {
+		log_error("Update: no TLS session");
+	}
 	working = false;
 	return NULL;
 }
@@ -285,6 +345,8 @@ static void run_with_progress(view *sub_view, void *(*func)(void *), bool downlo
 		dialog_fade(v, false);
 }
 
+static volatile bool installing;
+
 static bool update_failed(view *sub_view, const char *text) {
 	show_message_timed(sub_view, DLGMT_ERROR, DLGB_OK, text, 0, NET_POPUP_TIMEOUT_S);
 	return false;
@@ -295,20 +357,30 @@ static bool install(view *sub_view) {
 	wiiupdate_wad w;
 	s32 installed;
 
-	// The WAD's buffer comes with its Content-Length (on_length).
-	wad.data = NULL;
-	wad.len = 0;
-	wad.max = 0;
-	sig.data = malloc(UPDATE_SIG_SIZE + 1);
+	// One MEM2 region: the TLS heap, the signature, the WAD. The WAD's size is
+	// the API's (found->wad_size), at most UPDATE_MAX_WAD; a release that says
+	// none, or too much, is not downloaded. The reply's Content-Length has to
+	// fit it (on_length).
+	if (!found->wad_size || found->wad_size > UPDATE_MAX_WAD) {
+		hlog("Update: the release gives a WAD size of %u\n", found->wad_size);
+		return update_failed(sub_view, _("Download failed"));
+	}
+	if (!region_take(WIIUPDATE_HEAP_SIZE + 4096 + found->wad_size + 1))
+		return update_failed(sub_view, _("Download failed"));
+	sig.data = region + WIIUPDATE_HEAP_SIZE;
 	sig.len = 0;
 	sig.max = UPDATE_SIG_SIZE + 1;
-	if (!sig.data)
-		return update_failed(sub_view, _("Download failed"));
+	wad.data = region + WIIUPDATE_HEAP_SIZE + 4096;
+	wad.len = 0;
+	wad.max = found->wad_size + 1;
 	download_ok = false;
 	run_with_progress(sub_view, download_func, true);
 	hlog("Update: downloaded %u bytes of %s\n", wad.len, found->wad_url);
-	if (!download_ok || !wad.data)
-		return update_failed(sub_view, _("Download failed"));
+	if (!download_ok || wad.len != found->wad_size) {
+		snprintf(text, sizeof(text), "%s (%s)", _("Download failed"),
+				 wiiupdate_error_text(wiiupdate_last_error()));
+		return update_failed(sub_view, text);
+	}
 
 	// Not the install's own check of the signature (install_func), but
 	// before the progress bar: a WAD that is not this channel is not worth
@@ -354,12 +426,15 @@ bool update_execute(view *sub_view) {
 
 	if (show_message_timed(sub_view, DLGMT_CONFIRM, DLGB_YESNO, text, 0,
 						   NET_POPUP_TIMEOUT_S) == 0)
+	{
+		installing = true;
 		ok = install(sub_view);
+		installing = false;
+	}
 
-	free(wad.data);
-	wad.data = NULL;
-	free(sig.data);
-	sig.data = NULL;
+	wad.data = sig.data = NULL;
+	if (region)
+		region_give();
 	free(found);
 	found = NULL;
 	return ok;
@@ -370,17 +445,35 @@ bool update_execute(view *sub_view) {
 // it goes on to its end, or to its failure, and leaves the channel as it
 // was or as the new version.
 void update_cancel(void) {
+	u64 start = gettime();
+
+	// install() runs on the main thread, which is also the only caller of
+	// this; the check makes sure a cancel never reaches an install.
+	if (installing)
+		return;
 	cancel = 1;
 	us = UPDATE_NONE;
-	if (worker != LWP_THREAD_NULL)
-		worker_join();
-	working = false;
+	if (parked) {
+		reap_parked();
+		return;
+	}
+	if (worker == LWP_THREAD_NULL)
+		return;
+	// Bounded: a worker in a DNS request does not look at cancel until the
+	// answer comes. Then it is left, with its stack, region and buffers.
+	while (working && ticks_to_millisecs(diff_ticks(start, gettime())) < UPDATE_CANCEL_WAIT_MS)
+		usleep(5000);
+	if (working) {
+		hlog("Update: the worker did not stop; left to finish alone\n");
+		parked = true;
+		return;
+	}
+	worker_join();
+	wad.data = sig.data = NULL;
+	if (region)
+		region_give();
 	free(found);
 	found = NULL;
-	free(wad.data);
-	wad.data = NULL;
-	free(sig.data);
-	sig.data = NULL;
 }
 
 

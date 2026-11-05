@@ -14,6 +14,15 @@
 
 static const u8 domain[] = "HBC-WAD-SIGNATURE-1";	// with its 0 byte
 
+bool wiiupdate_key_is_set(const u8 *key) {
+	int i;
+
+	for (i = 1; i < WIIUPDATE_KEY_SIZE; ++i)
+		if (key[i])
+			return true;
+	return false;
+}
+
 int wiiupdate_verify(const u8 *key, const u8 *sig, size_t sig_len, const u8 *wad, u32 size) {
 	mbedtls_ecp_group grp;
 	mbedtls_ecp_point q;

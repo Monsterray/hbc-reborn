@@ -6,8 +6,9 @@
  * reduction, and PEM (certs.h is DER); AES keeps its smaller tables and no
  * decryption. So the code fits in MEM1 next to zmem.c's arena.
  *
- * Certificate dates are not checked (MBEDTLS_HAVE_TIME_DATE is off) because
- * many Wii consoles have a wrong clock; the chain and host name still are. */
+ * Certificate dates are checked against the Wii's clock. A console with
+ * the wrong clock fails with its own message (tlsverify.c), not a bare
+ * "certificate rejected". */
 #ifndef HBC_MBEDTLS_CONFIG_H
 #define HBC_MBEDTLS_CONFIG_H
 
@@ -15,6 +16,8 @@
 #define MBEDTLS_HAVE_ASM
 #endif
 #define MBEDTLS_HAVE_TIME
+#define MBEDTLS_HAVE_TIME_DATE /* certificate dates are checked */
+#define MBEDTLS_PLATFORM_MEMORY /* https.c gives mbedTLS its own heap in MEM2 */
 #define MBEDTLS_PLATFORM_MS_TIME_ALT /* mbedtls_ms_time() is in https.c */
 #define MBEDTLS_NO_PLATFORM_ENTROPY
 #define MBEDTLS_DEPRECATED_REMOVED
