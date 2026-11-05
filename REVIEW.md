@@ -4044,6 +4044,43 @@ real update key or signed release yet (sdk/wiiupdate/README.md says how to
 make them); wad_size parsing against a real release; the Wii Menu seeing the
 installed title.
 
+#### The install test, and what Dolphin cannot show
+
+`tests/wiiupdate_install_app` runs update.c's install steps (verify, lift,
+install, restore) on signed blobs from the SD card, with a throwaway test
+key (keys/pr16-test.pem, git-ignored; the app is built with its public half
+through `-DTEST_KEY_HEADER`, a release build never sets it). Blobs come from
+`tests/make_update_blobs.py`.
+
+- In Dolphin (`tests/dolphin_wiiupdate_install.py`, three sessions on a
+  throwaway profile): a tampered WAD, a signature by another key, a 63-byte
+  signature, a downgrade and the same version are all refused before any
+  write, and the NAND's SHA-1s and the TMD version are the same after. The
+  good blob passes the signature, the parse and the version check and stops
+  at `ES_AddTicket: -2011` (IOSC_FAIL_CHECKVALUE) with the NAND unchanged.
+- Dolphin's limit: its ES verifies signatures (only its boot-time WAD import
+  skips that, ES/TitleManagement.cpp), the release WAD is fakesigned, and
+  there is no IOS code in guest memory to patch, so `nand_sigcheck_lift`
+  finds 0 sites. A successful install, the lift on real IOS bytes, the
+  read-back and the restore of the lift can only be shown on a Wii. The -2011
+  is what a real IOS answers without the patch, so it is also a sign the
+  lift matters.
+- On the Wii: `tests/wii_wiiupdate.py --install` (devwii only, a queue job).
+  It WRITES THE NAND (OHBC's title folder and ticket, then again for the
+  restore, and LULZ's on the restore). It backs up the OHBC and LULZ title
+  folders and /ticket/00010001 with nandget first, installs the good blob
+  over OHBC with the real lift, checks the refusals (before the lift for a
+  bad signature, after it for a version that is not newer), the version
+  2543 to 2559, that the scan finds the patch sites again afterwards (the
+  lift was put back), and then always puts HBC 1.15.15 back with wadinstall
+  on IOS 249 from the WADs built at develop 25c23d4
+  (C:/projects/research/pr16-restore, outside git) and reads both versions.
+- Open: the restore is a downgrade (2559 to 2543). d2x's IOS 249 patches
+  ES's title version check (source/mload-module/patches.c), so it should
+  go through; this was not proved on this Wii. If the restore fails, the
+  job prints how to redo it by hand and the backup is in the job's output.
+  The Wii then holds PR 16's build of OHBC, not develop's.
+
 ## Future work
 
 1. Add malformed ELF/DOL and XML runtime regression inputs, plus a durable

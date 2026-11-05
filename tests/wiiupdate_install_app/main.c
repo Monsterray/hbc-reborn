@@ -191,6 +191,16 @@ int main(void)
 	}
 	if (cases)
 		fclose(cases);
+	if (cases && need_lift) {
+		// The scan only finds IOS's original bytes: a lift that was not put back
+		// would show here as no site at all.
+		int again = nand_sigcheck_lift();
+
+		nand_sigcheck_restore();
+		say("RESULT lift_restored %s sites_found_again=%d\n", again > 0 ? "PASS" : "FAIL", again);
+		if (again <= 0)
+			fails++;
+	}
 	v = wiiupdate_title_version(OHBC_ID);
 	say("INFO OHBC version at end %d (0x%04x)\n", (int)v, (unsigned)v);
 	say("fails: %d\n", fails);
