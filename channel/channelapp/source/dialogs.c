@@ -40,6 +40,7 @@ static const char *caption_options;
 static const char *caption_device;
 static const char *caption_device_names[DEVICE_COUNT];
 static const char *caption_sort_by;
+static const char *caption_check_updates, *caption_on, *caption_off;
 static const char *caption_sort_name;
 static const char *caption_sort_date;
 static const char *caption_sort_custom;
@@ -85,6 +86,9 @@ void dialogs_theme_reinit (void) {
 	caption_device_names[3] = _("SDGecko B");
 	caption_device_names[4] = _("USB 2");
 	caption_sort_by = _("Sort applications by:");
+	caption_check_updates = _("Check for updates:");
+	caption_on = _("On");
+	caption_off = _("Off");
 	caption_sort_name = _("Name");
 	caption_sort_date = _("Date");
 	caption_sort_custom = _("Custom");
@@ -560,7 +564,10 @@ s8 show_message_timed (const view *sub_view, dialog_message_type type,
 #define DLG_SMALL_SCALE 0.6f
 #define DLG_SMALL_GAP 6
 #define DLG_BACK (DLG_OK + 1)
-#define DLG_WIDGETS (DLG_BACK + 1)
+// The update check's switch, a tiny button with its label beside it.
+#define DLG_UPD (DLG_BACK + 1)
+#define DLG_UPD_LABEL (DLG_UPD + 1)
+#define DLG_WIDGETS (DLG_UPD_LABEL + 1)
 
 static const int dlg_devices[DEVICE_COUNT] = { 0, 1, 4, 2, 3 };
 
@@ -696,6 +703,11 @@ static void dlg_badge_captions(view *v, int badges) {
 	static const char **captions[DLG_BADGES] = { &caption_badge_off, &caption_badge_on };
 
 	dlg_choice_captions(v, DLG_BADGE_FIRST, DLG_BADGES, badges, captions);
+}
+
+static void dlg_updates_caption(view *v, bool on) {
+	widget_button_set_caption(&v->widgets[DLG_UPD], FONT_BUTTON,
+								on ? caption_on : caption_off);
 }
 
 dialog_options_result show_options_dialog(const view *sub_view) {
