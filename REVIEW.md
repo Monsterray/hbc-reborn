@@ -4070,11 +4070,18 @@ through `-DTEST_KEY_HEADER`, a release build never sets it). Blobs come from
   restore, and LULZ's on the restore). It backs up the OHBC and LULZ title
   folders and /ticket/00010001 with nandget first, installs the good blob
   over OHBC with the real lift, checks the refusals (before the lift for a
-  bad signature, after it for a version that is not newer), the version
+  bad signature or a version that is not newer: both before IOS is patched), the version
   2543 to 2559, that the scan finds the patch sites again afterwards (the
   lift was put back), and then always puts HBC 1.15.15 back with wadinstall
   on IOS 249 from the WADs built at develop 25c23d4
   (C:/projects/research/pr16-restore, outside git) and reads both versions.
+- Found on the bench Wii 2026-11-05 (job 20261105-135055-c7e60e, probe job
+  20261105-140612-e70944): the first install test found no site because the
+  scan ran with MEM2_PROT as found (1), which hides IOS's code from the PPC.
+  With it open the scan finds one site (20 07 4B 0B at 0x93A75626 on IOS 58;
+  no 20 07 23 A2). nand_sigcheck_lift now opens MEM2_PROT before the scan.
+  A downgrade or same version is now refused by wiiupdate_wad_check before
+  the lift.
 - Open: the restore is a downgrade (2559 to 2543). d2x's IOS 249 patches
   ES's title version check (source/mload-module/patches.c), so it should
   go through; this was not proved on this Wii. If the restore fails, the

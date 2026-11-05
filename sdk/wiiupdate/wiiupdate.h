@@ -191,6 +191,13 @@ s32 wiiupdate_title_version(u64 title_id);
 // already checked the WAD's signature (wiiupdate_verify). A WAD whose
 // version is not newer than the one installed is refused before ES sees it.
 // Returns 0 on success; err gets a short reason otherwise.
+// The checks of wiiupdate_wad_install that need no IOS patch: the WAD
+// parses, is for title_id, and is newer than the installed version. The
+// updater calls it before it lifts IOS's signature check, so that a WAD
+// that would be refused anyway never touches IOS. Returns 0 or -1, with a
+// short reason in err.
+int wiiupdate_wad_check(const u8 *wad, u32 size, u64 title_id, char *err, size_t err_len);
+
 int wiiupdate_wad_install(const u8 *wad, u32 size, u64 title_id,
 						  void (*progress)(void *ctx, u32 done, u32 total), void *ctx,
 						  char *err, size_t err_len);

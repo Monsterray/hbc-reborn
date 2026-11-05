@@ -148,6 +148,24 @@ static void *part(const u8 *wad, u32 at, u32 size) {
 	return p;
 }
 
+int wiiupdate_wad_check(const u8 *wad, u32 size, u64 title_id, char *err, size_t err_len) {
+	layout l;
+	wiiupdate_wad w;
+	s32 installed;
+
+	if (parse(wad, size, &l, &w) < 0)
+		return fail(err, err_len, "the WAD is damaged", 0);
+	if (w.title_id != title_id)
+		return fail(err, err_len, "the WAD is for another title", 0);
+	// Nothing older or the same replaces what is installed: ES would take
+	// it, and a downgrade is what a replayed old release would be.
+	installed = wiiupdate_title_version(w.title_id);
+	if (installed >= 0 && w.version <= installed)
+		return fail(err, err_len, "the WAD is not newer than the installed version %d",
+					installed);
+	return 0;
+}
+
 int wiiupdate_wad_install(const u8 *wad, u32 size, u64 title_id,
 						  void (*progress)(void *ctx, u32 done, u32 total), void *ctx,
 						  char *err, size_t err_len) {
@@ -161,16 +179,10 @@ int wiiupdate_wad_install(const u8 *wad, u32 size, u64 title_id,
 	bool had_title = true, ticket_added = false, started = false;
 	int result = -1;
 
-	if (parse(wad, size, &l, &w) < 0)
-		return fail(err, err_len, "the WAD is damaged", 0);
-	if (w.title_id != title_id)
-		return fail(err, err_len, "the WAD is for another title", 0);
-	// Nothing older or the same replaces what is installed: ES would take
-	// it, and a downgrade is what a replayed old release would be.
+	if (wiiupdate_wad_check(wad, size, title_id, err, err_len) < 0)
+		return -1;
+	parse(wad, size, &l, &w);
 	installed = wiiupdate_title_version(w.title_id);
-	if (installed >= 0 && w.version <= installed)
-		return fail(err, err_len, "the WAD is not newer than the installed version %d",
-					installed);
 	certs = part(wad, l.certs, l.certs_n);
 	tik = part(wad, l.tik, l.tik_n);
 	stmd = part(wad, l.tmd, l.tmd_n);

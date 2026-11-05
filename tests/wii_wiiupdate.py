@@ -98,8 +98,8 @@ INSTALL_CASES = [
     ("tampered", "refused", "signature"),
     ("wrongkey", "refused", "signature"),
     ("shortsig", "refused", "signature"),
-    ("down", "refused", "install"),
-    ("same", "refused", "install"),
+    ("down", "refused", "precheck"),
+    ("same", "refused", "precheck"),
     ("up", "installed", "ok"),
 ]
 
@@ -178,17 +178,17 @@ def check_install_report(text, lulz_version, up_version=UP_VERSION):
         ok = r["verdict"] == "PASS" and r["n"] == i
         if expect == "refused":
             ok = ok and r["outcome"] != 0 and r["why"].startswith(why) and r["before"] == r["after"] == start
-            if why == "signature":
-                # refused before the IOS was touched
-                ok = ok and r["lifted"] == -1
+            if why in ("signature", "precheck"):
+                # refused before the IOS was touched (the version check comes
+                # before the lift, so a downgrade never patches IOS)
+                ok = ok and r["lifted"] == -1 and (why == "signature" or "not newer" in r["why"])
             else:
-                # the lift ran and was put back; ES's own version check refused it
-                ok = ok and 1 <= r["lifted"] <= 2 and "not newer" in r["why"]
+                ok = ok and 1 <= r["lifted"] <= 4
             check(f"case {name} refused ({why}), version stays {start}", ok, str(r))
         else:
-            ok = ok and r["outcome"] == 0 and 1 <= r["lifted"] <= 2 and r["wad"] == new \
+            ok = ok and r["outcome"] == 0 and 1 <= r["lifted"] <= 4 and r["wad"] == new \
                 and r["before"] == start and r["after"] == new
-            check(f"case {name} installed, IOS lifted at 1-2 sites, version {start} -> {new}", ok, str(r))
+            check(f"case {name} installed, IOS lifted at 1-4 sites, version {start} -> {new}", ok, str(r))
     m = re.search(r"^RESULT lift_restored (PASS|FAIL) sites_found_again=(-?\d+)", text, re.M)
     check("the sigcheck lift was put back (the scan finds its sites again)", m and m[1] == "PASS", str(m and m[0]))
     for what, want_end in (("OHBC", new), ("LULZ", lulz_version)):

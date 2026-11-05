@@ -35,10 +35,10 @@ def report(ohbc_end=2559, lulz=2543, fails=0, mutate=None):
         dict(n=1, name="tampered", expect="refused", out=1, why="signature", lift=-1, wad=2559, a=2543, b=2543),
         dict(n=2, name="wrongkey", expect="refused", out=1, why="signature", lift=-1, wad=2559, a=2543, b=2543),
         dict(n=3, name="shortsig", expect="refused", out=1, why="signature", lift=-1, wad=2559, a=2543, b=2543),
-        dict(n=4, name="down", expect="refused", out=3, why="install: the WAD is not newer than the installed "
-             "version 2543", lift=2, wad=2542, a=2543, b=2543),
-        dict(n=5, name="same", expect="refused", out=3, why="install: the WAD is not newer than the installed "
-             "version 2543", lift=2, wad=2543, a=2543, b=2543),
+        dict(n=4, name="down", expect="refused", out=4, why="precheck: the WAD is not newer than the installed "
+             "version 2543", lift=-1, wad=2542, a=2543, b=2543),
+        dict(n=5, name="same", expect="refused", out=4, why="precheck: the WAD is not newer than the installed "
+             "version 2543", lift=-1, wad=2543, a=2543, b=2543),
         dict(n=6, name="up", expect="installed", out=0, why="ok", lift=2, wad=2559, a=2543, b=ohbc_end),
     ]
     if mutate:
@@ -91,6 +91,7 @@ class InstallReportTest(unittest.TestCase):
             "no install": dict(ohbc_end=2543, mutate=lambda r: r[5].update(out=3, why="install: x", b=2543)),
             "ios not lifted": dict(mutate=lambda r: r[5].update(lift=0)),
             "refusal after the lift": dict(mutate=lambda r: r[0].update(lift=2)),
+            "downgrade lifted IOS first": dict(mutate=lambda r: r[3].update(lift=2)),
             "downgrade not refused for age": dict(mutate=lambda r: r[3].update(why="install: other")),
             "version moved on refusal": dict(mutate=lambda r: r[4].update(b=2559)),
             "lulz changed": dict(lulz=2559, mutate=None),

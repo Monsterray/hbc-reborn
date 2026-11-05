@@ -151,9 +151,14 @@ int nand_sigcheck_lift(void) {
 	_CPU_ISR_Restore(level);
 	LWP_MutexLock(lock);
 	if (sig_users == 0 && (p = ios_start())) {
+		// MEM2_PROT is opened before the scan, as the permission patch above
+		// does. With it as found (1) the PPC does not see IOS's code: on the
+		// bench Wii (IOS 58, 2026-11-05) tests/sigscan_probe found no site
+		// like this and one (20 07 4B 0B at 0x93A75626) with it open.
+		// Closed again at once if the scan finds nothing.
+		prot_open();
 		found = sigscan_find(p, (u8 *) 0x94000000 - p, offsets);
 		if (found > 0) {
-			prot_open();
 			for (n = 0; n < found; ++n) {
 				u8 *site = p + offsets[n];
 
@@ -161,6 +166,8 @@ int nand_sigcheck_lift(void) {
 				flush(site);
 				sig_patched[sig_count++] = site;
 			}
+		} else {
+			prot_close();
 		}
 	}
 	if (sig_count)

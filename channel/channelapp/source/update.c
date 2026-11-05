@@ -294,14 +294,18 @@ static void on_install(void *ctx, u32 done, u32 total) {
 
 static volatile bool install_ok;
 
-// The signature is checked here and the WAD parsed, both before IOS is
-// touched; the lift is only around the install itself.
+// The signature is checked here and the WAD parsed and its version compared,
+// all before IOS is touched; the lift is only around the install itself.
 static void *install_func(void *arg) {
 	int lifted;
 
 	install_ok = false;
 	if (wiiupdate_verify(update_key, sig.data, sig.len, wad.data, wad.len) < 0) {
 		snprintf(install_error, sizeof(install_error), "%s", "the signature is not valid");
+	} else if (wiiupdate_wad_check(wad.data, wad.len, MY_TITLEID, install_error,
+								   sizeof(install_error)) < 0) {
+		// Not newer than what is installed (or not for this channel): refused
+		// before IOS is patched, with install_error saying why.
 	} else if (!(lifted = nand_sigcheck_lift())) {
 		snprintf(install_error, sizeof(install_error), "%s", "IOS can not be patched");
 	} else {

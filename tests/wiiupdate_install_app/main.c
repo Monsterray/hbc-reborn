@@ -15,7 +15,7 @@
 //                           wii: it does not, as update.c
 //   case NAME WAD SIG EXPECT   EXPECT is installed or refused
 //
-// Each case: signature, parse, lift, install, restore, in update.c's order.
+// Each case: signature, parse and version check, lift, install, restore, in update.c's order.
 // It passes when the outcome is the expected one, a refused case left the
 // title's version as it was, and an installed one made it the WAD's.
 // Report: sd:/wiiupdate_test/install_result.txt, ending in "done".
@@ -93,6 +93,10 @@ static int try_install(const u8 *wad, u32 wad_len, const u8 *sig, u32 sig_len, b
 	if (wiiupdate_verify(test_key, sig, sig_len, wad, wad_len) < 0) {
 		snprintf(why, why_len, "signature");
 		return 1;
+	}
+	if (wiiupdate_wad_check(wad, wad_len, OHBC_ID, err, sizeof err) < 0) {
+		snprintf(why, why_len, "precheck: %s", err);
+		return 4;
 	}
 	lifted = nand_sigcheck_lift();
 	*lifted_out = lifted;
