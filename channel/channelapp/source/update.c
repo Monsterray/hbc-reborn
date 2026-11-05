@@ -18,7 +18,8 @@
 // detached signature beside the WAD (hbc-1.13.0-OHBC.wad.sig), checked
 // against UPDATE_PUBLIC_KEY, built into HBC, before anything is installed.
 // The WAD's ticket and TMD must both be for this channel's title ID and its
-// version newer than the installed one. IOS's signature check, which ES
+// version newer than the installed one (wiiupdate_wad_install refuses
+// otherwise). With the key all zeros there is no check at all. IOS's signature check, which ES
 // needs lifted for a release's fakesigned WAD, is lifted only around the
 // install and only through nandperm.c, which shares the lock with the play
 // log and the Mii faces.
@@ -49,6 +50,17 @@
 #define UPDATE_SIG_SIZE WIIUPDATE_SIG_SIZE
 
 static const u8 update_key[WIIUPDATE_KEY_SIZE] = UPDATE_PUBLIC_KEY;
+
+// config.h leaves X and Y all zeros until the project has made its key; no
+// signature could pass, so nothing is checked or downloaded.
+static bool key_is_set(void) {
+	int i;
+
+	for (i = 1; i < WIIUPDATE_KEY_SIZE; ++i)
+		if (update_key[i])
+			return true;
+	return false;
+}
 #define UPDATE_MSG_SIZE 4096
 
 // ---- One worker thread at a time, its stack on the heap ----
@@ -143,7 +155,7 @@ static void *check_func(void *arg) {
 }
 
 bool update_signal(void) {
-	if (us != UPDATE_IDLE || working || title_get_id() != MY_TITLEID)
+	if (us != UPDATE_IDLE || working || title_get_id() != MY_TITLEID || !key_is_set())
 		return false;
 	found = malloc(sizeof(*found));
 	if (!found)
@@ -181,9 +193,19 @@ static buffer wad, sig;
 static volatile u32 step_done, step_total;
 static char install_error[128];
 
+// The WAD's buffer is the reply's Content-Length, up to UPDATE_MAX_WAD; a
+// reply without one (chunked) gets the whole maximum. A longer reply gets no
+// buffer, and its first piece stops the download.
 static void on_length(void *ctx, s64 len) {
+	u32 size = len < 0 ? UPDATE_MAX_WAD : len <= UPDATE_MAX_WAD ? (u32) len : 0;
+
 	if (len > 0 && len <= UPDATE_MAX_WAD)
 		step_total = (u32) len;
+	free(wad.data);
+	// to_buffer keeps one byte free, so one more than the body.
+	wad.data = size ? malloc(size + 1) : NULL;
+	wad.len = 0;
+	wad.max = wad.data ? size + 1 : 0;
 }
 
 static int to_wad(void *ctx, const u8 *data, size_t len) {
@@ -273,26 +295,27 @@ static bool install(view *sub_view) {
 	wiiupdate_wad w;
 	s32 installed;
 
-	wad.data = malloc(UPDATE_MAX_WAD);
+	// The WAD's buffer comes with its Content-Length (on_length).
+	wad.data = NULL;
 	wad.len = 0;
-	wad.max = UPDATE_MAX_WAD;
+	wad.max = 0;
 	sig.data = malloc(UPDATE_SIG_SIZE + 1);
 	sig.len = 0;
 	sig.max = UPDATE_SIG_SIZE + 1;
-	if (!wad.data || !sig.data)
+	if (!sig.data)
 		return update_failed(sub_view, _("Download failed"));
 	download_ok = false;
 	run_with_progress(sub_view, download_func, true);
 	hlog("Update: downloaded %u bytes of %s\n", wad.len, found->wad_url);
-	if (!download_ok)
+	if (!download_ok || !wad.data)
 		return update_failed(sub_view, _("Download failed"));
 
 	// Not the install's own check of the signature (install_func), but
-	// before the progress bar: a WAD that is not this channel, or not newer
-	// than what is installed, is not worth checking.
+	// before the progress bar: a WAD that is not this channel is not worth
+	// checking. That it is newer than what is installed is
+	// wiiupdate_wad_install's check.
 	installed = wiiupdate_title_version(MY_TITLEID);
-	if (wiiupdate_wad_parse(wad.data, wad.len, &w) < 0 || w.title_id != MY_TITLEID ||
-			(installed >= 0 && w.version <= installed)) {
+	if (wiiupdate_wad_parse(wad.data, wad.len, &w) < 0 || w.title_id != MY_TITLEID) {
 		hlog("Update: the WAD is not one to install (title %016llx, version %u, installed %d)\n",
 			 w.title_id, w.version, installed);
 		return update_failed(sub_view, _("The update is not for this channel."));

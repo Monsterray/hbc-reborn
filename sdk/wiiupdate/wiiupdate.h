@@ -91,8 +91,9 @@ s32 wiiupdate_title_version(u64 title_id);
 // signatures (see nand_sigcheck_lift() in channel/channelapp/source/nandperm.c).
 // Only a WAD whose ticket and TMD both carry title_id is installed, so a
 // WAD can not add or replace the ticket of any other title. The caller has
-// already checked the WAD's signature (wiiupdate_verify). Returns 0 on
-// success; err gets a short reason otherwise.
+// already checked the WAD's signature (wiiupdate_verify). A WAD whose
+// version is not newer than the one installed is refused before ES sees it.
+// Returns 0 on success; err gets a short reason otherwise.
 int wiiupdate_wad_install(const u8 *wad, u32 size, u64 title_id,
 						  void (*progress)(void *ctx, u32 done, u32 total), void *ctx,
 						  char *err, size_t err_len);

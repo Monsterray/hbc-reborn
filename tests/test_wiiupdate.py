@@ -64,7 +64,7 @@ class WiiUpdateReleaseTest(unittest.TestCase):
                             str(root / "sdk/wiiupdate/release.c"), "-o", str(exe)],
                            check=True, env=dict(os.environ, TMP=tmp, TEMP=tmp, TMPDIR=tmp))
             out = subprocess.run([str(exe), str(path), suffix, *versions], check=True,
-                                 capture_output=True).stdout.decode("utf-8")
+                                 capture_output=True).stdout.decode("utf-8").replace("\r\n", "\n")  # Windows text mode
         result, tag, url, sig_url, rest = out.split("\n", 4)
         notes, _, cmps = rest.partition("\ncmp ") if "\ncmp " in rest else (rest.rstrip("\n"), "", "")
         return (int(result.split("=")[1]), tag[4:], url[4:], sig_url[8:], notes[6:],

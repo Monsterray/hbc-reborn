@@ -6,7 +6,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#define strcasecmp _stricmp	// the host tests, on Windows
+#else
 #include <strings.h>
+#endif
 
 #include "wiiupdate.h"
 

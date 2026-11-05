@@ -9,6 +9,7 @@
 // The ticket and the TMD must both be for the title the caller expects:
 // ES would add whatever ticket it is given, so nothing else is trusted to
 // say which title this touches.
+// And the WAD's version must be newer than the installed one, if any.
 //
 // A WAD is a 0x20-byte header, then the certificate chain, a CRL (none in
 // any WAD this installs), the ticket, the TMD and the contents, each part
@@ -156,7 +157,7 @@ int wiiupdate_wad_install(const u8 *wad, u32 size, u64 title_id,
 	layout l;
 	wiiupdate_wad w;
 	u32 i, at, done = 0;
-	s32 r;
+	s32 r, installed;
 	bool had_title = true, ticket_added = false, started = false;
 	int result = -1;
 
@@ -164,6 +165,12 @@ int wiiupdate_wad_install(const u8 *wad, u32 size, u64 title_id,
 		return fail(err, err_len, "the WAD is damaged", 0);
 	if (w.title_id != title_id)
 		return fail(err, err_len, "the WAD is for another title", 0);
+	// Nothing older or the same replaces what is installed: ES would take
+	// it, and a downgrade is what a replayed old release would be.
+	installed = wiiupdate_title_version(w.title_id);
+	if (installed >= 0 && w.version <= installed)
+		return fail(err, err_len, "the WAD is not newer than the installed version %d",
+					installed);
 	certs = part(wad, l.certs, l.certs_n);
 	tik = part(wad, l.tik, l.tik_n);
 	stmd = part(wad, l.tmd, l.tmd_n);
@@ -173,7 +180,7 @@ int wiiupdate_wad_install(const u8 *wad, u32 size, u64 title_id,
 		goto out;
 	}
 	t = SIGNATURE_PAYLOAD(stmd);
-	had_title = wiiupdate_title_version(w.title_id) >= 0;
+	had_title = installed >= 0;
 
 	r = ES_AddTicket(tik, l.tik_n, certs, l.certs_n, NULL, 0);
 	if (r < 0) {

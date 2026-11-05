@@ -12,7 +12,16 @@ bits; with ld's default base (.sdata + 32 KiB) the -32768 offset of the
 first .sdata object was truncated into the W bit and offset 0, and every
 matrix concatenation added whatever lay at r13 (1.12.2: the Mii drawn as a
 sliver while a particle coordinate sat there). The object it loads, Unit01,
-must also stay within 2047 bytes of the base."""
+must also stay within 2047 bytes of the base.
+
+MEM1 headroom: everything HBC allocates at run time, the 128 KiB stack
+above _end included, lives between _end and __Arena1Hi. 1.14.8 had 697,712
+bytes there; sdk/wiiupdate (mbedTLS, the CA list, a worker thread) took
+108,864 of them (1.14.9: 588,848, a heap of 441,392 bytes after the stack).
+MEM1_FLOOR is a guard, not a measured need: it lets the next feature cost
+about 64 KiB and fails the one after a second 100 KiB, so that someone
+looks at what the heap peaks at, on a real Wii, before the GX and texture
+memory go short."""
 
 import os
 import pathlib
@@ -24,6 +33,7 @@ root = pathlib.Path(__file__).resolve().parents[1]
 ELF = root / "channel/channelapp/channelapp_nopax.elf"
 FIFO_SIZE = 256 * 1024
 MEM1 = (0x80000000, 0x81800000)
+MEM1_FLOOR = 512 * 1024
 
 
 def find_nm():
@@ -96,6 +106,15 @@ class MemoryLayoutTest(unittest.TestCase):
         out = subprocess.run([NM, str(ELF)], capture_output=True, text=True, check=True).stdout
         kinds = {line.split()[2]: line.split()[1] for line in out.splitlines() if len(line.split()) == 3}
         self.assertEqual(kinds.get("__SYS_InstallPanicHandler"), "T", "HBC's strong __SYS_InstallPanicHandler is missing")
+
+    def test_mem1_headroom(self):
+        nm = subprocess.run([NM, str(ELF)], capture_output=True, text=True, check=True).stdout
+        sym = {line.split()[2]: int(line.split()[0], 16) for line in nm.splitlines() if len(line.split()) == 3}
+        end, hi, lo = sym["_end"], sym["__Arena1Hi"], sym["__Arena1Lo"]
+        free = hi - end
+        print(f"MEM1: _end {end:#x}, free to __Arena1Hi {free} bytes ({free:#x}), "
+              f"heap after the stack {hi - lo} bytes; floor {MEM1_FLOOR}")
+        self.assertGreaterEqual(free, MEM1_FLOOR, f"only {free} bytes of MEM1 are left after HBC's _end")
 
     def test_small_data_base_is_the_section_start(self):
         nm = subprocess.run([NM, str(ELF)], capture_output=True, text=True, check=True).stdout

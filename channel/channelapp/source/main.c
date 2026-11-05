@@ -664,6 +664,13 @@ void main_real(void) {
 					settings.progress_arc = options.progress_arc;
 					settings.edge_paging = options.edge_paging;
 					settings.check_updates = options.check_updates;
+#ifdef ENABLE_UPDATES
+					// Off stops a check that is already running.
+					if (!options.check_updates && update_in_progress) {
+						update_cancel();
+						update_in_progress = false;
+					}
+#endif
 				}
 
 				continue;
