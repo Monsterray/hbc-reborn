@@ -66,22 +66,52 @@ was and says why.
 
 ## Publishing a release HBC will offer
 
-Once, make the signing key and put its public half into `config.h`:
+### Making the real key (once, by the project's owner)
 
-```sh
-python3 tools/wadsign.py keygen hbc-update.pem    # keep this file private
-```
+Until this is done `UPDATE_PUBLIC_KEY` in `channel/channelapp/config.h`
+(line 47) is all zeros: HBC checks for updates and shows them, but installs
+nothing. The tool needs `pip install cryptography`.
 
-It prints the `UPDATE_PUBLIC_KEY` line for `config.h`. Every build that
-should be able to install updates carries that key; a release is only as
-trustworthy as the place `hbc-update.pem` is kept, which is not the CI.
+1. On a machine you trust, outside the repository (a `.pem` file is
+   ignored by `.gitignore`, but do not rely on that: keep it off the
+   checkout, in a password manager or an encrypted drive):
+
+   ```sh
+   python3 tools/wadsign.py keygen /safe/place/hbc-update.pem
+   ```
+
+   It refuses to overwrite a file, and prints the `#define UPDATE_PUBLIC_KEY`
+   block for `config.h`. `python3 tools/wadsign.py pubkey KEY.pem` prints
+   the same block again later.
+2. Replace the whole `#define UPDATE_PUBLIC_KEY { ... }` in `config.h` with
+   that block (65 bytes: `0x04` and then X and Y, 32 bytes each). It is a
+   public key and goes into git. The private key never does: not in the
+   repository, not in CI secrets, not in a release asset, not in a log or
+   a chat.
+3. Build, and release that build. Every HBC that is to take updates must
+   already carry this key, so the first signed release has to be put on
+   the Wii some other way (installing the WAD, or the DOL); only after
+   that can it update itself. An HBC built with a different key, or with
+   the zero key, will refuse every release signed by this one.
+4. Back the key up (two places). A lost key means no installed HBC can ever
+   update again, since the key is part of the installed channel; the way
+   out is a manual install of a build with a new key. A leaked key means
+   anyone who can publish a release asset can install code on every Wii
+   that has this key; replace the key the same way, and treat every
+   release signed after the leak as suspect.
+5. Do not rotate the key casually: nothing installed accepts a second key.
+
+### Signing a release
 
 For each release, sign the retail WAD on the machine that has the key:
 
 ```sh
-python3 tools/wadsign.py sign hbc-update.pem hbc-1.13.1-OHBC.wad
-python3 tools/wadsign.py verify hbc-update.pem hbc-1.13.1-OHBC.wad
+python3 tools/wadsign.py sign /safe/place/hbc-update.pem hbc-1.13.1-OHBC.wad
+python3 tools/wadsign.py verify /safe/place/hbc-update.pem hbc-1.13.1-OHBC.wad
 ```
+
+Sign the WAD that is attached, byte for byte: a rebuilt one, even from the
+same source, does not fit the signature of the other.
 
 and attach `hbc-1.13.1-OHBC.wad` and `hbc-1.13.1-OHBC.wad.sig` (and the
 `-LULZ` pair, if there is one) to the release. The tag must carry the
@@ -92,11 +122,22 @@ one, which `channel/title/Makefile` makes from `CHANNEL_VERSION`.
 ## Tests
 
 `tests/test_wiiupdate.py` builds `release.c` on the PC and checks what it
-picks from a sample reply, and builds `verify.c` with the vendored mbedTLS
-and checks that only a good signature by the right key is taken (a changed
-WAD or signature, another signer, the unset key and a bare signature
-without the prefix are all refused). The download and install run on the
-Wii; see REVIEW.md for what has been checked.
+picks from a sample reply (and the WAD size it reads), and builds
+`verify.c` with the vendored mbedTLS and checks that only a good signature
+by the right key is taken (a changed WAD or signature, another signer, the
+unset key and a bare signature without the prefix are all refused, and
+`wiiupdate_key_is_set` on a zero key). It also builds `url.c` (which hosts
+and addresses a download may use, every redirect form), `tlsverify.c` (a
+wrong clock told from an expired certificate) and `sigscan.c` (the IOS
+signature-check search in `nandperm.c`), and checks, offline, that the
+roots in `certs.h` parse, have two more years in date and cover the four
+hosts (`api.github.com`, `github.com`, `release-assets.` and
+`objects.githubusercontent.com`).
+
+`python3 tools/check_certs_live.py` checks the same against the real hosts;
+run it by hand now and then, and after any change to `certs.h`. The
+download and install run on the Wii; see REVIEW.md for what has been
+checked.
 
 ## License
 
