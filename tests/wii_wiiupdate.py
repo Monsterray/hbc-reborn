@@ -82,11 +82,10 @@ TESTDIR = "sd:/wiiupdate_test"
 BACKUP_SD = "sd:/pr16_backup"
 # NAND folders backed up first, read-only (nandget --unlock). The data
 # folders may not exist; every other one must copy cleanly.
+# nandget copies the files of one folder, so each title folder is two entries
 BACKUPS = {
-    "ohbc": "/title/00010001/4f484243",
     "ohbc_content": "/title/00010001/4f484243/content",
     "ohbc_data": "/title/00010001/4f484243/data",
-    "lulz": "/title/00010001/4c554c5a",
     "lulz_content": "/title/00010001/4c554c5a/content",
     "lulz_data": "/title/00010001/4c554c5a/data",
     "tickets": "/ticket/00010001",
