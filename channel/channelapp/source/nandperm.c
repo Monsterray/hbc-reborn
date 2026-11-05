@@ -15,6 +15,7 @@
 #include <ogc/machine/processor.h>
 
 #include "nandperm.h"
+#include "sigscan.h"
 
 #define MEM2_PROT 0x0D8B420A
 
@@ -127,21 +128,21 @@ void nand_relock(void) {
 // (libruntimeiospatch). Only the bytes changed here are put back, so a
 // patch someone else made stays.
 
-#define MAX_SIG_SITES 8
+// The scan (sigscan.c) takes the exact patterns, at even addresses, and at
+// most two matches of each; more means this is not the IOS the patch was
+// made for, and nothing is changed. The scan is done before the first byte
+// is written, so a refusal has nothing to restore. Tightening this further
+// (the exact addresses, a hash of the routines) needs a dump of the IOS
+// versions in use; see REVIEW.md.
 
-static const u8 sig_sites[][4] = {
-	{ 0x20, 0x07, 0x23, 0xA2 },	// movs r0, #7; movs r3, #0xA2
-	{ 0x20, 0x07, 0x4B, 0x0B },	// movs r0, #7; ldr r3, [pc, #44]
-};
-
-static u8 *sig_patched[MAX_SIG_SITES];
+static u8 *sig_patched[SIGSCAN_MAX_SITES];
 static int sig_count;
 static int sig_users;
 
 int nand_sigcheck_lift(void) {
-	u8 *p, *end = (u8 *) 0x94000000;
-	size_t i;
-	int n;
+	u8 *p;
+	size_t offsets[SIGSCAN_MAX_SITES];
+	int n, found;
 	u32 level;
 
 	_CPU_ISR_Disable(level);
@@ -150,18 +151,17 @@ int nand_sigcheck_lift(void) {
 	_CPU_ISR_Restore(level);
 	LWP_MutexLock(lock);
 	if (sig_users == 0 && (p = ios_start())) {
-		prot_open();
-		for (; p < end - 4 && sig_count < MAX_SIG_SITES; p += 2) {
-			for (i = 0; i < sizeof(sig_sites) / sizeof(sig_sites[0]); ++i)
-				if (!memcmp(p, sig_sites[i], 4)) {
-					p[1] = 0x00;
-					flush(p);
-					sig_patched[sig_count++] = p;
-					break;
-				}
+		found = sigscan_find(p, (u8 *) 0x94000000 - p, offsets);
+		if (found > 0) {
+			prot_open();
+			for (n = 0; n < found; ++n) {
+				u8 *site = p + offsets[n];
+
+				site[1] = 0x00;
+				flush(site);
+				sig_patched[sig_count++] = site;
+			}
 		}
-		if (!sig_count)
-			prot_close();
 	}
 	if (sig_count)
 		++sig_users;

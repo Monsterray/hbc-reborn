@@ -3991,6 +3991,19 @@ The Dolphin log ends at `Setup Wii Memory...` even when the WAD's HBC menu is
 visible. Direct Dolphin executable launches abort in macOS Qt/Cocoa startup;
 use `open -n -a /Applications/Dolphin.app` for an isolated profile.
 
+### Signature check patch scan (nandperm.c, PR 16)
+
+The update install lifts IOS's signature check by finding two 4-byte Thumb
+patterns in MEM2 (`20 07 23 A2`, `20 07 4B 0B`) and zeroing the 7. The scan
+is now `sigscan_find` (channel/channelapp/source/sigscan.c, no libogc, so a
+PC can test it): exact patterns, even offsets only, at most 2 matches per
+pattern. More matches than that means this is not the IOS the patch was made
+for: nothing is written and the install is refused ("IOS can not be
+patched"). The scan runs before the first write, so there is nothing to
+restore on a refusal. Tightening it further (fixed addresses, or a hash of
+the surrounding routine) needs a dump of the IOS versions in use; the
+counts of 1 or 2 per pattern are assumed, not measured on every IOS.
+
 ## Future work
 
 1. Add malformed ELF/DOL and XML runtime regression inputs, plus a durable
