@@ -157,7 +157,7 @@ static void put_utf8(char **o, char *oend, u32 c) {
 static bool get_string(const char *p, const char *end, char *out, size_t len) {
 	char *o = out, *oend = out + len;
 
-	if (!len || p >= end || *p != '"')
+	if (!len || !p || p >= end || *p != '"')
 		return false;
 	for (p++; p < end && *p != '"'; p++) {
 		u32 c = (u8) *p;

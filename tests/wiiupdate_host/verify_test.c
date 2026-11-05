@@ -4,6 +4,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "wiiupdate.h"
 
@@ -27,6 +28,14 @@ int main(int argc, char **argv) {
 	size_t kn, sn, wn;
 	unsigned char *key, *sig, *wad;
 
+	if (argc == 3 && !strcmp(argv[1], "keyset")) {
+		// wiiupdate_key_is_set on the 65 bytes of a file
+		key = slurp(argv[2], &kn);
+		if (kn != WIIUPDATE_KEY_SIZE)
+			return 2;
+		printf("key_is_set=%d\n", wiiupdate_key_is_set(key));
+		return 0;
+	}
 	if (argc != 4)
 		return 2;
 	key = slurp(argv[1], &kn);

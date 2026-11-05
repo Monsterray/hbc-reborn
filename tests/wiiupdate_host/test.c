@@ -22,7 +22,8 @@ int main(int argc, char **argv) {
 	json[n] = 0;
 
 	printf("result=%d\n", wiiupdate_newest_release(json, argv[2], &r));
-	printf("tag=%s\nurl=%s\nsig_url=%s\nnotes=", r.tag, r.wad_url, r.sig_url);
+	printf("tag=%s\nurl=%s\nsig_url=%s\nsize=%u\nnotes=", r.tag, r.wad_url, r.sig_url,
+		   (unsigned) r.wad_size);
 	fwrite(r.notes, 1, strlen(r.notes), stdout);
 	printf("\n");
 	for (i = 3; i + 1 < argc; i += 2)
