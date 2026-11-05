@@ -292,17 +292,22 @@ def main():
         pad.send("press Circle; wait 2")
         pad.done()
 
-        # The sorts, through Options (1) with the D-pad, the pointer away:
-        # up from Back past the update check's switch to the sort row (Date),
-        # right for Custom; A; down to Back, left to Ok, A.
+        # The sorts, through Options (1) with the D-pad, the pointer away: up
+        # from Back through the update, badges, grid-edge and progress rows to
+        # the sort row, where the nearest button is Custom (Date is left of
+        # it); A; down five rows to the Ok/Back row, then to Ok, A.
         for sort, keys, expect in (
-                ("date", "", ["000-hbctest-meta-a", "000-hbctest-meta-b"]),
-                ("custom", "; press PadE; wait 0.5",
+                ("date", "; press PadW; wait 0.5", ["000-hbctest-meta-a", "000-hbctest-meta-b"]),
+                ("custom", "",
                  ["000-hbctest-meta-b", "000-hbctest-meta-c", "000-hbctest-meta-a"])):
-            pad.send(f"stick 0 {OFF}; wait 1; press Square; wait 2; press PadN; wait 0.5"
-                     "; press PadN; wait 0.5" + keys +
-                     "; press Cross; wait 0.5; press PadS; wait 0.5; press PadW; wait 0.5"
-                     "; press Cross; wait 3")
+            pad.send(f"stick 0 {OFF}; wait 1; press Square; wait 2" + "; press PadN; wait 0.5" * 5)
+            pad.done()
+            shot(wii, out, f"sort-row-{sort}")
+            pad.send(keys.lstrip("; ") + "; press Cross; wait 0.5" + "; press PadS; wait 0.5" * 5)
+            pad.done()
+            # Back or Ok, by where the column ended; Left goes from Back to Ok.
+            back = hbc.status(wii)["options"]["focus"] == "back"
+            pad.send(("press PadW; wait 0.5; " if back else "") + "press Cross; wait 3")
             pad.done()
             listed = hbc.status(wii)["app_list"]
             print(f"list ({listed['sort']}): {listed['order'][:5]}", flush=True)

@@ -106,14 +106,15 @@ def main():
         hbc.send_buttons(wii, "1")
         o = until(lambda: (lambda o: o["open"] and o)(options(wii)), 10)
         check(bool(o) and o["focus"] == "back", f"1 opens Options on Back ({options(wii)})")
-        if o and o["focus"] == "back" and press("u", "badges_on") and press("u", "page") and \
-                press("u", "circle") and \
+        if o and o["focus"] == "back" and press("u", "updates_on") and press("u", "badges_on") and \
+                press("u", "page") and press("u", "circle") and \
                 accept("circle"):
             o = until(lambda: (lambda o: o["choice"] == "circle" and o)(options(wii)), 5)
             check(bool(o), f"A picks Circle ({options(wii)})")
             cam = watch(out, "tv_options", 6)
             cam.wait(30)
-            if press("d", "page") and press("d", "badges_on") and press("d", "back") and press("l", "ok") and accept("ok"):
+            if press("d", "page") and press("d", "badges_on") and press("d", "updates_on") and \
+                    press("d", "back") and press("l", "ok") and accept("ok"):
                 # Options reads closed a moment before main.c takes its choice.
                 o = until(lambda: (lambda o: not o["open"] and o["progress"] == "circle" and o)(
                     options(wii)), 10)
