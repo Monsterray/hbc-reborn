@@ -292,6 +292,7 @@ def install_test():
 
     # 2. the backup; nothing is written to the NAND until all of it is copied
     have = {}
+    tool("mkdir", BACKUP_SD, check=False)  # nandget makes only the last folder of its SD path
     for name, nand in {"titles": "/title/00010001", **BACKUPS}.items():
         if name.startswith("lulz") and not have["LULZ"]:
             continue
