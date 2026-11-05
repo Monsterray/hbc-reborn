@@ -65,6 +65,20 @@ static struct {
 
 static int last_error, last_mbedtls_error;
 static u32 last_verify_flags;
+static int last_hops, last_status;
+static char last_host[128];
+
+int wiiupdate_last_status(void) {
+	return last_status;
+}
+
+int wiiupdate_last_hops(void) {
+	return last_hops;
+}
+
+const char *wiiupdate_last_host(void) {
+	return last_host;
+}
 
 int wiiupdate_last_error(void) {
 	return last_error;
@@ -391,11 +405,15 @@ static int conn_fill(conn *c) {
 	}
 }
 
-// One line without its CR LF. A longer line than fits is an error: a cut
-// Location header could be another address.
-static int conn_line(conn *c, char *out, size_t max) {
+// One line without its CR LF. A longer line than fits is cut and *cut set
+// (github.com's Content-Security-Policy is 4 KB); the caller refuses it if it
+// is a header it uses: a cut Location could be another address. cut may be NULL
+// when a long line is an error.
+static int conn_line(conn *c, char *out, size_t max, bool *cut) {
 	size_t n = 0;
 
+	if (cut)
+		*cut = false;
 	for (;;) {
 		char ch;
 
@@ -404,8 +422,12 @@ static int conn_line(conn *c, char *out, size_t max) {
 		ch = (char) c->buf[c->pos++];
 		if (ch == '\n')
 			break;
-		if (n + 1 >= max)
-			return -1;
+		if (n + 1 >= max) {
+			if (!cut)
+				return -1;
+			*cut = true;
+			continue;
+		}
 		out[n++] = ch;
 	}
 	if (n && out[n - 1] == '\r')
@@ -468,6 +490,8 @@ int wiiupdate_https_get(const char *start_url, const char *accept, wiiupdate_sin
 
 	last_error = last_mbedtls_error = 0;
 	last_verify_flags = 0;
+	last_hops = last_status = 0;
+	last_host[0] = 0;
 	if (!tls.open) {
 		result = fail(WIIUPDATE_ERR_NO_SESSION);
 		goto out;
@@ -498,6 +522,8 @@ int wiiupdate_https_get(const char *start_url, const char *accept, wiiupdate_sin
 			result = fail(WIIUPDATE_ERR_URL);
 			goto out;
 		}
+		last_hops = hop;
+		snprintf(last_host, sizeof(last_host), "%s", host);
 		if (conn_open(c, host) < 0) {
 			conn_close(c);
 			result = last_error;
@@ -518,14 +544,16 @@ int wiiupdate_https_get(const char *start_url, const char *accept, wiiupdate_sin
 			result = fail(WIIUPDATE_ERR_URL);
 			goto out;
 		}
-		if (conn_write(c, line, req) < 0 || conn_line(c, line, URL_MAX) < 0 ||
+		if (conn_write(c, line, req) < 0 || conn_line(c, line, URL_MAX, NULL) < 0 ||
 				strncmp(line, "HTTP/1.", 7) || (status = atoi(line + 9)) < 100) {
 			conn_close(c);
 			result = fail(WIIUPDATE_ERR_HTTP);
 			goto out;
 		}
 		for (;;) {
-			n = conn_line(c, line, URL_MAX);
+			bool cut;
+
+			n = conn_line(c, line, URL_MAX, &cut);
 			if (n < 0) {
 				conn_close(c);
 				result = fail(WIIUPDATE_ERR_HTTP);
@@ -533,6 +561,12 @@ int wiiupdate_https_get(const char *start_url, const char *accept, wiiupdate_sin
 			}
 			if (n == 0)
 				break;
+			if (cut && (has_prefix(line, "content-length:") || has_prefix(line, "transfer-encoding:") ||
+					has_prefix(line, "location:"))) {
+				conn_close(c);
+				result = fail(WIIUPDATE_ERR_HTTP);
+				goto out;
+			}
 			if (has_prefix(line, "content-length:")) {
 				char *end;
 
@@ -550,6 +584,7 @@ int wiiupdate_https_get(const char *start_url, const char *accept, wiiupdate_sin
 			}
 		}
 
+		last_status = status;
 		if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
 			conn_close(c);
 			if (!location[0] || wiiupdate_url_resolve(url, location, line, URL_MAX) < 0) {
@@ -577,7 +612,7 @@ int wiiupdate_https_get(const char *start_url, const char *accept, wiiupdate_sin
 				char *end;
 				long long size;
 
-				if (conn_line(c, line, URL_MAX) < 0) {
+				if (conn_line(c, line, URL_MAX, NULL) < 0) {
 					result = fail(WIIUPDATE_ERR_HTTP);
 					break;
 				}
@@ -588,7 +623,7 @@ int wiiupdate_https_get(const char *start_url, const char *accept, wiiupdate_sin
 				}
 				if (size == 0)
 					break;
-				if (conn_body(c, size, sink, ctx) < 0 || conn_line(c, line, URL_MAX) < 0) {
+				if (conn_body(c, size, sink, ctx) < 0 || conn_line(c, line, URL_MAX, NULL) < 0) {
 					result = fail(WIIUPDATE_ERR_HTTP);
 					break;
 				}

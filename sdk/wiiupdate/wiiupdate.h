@@ -103,6 +103,10 @@ int wiiupdate_last_error(void);
 // The mbedTLS code and X.509 flags behind the last error, for the log.
 int wiiupdate_last_mbedtls_error(void);
 u32 wiiupdate_last_verify_flags(void);
+// Redirects followed by the last GET, and the host of its last request.
+int wiiupdate_last_hops(void);
+int wiiupdate_last_status(void);	// the HTTP status of the last reply
+const char *wiiupdate_last_host(void);
 
 // What the random seed was made of (entropy.c), for the log.
 typedef struct {
