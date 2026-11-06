@@ -249,21 +249,22 @@ def install_test():
 
     WRITES THE NAND of 192.168.8.213: /title/00010001/4f484243 (OHBC: content
     and TMD) and /ticket/00010001/4f484243.tik by the test install, then the
-    same again, and LULZ's, when HBC 1.15.15 is put back. The restore WADs
-    (hbc-reborn-1.15.15-*.wad in RESTORE_DIR, built from develop 25c23d4,
-    outside git) are needed.
+    same again when HBC 1.15.15 is put back. LULZ is never written: other
+    jobs install their own HBC there, so it is only checked to be unchanged.
+    The restore WAD (hbc-reborn-1.15.15-OHBC.wad in RESTORE_DIR, built from
+    develop 25c23d4, outside git) is needed.
 
       1. refuse unless this is a queue job on 192.168.8.213, the restore WADs
          read version 2543, and the tools exist;
       2. back up the OHBC and LULZ title folders and /ticket/00010001 to the
-         job's output, read-only (nandget --unlock); both titles must read
-         2543 or nothing is written;
+         job's output, read-only (nandget --unlock); OHBC must read 2543 or
+         nothing is written;
       3. put the blobs and cases.txt on the SD card, run the app on HBC's own
          IOS (so the real sigcheck lift runs): the refusals first, then the
          good install of UP_VERSION; check its report;
-      4. ALWAYS, even after a failure: install the 1.15.15 WADs again with
-         wadinstall on IOS 249, then check both titles read 2543 and HBC
-         answers.
+      4. ALWAYS, even after a failure: install the 1.15.15 OHBC WAD again
+         with wadinstall on IOS 249, then check OHBC reads 2543, LULZ reads
+         what it did before, and HBC answers.
     Returns (checks, ok): the (name, passed, detail) list."""
     wii = os.environ.get("WII_BENCH_IP")
     if wii != BENCH_WII or not os.environ.get("WII_BENCH_JOB_START"):
@@ -310,15 +311,18 @@ def install_test():
         record(f"backup of {nand} copied", ok, text[-300:])
         if not ok:
             return checks, False
-    for name in ("OHBC", "LULZ"):
-        if not have[name]:
-            continue
-        tmd = out / "backup" / f"{name.lower()}_content" / "title.tmd"
+    tmd = out / "backup" / "ohbc_content" / "title.tmd"
+    fields = tmd_fields(tmd.read_bytes()) if tmd.exists() else None
+    record(f"the backed-up OHBC TMD reads version {RESTORE_VERSION}", fields == (OHBC_ID, RESTORE_VERSION), str(fields))
+    lulz = -1  # LULZ is only read: whatever version it holds must be there at the end
+    if have["LULZ"]:
+        tmd = out / "backup" / "lulz_content" / "title.tmd"
         fields = tmd_fields(tmd.read_bytes()) if tmd.exists() else None
-        want = OHBC_ID if name == "OHBC" else LULZ_ID
-        record(f"the backed-up {name} TMD reads version {RESTORE_VERSION}", fields == (want, RESTORE_VERSION), str(fields))
+        record("the backed-up LULZ TMD reads", fields is not None and fields[0] == LULZ_ID, str(fields))
+        lulz = fields[1] if fields else -1
+        print(f"LULZ holds version {lulz}; it is not written", flush=True)
     if not all(ok for _, ok, _ in checks):
-        print("the Wii does not hold HBC 1.15.15 in its titles, as the restore expects: stopping before any write")
+        print("the Wii does not hold HBC 1.15.15 as OHBC, as the restore expects: stopping before any write")
         return checks, False
 
     # 3 + 4. from here on, the restore always runs
@@ -329,7 +333,6 @@ def install_test():
         tool("get", f"{TESTDIR}/install_result.txt", str(out / "install_result.txt"))
         text = (out / "install_result.txt").read_text(errors="replace")
         print("-- install_result.txt --\n" + text, flush=True)
-        lulz = RESTORE_VERSION if have["LULZ"] else -1
         for name, ok, detail in check_install_report(text, lulz):
             if not have["LULZ"] and name.startswith("LULZ"):
                 continue
@@ -340,16 +343,13 @@ def install_test():
         print("-- restore: HBC 1.15.15 back into the NAND --", flush=True)
         try:
             tool("wait", "120", check=False)
-            for name in ("OHBC", "LULZ"):
-                if not have[name]:
-                    continue
-                path = wads[name][0]
-                sd = f"sd:/wad/{path.name}"
-                tool("put", str(path), sd)
-                launch(wadinstall, sd, "249", wait_s=300)
-                tool("get", "sd:/wadinstall/result.txt", str(out / f"restore-{name}.txt"))
-                rtext = (out / f"restore-{name}.txt").read_text(errors="replace")
-                record(f"restore {name}: wadinstall reports done", rtext.rstrip().endswith("done"), rtext[-300:])
+            path = wads["OHBC"][0]
+            sd = f"sd:/wad/{path.name}"
+            tool("put", str(path), sd)
+            launch(wadinstall, sd, "249", wait_s=300)
+            tool("get", "sd:/wadinstall/result.txt", str(out / "restore-OHBC.txt"))
+            rtext = (out / "restore-OHBC.txt").read_text(errors="replace")
+            record("restore OHBC: wadinstall reports done", rtext.rstrip().endswith("done"), rtext[-300:])
             # the app with no cases only reads the versions (mode dolphin: no lift check)
             (blobs / "cases.txt").write_text("# no cases: only the versions are read\nmode dolphin\n", newline="\n")
             tool("put", str(blobs / "cases.txt"), f"{TESTDIR}/cases.txt")
@@ -357,18 +357,17 @@ def install_test():
             tool("get", f"{TESTDIR}/install_result.txt", str(out / "restore_check.txt"))
             rtext = (out / "restore_check.txt").read_text(errors="replace")
             print("-- restore_check.txt --\n" + rtext, flush=True)
-            for name in ("OHBC", "LULZ"):
+            for name, want in (("OHBC", RESTORE_VERSION), ("LULZ", lulz)):
                 if not have[name]:
                     continue
                 m = re.search(rf"^INFO {name} version at start (-?\d+)", rtext, re.M)
-                record(f"after the restore {name} reads {RESTORE_VERSION}", m and int(m[1]) == RESTORE_VERSION,
-                       str(m and m[0]))
+                record(f"after the restore {name} reads {want}", m and int(m[1]) == want, str(m and m[0]))
             tool("wait", "120", check=False)
             record("HBC answers after the restore", answers())
         except BaseException as e:  # noqa: BLE001
             record("the restore completed", False, repr(e))
             print("THE RESTORE DID NOT FINISH: the Wii may hold the test version of OHBC. Put "
-                  f"{RESTORE_WADS['OHBC']} (and the LULZ one) back with tests/wadinstall on IOS 249; "
+                  f"{RESTORE_WADS['OHBC']} back with tests/wadinstall on IOS 249; "
                   f"the backup is in {out / 'backup'}.", flush=True)
     return checks, all(ok for _, ok, _ in checks)
 
