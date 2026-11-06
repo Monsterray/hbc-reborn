@@ -3,7 +3,7 @@
 //
 // Once the network is up, main.c starts a check: a thread asks GitHub for
 // the latest releases and picks the highest-numbered one with a WAD for
-// this channel's title ID (hbc-1.13.0-OHBC.wad, or -LULZ.wad for a build
+// this channel's title ID (hbc-reborn-1.13.0-OHBC.wad, or -LULZ.wad for a build
 // over the original channel). If it is newer than this build, main.c calls
 // update_execute(), which asks, downloads the WAD into memory, checks it
 // and installs it through ES, as RiftWii's channel installer does, with
@@ -15,7 +15,7 @@
 // (settings.check_updates; main.c).
 //
 // What is installed has to come from the project: the release carries a
-// detached signature beside the WAD (hbc-1.13.0-OHBC.wad.sig), checked
+// detached signature beside the WAD (hbc-reborn-1.13.0-OHBC.wad.sig), checked
 // against UPDATE_PUBLIC_KEY, built into HBC, before anything is installed.
 // The WAD's ticket and TMD must both be for this channel's title ID and its
 // version newer than the installed one (wiiupdate_wad_install refuses

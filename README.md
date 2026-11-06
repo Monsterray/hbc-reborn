@@ -37,7 +37,9 @@ network is up, unless **Check for updates** is turned off in Options. When
 a newer release has a WAD and a signature made with the project's key
 (built into HBC), HBC asks, then downloads the WAD, checks the signature,
 installs it over itself and starts again; see
-[`sdk/wiiupdate`](sdk/wiiupdate) for how a release must be published.
+[`sdk/wiiupdate`](sdk/wiiupdate) for how a release must be published, and
+[`docs/releasing.md`](docs/releasing.md) for the release steps (CI draft,
+local signing).
 
 This code differs from the official HBC build, which adds protection
 features, and comes with no warranty. The installer is not included.

@@ -66,6 +66,11 @@ was and says why.
 
 ## Publishing a release HBC will offer
 
+The steps in order, with every command, are in
+[`docs/releasing.md`](../../docs/releasing.md): a pushed tag makes a draft in
+CI, and `tools/release_sign.py` signs it on the owner's PC and publishes it.
+What follows is the background.
+
 ### Making the real key (once, by the project's owner)
 
 Until this is done `UPDATE_PUBLIC_KEY` in `channel/channelapp/config.h`
@@ -103,7 +108,8 @@ check for updates at all. The tool needs `pip install cryptography`.
 
 ### Signing a release
 
-For each release, sign the retail WAD on the machine that has the key:
+`tools/release_sign.py` does this for a CI draft (docs/releasing.md). By
+hand, for each release, sign the retail WAD on the machine that has the key:
 
 ```sh
 python3 tools/wadsign.py sign /safe/place/hbc-update.pem hbc-1.13.1-OHBC.wad
@@ -113,7 +119,9 @@ python3 tools/wadsign.py verify /safe/place/hbc-update.pem hbc-1.13.1-OHBC.wad
 Sign the WAD that is attached, byte for byte: a rebuilt one, even from the
 same source, does not fit the signature of the other.
 
-and attach `hbc-1.13.1-OHBC.wad` and `hbc-1.13.1-OHBC.wad.sig` (and the
+and attach `hbc-1.13.1-OHBC.wad` and `hbc-1.13.1-OHBC.wad.sig` (HBC needs
+only the `-OHBC.wad` ending and the same name plus `.sig`; releases use
+`hbc-reborn-X.Y.Z-OHBC.wad`) (and the
 `-LULZ` pair, if there is one) to the release. The tag must carry the
 version (`v1.13.1`); drafts, prereleases and tags with no number are
 skipped. The WAD's TMD title version must be higher than the installed

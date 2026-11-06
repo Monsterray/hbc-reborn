@@ -36,8 +36,9 @@ void memstats(int reset);
 #define hlog(...) printf(__VA_ARGS__)
 
 // Updates (source/update.c): the GitHub repository whose releases carry
-// the channel's WAD, hbc-VERSION-TITLE.wad, and beside it the detached
-// signature hbc-VERSION-TITLE.wad.sig (tools/wadsign.py).
+// the channel's WAD, hbc-reborn-VERSION-TITLE.wad, and beside it the detached
+// signature, the same name plus .sig (tools/wadsign.py, tools/release_sign.py).
+// HBC looks for an asset ending in -TITLE.wad; the prefix is free.
 #define UPDATE_OWNER "Monsterray"
 #define UPDATE_REPO "hbc-reborn"
 // The public key those signatures are checked against: an uncompressed
