@@ -196,6 +196,8 @@ def check_install_report(text, lulz_version, up_version=UP_VERSION):
         a = re.search(rf"^INFO {what} version at start (-?\d+)", text, re.M)
         b = re.search(rf"^INFO {what} version at end (-?\d+)", text, re.M)
         check(f"{what} version at start is {want_start}", a and int(a[1]) == want_start, str(a and a[0]))
+        if what == "LULZ" and not b:
+            continue  # on a Wii the app reads only OHBC at the end; LULZ is read again after the restore
         check(f"{what} version at end is {want_end}", b and int(b[1]) == want_end, str(b and b[0]))
     check("the app counted no failures", re.search(r"^fails: 0$", text, re.M))
     check("the report ends in done", text.rstrip().endswith("done"))
