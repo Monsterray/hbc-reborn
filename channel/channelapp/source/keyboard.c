@@ -16,6 +16,7 @@
 #include <ogc/machine/processor.h>
 
 #include "keyboard.h"
+#include "bootlog.h"
 
 #define KBD_MAX 4		// keyboard interfaces read at once
 #define REPORT 8		// a boot keyboard report: modifiers, 0, six keys
@@ -113,9 +114,9 @@ static bool kbd_open (const usb_device_entry *e) {
 	for(i = 0; i < KBD_MAX && !k; i++)
 		if(kbds[i].state == KBD_FREE)
 			k = &kbds[i];
-	if(!k || USB_OpenDevice (e->device_id, e->vid, e->pid, &fd) < 0)
+	if(!k || BOOTLOG("kbd USB_OpenDevice", USB_OpenDevice (e->device_id, e->vid, e->pid, &fd)) < 0)
 		return true;
-	if(USB_GetDescriptors (fd, &d) < 0) {
+	if(BOOTLOG("kbd USB_GetDescriptors", USB_GetDescriptors (fd, &d)) < 0) {
 		USB_CloseDevice (&fd);
 		return true;
 	}
@@ -165,7 +166,8 @@ static void kbd_look (void) {
 			kbds[i].state = KBD_FREE;
 		}
 
-	if(USB_GetDeviceList (list, 16, USB_CLASS_HID, &count) < 0 || stopping)
+	if(BOOTLOG("kbd USB_GetDeviceList", USB_GetDeviceList (list, 16, USB_CLASS_HID, &count)) < 0 ||
+			stopping)
 		return;
 	// Forget devices that are gone: their IDs can come back on another one.
 	for(i = kept = 0; i < seen_count; i++) {
@@ -193,9 +195,10 @@ static u8 worker_stack[16 * 1024] ATTRIBUTE_ALIGN (32);
 
 static void *kbd_worker (void *arg) {
 	(void) arg;
+	bootlog_thread("kbd");
 	// HBC starts USB only when it looks for a drive (usbmsd.c); a second
 	// call does nothing.
-	if(USB_Initialize () >= 0)
+	if(BOOTLOG("kbd USB_Initialize", USB_Initialize ()) >= 0)
 		while(!stopping) {
 			kbd_look ();
 			for(u32 t = 0; t < LOOK_FRAMES && !stopping; t++)

@@ -93,7 +93,21 @@ developer's Wii); `HBCR` with `r` or `w` in header byte 4 sets it, saved
 when HBC next exits or launches an app (`hbc.py net-hang`). `startup` lists the startup steps as
 `"name":ms`, the time since `main()` at the end of each, in the order they
 finished; `playtime_cleared` (or `playtime_failed`) is the background write that
-clears the Wii Menu's play record. `zlib_mem` says where the zlib arena landed
+clears the Wii Menu's play record, and `first_frame` the menu's first frame.
+`calls` (source/bootlog.c) times the blocking IOS calls of start-up and of
+the drive scan: `list` holds each one's `call`, `thread` (`main`, `net`,
+`scan`, `kbd`, `avatar`, `play`), `in` and `out` in ms on the same clock and
+its return code `rc`, in the order they began; `out` is `null` while IOS
+has not answered, so a call with no way out names the one start-up waits
+on. The `probe /dev/...` calls open IOS's USB, NAND, SD and network nodes
+at the start without waiting: one with no answer shows that IOS module is
+stuck before HBC asked it anything. The calls before the first frame are
+all kept; later ones reuse the oldest slots (`total` counts every call,
+`dropped` the reused). When the menu is not up 5 s after the start, HBC
+draws the same list on the TV twice a second (a stuck call on red), and a
+call of 50 ms or more logs a line to DEV > Log and `hbc.py log`. Build with
+`EXTRA_CFLAGS=-DHBC_TEST_BOOT_STALL` (Dolphin only) for a 12 s stall that
+shows the TV list. `zlib_mem` says where the zlib arena landed
 (see Performance), `zlib_peak` is the most of it one stream has used, and
 `zlib_heap` the largest zlib allocation that did not fit and went to the heap
 (0 if none). `tcp_last_failure` records what IOS returned

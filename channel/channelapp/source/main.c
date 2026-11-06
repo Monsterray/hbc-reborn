@@ -37,6 +37,7 @@
 #include "netrecovery.h"
 #include "loader.h"
 #include "devnet.h"
+#include "bootlog.h"
 #include "zmem.h"
 #ifdef ENABLE_UPDATES
 #include "http.h"
@@ -220,6 +221,9 @@ static void main_pre(void) {
 #endif
 #endif
 
+	// First: its probes ask IOS's modules before any call can be stuck.
+	bootlog_start();
+
 	AUDIO_Init(NULL);
 	DSP_Init();
 	AUDIO_StopDMA();
@@ -231,7 +235,7 @@ static void main_pre(void) {
 	mark("video");
 
 	SYS_SetResetCallback(reset_cb);
-	title_init();
+	BOOTLOG_VOID("title_init (ES)", title_init());
 	SYS_SetPowerCallback(power_cb);
 	mark("title");
 
@@ -257,7 +261,7 @@ static void main_pre(void) {
 	gprintf("IOS Version: IOS%d %d.%d\n",
 			IOS_GetVersion(), IOS_GetRevisionMajor(), IOS_GetRevisionMinor());
 
-	ISFS_Initialize();
+	BOOTLOG("ISFS_Initialize", ISFS_Initialize());
 	mark("isfs");
 
 	WiiDVD_StopMotorAsync();
@@ -267,11 +271,15 @@ static void main_pre(void) {
 	app_entry_init();
 	mark("apps_thread");
 	theme_xml_init();
-	theme_init(NULL, 0);
+	BOOTLOG_VOID("theme_init", theme_init(NULL, 0));
 	mark("theme");
 	config_language();
-	loader_init();
+	BOOTLOG_VOID("loader_init", loader_init());
 	mark("language_loader");
+#ifdef HBC_TEST_BOOT_STALL
+	// Test builds only: a start-up call that takes 12 s, for the TV list.
+	BOOTLOG_VOID("test stall", usleep(12 * 1000 * 1000));
+#endif
 	controls_init();
 	cursors_init();
 	mark("controls_cursors");
@@ -364,7 +372,7 @@ void main_real(void) {
 
 	load_text();
 
-	if (settings_load()) {
+	if (BOOTLOG("settings_load", settings_load())) {
 		app_entry_set_prefered(settings.device);
 		app_entry_set_sort(settings.sort_order);
 
@@ -372,7 +380,7 @@ void main_real(void) {
 			browser_switch_mode();
 	}
 	// After the settings: they name the avatar's Mii.
-	avatar_init(settings.avatar_mii);
+	BOOTLOG_VOID("avatar_init", avatar_init(settings.avatar_mii));
 
 #ifdef ENABLE_UPDATES
 	update_check = 60;
@@ -382,7 +390,7 @@ void main_real(void) {
 	mark("settings");
 	v_browser = browser_init();
 	mark("browser");
-	home_init ();
+	BOOTLOG_VOID("home_init (ES)", home_init ());
 	mark("home");
 	// After the last startup IOS call: IOS serves one request at a time, so
 	// the play record's NAND write (about 120 ms) would hold up any IOS call
@@ -417,6 +425,7 @@ void main_real(void) {
 	v_detail = NULL;
 	v_about = NULL;
 
+	bootlog_menu_up();
 	view_fade(v_current, TEX_LAYER_CURSOR + 1, 0xff, 0xff, 0xff, 0xff, 31, -8);
 
 	view_enable_cursor (true);

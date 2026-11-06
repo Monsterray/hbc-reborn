@@ -28,6 +28,7 @@
 #include "netrecovery.h"
 #include "devfile.h"
 #include "devnet.h"
+#include "bootlog.h"
 #include "discover.h"
 #include "zmem.h"
 
@@ -248,6 +249,7 @@ static void * ld_tcp_func (void *arg) {
 	mask = 0;
 
 	ta->running = true;
+	bootlog_thread("net");
 	LWP_MutexLock (ta->cmutex);
 
 	ta->cmd = LDTCPCMD_INIT;
@@ -286,7 +288,7 @@ static void * ld_tcp_func (void *arg) {
 			ta->state = LDTCPS_INITIALIZING;
 
 			while (retries) {
-				res = net_init_async(NULL, NULL);
+				res = BOOTLOG("net_init_async", net_init_async(NULL, NULL));
 
 				if (res) {
 					gprintf("net_init_async failed: %d\n", res);
@@ -296,7 +298,7 @@ static void * ld_tcp_func (void *arg) {
 				// One 30 s budget for all the attempts; restart and stop are
 				// seen every 50 ms, so a start that IOS never finishes no
 				// longer holds the worker, or an app launch, forever.
-				res = netinit_wait(init_start, &tcp_stop, &tcp_restart);
+				res = BOOTLOG("net_init (wait)", netinit_wait(init_start, &tcp_stop, &tcp_restart));
 
 				if (res == -ECANCELED) {
 					start_cancelled = true;
@@ -351,7 +353,7 @@ static void * ld_tcp_func (void *arg) {
 
 			mask = net_gethostip () & 0xffff0000;
 
-			s = tcp_listen (LD_TCP_PORT, 3);
+			s = BOOTLOG("tcp_listen", tcp_listen (LD_TCP_PORT, 3));
 
 			if ((s == -ENETRESET) && retries) {
 				gprintf("ENETRESET, reiniting\n");

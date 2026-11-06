@@ -11,6 +11,7 @@
 #include "gfx.h"
 #include "../../../sdk/hbc_agent.h"
 #include "keyboard.h"
+#include "bootlog.h"
 
 static s32 pointer_owner = -1;
 WPADData *wpads[WPAD_MAX_WIIMOTES];
@@ -30,7 +31,7 @@ void controls_init (void) {
 	// keyboard worker's first USB call waited until the drive was pulled
 	// (22 s on the bench Wii, 2026-11-06). Opened first, it takes the usual
 	// few milliseconds and the remotes keep working.
-	i = WPAD_Init ();
+	i = BOOTLOG("WPAD_Init", WPAD_Init ());
 
 	if(i < 0)
 		gprintf("WPAD_Init failed: %d\n",i);
