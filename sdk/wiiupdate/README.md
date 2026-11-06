@@ -69,8 +69,8 @@ was and says why.
 ### Making the real key (once, by the project's owner)
 
 Until this is done `UPDATE_PUBLIC_KEY` in `channel/channelapp/config.h`
-(line 47) is all zeros: HBC checks for updates and shows them, but installs
-nothing. The tool needs `pip install cryptography`.
+(the `#else` branch under `UPDATE_KEY_HEADER`) is all zeros: HBC does not
+check for updates at all. The tool needs `pip install cryptography`.
 
 1. On a machine you trust, outside the repository (a `.pem` file is
    ignored by `.gitignore`, but do not rely on that: keep it off the
