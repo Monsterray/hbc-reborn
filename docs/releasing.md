@@ -199,7 +199,61 @@ To try the packing without a release (no draft, no upload), take CI's files
 from a folder, with a throwaway key whose public block is in a scratch copy of
 the repository; `--from-dir` allows `--dry-run` only, and `--tree REV` picks
 the sources to pack with (the tag by default). The WADs it packs must equal
-what `make -C channel/title` packs from the same DOLs.
+what `make -C channel/title` packs from the same DOLs (checked on 2026-11-05:
+byte for byte, both titles).
+
+In Git Bash, from the repository root. `D` holds CI-style files and `S` the
+scratch area; `V` is the version in `config.h`. Never use the real key here:
+
+```sh
+PY=$PWD/.venv/Scripts/python.exe; V=1.15.15; S=$TEMP/rel_dry; D=$S/ci
+mkdir -p $D && cd "$(git rev-parse --show-toplevel)"
+# 1. CI's files, built as CI builds them (MSYS2 devkitPro shell, see README):
+make -C wiipax && make -C channel/banner PYTHON=$PY
+cp channel/banner/channel.imet $D/hbc-$V.imet
+make -C channel/channelapp channel TITLE=OHBC
+make -C channel/channelapp channelapp-channel.elf TITLE=OHBC
+cp channel/channelapp/channelapp-channel.dol $D/hbc-$V.dol
+cp channel/channelapp/channelapp-channel.elf $D/hbc-$V.elf
+make -C channel/title PYTHON=$PY TITLE=OHBC check      # what make packs
+cp channel/title/channel_retail.wad $S/make-OHBC.wad
+make -C channel/channelapp clean && make -C wiipax
+make -C channel/channelapp channel TITLE=LULZ
+cp channel/channelapp/channelapp-channel.dol $D/hbc-$V-LULZ.dol
+make -C channel/title PYTHON=$PY TITLE=LULZ check
+cp channel/title/channel_retail.wad $S/make-LULZ.wad
+(cd $D && sha256sum hbc-* > SHA256SUMS)
+# 2. A scratch clone whose config.h has the public half of a throwaway key
+#    (the key goes outside every checkout; the clone is where the script's
+#    "key = key in config.h" check is satisfied):
+git clone -q . $S/clone && cp tools/release_sign.py $S/clone/tools/
+(cd $S/clone && $PY - <<'EOF'
+import pathlib, re, sys
+sys.path.insert(0, "tools")
+import wadsign
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+key = ec.generate_private_key(ec.SECP256R1())
+pathlib.Path("../fake.pem").write_bytes(key.private_bytes(
+    serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+    serialization.NoEncryption()))
+cfg = pathlib.Path("channel/channelapp/config.h")
+text = cfg.read_text()
+m = re.search(r"#define UPDATE_PUBLIC_KEY\s*\{(?:[^}\\]|\\\r?\n)*\}", text)
+cfg.write_text(text[:m.start()] + wadsign.c_initializer(wadsign.public_point(key)) + text[m.end():])
+EOF
+git -c user.name=t -c user.email=t@t commit -qam scratch)
+# 3. The dry run (HEAD of the clone is the scratch commit):
+cd $S/clone && $PY tools/release_sign.py v$V --key $S/fake.pem --from-dir $D --tree HEAD --dry-run
+# 4. Compare with what make packed; the script prints the folder it wrote:
+cmp <OUT>/hbc-reborn-$V-OHBC.wad $S/make-OHBC.wad
+cmp <OUT>/hbc-reborn-$V-LULZ.wad $S/make-LULZ.wad
+```
+
+Expect "hashes: ok", a "packed ... ok" and a "decrypted main content ... ok"
+line per WAD, "signed ... verified" per WAD, and no key or key bytes anywhere.
+Delete `$S` and the `hbc-release-*` folder in `%TEMP%` afterwards; the key is
+throwaway, but it is a key.
 
 ## What HBC looks for
 

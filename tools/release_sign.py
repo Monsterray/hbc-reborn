@@ -228,14 +228,14 @@ def check_wad(data, title, version):
 
 
 def wad_content_records(data):
-    """[(index, size, sha1)] from the WAD's TMD content records."""
+    """[(index, size, sha1)] from the WAD's TMD content records (0x24 bytes each on the Wii)."""
     _, tmd_b = _parts(data)
     m0 = _body_offset(tmd_b, "TMD")
     n = struct.unpack(">H", tmd_b[m0 + 0x9e:m0 + 0xa0])[0]
     out = []
     for i in range(n):
-        rec = tmd_b[m0 + 0xa4 + 0x30 * i:m0 + 0xa4 + 0x30 * (i + 1)]
-        if len(rec) < 0x30:
+        rec = tmd_b[m0 + 0xa4 + 0x24 * i:m0 + 0xa4 + 0x24 * (i + 1)]
+        if len(rec) < 0x24:
             raise Refusal("the WAD's TMD content records run past the TMD")
         _, index, _, size = struct.unpack(">IHHQ", rec[:16])
         out.append((index, size, rec[16:36]))
@@ -309,7 +309,7 @@ def export_tree(rev, dest):
         for m in tar.getmembers():
             if m.name.startswith("/") or ".." in pathlib.PurePosixPath(m.name).parts:
                 raise Refusal("git archive: unsafe path %r" % m.name)
-        tar.extractall(dest)
+        tar.extractall(dest, **({"filter": "data"} if hasattr(tarfile, "data_filter") else {}))
     return pathlib.Path(dest)
 
 

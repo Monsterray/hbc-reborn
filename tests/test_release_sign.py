@@ -38,7 +38,7 @@ def make_wad(title="OHBC", version=(1, 15, 16), tik_title=None, tmd_ver=None, ma
     tik = bytearray(0x2a4)
     tik[0:4] = struct.pack(">I", 0x10001)
     struct.pack_into(">Q", tik, 0x1dc, rs.title_id(tik_title or title))
-    tmd = bytearray(0x1e4 + (0x30 if main is not None else 0))
+    tmd = bytearray(0x1e4 + (0x24 if main is not None else 0))
     tmd[0:4] = struct.pack(">I", 0x10001)
     struct.pack_into(">Q", tmd, 0x18c, tid)
     struct.pack_into(">H", tmd, 0x1dc, rs.tmd_version(version) if tmd_ver is None else tmd_ver)
@@ -94,6 +94,30 @@ class NamesTest(unittest.TestCase):
         # A draft is never offered, whatever it carries.
         draft = [tw.release("v1.15.16", rs.release_asset_names(v), draft=True)]
         self.assertEqual(probe.run_parser(draft, "-OHBC.wad")[0], -1)
+
+    def test_hbc_matcher_ignores_the_extra_assets(self):
+        # Beside the WADs and .sigs the release holds the ELF, both DOLs, the
+        # banner and SHA256SUMS. Whatever order GitHub lists them in, they
+        # must not be taken for a WAD, a signature or a different title.
+        import test_wiiupdate as tw
+        probe = tw.WiiUpdateReleaseTest("run_parser")
+        v = (1, 15, 16)
+        names = rs.release_asset_names(v)
+        for order in (names, names[::-1], sorted(names)):
+            for title in rs.TITLES:
+                r, tag, url, sig_url, _, _ = probe.run_parser(
+                    [tw.release("v1.15.16", order)], "-%s.wad" % title)
+                self.assertEqual((r, tag), (0, "v1.15.16"), order)
+                self.assertTrue(url.endswith("hbc-reborn-1.15.16-%s.wad" % title), url)
+                self.assertEqual(sig_url, url + ".sig")
+        # Extras alone, or a WAD of the other title only, offer nothing.
+        extras = [n for n in names if not n.endswith((".wad", ".sig"))]
+        self.assertEqual(probe.run_parser([tw.release("v1.15.16", extras)], "-OHBC.wad")[0], -1)
+        lulz = extras + ["hbc-reborn-1.15.16-LULZ.wad", "hbc-reborn-1.15.16-LULZ.wad.sig"]
+        self.assertEqual(probe.run_parser([tw.release("v1.15.16", lulz)], "-OHBC.wad")[0], -1)
+        # A newer release with extras only is skipped for an older full one.
+        both = [tw.release("v1.15.16", extras), tw.release("v1.15.15", names)]
+        self.assertEqual(probe.run_parser(both, "-OHBC.wad")[:2], (0, "v1.15.15"))
 
 
 class HashTest(unittest.TestCase):
