@@ -1,10 +1,11 @@
 name: Release
 
-# A pushed tag vX.Y.Z builds the release and leaves it as a DRAFT with the
-# DOL, the ELF, both retail WADs and SHA256SUMS. It is not signed here: the
-# project's signing key is on the owner's PC only, and the owner runs
-# `tools/release_sign.py vX.Y.Z --key ...` to sign, upload the .sig files
-# and publish (docs/releasing.md).
+# A pushed tag vX.Y.Z builds everything that needs no Wii key (the DOL and ELF,
+# the LULZ DOL and the banner, which are the inputs of the two WADs) and
+# leaves it as a DRAFT with SHA256SUMS. No Wii key and no signing key is in
+# CI. The owner runs `tools/release_sign.py vX.Y.Z --key ...` on the PC that
+# has the keys: it packs both WADs from these files, signs them, uploads them
+# and publishes (docs/releasing.md). The draft is not complete before that.
 on:
   push:
     tags: ['v[0-9]+.[0-9]+.[0-9]+']
@@ -23,7 +24,7 @@ concurrency:
 
 jobs:
   build:
-    name: Build the DOL, ELF and WADs (devkitPPC)
+    name: Build the DOLs, ELF and banner (devkitPPC)
     runs-on: ubuntu-latest
     # The same image and libogc 3.1.0 as ci.yml (see the notes there).
     container: devkitpro/devkitppc:20260503
@@ -59,7 +60,7 @@ jobs:
         run: |
           retry() { for i in 1 2 3; do "$@" && return 0; echo "retry $i: $*"; sleep 20; done; return 1; }
           retry apt-get update
-          retry apt-get install -y --no-install-recommends build-essential zlib1g-dev xxd gettext python3 python3-venv
+          retry apt-get install -y --no-install-recommends build-essential zlib1g-dev gettext python3 python3-venv
           missing=$(dkp-pacman -T ppc-zlib ppc-libpng ppc-mxml ppc-freetype ppc-bzip2 ppc-brotli || true)
           if [ -n "$missing" ]; then
             retry dkp-pacman -Sy --needed --noconfirm --disable-download-timeout $missing
@@ -71,38 +72,30 @@ jobs:
       - name: The tag matches config.h and the WAD title version
         run: .venv/bin/python tests/release_version.py --tag "$TAG"
 
-      # The WAD needs the Wii common key to pack (README.md, "Retail WAD"). It
-      # is read from a repository secret, WII_COMMON_KEY: 32 hex digits. It
-      # is not the update signing key, which is not in CI at all.
-      - name: Wii common key (for packing the WADs)
-        env:
-          WII_COMMON_KEY: ${{ secrets.WII_COMMON_KEY }}
-        run: |
-          if [ -z "$WII_COMMON_KEY" ]; then
-            echo "::error::the repository secret WII_COMMON_KEY is not set (docs/releasing.md)"; exit 1
-          fi
-          echo "::add-mask::$WII_COMMON_KEY"
-          dir="$RUNNER_TEMP/wii-keys"
-          mkdir -m 700 "$dir"
-          printf '%s' "$WII_COMMON_KEY" | xxd -r -p > "$dir/common-key"
-          [ "$(wc -c < "$dir/common-key")" -eq 16 ] || { echo "::error::WII_COMMON_KEY is not 16 bytes of hex"; rm -rf "$dir"; exit 1; }
-          echo "WII_KEYS_DIR=$dir" >> "$GITHUB_ENV"
-
       - name: Build WiiPAX
         run: make -C wiipax EXTRA_CFLAGS="$EXTRA_CFLAGS"
 
-      # OHBC first: the DOL, the ELF and the OHBC WAD. MY_TITLEID is built
-      # into the channel, so the LULZ WAD is a second build of everything.
-      - name: Build the OHBC channel and WAD
+      # Nothing here needs a Wii key, and none is in CI. MY_TITLEID is built
+      # into the channel, so the OHBC and the LULZ WAD each need their own DOL:
+      # both are built and published, with the banner, and the owner's PC
+      # packs the WADs from these exact files (tools/release_sign.py).
+      - name: Build the banner
         run: |
           mkdir dist
-          make -C channel TITLE=OHBC PYTHON="$PWD/.venv/bin/python" EXTRA_CFLAGS="$EXTRA_CFLAGS"
+          make -C channel/banner PYTHON="$PWD/.venv/bin/python" EXTRA_CFLAGS="$EXTRA_CFLAGS"
+          cp channel/banner/channel.imet "dist/hbc-${TAG#v}.imet"
+
+      - name: Build the OHBC DOL and ELF
+        run: |
+          make -C channel/channelapp channel TITLE=OHBC EXTRA_CFLAGS="$EXTRA_CFLAGS"
           make -C channel/channelapp channelapp-channel.elf TITLE=OHBC EXTRA_CFLAGS="$EXTRA_CFLAGS"
-          make -C channel/title PYTHON="$PWD/.venv/bin/python" check
+          # Contents and TMD need no key (the ticket and WAD do; they are
+          # made on the owner's PC).
+          make -C channel/title PYTHON="$PWD/.venv/bin/python" TITLE=OHBC 00000000 00000001 retail/tmd
+          .venv/bin/python pywii/pywii-tools/tmdinfo.py channel/title/retail/tmd channel/title/retail/certs
           v="${TAG#v}"
           cp channel/channelapp/channelapp-channel.dol "dist/hbc-$v.dol"
           cp channel/channelapp/channelapp-channel.elf "dist/hbc-$v.elf"
-          cp channel/title/channel_retail.wad "dist/hbc-reborn-$v-OHBC.wad"
 
       # With the OHBC build in place, as ci.yml runs them.
       - name: Tests
@@ -111,22 +104,21 @@ jobs:
           tests/host_bounds.sh
           .venv/bin/python -m unittest discover -s tests -p 'test_*.py' -v
 
-      - name: Build the LULZ channel and WAD
+      - name: Build the LULZ DOL
         run: |
-          make -C channel clean
+          make -C channel/channelapp clean
           make -C wiipax EXTRA_CFLAGS="$EXTRA_CFLAGS"
-          make -C channel TITLE=LULZ PYTHON="$PWD/.venv/bin/python" EXTRA_CFLAGS="$EXTRA_CFLAGS"
-          make -C channel/title TITLE=LULZ PYTHON="$PWD/.venv/bin/python" check
-          cp channel/title/channel_retail.wad "dist/hbc-reborn-${TAG#v}-LULZ.wad"
+          make -C channel/channelapp channel TITLE=LULZ EXTRA_CFLAGS="$EXTRA_CFLAGS"
+          make -C channel/title PYTHON="$PWD/.venv/bin/python" TITLE=LULZ 00000000 00000001 retail/tmd
+          .venv/bin/python pywii/pywii-tools/tmdinfo.py channel/title/retail/tmd channel/title/retail/certs
+          cp channel/channelapp/channelapp-channel.dol "dist/hbc-${TAG#v}-LULZ.dol"
 
-      - name: Remove the common key
-        if: always()
-        run: rm -rf "$RUNNER_TEMP/wii-keys"
-
+      # SHA256SUMS lists the files CI built. The owner's PC adds the WADs and
+      # signatures to it.
       - name: Sums
         run: |
           cd dist
-          sha256sum hbc-*.dol hbc-*.elf hbc-reborn-*.wad > SHA256SUMS
+          sha256sum hbc-* > SHA256SUMS
           cat SHA256SUMS
           cd ..
           .venv/bin/python tools/release_sign.py "$TAG" --check-dir dist

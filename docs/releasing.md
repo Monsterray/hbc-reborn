@@ -1,15 +1,19 @@
 # Releasing HBC
 
-CI builds a release and leaves it as a **draft**. The owner signs it on the
-PC that holds the key, with one command, and publishes. The signing key is
-never in CI.
+CI builds everything that needs no Wii key and leaves it as a **draft**. The
+owner then packs the two WADs from CI's files, signs them and publishes, with
+one command, on the PC that holds both keys. No key of any kind is in GitHub.
 
 ```
-git tag vX.Y.Z  ->  Release workflow (GitHub)  ->  draft: DOL, ELF, 2 WADs, SHA256SUMS
+git tag vX.Y.Z  ->  Release workflow (GitHub)  ->  DRAFT: ELF, OHBC DOL, LULZ DOL,
+                                                   banner (.imet), SHA256SUMS
                                                         |
-        tools/release_sign.py vX.Y.Z --key ...  (owner's PC)
+      tools/release_sign.py vX.Y.Z --key ...  (owner's PC, both keys here)
+        download + hash check -> pack both WADs from CI's files -> check
+        title ID, version, main content -> sign + verify -> upload WADs,
+        .sig files and the new SHA256SUMS
                                                         v
-                      .sig files added to the draft  ->  --publish
+                                         --publish after the last check
 ```
 
 All commands are for Windows in Git Bash, from the repository root, with the
@@ -18,6 +22,37 @@ repo's `.venv` Python. Set it once per shell:
 ```sh
 PY=.venv/Scripts/python.exe
 ```
+
+## Why neither key is in CI
+
+CI runs on a repository many people can push to, with code from pull
+requests, and a workflow file can be edited by anyone who can push a branch
+there. A secret in CI is a secret that whoever can change a workflow can
+read.
+
+- **The update signing key** would let that person sign code for every Wii
+  that trusts it.
+- **The Wii common key** is Nintendo's. The owner's decision is that no Wii key
+  goes to GitHub, in a secret or anywhere else, and it stays out of logs and
+  out of git. (It only unlocks the title key of the ticket template, so it
+  protects nothing here; the reason is the rule, not the risk.)
+
+So CI builds, and tests, what it can without a key, and publishes exactly the
+inputs the WADs are made of. The PC packs the WADs from **CI's binaries**, not
+from a local rebuild, and signs the result after checking hashes, title IDs,
+versions and content. The cost is one command.
+
+**Why the WAD inputs are draft assets and not a workflow artifact.** The
+inputs are the OHBC DOL (also the release's DOL), the LULZ DOL and the banner
+`hbc-X.Y.Z.imet`. They are assets of the draft because: `release_sign.py`
+already talks to the draft and needs no extra access (an artifact needs the run
+ID and the `actions:read` permission); artifacts expire (90 days by default),
+so a re-sign next year would have nothing to start from; `SHA256SUMS` in one
+place covers all of it, so the check is one list; and once published, anyone
+can pack the same WAD from the public inputs and compare. The cost is two
+small extra files on the release page, `hbc-X.Y.Z-LULZ.dol` and
+`hbc-X.Y.Z.imet`. The workflow still passes the files between its own two jobs
+as an artifact; that one is not used by the PC.
 
 ## One-time setup
 
@@ -33,31 +68,27 @@ PY=.venv/Scripts/python.exe
    block. `$PY tools/wadsign.py pubkey KEY.pem` prints it again. The public
    block goes into `channel/channelapp/config.h` (already done: it is there).
    `release_sign.py` checks that the key you give it is the one in
-   `config.h`, so a wrong key is caught before anything is signed.
+   `config.h` at the tag, so a wrong key is caught before anything is signed.
 2. **Back the key up in two places** (for example an encrypted drive and a
    password manager). One copy is one disk failure from losing every
    installed Wii's update path.
-3. **GitHub CLI**, logged in as an account that can edit releases on
+3. **The Wii common key, on this PC.** The packing uses the same 16-byte key
+   as `make -C channel/title` (README.md, "Retail WAD"): it is read from
+   `~/.wii/common-key`, or from `$WII_KEYS_DIR/common-key`. If a retail WAD
+   builds on this PC, it is in place. `release_sign.py` checks only that the
+   file exists and is 16 bytes; the packing tools of `pywii/` read it, and
+   nothing here prints, copies or uploads it. Keep it out of git (`keys/` and
+   loose key files are ignored).
+4. **GitHub CLI**, logged in as an account that can edit releases on
    `Monsterray/hbc-reborn`:
 
    ```sh
    gh auth login
    gh auth status
    ```
-4. **The Wii common key, as a repository secret.** The WAD packer needs the
-   16-byte Wii common key (README, "Retail WAD"), so the Release workflow
-   reads it from the secret `WII_COMMON_KEY`: 32 hex digits. It is a
-   Nintendo key, not the update signing key. Set it once (it reads the
-   value from your keys file and does not print it):
-
-   ```sh
-   xxd -p -c 32 ~/.wii/common-key | gh secret set WII_COMMON_KEY -R Monsterray/hbc-reborn
-   ```
-
-   The workflow masks it, writes it to a temporary folder only for the
-   packing steps, and deletes it afterwards. Without the secret the
-   workflow fails at once with a message that says so.
-5. **The first release that carries the key must be installed by hand**
+5. **Python packages**: `$PY -m pip install -r requirements.txt` (the script
+   needs `cryptography` for signing and `pycryptodomex` for the packing).
+6. **The first release that carries the key must be installed by hand**
    (install its WAD with a WAD manager, as for any HBC). An installed HBC
    accepts only the key it was built with, so a Wii running a build with no
    key (or another key) can not update itself to the first signed release.
@@ -79,78 +110,108 @@ PY=.venv/Scripts/python.exe
    git commit -m "Release HBC 1.16.0"
    git push origin develop
    ```
-2. **Merge develop into master** (AGENTS.md: master moves only at a
-   release) and push it; CI runs on master's push:
+2. **Merge develop into master with `git commit-tree`, and tag the merge**
+   (AGENTS.md: master moves only at a release, by merging `develop`; this is
+   how 1.14.0 and 1.15.0 were made). The merge commit has the parents master
+   and develop and the tree of develop, so there is no branch switch and no
+   merge conflict to resolve; the annotated tag goes on that commit:
 
    ```sh
-   git switch master
-   git merge --no-ff develop -m "Merge HBC 1.16.0 into master"
-   git push origin master
-   git switch develop
+   M=$(git commit-tree -p master -p develop -m "Merge HBC 1.16.0 into master" "develop^{tree}")
+   git update-ref refs/heads/master "$M" "$(git rev-parse master)"
+   git tag -a v1.16.0 -m "HBC 1.16.0" "$M"
+   git show --stat --format='%H %P' "$M" | head -3   # two parents
    ```
-3. **Tag the merge on master and push the tag.** The workflow refuses a tag
-   that is not on master, or that does not match both version fields.
+
+   Push master first (CI runs on its push), then the tag. The Release workflow
+   refuses a tag that is not on master, or that does not match both version
+   fields:
 
    ```sh
-   git tag v1.16.0 master
+   git push origin master
    git push origin v1.16.0
    ```
-4. **Watch the workflow.** It builds the OHBC DOL, ELF and WAD, runs the
-   tests, builds the LULZ WAD, writes `SHA256SUMS`, and creates the draft:
+
+   If `master` is checked out in a worktree, `update-ref` leaves that
+   worktree's files behind: update it with `git -C <worktree> reset --hard master`
+   once it is clean.
+3. **Watch the workflow.** It builds the banner, the OHBC DOL and ELF, runs the
+   tests, builds the LULZ DOL (each build checks its TMD), writes
+   `SHA256SUMS`, and creates the draft:
 
    ```sh
    gh run list -R Monsterray/hbc-reborn --workflow Release --limit 3
    gh run watch -R Monsterray/hbc-reborn
    ```
 
-   The draft has `hbc-X.Y.Z.dol`, `hbc-X.Y.Z.elf`,
-   `hbc-reborn-X.Y.Z-OHBC.wad`, `hbc-reborn-X.Y.Z-LULZ.wad` and `SHA256SUMS`.
-   Re-run by hand with *Run workflow* (a tag input) if it failed for a
-   reason outside the code; delete a half-made draft first
-   (`gh release delete v1.16.0`, which keeps the tag).
-5. **Dry run.** Downloads the WADs, checks the hashes and each WAD's title
-   ID and version against the tag, signs both, verifies the signatures,
-   uploads nothing:
+   The draft has `hbc-X.Y.Z.dol`, `hbc-X.Y.Z.elf`, `hbc-X.Y.Z-LULZ.dol`,
+   `hbc-X.Y.Z.imet` and `SHA256SUMS`: **no WAD and no `.sig` yet**. Re-run by
+   hand with *Run workflow* (a tag input) if it failed for a reason outside
+   the code; delete a half-made draft first (`gh release delete v1.16.0`,
+   which keeps the tag). HBC never sees a draft.
+4. **Fetch the tag**, so the PC packs with the sources of the tagged commit
+   (the script reads `channel/title` and `pywii/` from the tag with `git
+   archive`, not from the working tree):
+
+   ```sh
+   git fetch origin --tags
+   ```
+5. **Dry run.** Downloads CI's files, checks the hashes, packs both WADs,
+   checks each WAD's title ID, version and main content, signs and verifies,
+   and uploads nothing. Everything lands in a temporary folder whose path it
+   prints:
 
    ```sh
    $PY tools/release_sign.py v1.16.0 --key "$KEY" --dry-run
    ```
-6. **Sign and upload** (still a draft):
+6. **Pack, sign and upload** (still a draft):
 
    ```sh
    $PY tools/release_sign.py v1.16.0 --key "$KEY"
    ```
 
-   It adds `hbc-reborn-X.Y.Z-OHBC.wad.sig` and `-LULZ.wad.sig`, then checks
+   It adds `hbc-reborn-X.Y.Z-OHBC.wad`, `-LULZ.wad` and a `.sig` for each,
+   replaces `SHA256SUMS` with a list that also holds their hashes, and checks
    that every asset is on the draft.
 7. **Check the draft** in the browser (`gh release view v1.16.0 --web`):
-   the notes, the seven assets, "Draft".
+   the notes, the nine assets, "Draft".
 8. **Publish:**
 
    ```sh
    $PY tools/release_sign.py v1.16.0 --key "$KEY" --publish
    ```
 
-   `--publish` runs the whole flow again (a new, equally valid signature
-   replaces each `.sig`), checks that every asset is on the draft, then
-   publishes. After it, test an update from the previous release on the dev
-   Wii (the bench queue).
+   `--publish` runs the whole flow again (it packs again; a new, equally valid
+   WAD and signature replace each old one, and `SHA256SUMS` follows), checks
+   that every asset is on the draft, then publishes. After it, test an update
+   from the previous release on the dev Wii (the bench queue).
 
-Never sign a WAD you built yourself in place of the draft's: a rebuilt WAD,
-even from the same source, does not fit the signature of the other. The
-signed bytes are the ones CI built and listed in `SHA256SUMS`.
+`release_sign.py` refuses to publish while any asset is missing, so a draft
+that has no WADs or `.sig` files can not go out by this script.
+
+The signed bytes are the WADs this script packed from CI's DOLs, listed in
+`SHA256SUMS`. Never sign a WAD from a local rebuild in its place: a rebuilt
+DOL, even from the same source, is another file.
+
+## Dry run on this PC, before the first real tag
+
+To try the packing without a release (no draft, no upload), take CI's files
+from a folder, with a throwaway key whose public block is in a scratch copy of
+the repository; `--from-dir` allows `--dry-run` only, and `--tree REV` picks
+the sources to pack with (the tag by default). The WADs it packs must equal
+what `make -C channel/title` packs from the same DOLs.
 
 ## What HBC looks for
 
 (`sdk/wiiupdate/release.c`, `channel/channelapp/source/update.c`.) The newest
 release that is not a draft and not a prerelease, whose tag has a number, and
 that has an asset whose name ends in `-OHBC.wad` (`-LULZ.wad` for a LULZ
-build) with the asset of the same name plus `.sig` beside it. The workflow's
-names, `hbc-reborn-X.Y.Z-OHBC.wad` and its `.wad.sig`, are what past
-releases used and what that matches; the prefix is free. A release whose WAD
-has no `.sig` is skipped, so a draft that is published by hand without the
-signatures offers nothing. `tests/test_release_sign.py` runs HBC's own
-matcher on these names.
+build) with the asset of the same name plus `.sig` beside it. The names,
+`hbc-reborn-X.Y.Z-OHBC.wad` and its `.wad.sig`, are what past releases used
+and what that matches; the prefix is free. A release whose WAD has no `.sig`
+is skipped, so a draft that is published by hand without the signatures
+offers nothing. `tests/test_release_sign.py` runs HBC's own matcher on these
+names.
 
 ## If the key is lost
 
@@ -171,22 +232,10 @@ signed after the leak as suspect, and say so in the notes. Delete the
 published releases that carry old-key signatures, so HBC finds nothing to
 offer from them.
 
-## Why the key is not in CI
-
-CI runs on a repository many people can push to, with code from pull
-requests, and a workflow file can be edited by anyone who can push a branch
-there. A key in CI secrets is a key that whoever can change a workflow can
-read; and with it they could sign code for every Wii. So CI only builds, and
-a person with the key, on a PC they control, signs the exact bytes CI built
-after checking their hashes, title IDs and versions. The cost is one command.
-The Wii common key in the secret `WII_COMMON_KEY` is a different matter: it
-only packs the WAD, a signature by it protects nothing here, and the key is
-well known; but it is Nintendo's, so it stays out of the logs and out of git.
-
 ## What is checked where
 
 | Where | What |
 | --- | --- |
-| Workflow | tag form; tag is on master; tag = `config.h` = `channel/title/Makefile` version (`tests/release_version.py --tag`); host tests; each WAD's title ID and TMD version against the tag, and `SHA256SUMS` (`release_sign.py TAG --check-dir`) |
-| `release_sign.py` | the key is not in a git checkout and is the key in `config.h`; the release is a draft; hashes; title IDs and versions again, on the files as downloaded; each signature verifies, and fails on a changed WAD; every asset present before publishing |
+| Workflow | tag form; tag is on master; tag = `config.h` = `channel/title/Makefile` version (`tests/release_version.py --tag`); host tests; each build's TMD; the files and `SHA256SUMS`, no WAD or signature, the two DOLs differ (`release_sign.py TAG --check-dir`) |
+| `release_sign.py` | the key is not in a git checkout and is the key in `config.h` at the tag; the common key is on this PC; the release is a draft; hashes of CI's files; WADs packed from them with the tagged recipe; title IDs and versions; the main content is CI's DOL (TMD record and decrypted); each signature verifies, and fails on a changed WAD; every asset present and `SHA256SUMS` listing them before publishing |
 | HBC on the Wii | the `.sig` against the built-in key; the title ID three times; a newer version than installed |

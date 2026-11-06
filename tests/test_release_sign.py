@@ -1,9 +1,15 @@
 """tools/release_sign.py, the parts that do not need gh: the SHA256SUMS check,
 the WAD's title ID and version check, the .sig names against what HBC asks
 for (checked with HBC's own release.c, built on the host), and the refusal of
-a key inside a git checkout. Keys here are throwaway, made in the test."""
+a key inside a git checkout. Keys here are throwaway, made in the test.
 
+Packing a real WAD needs the Wii common key, which no test uses: the pack and
+check path runs with a stand-in packer that writes a synthetic WAD, and the
+real packing is checked by hand (docs/releasing.md, "Dry run on this PC")."""
+
+import argparse
 import hashlib
+import os
 import pathlib
 import struct
 import sys
@@ -26,15 +32,20 @@ def pad(b):
     return b + bytes(-len(b) % 64)
 
 
-def make_wad(title="OHBC", version=(1, 15, 16), tik_title=None, tmd_ver=None):
+def make_wad(title="OHBC", version=(1, 15, 16), tik_title=None, tmd_ver=None, main=None):
+    """main: the bytes of content 1, whose size and SHA-1 go into the TMD records."""
     tid = rs.title_id(title)
     tik = bytearray(0x2a4)
     tik[0:4] = struct.pack(">I", 0x10001)
     struct.pack_into(">Q", tik, 0x1dc, rs.title_id(tik_title or title))
-    tmd = bytearray(0x1e4)
+    tmd = bytearray(0x1e4 + (0x30 if main is not None else 0))
     tmd[0:4] = struct.pack(">I", 0x10001)
     struct.pack_into(">Q", tmd, 0x18c, tid)
     struct.pack_into(">H", tmd, 0x1dc, rs.tmd_version(version) if tmd_ver is None else tmd_ver)
+    if main is not None:
+        struct.pack_into('>H', tmd, 0x1de, 1)
+        struct.pack_into('>IHHQ', tmd, 0x1e4, 1, 1, 1, len(main))
+        tmd[0x1e4 + 16:0x1e4 + 36] = hashlib.sha1(main).digest()
     certs = bytes(0xa00)
     head = struct.pack(">I4sIIIIII", 0x20, b"Is\0\0", len(certs), 0, len(tik), len(tmd), 0x100, 0)
     return pad(head) + pad(certs) + pad(bytes(tik)) + pad(bytes(tmd)) + pad(bytes(0x100))
@@ -50,10 +61,14 @@ class NamesTest(unittest.TestCase):
     def test_names_as_in_past_releases(self):
         v = (1, 15, 0)
         self.assertEqual(rs.release_asset_names(v), [
-            "hbc-1.15.0.dol", "hbc-1.15.0.elf",
+            "hbc-1.15.0.elf", "hbc-1.15.0.dol", "hbc-1.15.0-LULZ.dol", "hbc-1.15.0.imet",
             "hbc-reborn-1.15.0-OHBC.wad", "hbc-reborn-1.15.0-LULZ.wad",
             "hbc-reborn-1.15.0-OHBC.wad.sig", "hbc-reborn-1.15.0-LULZ.wad.sig", "SHA256SUMS"])
-        self.assertNotIn("hbc-reborn-1.15.0-OHBC.wad.sig", rs.ci_asset_names(v))
+        self.assertEqual(rs.ci_asset_names(v), [
+            "hbc-1.15.0.elf", "hbc-1.15.0.dol", "hbc-1.15.0-LULZ.dol", "hbc-1.15.0.imet", "SHA256SUMS"])
+        # CI has no Wii key: it can not have made a WAD, and signs nothing.
+        for n in rs.ci_asset_names(v):
+            assert not n.endswith((".wad", ".sig")), n
 
     def test_tmd_version_packing(self):
         self.assertEqual(rs.tmd_version((1, 15, 15)), 1 << 11 | 15 << 5 | 15)
@@ -100,28 +115,148 @@ class HashTest(unittest.TestCase):
 class CheckDirTest(unittest.TestCase):
     """What CI runs on the built files (release_sign.py TAG --check-dir)."""
 
-    def build(self, folder, v=(1, 15, 16)):
-        files = {"hbc-1.15.16.dol": b"dol", "hbc-1.15.16.elf": b"elf"}
-        for n, t in zip(rs.wad_names(v), rs.TITLES):
-            files[n] = make_wad(t, v)
+    def build(self, folder):
+        files = {"hbc-1.15.16.elf": b"elf", "hbc-1.15.16.dol": b"dol ohbc",
+                 "hbc-1.15.16-LULZ.dol": b"dol lulz", "hbc-1.15.16.imet": b"imet"}
         for n, d in files.items():
             (folder / n).write_bytes(d)
+        self.sums(folder, files)
+        return files
+
+    def sums(self, folder, files):
         (folder / "SHA256SUMS").write_text("".join(
             "%s  %s\n" % (hashlib.sha256(d).hexdigest(), n) for n, d in files.items()))
 
     def test_check_dir(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = pathlib.Path(tmp)
-            self.build(folder)
+            files = self.build(folder)
             rs.check_dir(folder, (1, 15, 16))
             with self.assertRaisesRegex(rs.Refusal, "missing"):
                 rs.check_dir(folder, (1, 15, 17))
             (folder / "hbc-1.15.16.dol").write_bytes(b"changed")
             with self.assertRaisesRegex(rs.Refusal, "SHA-256"):
                 rs.check_dir(folder, (1, 15, 16))
+            # Two identical DOLs: the title ID was not rebuilt.
+            same = files["hbc-1.15.16.dol"]
+            (folder / "hbc-1.15.16.dol").write_bytes(same)
+            (folder / "hbc-1.15.16-LULZ.dol").write_bytes(same)
+            files["hbc-1.15.16-LULZ.dol"] = same
+            self.sums(folder, files)
+            with self.assertRaisesRegex(rs.Refusal, "identical"):
+                rs.check_dir(folder, (1, 15, 16))
             (folder / "hbc-1.15.16.elf").unlink()
             with self.assertRaisesRegex(rs.Refusal, "missing"):
                 rs.check_dir(folder, (1, 15, 16))
+
+    def test_check_dir_refuses_a_wad_or_sig(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = pathlib.Path(tmp)
+            self.build(folder)
+            (folder / "hbc-reborn-1.15.16-OHBC.wad").write_bytes(b"w")
+            with self.assertRaisesRegex(rs.Refusal, "must not hold"):
+                rs.check_dir(folder, (1, 15, 16))
+
+
+class SumsTest(unittest.TestCase):
+    def test_merge_adds_wads_and_drops_old_ones(self):
+        v = (1, 15, 16)
+        ci = rs.ci_asset_names(v)[:-1]
+        old = {n: hashlib.sha256(n.encode()).hexdigest() for n in ci}
+        old["hbc-reborn-1.15.16-OHBC.wad"] = "0" * 64  # left by an earlier run
+        names = rs.wad_names(v) + [rs.sig_name(n) for n in rs.wad_names(v)]
+        text = rs.merged_sums(old, {n: n.encode() for n in names}, ci)
+        sums = rs.parse_sums(text)
+        rs.check_sums_complete(sums, v)
+        self.assertEqual(text.count("hbc-reborn-1.15.16-OHBC.wad\n"), 1)
+        self.assertEqual(sums["hbc-reborn-1.15.16-OHBC.wad"],
+                         hashlib.sha256(b"hbc-reborn-1.15.16-OHBC.wad").hexdigest())
+        del sums["hbc-reborn-1.15.16-LULZ.wad.sig"]
+        with self.assertRaisesRegex(rs.Refusal, "does not list"):
+            rs.check_sums_complete(sums, v)
+
+
+class PackTest(unittest.TestCase):
+    """The pack-and-check path with a stand-in packer (the real one needs the
+    Wii common key, which no test uses)."""
+    v = (1, 15, 16)
+
+    def inputs(self):
+        return {"hbc-1.15.16.dol": b"OHBC dol", "hbc-1.15.16-LULZ.dol": b"LULZ dol",
+                "hbc-1.15.16.imet": b"imet"}
+
+    @staticmethod
+    def good(tree, title, version, dol, imet, out):
+        pathlib.Path(out).write_bytes(make_wad(title, version, main=dol))
+
+    def test_packs_each_wad_from_its_own_dol(self):
+        seen = []
+
+        def packer(tree, title, version, dol, imet, out):
+            seen.append((title, dol, imet))
+            self.good(tree, title, version, dol, imet, out)
+        with tempfile.TemporaryDirectory() as tmp:
+            wads = rs.pack_and_check(tmp, self.v, self.inputs(), tmp, packer)
+        self.assertEqual(seen, [("OHBC", b"OHBC dol", b"imet"), ("LULZ", b"LULZ dol", b"imet")])
+        self.assertEqual(list(wads), rs.wad_names(self.v))
+
+    def refused(self, packer, pattern):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaisesRegex(rs.Refusal, pattern):
+                rs.pack_and_check(tmp, self.v, self.inputs(), tmp, packer)
+
+    def test_wrong_main_content(self):
+        def packer(tree, title, version, dol, imet, out):
+            pathlib.Path(out).write_bytes(make_wad(title, version, main=dol + b"x"))
+        self.refused(packer, "main content")
+
+    def test_wrong_title_or_version(self):
+        def swapped(tree, title, version, dol, imet, out):
+            pathlib.Path(out).write_bytes(make_wad("LULZ", version, main=dol))
+        self.refused(swapped, "title ID")
+
+        def old(tree, title, version, dol, imet, out):
+            pathlib.Path(out).write_bytes(make_wad(title, (1, 15, 15), main=dol))
+        self.refused(old, "version")
+
+    def test_no_content_record(self):
+        def packer(tree, title, version, dol, imet, out):
+            pathlib.Path(out).write_bytes(make_wad(title, version))
+        self.refused(packer, "no content 1")
+
+    def test_load_inputs_checks_the_sums(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = pathlib.Path(tmp)
+            files = dict(self.inputs(), **{"hbc-1.15.16.elf": b"elf"})
+            for n, d in files.items():
+                (folder / n).write_bytes(d)
+            (folder / "SHA256SUMS").write_text("".join(
+                "%s  %s\n" % (hashlib.sha256(d).hexdigest(), n) for n, d in files.items()))
+            source = {n: folder / n for n in rs.ci_asset_names(self.v)}
+            inputs, _ = rs.load_inputs(source, self.v)
+            self.assertEqual(inputs, self.inputs())
+            (folder / "hbc-1.15.16.imet").write_bytes(b"other")
+            with self.assertRaisesRegex(rs.Refusal, "SHA-256"):
+                rs.load_inputs(source, self.v)
+
+    def test_common_key_location_follows_wii_keys_dir(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old = os.environ.get("WII_KEYS_DIR")
+            os.environ["WII_KEYS_DIR"] = tmp
+            try:
+                self.assertEqual(rs.common_key_path(), pathlib.Path(tmp, "common-key"))
+                with self.assertRaisesRegex(rs.Refusal, "common key"):
+                    rs.check_common_key_present()
+                pathlib.Path(tmp, "common-key").write_bytes(bytes(15))  # not a key
+                with self.assertRaisesRegex(rs.Refusal, "common key"):
+                    rs.check_common_key_present()
+                pathlib.Path(tmp, "common-key").write_bytes(bytes(16))  # a stand-in
+                rs.check_common_key_present()
+            finally:
+                if old is None:
+                    del os.environ["WII_KEYS_DIR"]
+                else:
+                    os.environ["WII_KEYS_DIR"] = old
 
 
 class WadTest(unittest.TestCase):
@@ -192,6 +327,34 @@ class SignTest(unittest.TestCase):
             rs.check_key_path(outside)
             with self.assertRaisesRegex(rs.Refusal, "no key file"):
                 rs.check_key_path(outside.with_name("none.pem"))
+
+
+class RefusalsTest(unittest.TestCase):
+    def args(self, **kw):
+        d = dict(tag="v1.15.16", check_dir=None, from_dir=None, tree=None, key=None,
+                 dry_run=False, publish=False, repo="x/y")
+        d.update(kw)
+        return argparse.Namespace(**d)
+
+    def test_publish_with_dry_run(self):
+        with self.assertRaisesRegex(rs.Refusal, "do not go together"):
+            rs.run(self.args(publish=True, dry_run=True, key="k"))
+
+    def test_from_dir_needs_dry_run(self):
+        with self.assertRaisesRegex(rs.Refusal, "dry run only"):
+            rs.run(self.args(from_dir="d", key="k"))
+        with self.assertRaisesRegex(rs.Refusal, "dry run only"):
+            rs.run(self.args(from_dir="d", key="k", publish=True))
+
+    def test_key_in_checkout_is_refused_by_run(self):
+        # Any file in this very checkout.
+        with self.assertRaisesRegex(rs.Refusal, "git checkout"):
+            rs.run(self.args(key=str(root / "README.md"), dry_run=True))
+
+    def test_no_wii_key_in_ci(self):
+        wf = (root / ".github/workflows/release.yml").read_text()
+        for word in ("WII_COMMON_KEY", "common-key", "WII_KEYS_DIR", "secrets.", "channel_retail.wad"):
+            self.assertNotIn(word, wf)
 
 
 if __name__ == "__main__":
