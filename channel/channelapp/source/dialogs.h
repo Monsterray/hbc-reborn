@@ -26,6 +26,8 @@ typedef struct {
 	int progress_arc;   // settings.progress_arc
 	int edge_paging;    // settings.edge_paging
 	int new_badges;     // settings.new_badges
+	// Whether HBC checks for a newer release (update.c).
+	bool check_updates;
 } dialog_options_result;
 
 extern u16 width_dialog, height_dialog;

@@ -882,6 +882,57 @@ Everything since 1.12.1, released with both WADs (`OHBC` and `LULZ`):
   holds port 4299; `tests/wadinstall` installs a WAD from SD through ES;
   `tests/dolphin_exit_menu.py` drives HOME > Exit > System Menu.
 
+### 1.13.1: updates from GitHub releases (sdk/wiiupdate), signed
+
+libwiiupdate, rewritten into `sdk/wiiupdate` and built into the channel,
+in place of the old update code (`http.c`, `ecdsa.c`, `sha1.c` and the
+signed XML at a fixed URL, which had been switched off). A second attempt,
+after the first (1.12.11) was declined for what an updater has to be:
+
+- **Signed.** A release carries `NAME.wad.sig` beside the WAD, ECDSA P-256
+  over SHA-256 (`tools/wadsign.py`), checked against `UPDATE_PUBLIC_KEY` in
+  `config.h` before anything is installed. TLS alone is not trusted with
+  what gets installed. The old code's SHA-1 and its 233-bit curve are not
+  kept: P-256 and SHA-256 are already in the mbedTLS this carries. The key
+  in `config.h` is all zeros until the project makes its own with
+  `wadsign.py keygen`; until then nothing installs.
+- **Title IDs.** `wad.c` refuses a WAD unless its ticket and its TMD both
+  carry the channel's title ID, and the version is newer, before ES sees
+  either.
+- **One place patches IOS.** The signature check's patch moved into
+  `nandperm.c` (`nand_sigcheck_lift()`), under the same lock and one shared
+  MEM2_PROT window as the play log's and the Mii faces' NAND permission
+  patch, which are counted together: MEM2_PROT goes back to its saved value
+  when the last patch of either kind is undone. The lift is only around the
+  install itself.
+- **Off switch and clean stop.** Options > *Check for updates* (on by
+  default, `check_updates` in `settings.xml`). A check or download is
+  cancelled and joined before an app launches and before HBC exits; an
+  install is waited for, not cut short.
+- **mbedTLS** is in its own commit, 3.6.7 unmodified (`mbedtls/VERSION`).
+
+- **Checked:** the DOL builds with `-Werror` and boots in Dolphin
+  (`tests/dolphin_smoke.py`). `tests/test_wiiupdate.py`: the release choice
+  (a release without a `.sig` is skipped), and `verify.c` built with the
+  vendored mbedTLS against signatures from `wadsign.py`: a good one is
+  taken; a changed WAD, a changed or short or long or zero signature,
+  another signer, the unset key, a point off the curve and a signature
+  without the domain prefix are refused. The Options dialog with the new
+  row was looked at in Dolphin and the switch flips with A.
+  `tests/dolphin_meta.py` goes up one more row from Back to reach the sort
+  buttons; it needs the retail WAD (the common key) and was not run here.
+- **Not checked:** an end-to-end update. The previous attempt reached
+  Dolphin's `ES_AddTicket: -2011` on a fakesigned ticket (its ES checks
+  signatures and its IOS has nothing to patch), and nothing here changes
+  that. On a real Wii: that the lift finds both sites, the install, the
+  restart into the new version, and a launch during a check. MEM1 headroom
+  was not re-measured with this build (the earlier attempt: about 60 KiB
+  free with mbedTLS in, and `-fno-asynchronous-unwind-tables`, kept here).
+
+**Trigger:** before the key is set and a release is published for HBC to
+offer, run a bench job that installs an older build as the channel and lets
+it update, then one that launches an app during the check.
+
 ### libogc 3.2.1: back to 3.1.0 until a fixed release
 
 On 2026-10-28 the shared toolchain went to libogc 3.2.1 (with devkitPPC r51).
@@ -3939,6 +3990,103 @@ launch the test app. See `WII_DEVELOPMENT.md` for the debugger evidence.
 The Dolphin log ends at `Setup Wii Memory...` even when the WAD's HBC menu is
 visible. Direct Dolphin executable launches abort in macOS Qt/Cocoa startup;
 use `open -n -a /Applications/Dolphin.app` for an isolated profile.
+
+### Signature check patch scan (nandperm.c, PR 16)
+
+The update install lifts IOS's signature check by finding two 4-byte Thumb
+patterns in MEM2 (`20 07 23 A2`, `20 07 4B 0B`) and zeroing the 7. The scan
+is now `sigscan_find` (channel/channelapp/source/sigscan.c, no libogc, so a
+PC can test it): exact patterns, even offsets only, at most 2 matches per
+pattern. More matches than that means this is not the IOS the patch was made
+for: nothing is written and the install is refused ("IOS can not be
+patched"). The scan runs before the first write, so there is nothing to
+restore on a refusal. Tightening it further (fixed addresses, or a hash of
+the surrounding routine) needs a dump of the IOS versions in use; the
+counts of 1 or 2 per pattern are assumed, not measured on every IOS.
+
+### PR 16: signed updates from GitHub releases (branch pr16-signed-updates)
+
+Merged: quatric's PR 16 (sdk/wiiupdate: mbedTLS HTTPS, GitHub release
+parse, a signed WAD checked against a built-in key, ES install, an Options
+row to switch the check off).
+
+Fixed after the audit:
+- Downgrades refused in wad.c; no check at all while the key is unset; the
+  download is sized first.
+- One TLS session, a host allowlist checked on every redirect hop,
+  certificate dates checked (a wrong Wii clock gives a clear error).
+- The signature-check patch scan is a pure function with exact patterns and
+  a match limit (see above).
+- release.c crashed on a release with no "body"/"tag_name".
+- https.c failed any header line over 2047 bytes; github.com's 302 carries a
+  3994-byte Content-Security-Policy, so the SHA256SUMS download failed.
+- The TLS seed (entropy.c): on the dev Wii no NAND read ever worked
+  (ISFS_Initialize was never called) and the time-base jitter had 7 distinct
+  low bytes in 256 samples. It now initialises ISFS, times 1024 IOS calls
+  per gather (246 distinct low bytes on the Wii, job 20261105-131028-e707bf),
+  and fails closed (WIIUPDATE_ERR_ENTROPY) when fewer than 2 independent
+  sources worked and fewer than 64 low bytes were distinct. ES_Sign gives
+  -1017 from a DOL; it is only a bonus source. The MAC and device ID are not
+  secret.
+
+Tested:
+- Host: tests/test_wiiupdate.py (28 tests: url, tlsverify, wad_size,
+  key_is_set, sigscan, certs.h roots); tools/check_certs_live.py for the live
+  chains; the full host suite (357 OK).
+- Dolphin: smoke, meta, options edges, transfer progress, and
+  tests/wii_wiiupdate.py --dolphin.
+- Dev Wii, read-only (tests/wiiupdate_app as a DOL): net, TLS to the 4 hosts,
+  the redirect chain, the releases/latest parse, the allowlist, memory.
+
+Not tested, and needs the owner: the install itself (ES install of a signed
+WAD on a Wii, the signature-check patch on real IOS versions), as there is no
+real update key or signed release yet (sdk/wiiupdate/README.md says how to
+make them); wad_size parsing against a real release; the Wii Menu seeing the
+installed title.
+
+#### The install test, and what Dolphin cannot show
+
+`tests/wiiupdate_install_app` runs update.c's install steps (verify, lift,
+install, restore) on signed blobs from the SD card, with a throwaway test
+key (keys/pr16-test.pem, git-ignored; the app is built with its public half
+through `-DTEST_KEY_HEADER`, a release build never sets it). Blobs come from
+`tests/make_update_blobs.py`.
+
+- In Dolphin (`tests/dolphin_wiiupdate_install.py`, three sessions on a
+  throwaway profile): a tampered WAD, a signature by another key, a 63-byte
+  signature, a downgrade and the same version are all refused before any
+  write, and the NAND's SHA-1s and the TMD version are the same after. The
+  good blob passes the signature, the parse and the version check and stops
+  at `ES_AddTicket: -2011` (IOSC_FAIL_CHECKVALUE) with the NAND unchanged.
+- Dolphin's limit: its ES verifies signatures (only its boot-time WAD import
+  skips that, ES/TitleManagement.cpp), the release WAD is fakesigned, and
+  there is no IOS code in guest memory to patch, so `nand_sigcheck_lift`
+  finds 0 sites. A successful install, the lift on real IOS bytes, the
+  read-back and the restore of the lift can only be shown on a Wii. The -2011
+  is what a real IOS answers without the patch, so it is also a sign the
+  lift matters.
+- On the Wii: `tests/wii_wiiupdate.py --install` (devwii only, a queue job).
+  It WRITES THE NAND (OHBC's title folder and ticket, then again for the
+  restore, and LULZ's on the restore). It backs up the OHBC and LULZ title
+  folders and /ticket/00010001 with nandget first, installs the good blob
+  over OHBC with the real lift, checks the refusals (before the lift for a
+  bad signature or a version that is not newer: both before IOS is patched), the version
+  2543 to 2559, that the scan finds the patch sites again afterwards (the
+  lift was put back), and then always puts HBC 1.15.15 back with wadinstall
+  on IOS 249 from the WADs built at develop 25c23d4
+  (C:/projects/research/pr16-restore, outside git) and reads both versions.
+- Found on the bench Wii 2026-11-05 (job 20261105-135055-c7e60e, probe job
+  20261105-140612-e70944): the first install test found no site because the
+  scan ran with MEM2_PROT as found (1), which hides IOS's code from the PPC.
+  With it open the scan finds one site (20 07 4B 0B at 0x93A75626 on IOS 58;
+  no 20 07 23 A2). nand_sigcheck_lift now opens MEM2_PROT before the scan.
+  A downgrade or same version is now refused by wiiupdate_wad_check before
+  the lift.
+- Open: the restore is a downgrade (2559 to 2543). d2x's IOS 249 patches
+  ES's title version check (source/mload-module/patches.c), so it should
+  go through; this was not proved on this Wii. If the restore fails, the
+  job prints how to redo it by hand and the backup is in the job's output.
+  The Wii then holds PR 16's build of OHBC, not develop's.
 
 ## Future work
 
