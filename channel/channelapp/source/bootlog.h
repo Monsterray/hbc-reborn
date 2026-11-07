@@ -39,11 +39,26 @@ void bootlog_out(int slot, s32 rc);
 // Names the calling thread in the log ("main", "net", "scan", ...).
 void bootlog_thread(const char *name);
 
-// Opens the IOS device nodes start-up uses (USB, NAND, network) without
-// waiting, each logged as a "probe" call: one IOS never answers stays in.
-// Then starts the thread that shows the calls on the TV when the menu is
-// late. After gfx_init_video.
+// Starts the thread that shows the calls on the TV when the menu is late,
+// and opens IOS's NAND, ES, SD and network nodes without waiting, each
+// logged as a "probe" call: one IOS never answers stays in. After
+// gfx_init_video, so the list has a framebuffer.
 void bootlog_start(void);
+
+// Whether IOS's USB module answers: one open of /dev/usb/oh1 (Bluetooth),
+// waited on for up to `ms`. IOS58's USB module can wedge at IOS boot on a
+// USB drive a reset left mid-transfer, until the drive is unplugged, and
+// while USB requests wait in it every other IOS request waits too (the dev
+// Wii, 2026-11-06: ES and NAND for 88 minutes). So nothing else should ask
+// USB anything when this says false. The open stays pending in IOS.
+bool bootlog_usb_check(u32 ms);
+// bootlog_usb_check said no: HBC starts without USB drives and keyboards.
+bool bootlog_usb_stuck(void);
+// HBC left that IOS for one whose USB answers (main_pre).
+void bootlog_usb_reloaded(void);
+// USB is stuck on the IOS HBC runs on: no Wii Remotes either (Bluetooth is
+// /dev/usb/oh1, the stuck module); the GameCube controller still works.
+bool bootlog_remotes_off(void);
 // The menu is about to draw its first frame: the TV list stops (and a draw
 // in progress ends first). Logs the "first_frame" startup mark.
 void bootlog_menu_up(void);

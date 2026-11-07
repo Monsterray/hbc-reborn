@@ -31,7 +31,12 @@ void controls_init (void) {
 	// keyboard worker's first USB call waited until the drive was pulled
 	// (22 s on the bench Wii, 2026-11-06). Opened first, it takes the usual
 	// few milliseconds and the remotes keep working.
-	i = BOOTLOG("WPAD_Init", WPAD_Init ());
+	// USB stuck on this IOS (bootlog.h): WPAD_Init would wait until the
+	// drive is pulled, and hold up ES and NAND meanwhile.
+	if(bootlog_remotes_off ())
+		i = -1;
+	else
+		i = BOOTLOG("WPAD_Init", WPAD_Init ());
 
 	if(i < 0)
 		gprintf("WPAD_Init failed: %d\n",i);
@@ -48,7 +53,8 @@ void controls_init (void) {
 
 void controls_deinit (void) {
 	keyboard_shutdown ();
-	WPAD_Shutdown ();
+	if(!bootlog_remotes_off ())	// never started: its BTE shutdown asks USB
+		WPAD_Shutdown ();
 }
 
 static u32 wpad_button_transform(int chan, u32 btns) {

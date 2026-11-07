@@ -213,6 +213,8 @@ void keyboard_init (void) {
 		return;
 	if(!worker_done)	// the last one never came back from IOS: no second
 		return;
+	if(bootlog_usb_stuck ())	// USB was stuck at the start: leave it alone
+		return;
 	memset (kbds, 0, sizeof(kbds));
 	memset (keys_pressed, 0, sizeof(keys_pressed));
 	key_held = key_down = key_up = 0;

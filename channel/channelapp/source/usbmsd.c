@@ -467,7 +467,9 @@ static bool startup(void) {
 	u32 level, i;
 	u8 *mem;
 
-	if (BOOTLOG("msd USB_Initialize", USB_Initialize()) < 0)
+	// USB was stuck at the start (bootlog.h): asking it again would hold up
+	// every IOS call behind it.
+	if (bootlog_usb_stuck() || BOOTLOG("msd USB_Initialize", USB_Initialize()) < 0)
 		return false;
 	_CPU_ISR_Disable(level);
 	if (!inited) {

@@ -67,6 +67,11 @@
 
 #define WARN_SPLIT 360
 
+// How long IOS's USB module gets to answer at the start, and the IOS HBC
+// goes on with when it does not (see main_pre).
+#define USB_CHECK_MS 1000
+#define USB_STUCK_IOS 80
+
 extern const u8 stub_bin[];
 extern const u8 stub_bin_end;
 extern const u32 stub_bin_size;
@@ -221,9 +226,6 @@ static void main_pre(void) {
 #endif
 #endif
 
-	// First: its probes ask IOS's modules before any call can be stuck.
-	bootlog_start();
-
 	AUDIO_Init(NULL);
 	DSP_Init();
 	AUDIO_StopDMA();
@@ -233,6 +235,27 @@ static void main_pre(void) {
 	gfx_init_video();
 	PAD_Init();
 	mark("video");
+	// Before any other IOS call that could be stuck: a framebuffer for the
+	// TV list, then probes of the modules start-up asks.
+	bootlog_start();
+
+	// A USB drive a reset left mid-transfer can wedge IOS58's USB module
+	// (USB 2.0, EHCI) until it is unplugged, and then the remotes, ES and
+	// NAND all wait behind it: a black screen. IOS80 (the Wii Menu's) has no
+	// EHCI driver and leaves the drive alone, so HBC carries on there,
+	// without USB drives and keyboards. Its ES is patched first so the
+	// reload keeps HBC's hardware access (AHBPROT).
+	if (!bootlog_usb_check(USB_CHECK_MS)) {
+		mark("usb_stuck");
+		hlog("Start-up: USB did not answer in %u ms: IOS%d, no USB devices\n",
+			 USB_CHECK_MS, USB_STUCK_IOS);
+		BOOTLOG("patch_ahbprot_reset", patch_ahbprot_reset());
+		if (BOOTLOG("IOS_ReloadIOS", IOS_ReloadIOS(USB_STUCK_IOS)) >= 0)
+			bootlog_usb_reloaded();
+		else
+			hlog("Start-up: IOS%d did not load: no Wii Remotes\n", USB_STUCK_IOS);
+		mark("usb_stuck_ios");
+	}
 
 	SYS_SetResetCallback(reset_cb);
 	BOOTLOG_VOID("title_init (ES)", title_init());

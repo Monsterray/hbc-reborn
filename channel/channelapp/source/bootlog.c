@@ -136,8 +136,10 @@ void bootlog_out(int slot, s32 rc) {
 
 // Opened with no wait: an answer, even "no such device", shows that IOS
 // module answers. One that never answers stays logged in.
+// No USB node: requests waiting in a wedged USB module hold up every other
+// module's (1.15.17's four USB probes stopped ES and NAND for as long as the
+// drive stayed in). bootlog_usb_check sends USB its only one.
 static const char *const probe_paths[] = {
-	"/dev/usb/oh1", "/dev/usb/oh0", "/dev/usb/ehc", "/dev/usb/ven", "/dev/usb/hid",
 	"/dev/fs", "/dev/es", "/dev/sdio/slot0", "/dev/net/ip/top",
 };
 #define PROBES (sizeof(probe_paths) / sizeof(*probe_paths))
@@ -167,6 +169,49 @@ static void probe(void) {
 		if (slot >= 0 && IOS_OpenAsync(probe_paths[i], 0, probe_opened, (void *) (intptr_t) slot) < 0)
 			finish(slot, -1, false);
 	}
+}
+
+static volatile bool usb_answered;
+static bool usb_stuck, usb_reloaded;
+static int usb_slot = -1;
+
+static s32 usb_opened(s32 result, void *arg) {
+	(void) arg;
+	finish(usb_slot, result, false);
+	usb_answered = true;
+	if (result >= 0)
+		IOS_CloseAsync(result, probe_closed, NULL);
+	return 0;
+}
+
+bool bootlog_usb_check(u32 ms) {
+	u32 start = devnet_boot_ms();
+
+	usb_slot = take_slot("probe /dev/usb/oh1", LWP_GetSelf());
+	if (IOS_OpenAsync("/dev/usb/oh1", 0, usb_opened, NULL) < 0) {
+		finish(usb_slot, -1, false);
+		usb_answered = true;
+	}
+	while (!usb_answered && devnet_boot_ms() - start < ms)
+		usleep(10 * 1000);
+	usb_stuck = !usb_answered;
+#ifdef HBC_TEST_USB_STUCK
+	// Test builds only: as if USB had not answered (Dolphin always does).
+	usb_stuck = true;
+#endif
+	return !usb_stuck;
+}
+
+bool bootlog_usb_stuck(void) {
+	return usb_stuck;
+}
+
+void bootlog_usb_reloaded(void) {
+	usb_reloaded = true;
+}
+
+bool bootlog_remotes_off(void) {
+	return usb_stuck && !usb_reloaded;
 }
 
 // ---- The TV list --------------------------------------------------------------

@@ -99,9 +99,20 @@ the drive scan: `list` holds each one's `call`, `thread` (`main`, `net`,
 `scan`, `kbd`, `avatar`, `play`), `in` and `out` in ms on the same clock and
 its return code `rc`, in the order they began; `out` is `null` while IOS
 has not answered, so a call with no way out names the one start-up waits
-on. The `probe /dev/...` calls open IOS's USB, NAND, SD and network nodes
-at the start without waiting: one with no answer shows that IOS module is
-stuck before HBC asked it anything. The calls before the first frame are
+on. The `probe /dev/...` calls open IOS's NAND, ES, SD and network nodes
+right after the video is up, without waiting: one with no answer shows that
+IOS module is stuck before HBC asked it anything. USB gets one probe only,
+`/dev/usb/oh1`, given 1 s: a USB drive a reset left mid-transfer can wedge
+IOS58's USB module until it is unplugged, and while USB requests wait there
+every other IOS request waits too (1.15.17's four USB probes held up ES and
+NAND for 88 minutes on the dev Wii). Then `usb_stuck` is `true`: HBC
+reloads to IOS80, whose USB has no EHCI driver and leaves the drive alone,
+and starts without USB drives and keyboards (startup marks `usb_stuck`,
+`usb_stuck_ios`). `remotes_off` is `true` when that reload failed too: no
+Wii Remotes (Bluetooth is in the stuck module), only the GameCube
+controller. `EXTRA_CFLAGS=-DHBC_TEST_USB_STUCK` builds one that takes that
+path whatever USB says (in Dolphin, whose NAND has no IOS80, the reload
+fails and the remotes stay off). The calls before the first frame are
 all kept; later ones reuse the oldest slots (`total` counts every call,
 `dropped` the reused). When the menu is not up 5 s after the start, HBC
 draws the same list on the TV twice a second (a stuck call on red), and a

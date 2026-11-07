@@ -235,6 +235,9 @@ static s32 status_json(char *buf, size_t size) {
 				"\"wire\":%u,\"ms\":%u,\"net_ms\":%u,\"disk_ms\":%u,\"cpu_ms\":%u}",
 				devfile_last.op, devfile_last.bytes, devfile_last.st.wire, MS(devfile_last.total),
 				MS(devfile_last.st.net), MS(devfile_last.st.disk), MS(devfile_last.st.cpu)));
+	// IOS's USB module did not answer at the start: HBC went on without USB.
+	n = grow(n, size, snprintf(buf + n, size - n, ",\"usb_stuck\":%s,\"remotes_off\":%s",
+			bootlog_usb_stuck() ? "true" : "false", bootlog_remotes_off() ? "true" : "false"));
 	n = grow(n, size, snprintf(buf + n, size - n, ",\"zlib_mem\":\"%s\",\"zlib_peak\":%u,\"zlib_heap\":%u,"
 			"\"tcp_last_failure\":\"%s\"", zmem_where(), zmem_peak(), zmem_heap_peak(),
 			tcp_last_failure()));
