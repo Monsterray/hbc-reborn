@@ -172,29 +172,66 @@ static void probe(void) {
 }
 
 static volatile bool usb_answered;
+static volatile s32 usb_rc;
 static bool usb_stuck, usb_reloaded;
-static int usb_slot = -1;
 
-static s32 usb_opened(s32 result, void *arg) {
-	(void) arg;
-	finish(usb_slot, result, false);
+static s32 usb_step_done(s32 result, void *arg) {
+	finish((int) (intptr_t) arg, result, false);
+	usb_rc = result;
 	usb_answered = true;
-	if (result >= 0)
-		IOS_CloseAsync(result, probe_closed, NULL);
 	return 0;
 }
 
-bool bootlog_usb_check(u32 ms) {
-	u32 start = devnet_boot_ms();
-
-	usb_slot = take_slot("probe /dev/usb/oh1", LWP_GetSelf());
-	if (IOS_OpenAsync("/dev/usb/oh1", 0, usb_opened, NULL) < 0) {
-		finish(usb_slot, -1, false);
+// A request just sent (`sent` is its IOS_*Async result; its callback logs
+// `slot` out): waits until `start` + `ms` for the answer. False: none came.
+static bool usb_step(int slot, s32 sent, u32 start, u32 ms) {
+	if (sent < 0) {
+		finish(slot, sent, false);
+		usb_rc = sent;
 		usb_answered = true;
 	}
 	while (!usb_answered && devnet_boot_ms() - start < ms)
-		usleep(10 * 1000);
-	usb_stuck = !usb_answered;
+		usleep(5 * 1000);
+	return usb_answered;
+}
+
+#define USB_STEP(call, request) ({ \
+	int _slot = take_slot(call, LWP_GetSelf()); \
+	usb_answered = false; \
+	usb_step(_slot, request, start, ms); })
+
+// The requests WPAD_Init makes first, in its order: libogc's USB_Initialize
+// opens /dev/usb/ven (USB 2.0) and asks its version, then the Bluetooth
+// device is opened. 1.15.18 opened only /dev/usb/oh1, which answered in 2 ms
+// while the USB 2.0 side was stuck, and WPAD_Init then waited 67 s.
+bool bootlog_usb_check(u32 ms) {
+	static const char ven[] ATTRIBUTE_ALIGN(32) = "/dev/usb/ven";
+	static const char bt[] ATTRIBUTE_ALIGN(32) = "/dev/usb/oh1/57e/305";
+	static u32 version[8] ATTRIBUTE_ALIGN(32);
+	u32 start = devnet_boot_ms();
+	s32 ven_fd = -1, bt_fd = -1;
+	bool answered;
+
+	answered = USB_STEP("probe /dev/usb/ven", IOS_OpenAsync(ven, 0, usb_step_done,
+					   (void *) (intptr_t) _slot));
+	if (answered)
+		ven_fd = usb_rc;
+	if (answered && ven_fd >= 0)
+		answered = USB_STEP("probe ven version", IOS_IoctlAsync(ven_fd, 0, NULL, 0, version,
+							sizeof(version), usb_step_done, (void *) (intptr_t) _slot));
+	if (answered)
+		answered = USB_STEP("probe /dev/usb/oh1/57e/305", IOS_OpenAsync(bt, 0, usb_step_done,
+							(void *) (intptr_t) _slot));
+	if (answered)
+		bt_fd = usb_rc;
+	// Closed only when all answered: a request still in IOS keeps its fd.
+	if (answered) {
+		if (ven_fd >= 0)
+			IOS_CloseAsync(ven_fd, probe_closed, NULL);
+		if (bt_fd >= 0)
+			IOS_CloseAsync(bt_fd, probe_closed, NULL);
+	}
+	usb_stuck = !answered;
 #ifdef HBC_TEST_USB_STUCK
 	// Test builds only: as if USB had not answered (Dolphin always does).
 	usb_stuck = true;

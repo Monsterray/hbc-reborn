@@ -2,7 +2,7 @@
 #define _CONFIG_H_
 
 #define CHANNEL_VERSION_DATE 202611061700llu
-#define CHANNEL_VERSION_STR "1.15.18"
+#define CHANNEL_VERSION_STR "1.15.19"
 
 //#define DEBUG_APP
 //#define DEBUG_STUB

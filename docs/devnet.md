@@ -101,8 +101,11 @@ its return code `rc`, in the order they began; `out` is `null` while IOS
 has not answered, so a call with no way out names the one start-up waits
 on. The `probe /dev/...` calls open IOS's NAND, ES, SD and network nodes
 right after the video is up, without waiting: one with no answer shows that
-IOS module is stuck before HBC asked it anything. USB gets one probe only,
-`/dev/usb/oh1`, given 1 s: a USB drive a reset left mid-transfer can wedge
+IOS module is stuck before HBC asked it anything. USB gets only the
+requests `WPAD_Init` starts with, in its order, given 1.5 s in all: open
+`/dev/usb/ven`, `probe ven version`, open `/dev/usb/oh1/57e/305` (1.15.18
+opened only `/dev/usb/oh1`, which answered in 2 ms while the USB 2.0 side
+was stuck, and `WPAD_Init` then waited 67 s). A USB drive a reset left mid-transfer can wedge
 IOS58's USB module until it is unplugged, and while USB requests wait there
 every other IOS request waits too (1.15.17's four USB probes held up ES and
 NAND for 88 minutes on the dev Wii). Then `usb_stuck` is `true`: HBC

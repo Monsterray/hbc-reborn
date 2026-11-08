@@ -69,7 +69,7 @@
 
 // How long IOS's USB module gets to answer at the start, and the IOS HBC
 // goes on with when it does not (see main_pre).
-#define USB_CHECK_MS 1000
+#define USB_CHECK_MS 1500
 #define USB_STUCK_IOS 80
 
 extern const u8 stub_bin[];

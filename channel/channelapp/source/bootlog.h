@@ -45,8 +45,8 @@ void bootlog_thread(const char *name);
 // gfx_init_video, so the list has a framebuffer.
 void bootlog_start(void);
 
-// Whether IOS's USB module answers: one open of /dev/usb/oh1 (Bluetooth),
-// waited on for up to `ms`. IOS58's USB module can wedge at IOS boot on a
+// Whether IOS's USB module answers the requests WPAD_Init starts with
+// (/dev/usb/ven, its version, the Bluetooth device), all within `ms`. IOS58's USB module can wedge at IOS boot on a
 // USB drive a reset left mid-transfer, until the drive is unplugged, and
 // while USB requests wait in it every other IOS request waits too (the dev
 // Wii, 2026-11-06: ES and NAND for 88 minutes). So nothing else should ask
