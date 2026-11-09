@@ -17,6 +17,7 @@ API, and exactly what the library changes on the Wii.
 | [mboard](mboard/README.md) | Message Board posts, mail to other Wiis, the address book, the play history | Public domain | Writes the WiiConnect24 mail boxes and address book on the NAND; the play history needs AHBPROT |
 | [mii](mii/README.md) | Miis: read, make, edit and draw them, the Mii database, a Remote's Miis | Public domain | Writes the Mii database or a Remote's Miis only when the app saves |
 | [usbguard](usbguard/README.md) | An app that survives a stuck USB drive: guarded calls, mounts and IOS reloads, a warning, the software unplug | Public domain | Nothing, except `usbguard_free`, which disables the stuck drive's USB port until it is replugged |
+| [wiiupdate](wiiupdate/README.md) | Signed self-updates for a channel from its GitHub releases: HTTPS with pinned roots, the release lookup, an ECDSA check, the ES install | GPL v2+ (Mbed TLS: Apache-2.0 or GPL v2+) | Only when the user accepts an update: the channel's own title and ticket |
 
 Planned: [sdk/wc24](../docs/plans/wc24.md), all of WiiConnect24. Ideas for later
 are in [docs/review.md](../docs/review.md)'s open items.

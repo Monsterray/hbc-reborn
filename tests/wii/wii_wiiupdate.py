@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""sdk/wiiupdate's HTTPS on the bench Wii, read-only (tests/wiiupdate_app).
+"""sdk/wiiupdate's HTTPS on the bench Wii, read-only (tests/apps/wiiupdate_app).
 
 The app brings up the network, seeds the TLS random generator, opens a
 session on a MEM2 region, GETs GitHub's latest release of Monsterray/hbc-reborn
@@ -14,13 +14,22 @@ working. Each TLS step must finish within a few seconds.
 
 --install is the other test, and it WRITES THE NAND of the bench Wii (see
 install_test below): it installs the update test WAD over the installed
-OHBC through tests/wiiupdate_install_app, then puts HBC 1.15.15 back.
+OHBC through tests/apps/wiiupdate_install_app, then puts back the OHBC that
+was installed before, from the WAD given with --restore. ATTENDED: the
+install lifts IOS's signature check; have someone at the Wii.
 
-usage: tests/wii_wiiupdate.py            (a wii-bench queue job on 192.168.8.213)
-       tests/wii_wiiupdate.py --dolphin  (in Dolphin, after make -C tests/wiiupdate_app)
-       tests/wii_wiiupdate.py --install  (WRITES THE NAND; devwii only; the owner's OK first)
-queue: wiibench.py add --wii dev --name "PR16 wiiupdate read-only" --cwd REPO -- C:/Python312/python.exe tests/wii_wiiupdate.py
-       wiibench.py add --wii devwii --name "PR16 install test (writes OHBC)" --cwd REPO --timeout 1800 -- C:/Python312/python.exe tests/wii_wiiupdate.py --install
+usage: tests/wii/wii_wiiupdate.py            (a wii-bench queue job on 192.168.8.213)
+       tests/wii/wii_wiiupdate.py --dolphin  (in Dolphin, after make -C tests/apps/wiiupdate_app)
+       tests/wii/wii_wiiupdate.py --install --restore WAD
+           (WRITES THE NAND; devwii only; the owner's OK first.) WAD is the
+           OHBC WAD of the version the Wii holds now, on the PC or on the
+           Wii's SD card (sd:/wad/hbc-reborn-X.Y.Z-OHBC.wad); it is checked
+           against the installed TMD before anything is written.
+build first: make -C tests/apps/wiiupdate_app (read-only run), or for --install
+       tests/apps/wiiupdate_install_app, tests/apps/nandget and tests/apps/wadinstall
+queue: wiibench.py add --wii devwii --name "wiiupdate read-only" --cwd REPO -- <venv python> tests/wii/wii_wiiupdate.py
+       wiibench.py add --wii devwii --name "update install test (writes OHBC)" --cwd REPO --timeout 1800 \\
+           -- <venv python> tests/wii/wii_wiiupdate.py --install --restore sd:/wad/hbc-reborn-X.Y.Z-OHBC.wad
 """
 
 import hashlib
@@ -31,11 +40,11 @@ import subprocess
 import sys
 import time
 
-root = pathlib.Path(__file__).resolve().parents[1]
+root = pathlib.Path(__file__).resolve().parents[2]
 BENCH_WII = "192.168.8.213"
 PY = sys.executable
 HBC = str(root / "tools" / "hbc.py")
-APP = root / "tests" / "wiiupdate_app" / "wiiupdate_app.dol"
+APP = root / "tests" / "apps" / "wiiupdate_app" / "wiiupdate_app.dol"
 RESULT = "sd:/wiiupdate_test/result.txt"
 
 # Seconds (ms in the report) each step may take. The two TLS GETs include a
@@ -72,12 +81,7 @@ def check_report(text):
 
 OHBC_ID = 0x000100014F484243
 LULZ_ID = 0x000100014C554C5A
-RESTORE_VERSION = 0x09EF  # 1.15.15 packed: 1 << 11 | 15 << 5 | 15 (2543)
 UP_VERSION = "1.15.31"  # make_update_blobs.py's default for the good blob
-RESTORE_DIR = pathlib.Path("C:/projects/research/pr16-restore")
-RESTORE_WADS = {"OHBC": RESTORE_DIR / "hbc-reborn-1.15.15-OHBC.wad",
-                "LULZ": RESTORE_DIR / "hbc-reborn-1.15.15-LULZ.wad"}
-MAIN_CHECKOUT = pathlib.Path("C:/projects/hbc-reborn")  # where nandget and wadinstall are built
 TESTDIR = "sd:/wiiupdate_test"
 BACKUP_SD = "sd:/pr16_backup"
 # NAND folders backed up first, read-only (nandget --unlock). The data
@@ -109,6 +113,10 @@ def packed(version):
     return major << 11 | minor << 5 | patch
 
 
+def unpacked(version):
+    return f"{version >> 11}.{(version >> 5) & 63}.{version & 31}"
+
+
 def tmd_fields(tmd):
     """(title id, title version) of a TMD blob; None when it is not one."""
     if len(tmd) < 4:
@@ -134,20 +142,18 @@ def wad_title(wad):
     return tmd_fields(wad[at:at + tmd])
 
 
-def restore_wads():
-    """{name: (path, sha256)} of the 1.15.15 restore WADs. Exits when one is
-    missing, is not the right title or does not read 2543."""
-    found = {}
-    for name, path in RESTORE_WADS.items():
-        if not path.exists():
-            sys.exit(f"refusing: the restore WAD {path} is missing")
-        data = path.read_bytes()
-        want = OHBC_ID if name == "OHBC" else LULZ_ID
-        if wad_title(data) != (want, RESTORE_VERSION):
-            sys.exit(f"refusing: {path} reads {wad_title(data)}, not title {want:#x} version {RESTORE_VERSION}")
-        found[name] = (path, hashlib.sha256(data).hexdigest())
-        print(f"restore WAD {name}: version {RESTORE_VERSION} ({RESTORE_VERSION:#06x}), sha256 {found[name][1]}")
-    return found
+def restore_wad_version(path):
+    """The TMD version of the OHBC restore WAD at path. Exits when it is
+    missing or is not an OHBC WAD."""
+    path = pathlib.Path(path)
+    if not path.exists():
+        sys.exit(f"refusing: the restore WAD {path} is missing")
+    data = path.read_bytes()
+    fields = wad_title(data)
+    if fields is None or fields[0] != OHBC_ID:
+        sys.exit(f"refusing: {path} reads {fields}, not an OHBC WAD")
+    print(f"restore WAD: version {fields[1]} ({fields[1]:#06x}), sha256 {hashlib.sha256(data).hexdigest()}")
+    return fields[1]
 
 
 def cases_text():
@@ -155,15 +161,15 @@ def cases_text():
         f"case {n} {TESTDIR}/{n}.wad {TESTDIR}/{n}.wad.sig {expect}\n" for n, expect, _ in INSTALL_CASES)
 
 
-def check_install_report(text, lulz_version, up_version=UP_VERSION):
-    """Checks wiiupdate_install_app's report from the real Wii. Returns a
-    list of (name, ok, detail); the detail is empty when it passed."""
+def check_install_report(text, lulz_version, start, up_version=UP_VERSION):
+    """Checks wiiupdate_install_app's report from the real Wii, where OHBC
+    held version start before the run. Returns a list of (name, ok, detail);
+    the detail is empty when it passed."""
     checks = []
 
     def check(name, ok, detail=""):
         checks.append((name, bool(ok), "" if ok else detail))
 
-    start = RESTORE_VERSION
     new = packed(up_version)
     rows = {}
     for m in re.finditer(r"^RESULT (\d+) (\w+) (PASS|FAIL) expect=(\w+) outcome=(\d+) \((.*?)\) "
@@ -232,10 +238,9 @@ def answers():
 
 
 def find_dol(rel):
-    for base in (root, MAIN_CHECKOUT):
-        if (base / rel).exists():
-            return base / rel
-    sys.exit(f"refusing: {rel} is built nowhere (make -C {pathlib.Path(rel).parent})")
+    if (root / rel).exists():
+        return root / rel
+    sys.exit(f"refusing: {rel} is not built (make -C {pathlib.Path(rel).parent})")
 
 
 def launch(dol, *args, wait_s=300):
@@ -246,45 +251,57 @@ def launch(dol, *args, wait_s=300):
     tool("wait", str(wait_s))
 
 
-def install_test():
+def install_test(restore):
     """The real install on the bench Wii, and the way back.
 
     WRITES THE NAND of 192.168.8.213: /title/00010001/4f484243 (OHBC: content
     and TMD) and /ticket/00010001/4f484243.tik by the test install, then the
-    same again when HBC 1.15.15 is put back. LULZ is never written: other
-    jobs install their own HBC there, so it is only checked to be unchanged.
-    The restore WAD (hbc-reborn-1.15.15-OHBC.wad in RESTORE_DIR, built from
-    develop 25c23d4, outside git) is needed.
+    same again when the OHBC that was there is put back. LULZ is never
+    written: other jobs install their own HBC there, so it is only checked to
+    be unchanged. restore is the OHBC WAD of the installed version, a path on
+    the PC or sd:/... on the Wii's SD card.
 
-      1. refuse unless this is a queue job on 192.168.8.213, the restore WADs
-         read version 2543, and the tools exist;
+      1. refuse unless this is a queue job on 192.168.8.213 and the tools
+         exist; fetch the restore WAD and read its version;
       2. back up the OHBC and LULZ title folders and /ticket/00010001 to the
-         job's output, read-only (nandget --unlock); OHBC must read 2543 or
-         nothing is written;
+         job's output, read-only (nandget --unlock); the installed OHBC must
+         read the restore WAD's version, older than UP_VERSION, or nothing
+         is written;
       3. put the blobs and cases.txt on the SD card, run the app on HBC's own
          IOS (so the real sigcheck lift runs): the refusals first, then the
          good install of UP_VERSION; check its report;
-      4. ALWAYS, even after a failure: install the 1.15.15 OHBC WAD again
-         with wadinstall on IOS 249, then check OHBC reads 2543, LULZ reads
-         what it did before, and HBC answers.
+      4. ALWAYS, even after a failure: install the restore WAD again with
+         wadinstall on IOS 249, then check OHBC reads its old version, LULZ
+         reads what it did before, and HBC answers.
     Returns (checks, ok): the (name, passed, detail) list."""
     wii = os.environ.get("WII_BENCH_IP")
     if wii != BENCH_WII or not os.environ.get("WII_BENCH_JOB_START"):
         sys.exit(f"refusing: --install writes the NAND: run it as a wii-bench queue job on {BENCH_WII} "
                  f"(queue with --wii devwii); WII_BENCH_IP is {wii!r}")
+    if not restore:
+        sys.exit("refusing: --install needs --restore WAD, the OHBC WAD of the installed version")
     out = pathlib.Path(os.environ.get("WII_BENCH_OUT", "."))
     out.mkdir(parents=True, exist_ok=True)
-    wads = restore_wads()
-    nandget = find_dol("tests/nandget/nandget.dol")
-    wadinstall = find_dol("tests/wadinstall/wadinstall.dol")
-    app = root / "tests" / "wiiupdate_install_app" / "wiiupdate_install_app.dol"
-    if not app.exists():
-        sys.exit(f"refusing: {app} is missing: make -C tests/wiiupdate_install_app")
-    blobs = out / "blobs"
-    subprocess.run([PY, str(root / "tests" / "make_update_blobs.py"), str(blobs), "--up", UP_VERSION], check=True)
-    (blobs / "cases.txt").write_text(cases_text(), newline="\n")
+    nandget = find_dol("tests/apps/nandget/nandget.dol")
+    wadinstall = find_dol("tests/apps/wadinstall/wadinstall.dol")
+    app = find_dol("tests/apps/wiiupdate_install_app/wiiupdate_install_app.dol")
     if not answers():
         sys.exit("refusing: HBC does not answer on the Wii")
+    if restore.startswith("sd:/"):
+        restore_sd = restore
+        restore_pc = out / "restore" / restore.rsplit("/", 1)[-1]
+        restore_pc.parent.mkdir(parents=True, exist_ok=True)
+        tool("get", restore_sd, str(restore_pc))
+    else:
+        restore_pc = pathlib.Path(restore)
+        restore_sd = f"sd:/wad/{restore_pc.name}"
+    start = restore_wad_version(restore_pc)
+    if start >= packed(UP_VERSION):
+        sys.exit(f"refusing: the installed version {start} is not older than the test blob's {packed(UP_VERSION)}")
+    blobs = out / "blobs"
+    subprocess.run([PY, str(root / "tests" / "lib" / "make_update_blobs.py"), str(blobs), "--up", UP_VERSION,
+                    "--have", unpacked(start)], check=True)
+    (blobs / "cases.txt").write_text(cases_text(), newline="\n")
 
     checks = []
 
@@ -315,7 +332,8 @@ def install_test():
             return checks, False
     tmd = out / "backup" / "ohbc_content" / "title.tmd"
     fields = tmd_fields(tmd.read_bytes()) if tmd.exists() else None
-    record(f"the backed-up OHBC TMD reads version {RESTORE_VERSION}", fields == (OHBC_ID, RESTORE_VERSION), str(fields))
+    record(f"the backed-up OHBC TMD reads version {start}, as the restore WAD", fields == (OHBC_ID, start),
+           str(fields))
     lulz = -1  # LULZ is only read: whatever version it holds must be there at the end
     if have["LULZ"]:
         tmd = out / "backup" / "lulz_content" / "title.tmd"
@@ -324,7 +342,7 @@ def install_test():
         lulz = fields[1] if fields else -1
         print(f"LULZ holds version {lulz}; it is not written", flush=True)
     if not all(ok for _, ok, _ in checks):
-        print("the Wii does not hold HBC 1.15.15 as OHBC, as the restore expects: stopping before any write")
+        print("the installed OHBC is not the restore WAD's version: stopping before any write")
         return checks, False
 
     # 3 + 4. from here on, the restore always runs
@@ -335,20 +353,19 @@ def install_test():
         tool("get", f"{TESTDIR}/install_result.txt", str(out / "install_result.txt"))
         text = (out / "install_result.txt").read_text(errors="replace")
         print("-- install_result.txt --\n" + text, flush=True)
-        for name, ok, detail in check_install_report(text, lulz):
+        for name, ok, detail in check_install_report(text, lulz, start):
             if not have["LULZ"] and name.startswith("LULZ"):
                 continue
             record(name, ok, detail)
     except BaseException as e:  # noqa: BLE001 - the restore below must run after anything
         record("the install run completed", False, repr(e))
     finally:
-        print("-- restore: HBC 1.15.15 back into the NAND --", flush=True)
+        print(f"-- restore: OHBC version {start} back into the NAND --", flush=True)
         try:
             tool("wait", "120", check=False)
-            path = wads["OHBC"][0]
-            sd = f"sd:/wad/{path.name}"
-            tool("put", str(path), sd)
-            launch(wadinstall, sd, "249", wait_s=300)
+            if not restore.startswith("sd:/"):
+                tool("put", str(restore_pc), restore_sd)
+            launch(wadinstall, restore_sd, "249", wait_s=300)
             tool("get", "sd:/wadinstall/result.txt", str(out / "restore-OHBC.txt"))
             rtext = (out / "restore-OHBC.txt").read_text(errors="replace")
             record("restore OHBC: wadinstall reports done", rtext.rstrip().endswith("done"), rtext[-300:])
@@ -359,7 +376,7 @@ def install_test():
             tool("get", f"{TESTDIR}/install_result.txt", str(out / "restore_check.txt"))
             rtext = (out / "restore_check.txt").read_text(errors="replace")
             print("-- restore_check.txt --\n" + rtext, flush=True)
-            for name, want in (("OHBC", RESTORE_VERSION), ("LULZ", lulz)):
+            for name, want in (("OHBC", start), ("LULZ", lulz)):
                 if not have[name]:
                     continue
                 m = re.search(rf"^INFO {name} version at start (-?\d+)", rtext, re.M)
@@ -369,7 +386,7 @@ def install_test():
         except BaseException as e:  # noqa: BLE001
             record("the restore completed", False, repr(e))
             print("THE RESTORE DID NOT FINISH: the Wii may hold the test version of OHBC. Put "
-                  f"{RESTORE_WADS['OHBC']} back with tests/wadinstall on IOS 249; "
+                  f"{restore_sd} back with tests/apps/wadinstall on IOS 249; "
                   f"the backup is in {out / 'backup'}.", flush=True)
     return checks, all(ok for _, ok, _ in checks)
 
@@ -390,7 +407,8 @@ def on_wii():
 
 
 def in_dolphin():
-    sys.path.insert(0, str(root / "tests"))
+    sys.path.insert(0, str(root / "tests" / "lib"))
+    import testenv  # noqa: F401
     import dolphin_smoke
 
     run = dolphin_smoke.Dolphin(APP, sd=True, net=False)
@@ -411,14 +429,15 @@ def in_dolphin():
 
 def main():
     if "--install" in sys.argv:
-        checks, ok = install_test()
+        restore = sys.argv[sys.argv.index("--restore") + 1] if "--restore" in sys.argv[:-1] else None
+        checks, ok = install_test(restore)
         print("-- summary --")
         for name, passed, _ in checks:
             print(("PASS: " if passed else "FAIL: ") + name)
         print("PASS" if ok else "FAIL")
         return 0 if ok else 1
     if not APP.exists():
-        sys.exit(f"{APP} is missing: make -C tests/wiiupdate_app")
+        sys.exit(f"{APP} is missing: make -C tests/apps/wiiupdate_app")
     text = in_dolphin() if "--dolphin" in sys.argv else on_wii()
     print("-- result.txt --\n" + (text or "(none)"), flush=True)
     ok = bool(text) and check_report(text)

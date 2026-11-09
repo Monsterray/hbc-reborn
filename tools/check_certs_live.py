@@ -9,9 +9,12 @@ of certs.h at a time (hostname checked, certificate dates checked), and prints
 which roots verify it. A host with no root marked OK needs certs.h
 regenerated (tools/gen_certs.py). Exit status 0 when every host has one.
 
-Not part of the test suite: it needs the network. tests/test_wiiupdate.py
-checks certs.h offline. Needs `cryptography` only for the root names.
+Not part of the test suite: it needs the network. tests/host/test_wiiupdate.py
+checks certs.h offline.
+
+exit status: 0 every host verifies with a root of certs.h, 1 one does not.
 """
+import argparse
 import re
 import socket
 import ssl
@@ -60,7 +63,10 @@ def verifies(host, der, timeout=10):
         return False, str(e)
 
 
-def main():
+def main(argv=None):
+    argparse.ArgumentParser(description=__doc__.split("\n\n")[0],
+                            epilog=__doc__.split("\n\n", 1)[1],
+                            formatter_class=argparse.RawDescriptionHelpFormatter).parse_args(argv)
     roots = load_roots()
     bad = 0
     for host in HOSTS:

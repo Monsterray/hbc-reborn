@@ -15,7 +15,9 @@ import tempfile
 import sys
 import unittest
 
-root = pathlib.Path(__file__).resolve().parents[1]
+root = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root / "tests" / "lib"))
+import testenv  # noqa: E402,F401  tools/ and every test layer on sys.path
 CC = os.environ.get("CC") or shutil.which("clang") or shutil.which("gcc") or shutil.which("cc")
 
 
@@ -61,9 +63,9 @@ class WiiUpdateReleaseTest(unittest.TestCase):
             path = pathlib.Path(tmp, "reply.json")
             path.write_bytes((reply if isinstance(reply, str) else json.dumps(reply, indent=1)).encode())
             subprocess.run([CC, "-O2", "-Wall", "-Werror", "-D_CRT_SECURE_NO_WARNINGS",
-                            "-I", str(root / "tests/wiiupdate_host/include"),
+                            "-I", str(root / "tests/host/wiiupdate_host/include"),
                             "-I", str(root / "sdk/wiiupdate"),
-                            str(root / "tests/wiiupdate_host/test.c"),
+                            str(root / "tests/host/wiiupdate_host/test.c"),
                             str(root / "sdk/wiiupdate/release.c"), "-o", str(exe)],
                            check=True, env=dict(os.environ, TMP=tmp, TEMP=tmp, TMPDIR=tmp))
             out = subprocess.run([str(exe), str(path), suffix, *versions], check=True,
@@ -113,6 +115,24 @@ class WiiUpdateReleaseTest(unittest.TestCase):
                                      "-OHBC.wad")
         self.assertEqual((r, tag), (0, "v1.0.0"))
 
+    def test_a_cut_url_or_tag_is_not_used(self):
+        # A URL or tag longer than its buffer (wiiupdate.h: 512 and 48) is not
+        # taken cut short: that release is skipped for the next one.
+        long_name = "h" * 520 + "-OHBC.wad"
+        reply = [release("v2.0.0", with_sigs(long_name)), release("v1.0.0", with_sigs("h-OHBC.wad"))]
+        result, tag, url, *_ = self.run_parser(reply, "-OHBC.wad")
+        self.assertEqual((result, tag), (0, "v1.0.0"))
+        self.assertTrue(url.endswith("/h-OHBC.wad"))
+        reply = [release("v2.0.0" + "0" * 60, with_sigs("a-OHBC.wad")), release("v1.0.0", with_sigs("h-OHBC.wad"))]
+        result, tag, *_ = self.run_parser(reply, "-OHBC.wad")
+        self.assertEqual((result, tag), (0, "v1.0.0"))
+
+    def test_long_notes_are_cut_not_refused(self):
+        reply = [release("v1.0.0", with_sigs("h-OHBC.wad"), body="x" * 5000)]
+        result, tag, _, _, notes, _ = self.run_parser(reply, "-OHBC.wad")
+        self.assertEqual((result, tag), (0, "v1.0.0"))
+        self.assertEqual(notes, "x" * 2047)
+
     def wad_size_of(self, size_json):
         # One release whose WAD asset has the given raw JSON for "size" (None: no member).
         member = "" if size_json is None else '"size": %s, ' % size_json
@@ -156,7 +176,6 @@ class WiiUpdateVerifyTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         try:
-            sys.path.insert(0, str(root / "tools"))
             import wadsign
         except ImportError:
             raise unittest.SkipTest("no cryptography module")
@@ -171,9 +190,9 @@ class WiiUpdateVerifyTest(unittest.TestCase):
             objs.append(str(obj))
         cls.exe = tmp / "verify_test"
         subprocess.run([CC, "-O1", "-Wall", "-Werror", "-D_CRT_SECURE_NO_WARNINGS", *MBEDTLS_FLAGS,
-                        "-I", str(root / "tests/wiiupdate_host/include"),
+                        "-I", str(root / "tests/host/wiiupdate_host/include"),
                         str(root / "sdk/wiiupdate/verify.c"),
-                        str(root / "tests/wiiupdate_host/verify_test.c"), *objs,
+                        str(root / "tests/host/wiiupdate_host/verify_test.c"), *objs,
                         "-o", str(cls.exe)], check=True)
         cls.key = wadsign.ec.generate_private_key(wadsign.ec.SECP256R1())
         cls.wad = os.urandom(70000)
@@ -247,9 +266,9 @@ class WiiUpdateMiscTest(unittest.TestCase):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.exe = pathlib.Path(cls.tmp.name, "misc_test.exe" if os.name == "nt" else "misc_test")
         subprocess.run([CC, "-O1", "-Wall", "-Werror", "-D_CRT_SECURE_NO_WARNINGS", *MBEDTLS_FLAGS,
-                        "-I", str(root / "tests/wiiupdate_host/include"),
+                        "-I", str(root / "tests/host/wiiupdate_host/include"),
                         "-I", str(root / "channel/channelapp/source"),
-                        str(root / "tests/wiiupdate_host/misc_test.c"),
+                        str(root / "tests/host/wiiupdate_host/misc_test.c"),
                         str(root / "sdk/wiiupdate/url.c"), str(root / "sdk/wiiupdate/tlsverify.c"),
                         str(root / "channel/channelapp/source/sigscan.c"), "-o", str(cls.exe)],
                        check=True, env=dict(os.environ, TMP=cls.tmp.name, TEMP=cls.tmp.name,
@@ -422,6 +441,64 @@ class WiiUpdateMiscTest(unittest.TestCase):
         # Two of each is the most there can be.
         self.assertEqual(self.scan(two + self.B + self.B), (4, [0, 4, 8, 12]))
 
+    # The table of checked IOS builds (sigscan.c): IOS 58 v6175's one site,
+    # 20 07 4B 0B at 0x93A75626, with the 16 bytes before and after it as the
+    # dev Wii's probe read them (bench job 20261109-093314-9a8fe6).
+    SITE = 0x93A75626
+    AROUND = bytes.fromhex("20003101 2913d9f1 2800d001 2000e000 20074b0b 449dbc78 469846a1 46aa46b3")
+
+    def known(self, data, base, ios=58, rev=6175):
+        path = pathlib.Path(self.tmp.name, "known.bin")
+        path.write_bytes(data)
+        r = subprocess.run([str(self.exe), "known", str(ios), str(rev), hex(base), str(path)], check=True,
+                           capture_output=True).stdout.decode().split()
+        return int(r[0].split("=")[1]), int(r[1].split("=")[1])
+
+    def ios58(self, at=0x400, around=None, size=0x1000):
+        """A piece of memory at base with the site's 32 bytes at offset at, so
+        the site is at base + at."""
+        data = bytearray(size)
+        data[at - 16:at + 16] = around or self.AROUND
+        return bytes(data), self.SITE - at
+
+    def test_known_build_is_taken(self):
+        data, base = self.ios58()
+        self.assertEqual(self.known(data, base), (1, 0))
+
+    def test_other_revision_or_version_is_refused(self):
+        data, base = self.ios58()
+        self.assertEqual(self.known(data, base, rev=6176), (1, -1))
+        self.assertEqual(self.known(data, base, ios=56, rev=6175), (1, -1))
+
+    def test_site_at_another_address_is_refused(self):
+        data, base = self.ios58()
+        self.assertEqual(self.known(data, base + 2), (1, -1))
+
+    def test_changed_byte_around_the_site_is_refused(self):
+        for i in (0, 15, 20, 31):
+            around = bytearray(self.AROUND)
+            around[i] ^= 0x01
+            data, base = self.ios58(around=bytes(around))
+            with self.subTest(byte=i):
+                self.assertEqual(self.known(data, base)[1], -1)
+
+    def test_an_extra_site_is_refused(self):
+        data, base = self.ios58()
+        data = bytearray(data)
+        data[0x800:0x804] = self.B
+        self.assertEqual(self.known(bytes(data), base), (2, -1))
+
+    def test_already_patched_site_is_not_found(self):
+        # Another program's patch (7 -> 0) is not ours to touch: no site, nothing patched.
+        around = bytearray(self.AROUND)
+        around[17] = 0x00
+        data, base = self.ios58(around=bytes(around))
+        self.assertEqual(self.known(data, base), (0, -1))
+
+    def test_site_at_the_edge_has_no_context(self):
+        data, base = self.ios58(at=16)
+        self.assertEqual(self.known(data[8:], base + 8), (1, -1))
+
 
 class WiiUpdateCertsTest(unittest.TestCase):
     """certs.h, offline: the roots parse, are the ones named, are in date, and
@@ -445,7 +522,6 @@ class WiiUpdateCertsTest(unittest.TestCase):
             from cryptography import x509
         except ImportError:
             raise unittest.SkipTest("no cryptography module")
-        sys.path.insert(0, str(root / "tools"))
         import check_certs_live
         cls.x509 = x509
         cls.roots = check_certs_live.load_roots()

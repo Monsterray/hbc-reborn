@@ -2,14 +2,16 @@
 // channel/channelapp/source/sigscan.c looks for). It writes nothing to IOS's
 // memory. The one write is to the MEM2_PROT hardware register (0x0D8B420A),
 // set to 2 for the second and third scans and put back, the same step
-// nandperm.c and tests/nandget --unlock take before reading or patching IOS.
+// nandperm.c and tests/apps/nandget --unlock take before reading or patching IOS.
 //
 // Each scan covers 0x90000000-0x94000000 in 64 KB pieces, at every byte
 // offset, and counts:
 //   exact7    20 07 23 A2   and   20 07 4B 0B  (what sigscan.c wants), split
 //             into even and odd addresses
 //   variant   20 xx 23 A2   and   20 xx 4B 0B  (any xx, any alignment)
-// with the first hits printed with their address and 8 bytes of context.
+// with the first hits printed with their address and 8 bytes, then the 64
+// bytes around each (32 before, 32 from the hit), read from the same mirror:
+// nandperm.c's table of known IOS builds pins a site by those bytes.
 // Scan A: MEM2_PROT as found, read through the uncached mirror (0xD...).
 // Scan B: MEM2_PROT = 2, uncached.  Scan C: MEM2_PROT = 2, cached (0x9...),
 // the way nandperm.c reads.  Report: sd:/sigscan_probe/report.txt.
@@ -49,6 +51,23 @@ static void say(const char *fmt, ...)
 	if (report) {
 		fputs(t, report);
 		fflush(report);
+	}
+}
+
+// The 64 bytes from 32 before the hit, read straight from memory.
+static void context(u32 phys, bool cached)
+{
+	const u8 *q = (const u8 *)((cached ? 0x80000000u : 0xC0000000u) + phys - 32);
+	int row, j;
+
+	if (phys < LO + 32 || phys + 32 > HI)
+		return;
+	for (row = 0; row < 4; ++row) {
+		char line[80], *o = line;
+
+		for (j = 0; j < 16; ++j)
+			o += sprintf(o, "%02x%s", q[row * 16 + j], j == 15 ? "" : " ");
+		say("    %+3d: %s\n", row * 16 - 32, line);
 	}
 }
 
@@ -93,6 +112,7 @@ static void scan(const char *name, bool cached)
 					    k ? "20 xx 4B 0B" : "20 xx 23 A2", 0x80000000u + a + i,
 					    (u32)(0x80000000u + a + i) < heap ? "below heap start" : "above heap start",
 					    q[0], q[1], q[2], q[3], q[4], q[5], q[6], q[7], e ? "  EXACT" : "");
+					context(a + i, cached);
 				}
 			}
 		}
@@ -127,8 +147,8 @@ int main(void)
 		mkdir("sd:/sigscan_probe", 0777);
 		report = fopen("sd:/sigscan_probe/report.txt", "w");
 	}
-	say("sigscan_probe (read-only): IOS %d, AHBPROT %s, 0x80003130 = 0x%08x, 0x80003134 = 0x%08x\n",
-	    IOS_GetVersion(), read32(0x0d800064) == 0xffffffff ? "open" : "closed",
+	say("sigscan_probe (read-only): IOS %d v%d, AHBPROT %s, 0x80003130 = 0x%08x, 0x80003134 = 0x%08x\n",
+	    IOS_GetVersion(), IOS_GetRevision(), read32(0x0d800064) == 0xffffffff ? "open" : "closed",
 	    (unsigned)*(u32 *)0x80003130, (unsigned)*(u32 *)0x80003134);
 	prot = read16(MEM2_PROT);
 	say("MEM2_PROT at start 0x%04x\n", prot);

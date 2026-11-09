@@ -16,9 +16,9 @@ import sys
 import tempfile
 import unittest
 
-root = pathlib.Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(root / "tools"))
-sys.path.insert(0, str(root / "tests"))
+root = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root / "tests" / "lib"))
+import testenv  # noqa: E402,F401  tools/ and every test layer on sys.path
 import release_sign as rs  # noqa: E402
 
 try:

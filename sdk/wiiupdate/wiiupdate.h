@@ -180,7 +180,7 @@ s32 wiiupdate_title_version(u64 title_id);
 
 // Installs a WAD held in memory through ES: its ticket, its TMD, then each
 // content in 32 KiB pieces, as RiftWii's channel installer and
-// tests/wadinstall do. Any failure before the last step cancels the
+// tests/apps/wadinstall do. Any failure before the last step cancels the
 // install, so the title already on the console stays as it was; a failed
 // first install also takes its new ticket away again. The stored TMD is
 // read back at the end and must carry the WAD's version. progress (may be

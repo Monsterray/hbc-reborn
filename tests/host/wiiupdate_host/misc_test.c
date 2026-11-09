@@ -54,6 +54,22 @@ int main(int argc, char **argv) {
 		printf("count=%d\n", r);
 		for (i = 0; i < r; ++i)
 			printf("at=%u\n", (unsigned) offsets[i]);
+	} else if (!strcmp(argv[1], "known") && argc == 6) {
+		// known IOS REVISION BASE FILE: the scan, then the check against the
+		// table of checked IOS builds, with FILE's first byte at address BASE.
+		static unsigned char buf[1 << 16];
+		size_t offsets[SIGSCAN_MAX_SITES], n;
+		FILE *f = fopen(argv[5], "rb");
+		int r;
+
+		if (!f)
+			return 2;
+		n = fread(buf, 1, sizeof(buf), f);
+		fclose(f);
+		r = sigscan_find(buf, n, offsets);
+		printf("count=%d\n", r);
+		printf("known=%d\n", sigscan_known(atoi(argv[2]), atoi(argv[3]), buf, n,
+										   strtoul(argv[4], NULL, 0), offsets, r));
 	} else {
 		return 2;
 	}

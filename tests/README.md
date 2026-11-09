@@ -44,6 +44,7 @@ test's own docstring: edit the docstring, then run the script.
 | [`test_overlay_ui.py`](host/test_overlay_ui.py) | Build tests/host/overlay_preview/preview.c with the host compiler and check that the overlay's scripted walk through every menu reaches each page and closes. |
 | [`test_panic_host.py`](host/test_panic_host.py) | Build tests/host/panic_host/test.c on the host: the crash screen's plain logic (channel/channelapp/source/panic_core.h: where a stack walk may read, the backtrace, the cause text, the crash block `hbc.py crash` reads) and the stub's IPC wait (channel/channelapp/stub/ipc_wait.h: a limit, late replies taken). |
 | [`test_pywii.py`](host/test_pywii.py) | Python 3 checks for PyWii that need no Wii keys. |
+| [`test_release_sign.py`](host/test_release_sign.py) | tools/release_sign.py, the parts that do not need gh: the SHA256SUMS check, the WAD's title ID and version check, the .sig names against what HBC asks for (checked with HBC's own release.c, built on the host), and the refusal of a key inside a git checkout. |
 | [`test_sideways_remote.py`](host/test_sideways_remote.py) | The agent's Sideways remote (sdk/hbc_agent/sideways.h) on synthetic accelerometer reports: when a remote counts as sideways, and its D-pad turned. |
 | [`test_slotled.py`](host/test_slotled.py) | The slot light library (sdk/slotled) on a PC: brightness, the effect builders and the step engine, and the SYSCONF patcher. |
 | [`test_stationery.py`](host/test_stationery.py) | tools/msgboard/stationery.py: the board data that gives a Message Board letter its own stationery, icon and sound (docs/mboard/storage.md). |
@@ -52,14 +53,17 @@ test's own docstring: edit the docstring, then run the script.
 | [`test_transfer_name.py`](host/test_transfer_name.py) | Compile the transfer label selector used by HBC and the in-app agent. |
 | [`test_usbguard.py`](host/test_usbguard.py) | The stuck-USB guard (sdk/usbguard) on a PC: the phases and their timing, a retry after a replug, the free path and the no-AHBPROT path. |
 | [`test_way_out.py`](host/test_way_out.py) | Build sdk/hbc_agent/way_out.c on the host and run it against a model of the Wii's IPC registers (tests/host/way_out_host/test.c), after Dolphin's WiiIPC: a healthy IOS leaves through the reload stub (late replies drained first); a close that never replies launches HBC through ES (the stub's title, then OHBC, then LULZ); a launch that does not go ahead resets the Wii through STM while IOS still acks, then through HW_RESETS with AHBPROT open (never on a vWii); an IOS that acks nothing resets through HW_RESETS; and with a reset in the last 10 minutes, or nothing working, it falls back on the stub. |
+| [`test_wii_wiiupdate_install.py`](host/test_wii_wiiupdate_install.py) | Host tests for the parsing in tests/wii/wii_wiiupdate.py's --install: the WAD's TMD version (what the restore WADs must read), the install app's report and nandget's backup report. |
 | [`test_wiibench.py`](host/test_wiibench.py) | Check tools/wii-bench/wiibench.py's queue handling without a Wii. |
 | [`test_wiispk.py`](host/test_wiispk.py) | Build sdk/wiispk on the host and check its WAV reader, resampler and ADPCM encoder: a 44.1 kHz stereo WAV with a 1 kHz tone and a 4.6 kHz tone (which would fold onto 1.4 kHz at 6 kHz without the low-pass) must come out as 6 kHz mono with the 1 kHz tone kept, the 4.6 kHz one gone, and the encoder at least as good as libogc's. |
+| [`test_wiiupdate.py`](host/test_wiiupdate.py) | Build sdk/wiiupdate's release.c on the host and check what it picks from a GitHub /releases reply: the highest-numbered release that is neither a draft nor a prerelease and has a WAD for the channel's title and a detached signature beside it, with its notes unescaped, and its version comparison. |
 | [`test_wiki.py`](host/test_wiki.py) | tools/wiki.py: every published doc exists, every link on every page works on the wiki (a page of its own, or a GitHub URL), and the sidebar lists every page. |
 | [`test_workstation_paths.py`](host/test_workstation_paths.py) | No paths of one workstation: no tracked text file names a project, tool or home folder of one PC (C:/projects/..., /c/tools/..., /mnt/c/..., a C:/Python3xx), so the project works on anyone's workstation. |
 | [`usbguard_host/`](host/usbguard_host/) | sdk/usbguard on a PC (tests/host/test_usbguard.py drives it): fake EHCI registers, fake calls that block, fail or return late, and scripted pulls, replugs and frees from on_wait. |
 | [`way_out_host/`](host/way_out_host/) | sdk/hbc_agent/way_out.c on a PC, against a model of the Wii's IPC registers and of IOS answering, or not: each scenario checks which way out the agent takes and what it notes. |
 | [`wiipax_section_bounds.c`](host/wiipax_section_bounds.c) | define main wiipax_tool_main include "../wiipax/client/main.c" undef main |
 | [`wiispk_host/`](host/wiispk_host/) | Host test for sdk/wiispk: loads a WAV, checks the resampler's low-pass, and measures the ADPCM encoder against two models of the speaker's decoder. |
+| [`wiiupdate_host/`](host/wiiupdate_host/) | sdk/wiiupdate/release.c on the host: reads a /releases reply from a file and prints what it picks, then compares the versions given after it. |
 
 ## dolphin/: Dolphin, in a throwaway profile
 
@@ -83,6 +87,7 @@ test's own docstring: edit the docstring, then run the script.
 | [`dolphin_transfer_progress.py`](dolphin/dolphin_transfer_progress.py) | HBC's transfer line in Dolphin, with Options > Progress set to Circle: the retail WAD in a throwaway NAND and an emulated SD card. |
 | [`dolphin_usbguard.py`](dolphin/dolphin_usbguard.py) | tests/apps/usbguard_app's `check` in Dolphin: with a healthy USB (Dolphin has no drive and nothing stuck), every sdk/usbguard wrapper answers as the plain call would. |
 | [`dolphin_way_out.py`](dolphin/dolphin_way_out.py) | The agent's way out (sdk/hbc_agent/way_out.c) in Dolphin, from the retail WAD installed in a throwaway profile, with tests/apps/agent_app's wayout mode: hbc_agent_fatal_now() with the agent's test bits, then the way HBC reports and the kept log's steps. |
+| [`dolphin_wiiupdate_install.py`](dolphin/dolphin_wiiupdate_install.py) | End-to-end test of the update install in Dolphin, with no real Wii. |
 | [`dolphin_wpad_queue.py`](dolphin/dolphin_wpad_queue.py) | Check that every Wii Remote slot has a command queue, in Dolphin. |
 
 ## wii/: A real Wii
@@ -120,12 +125,14 @@ Through the bench queue (see [CONTRIBUTING.md](../CONTRIBUTING.md#testing)). Tes
 | [`wii_overlay_speed.py`](wii/wii_overlay_speed.py) | How fast HBC's HOME overlay draws: the first opening after HBC starts, then later ones (HBCS "overlay": frames drawn, average and worst time each). |
 | [`wii_put_readback.py`](wii/wii_put_readback.py) | hbc.py put and sync reading each upload back (PR 2), on a Wii, as a queue job, against the HBC that is running (nothing is sent to it): |
 | [`wii_receive_caption.py`](wii/wii_receive_caption.py) | The Wiiload receive dialog's heading (PR 8), on a Wii, as a queue job: this tree's HBC (channel DOL, through the installed HBC) is sent the agent app as hbctest-recv/boot.dol, padded with 8 MiB so the dialog stays up. |
+| [`wii_sigscan_probe.py`](wii/wii_sigscan_probe.py) | Read-only probe of IOS's signature-check sites on the bench Wii. |
 | [`wii_slotled.py`](wii/wii_slotled.py) | The slot light library (sdk/slotled) on the bench Wii, as queue jobs. |
 | [`wii_transfer_progress.py`](wii/wii_transfer_progress.py) | HBC's transfer line and Options > Progress on a Wii, as a queue job: this tree's HBC (channel DOL, through the installed HBC). |
 | [`wii_upload_popups.py`](wii/wii_upload_popups.py) | Check that popups an upload raises close themselves and report back. |
 | [`wii_usb2.py`](wii/wii_usb2.py) | Both USB drives through HBC (usbmsd.c): "usb" and "usb2". |
 | [`wii_usbguard.py`](wii/wii_usbguard.py) | sdk/usbguard on a Wii with a really stuck USB drive. |
 | [`wii_way_out.py`](wii/wii_way_out.py) | The agent's way out (sdk/hbc_agent/way_out.c) on a real Wii, from a bench queue job. |
+| [`wii_wiiupdate.py`](wii/wii_wiiupdate.py) | sdk/wiiupdate's HTTPS on the bench Wii, read-only (tests/apps/wiiupdate_app). |
 
 ## apps/: The Wii, sent by the tests above
 
@@ -146,9 +153,12 @@ Through the bench queue (see [CONTRIBUTING.md](../CONTRIBUTING.md#testing)). Tes
 | [`netblock/`](apps/netblock/) | Network block-size experiment: is the Wii's TCP throughput bound by the size of each IOS socket call? |
 | [`netlog_app/`](apps/netlog_app/) | Test app for the HBC network log: prints its arguments to the PC and exits. |
 | [`rtc_shift/`](apps/rtc_shift/) | Move the Wii's RTC (its battery-backed clock) by a number of seconds, then exit back to the loader. |
+| [`sigscan_probe/`](apps/sigscan_probe/) | Read-only probe for the signature-check sites in IOS's MEM2 (the patterns channel/channelapp/source/sigscan.c looks for). |
 | [`slotled_app/`](apps/slotled_app/) | Test app for sdk/slotled on a Wii (tests/wii/wii_slotled.py drives it). |
 | [`usbguard_app/`](apps/usbguard_app/) | Test app for sdk/usbguard on a Wii or in Dolphin (tests/dolphin/dolphin_usbguard.py drives the check; the stuck run is attended). |
 | [`wadinstall/`](apps/wadinstall/) | Install a WAD from the SD card through ES, for putting a fakesigned HBC build on the bench Wii without a WAD manager and a Wii Remote. |
+| [`wiiupdate_app/`](apps/wiiupdate_app/) | Read-only test of sdk/wiiupdate's HTTPS on a Wii (tests/wii/wii_wiiupdate.py drives it). |
+| [`wiiupdate_install_app/`](apps/wiiupdate_install_app/) | Install test for sdk/wiiupdate: the SAME verify and install steps as channel/channelapp/source/update.c's install_func, on blobs read from the SD card instead of downloaded (the download is tested by tests/apps/wiiupdate_app). |
 | [`wpad_queue_app/`](apps/wpad_queue_app/) | Starts WPAD and waits, for tests/dolphin/dolphin_wpad_queue.py to read the Wii Remotes' command queues from memory. |
 
 ## lib/: Imported by the tests
@@ -159,5 +169,6 @@ Through the bench queue (see [CONTRIBUTING.md](../CONTRIBUTING.md#testing)). Tes
 | --- | --- |
 | [`agent_checks.py`](lib/agent_checks.py) | Checks for sdk/hbc_agent, shared by tests/wii/wii_agent.py and tests/dolphin/dolphin_smoke.py --agent. |
 | [`make_index.py`](lib/make_index.py) | Write tests/README.md: every test, one line each, from its own docstring. |
+| [`make_update_blobs.py`](lib/make_update_blobs.py) | Makes the blobs for the update install test (tests/apps/wiiupdate_install_app). |
 | [`testenv.py`](lib/testenv.py) | Put tools/ and every test layer on sys.path, so tests and tools import each other by name (`import hbc`, `import dolphin_smoke`, `import agent_checks`). |
 | [`vffread.py`](lib/vffread.py) | Read a Wii VFF (cdb.vff, wc24recv.mbx): a FAT16 volume in a NAND file, geometry from its header. |

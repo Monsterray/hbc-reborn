@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Makes the blobs for the update install test (tests/wiiupdate_install_app).
+"""Makes the blobs for the update install test (tests/apps/wiiupdate_install_app).
 
 From the channel built here (channel/title: retail/cetk, retail/tmd, the
 contents), WADs of other title versions, signed with a THROWAWAY test key
@@ -13,7 +13,7 @@ project's. Each WAD has a .sig beside it. What each is for:
   wrongkey      `up`, signed by another key: refused
   shortsig      `up` with a 63-byte signature: refused
 
-usage: make_update_blobs.py OUTDIR [--key KEY.pem] [--up 1.15.31]
+usage: make_update_blobs.py OUTDIR [--key KEY.pem] [--up 1.15.31] [--have X.Y.Z]
 """
 
 import argparse
@@ -24,7 +24,7 @@ import subprocess
 import sys
 import tempfile
 
-root = pathlib.Path(__file__).resolve().parents[1]
+root = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(root / "tools"))
 import wadsign  # noqa: E402
 from cryptography.hazmat.primitives.asymmetric import ec  # noqa: E402
@@ -56,12 +56,14 @@ def main():
     ap.add_argument("outdir")
     ap.add_argument("--key", default=str(root / "keys" / "pr16-test.pem"))
     ap.add_argument("--up", default="1.15.31")
+    ap.add_argument("--have", help="the version installed on the Wii, for `same` and `down` "
+                                   "(the build's version by default)")
     args = ap.parse_args()
     out = pathlib.Path(args.outdir)
     out.mkdir(parents=True, exist_ok=True)
     key = wadsign.load(args.key)
     other = ec.generate_private_key(ec.SECP256R1())
-    have = build_version()
+    have = args.have or build_version()
     major, minor, patch = (int(x) for x in have.split("."))
     if patch == 0:
         sys.exit("the build's patch is 0: no lower version for the downgrade blob")

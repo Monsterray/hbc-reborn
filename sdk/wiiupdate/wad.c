@@ -1,6 +1,6 @@
 // A WAD installed through ES (wiiupdate.h), from memory. The steps are
 // RiftWii's channel installer's (github.com/KakarottoCake/Riftwii,
-// channel/installer/install.cpp) and tests/wadinstall's: the ticket, the
+// channel/installer/install.cpp) and tests/apps/wadinstall's: the ticket, the
 // TMD, each content in 32 KiB pieces, then the finish, cancelling on any
 // failure; a failed first install takes its ticket away again, so the
 // title does not look installed with no TMD; and the stored TMD is read

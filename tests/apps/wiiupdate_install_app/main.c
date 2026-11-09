@@ -1,10 +1,10 @@
 // Install test for sdk/wiiupdate: the SAME verify and install steps as
 // channel/channelapp/source/update.c's install_func, on blobs read from the SD
-// card instead of downloaded (the download is tested by tests/wiiupdate_app).
+// card instead of downloaded (the download is tested by tests/apps/wiiupdate_app).
 //
-// Unlike tests/wiiupdate_app this WRITES THE NAND (it installs a title). Run it
-// only in a throwaway Dolphin profile (tests/dolphin_wiiupdate_install.py) or,
-// by hand, on the bench Wii (tests/wii_wiiupdate.py --install, which backs the
+// Unlike tests/apps/wiiupdate_app this WRITES THE NAND (it installs a title). Run it
+// only in a throwaway Dolphin profile (tests/dolphin/dolphin_wiiupdate_install.py) or,
+// by hand, on the bench Wii (tests/wii/wii_wiiupdate.py --install, which backs the
 // title up first and puts the installed version back after).
 //
 // The public key is the test key's (-DTEST_KEY_HEADER=..., see the Makefile),
@@ -101,7 +101,7 @@ static int try_install(const u8 *wad, u32 wad_len, const u8 *sig, u32 sig_len, b
 	lifted = nand_sigcheck_lift();
 	*lifted_out = lifted;
 	if (!lifted && need_lift) {
-		snprintf(why, why_len, "ios_patch");
+		snprintf(why, why_len, "ios_patch: %s", nand_sigcheck_refusal());
 		return 2;
 	}
 	r = wiiupdate_wad_install(wad, wad_len, OHBC_ID, NULL, NULL, err, sizeof err);

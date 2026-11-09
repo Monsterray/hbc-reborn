@@ -1,4 +1,4 @@
-// Read-only test of sdk/wiiupdate's HTTPS on a Wii (tests/wii_wiiupdate.py
+// Read-only test of sdk/wiiupdate's HTTPS on a Wii (tests/wii/wii_wiiupdate.py
 // drives it). No update signature is checked (there is no signed release),
 // nothing is installed, and nothing is written to the NAND.
 //

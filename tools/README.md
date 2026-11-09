@@ -22,6 +22,19 @@ unless its row says so.
 | [`mii_res.py`](mii_res.py) | Studies a Wii's Mii face resource, `RFL_Res.dat` ([docs/mii/rendering.md](../docs/mii/rendering.md)). |
 | [`fix_line_endings.py`](fix_line_endings.py) | Brings a checkout made before 1.8.3 to LF line endings. |
 
+## Releases and updates
+
+How a release is built, signed and published is in
+[docs/releasing.md](../docs/releasing.md); what HBC checks before it installs
+one is in [sdk/wiiupdate](../sdk/wiiupdate/README.md).
+
+| Tool | What it does |
+| --- | --- |
+| [`release_sign.py`](release_sign.py) | On the owner's PC: packs both WADs of a CI-drafted release from CI's binaries, checks them, signs them, uploads them and publishes. Needs `gh`, `cryptography` and `pycryptodomex`. |
+| [`wadsign.py`](wadsign.py) | The update signing key (made with a passphrase) and the detached `.wad.sig` signatures HBC checks. Needs `cryptography`. |
+| [`gen_certs.py`](gen_certs.py) | Makes `sdk/wiiupdate/certs.h`, the root certificates the updater trusts, from the Mozilla CA bundle. |
+| [`check_certs_live.py`](check_certs_live.py) | Checks online that those roots still verify GitHub's hosts; run it before each release. |
+
 ## Message Board ([`msgboard/`](msgboard/))
 
 | Tool | What it does |

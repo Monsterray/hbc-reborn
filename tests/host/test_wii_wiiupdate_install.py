@@ -1,4 +1,4 @@
-"""Host tests for the parsing in tests/wii_wiiupdate.py's --install: the WAD's
+"""Host tests for the parsing in tests/wii/wii_wiiupdate.py's --install: the WAD's
 TMD version (what the restore WADs must read), the install app's report and
 nandget's backup report. No Wii is involved."""
 
@@ -6,8 +6,9 @@ import pathlib
 import sys
 import unittest
 
-root = pathlib.Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(root / "tests"))
+root = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root / "tests" / "lib"))
+import testenv  # noqa: E402,F401  tools/ and every test layer on sys.path
 import wii_wiiupdate as w  # noqa: E402
 
 
@@ -70,19 +71,28 @@ class WadTitleTest(unittest.TestCase):
         self.assertIsNone(w.wad_title(make_wad(w.OHBC_ID, 1)[:0x300]))
 
     def test_packed_version(self):
-        self.assertEqual(w.packed("1.15.15"), w.RESTORE_VERSION)
+        self.assertEqual(w.packed("1.15.15"), 2543)
         self.assertEqual(w.packed("1.15.31"), 2559)
+        for v in ("1.15.15", "1.15.20", "1.16.0", "1.15.31"):
+            self.assertEqual(w.unpacked(w.packed(v)), v)
 
-    def test_real_restore_wads_when_built(self):
-        for name, path in w.RESTORE_WADS.items():
-            if path.exists():
-                want = w.OHBC_ID if name == "OHBC" else w.LULZ_ID
-                self.assertEqual(w.wad_title(path.read_bytes()), (want, w.RESTORE_VERSION))
+    def test_restore_wad_version(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            ohbc = pathlib.Path(d) / "ohbc.wad"
+            ohbc.write_bytes(make_wad(w.OHBC_ID, 2548))
+            self.assertEqual(w.restore_wad_version(ohbc), 2548)
+            lulz = pathlib.Path(d) / "lulz.wad"
+            lulz.write_bytes(make_wad(w.LULZ_ID, 2548))
+            for bad in (lulz, pathlib.Path(d) / "missing.wad"):
+                with self.assertRaises(SystemExit) as cm:
+                    w.restore_wad_version(bad)
+                self.assertIn("refusing", str(cm.exception))
 
 
 class InstallReportTest(unittest.TestCase):
     def test_good_report_passes_every_check(self):
-        checks = w.check_install_report(report(), 2543)
+        checks = w.check_install_report(report(), 2543, 2543)
         self.assertEqual(failed(checks), [])
         self.assertEqual(len(checks), 13)
 
@@ -98,19 +108,19 @@ class InstallReportTest(unittest.TestCase):
             "app fails": dict(fails=1),
         }
         for label, kw in cases.items():
-            self.assertTrue(failed(w.check_install_report(report(**kw), 2543)), label)
+            self.assertTrue(failed(w.check_install_report(report(**kw), 2543, 2543)), label)
 
     def test_missing_lift_restored_line(self):
         text = report().replace("RESULT lift_restored PASS sites_found_again=2\n", "")
-        self.assertTrue(any("lift was put back" in n for n in failed(w.check_install_report(text, 2543))))
+        self.assertTrue(any("lift was put back" in n for n in failed(w.check_install_report(text, 2543, 2543))))
 
     def test_lift_not_restored(self):
         text = report().replace("lift_restored PASS sites_found_again=2", "lift_restored FAIL sites_found_again=0")
-        self.assertTrue(any("lift was put back" in n for n in failed(w.check_install_report(text, 2543))))
+        self.assertTrue(any("lift was put back" in n for n in failed(w.check_install_report(text, 2543, 2543))))
 
     def test_truncated_report(self):
         text = report().rsplit("done", 1)[0]
-        self.assertIn("the report ends in done", failed(w.check_install_report(text, 2543)))
+        self.assertIn("the report ends in done", failed(w.check_install_report(text, 2543, 2543)))
 
     def test_cases_file_order(self):
         lines = w.cases_text().splitlines()
@@ -161,7 +171,7 @@ class RefusalTest(unittest.TestCase):
             try:
                 os.environ.update(env)
                 with self.assertRaises(SystemExit) as cm:
-                    w.install_test()
+                    w.install_test("sd:/wad/x.wad")
                 self.assertIn("refusing", str(cm.exception))
             finally:
                 for k in ("WII_BENCH_IP", "WII_BENCH_JOB_START"):

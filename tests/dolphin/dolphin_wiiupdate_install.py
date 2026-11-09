@@ -4,7 +4,7 @@
 What it runs: the same verify + install code HBC's update.c uses
 (sdk/wiiupdate: wiiupdate_verify, wiiupdate_wad_install, and nandperm.c's
 sigcheck lift), on signed blobs read from the emulated SD card instead of
-downloaded, in tests/wiiupdate_install_app. The key is a throwaway test key
+downloaded, in tests/apps/wiiupdate_install_app. The key is a throwaway test key
 (keys/pr16-test.pem, git-ignored), never the project's.
 
   1. a throwaway Dolphin profile (-u) gets this build's retail WAD installed
@@ -23,12 +23,12 @@ fakesigned, which a real IOS accepts only with the signature check lifted
 (nandperm.c). There is no IOS code in the guest's memory to patch here, so the
 lift finds nothing and the app runs in "mode dolphin", where an install goes on
 without it. The install itself, the lift and the restore need the real Wii
-(tests/wii_wiiupdate.py --install). The pure scan that finds the patch sites is
-tested on the PC (tests/test_wiiupdate.py).
+(tests/wii/wii_wiiupdate.py --install). The pure scan that finds the patch sites is
+tested on the PC (tests/host/test_wiiupdate.py).
 
-usage: tests/dolphin_wiiupdate_install.py [--keep]
+usage: tests/dolphin/dolphin_wiiupdate_install.py [--keep]
 needs: channel/title/channel_retail.wad (make -C channel), the app
-       (make -C tests/wiiupdate_install_app), keys/pr16-test.pem.
+       (make -C tests/apps/wiiupdate_install_app), keys/pr16-test.pem.
 """
 
 import hashlib
@@ -39,13 +39,14 @@ import sys
 import tempfile
 import time
 
-root = pathlib.Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(root / "tests"))
+root = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root / "tests" / "lib"))
+import testenv  # noqa: E402,F401  tools/ and every test layer on sys.path
 import dolphin_smoke  # noqa: E402
 
 WAD = root / "channel" / "title" / "channel_retail.wad"
-APP = root / "tests" / "wiiupdate_install_app" / "wiiupdate_install_app.dol"
-MAKE_BLOBS = root / "tests" / "make_update_blobs.py"
+APP = root / "tests" / "apps" / "wiiupdate_install_app" / "wiiupdate_install_app.dol"
+MAKE_BLOBS = root / "tests" / "lib" / "make_update_blobs.py"
 SESSION_S = 45
 
 REFUSED = ["tampered", "wrongkey", "shortsig", "down", "same"]
