@@ -68,7 +68,7 @@ as an artifact; that one is not used by the PC.
    It asks twice for a passphrase (12 characters or more), refuses to
    overwrite a file, writes the key encrypted with it, and prints the
    `#define UPDATE_PUBLIC_KEY` block. A key made before passphrases (HBC
-   1.15.21) is encrypted in place, with the same public key, by
+   1.15.22) is encrypted in place, with the same public key, by
    `$PY tools/wadsign.py encrypt "$KEY"`; `release_sign.py` refuses a key
    without a passphrase except in a dry run. `$PY tools/wadsign.py pubkey
    "$KEY"` prints the block again. The public block goes into

@@ -67,6 +67,29 @@ an app's details open, plug it back in, then close the details.
 The keyboard works but needs a lot more bindings to feel right (Monty,
 2026-11-02). The HOME menu inside apps does not read it yet.
 
+### Signed updates: what is still open
+
+From 1.15.22 ([docs/history/1.15.md](history/1.15.md), "1.15.22").
+
+- **More IOS builds for the signature-check patch.** sigscan.c's table has IOS
+  58 v6175 only (the dev Wii). On any other IOS build the update install
+  refuses ("IOS can not be patched: ... not a checked IOS build").
+  **Trigger:** before the first signed release, run
+  `tests/wii/wii_sigscan_probe.py` (read-only) on lrwii and prod, with Monty's
+  OK for those consoles, and add each new build's line after its install test.
+- **The first real signed release** is the end-to-end test that no bench job
+  can do: the channel finds it on GitHub, downloads, verifies, installs and
+  restarts. **Trigger:** the first release made with `tools/release_sign.py`.
+  Install the previous release on the dev Wii first, then let it update
+  (docs/releasing.md, after step 8).
+- **The release key has no passphrase yet** if it was made before 1.15.22:
+  `tools/wadsign.py encrypt "$KEY"` once; release_sign.py refuses it otherwise.
+- **check_secrets.py and text key files.** A PEM or a C header in `keys/` is
+  searched for by 16-byte windows that include its boilerplate (the PEM
+  header line, the header's first `#define`), so it flags mbedTLS's sources
+  and every file that names the public key's macro. A PEM's base64 body is what to
+  search for. **Trigger:** the next time someone keeps a test key in `keys/`.
+
 ### At the next minor release (1.16.0)
 
 - Delete the forwarding headers `sdk/hbc_agent.h` and `sdk/hbc_netlog.h`

@@ -8,7 +8,7 @@
 | **Needs** | libogc and its network; ES rights to install the title (HBC lifts IOS's signature check for it, `nand_sigcheck_lift` in `channel/channelapp/source/nandperm.c`). The URL, release and signature parts build on a PC (`tests/host/test_wiiupdate.py`) |
 | **Licence** | GPL-2.0-or-later; Mbed TLS is Apache-2.0 or GPL-2.0-or-later ([below](#licence)) |
 | **Changes on the Wii** | Nothing until the user accepts an update; then the channel's own title and ticket, installed through ES. A WAD for another title, an older or equal version, or one the key did not sign is refused before anything is written |
-| **Since** | HBC 1.15.21 |
+| **Since** | HBC 1.15.22 |
 
 **Contents:** [What makes an update safe to install](#what-makes-an-update-safe-to-install) ·
 [Publishing a release HBC will offer](#publishing-a-release-hbc-will-offer) ·
@@ -87,7 +87,7 @@ What follows is the background.
 
 ### Making the real key (once, by the project's owner)
 
-The project's key is in `config.h` since HBC 1.15.21; these steps are for
+The project's key is in `config.h` since HBC 1.15.22; these steps are for
 a fork with its own releases. Until they are done `UPDATE_PUBLIC_KEY` in `channel/channelapp/config.h`
 (the `#else` branch under `UPDATE_KEY_HEADER`) is all zeros: HBC does not
 check for updates at all. The tool needs `pip install cryptography`.

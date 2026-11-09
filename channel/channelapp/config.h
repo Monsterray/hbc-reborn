@@ -1,8 +1,8 @@
 #ifndef _CONFIG_H_
 #define _CONFIG_H_
 
-#define CHANNEL_VERSION_DATE 202611091000llu
-#define CHANNEL_VERSION_STR "1.15.21"
+#define CHANNEL_VERSION_DATE 202611091200llu
+#define CHANNEL_VERSION_STR "1.15.22"
 
 //#define DEBUG_APP
 //#define DEBUG_STUB
@@ -45,7 +45,7 @@ void memstats(int reset);
 // NIST P-256 point, 04 || X || Y (`tools/wadsign.py pubkey KEY.pem`). This
 // is the project's release key; its private half stays with the owner, off
 // every repository and CI. All zeros would mean no key: no update check.
-// A test build (tests/wiiupdate_install_app) names a header of its own that
+// A test build (tests/apps/wiiupdate_install_app) names a header of its own that
 // defines UPDATE_PUBLIC_KEY, with -DUPDATE_KEY_HEADER=\"keys/test.h\"; no
 // release build sets it.
 #ifdef UPDATE_KEY_HEADER
