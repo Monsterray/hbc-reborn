@@ -54,6 +54,26 @@ void bootlog_start(void);
 bool bootlog_usb_check(u32 ms);
 // bootlog_usb_check said no: HBC starts without USB drives and keyboards.
 bool bootlog_usb_stuck(void);
+// After bootlog_usb_check said no: disables every EHCI port with a device and
+// waits up to `ms` for the stuck request to answer; if it does not, resets
+// those ports (left disabled) and waits `ms` again. Only pulling the drive
+// freed IOS on the dev Wii (2026-11-08): IOS_ReloadIOS waited 217 s behind
+// the stuck request, and handing the port to the companion did nothing. The
+// registers are written directly (AHBPROT), so this does not queue behind
+// IOS. True: the stuck request answered. The drive is not seen at USB 2.0
+// again until it is replugged or IOS resets the controller.
+bool bootlog_usb_unplug(u32 ms);
+// bootlog_usb_unplug freed USB: Wii Remotes work, USB drives stay off.
+bool bootlog_usb_unplugged(void);
+// USB was stuck at start-up and the drive has not been unplugged since: an
+// app that reloads IOS would hang on it (IOS58, d2x rc1 and older cIOSes;
+// d2x rc3 gives up after about 7 s). Only a pull or a replug clears the
+// drive, not a reset. Reads the ports bootlog_usb_unplug disabled each call;
+// once it sees the drive out it stays false. HBC asks before a menu launch
+// and refuses a network one while this is true.
+bool bootlog_usb_replug_needed(void);
+// bootlog_usb_replug_needed saw the stuck drive come out.
+bool bootlog_usb_replugged(void);
 // HBC left that IOS for one whose USB answers (main_pre).
 void bootlog_usb_reloaded(void);
 // USB is stuck on the IOS HBC runs on: no Wii Remotes either (Bluetooth is
@@ -65,5 +85,7 @@ void bootlog_menu_up(void);
 
 // ,"calls":{...} for HBCS.
 int bootlog_json(char *buf, int size);
+// ,"ehci":"..." for HBCS: the EHCI schedule at each unplug step (none: "").
+int bootlog_ehci_json(char *buf, int size);
 
 #endif

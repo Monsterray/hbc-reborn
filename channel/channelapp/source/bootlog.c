@@ -239,8 +239,142 @@ bool bootlog_usb_check(u32 ms) {
 	return !usb_stuck;
 }
 
+// ---- The software unplug ------------------------------------------------------
+
+// Hollywood's EHCI (USB 2.0) controller, uncached; HBC reaches it with
+// AHBPROT. Its registers read as plain big-endian words.
+#define EHCI_BASE 0xcd040000
+#define HW_AHBPROT 0x0d800064
+#define PORTSC_CONNECT 0x0001
+#define PORTSC_ENABLE 0x0004
+#define PORTSC_W1C 0x002a	// connect, enable and over-current change: write 1 clears
+#define PORTSC_RESET 0x0100
+#define PORTSC_OWNER 0x2000	// 1: the port belongs to the companion (OHCI) controller
+#define EHCI_PORTS_MAX 4
+
+#define PORTSC_CHANGE 0x0002	// connect status change
+
+static bool usb_unplugged, usb_replugged;
+static char port_names[2 * EHCI_PORTS_MAX][40];
+static u32 stuck_ports[EHCI_PORTS_MAX];	// PORTSC of each port bootlog_usb_unplug disabled
+
+// One logged change to a port: `set` and `clear` bits on what it reads now.
+static u32 port_write(u32 reg, u32 i, const char *what, u32 set, u32 clear, int name) {
+	u32 before = read32(reg), after;
+	int slot;
+
+	snprintf(port_names[name], sizeof(port_names[name]), "ehci port %u %04x %s",
+			 (unsigned) i, (unsigned) (before & 0xffff), what);
+	slot = take_slot(port_names[name], LWP_GetSelf());
+	write32(reg, ((before & ~PORTSC_W1C) | set) & ~clear);
+	usleep(2 * 1000);
+	after = read32(reg);
+	finish(slot, (s32) after, false);
+	hlog("Start-up: EHCI port %u %s: %08x -> %08x\n", (unsigned) i, what, (unsigned) before,
+		 (unsigned) after);
+	return after;
+}
+
+// The EHCI state at each step, for HBCS "ehci": the controller's command,
+// status and async list head. (IOS's queue heads, in its MEM2, read back as
+// ffffffff on the PPC, so they are not dumped.)
+static char ehci_dump[512];
+static int ehci_len;
+
+static void ehci_state(u32 op, const char *when) {
+	if (ehci_len >= (int) sizeof(ehci_dump) - 80)
+		return;
+	ehci_len += snprintf(ehci_dump + ehci_len, sizeof(ehci_dump) - ehci_len,
+		"%s%s: cmd %08x sts %08x async %08x", ehci_len ? "; " : "", when,
+		(unsigned) read32(op), (unsigned) read32(op + 4), (unsigned) read32(op + 0x18));
+	hlog("Start-up: EHCI %s\n", ehci_dump);
+}
+
+int bootlog_ehci_json(char *buf, int size) {
+	return ehci_len ? snprintf(buf, size, ",\"ehci\":\"%s\"", ehci_dump) : 0;
+}
+
+// Waits up to `ms` for the USB request bootlog_usb_check is still waiting on.
+static bool usb_wait(const char *after, u32 ms) {
+	u32 start = devnet_boot_ms();
+
+	while (!usb_answered && devnet_boot_ms() - start < ms)
+		usleep(5 * 1000);
+	hlog("Start-up: after the port %s the stuck USB request %s (rc %d) in %u ms\n", after,
+		 usb_answered ? "answered" : "did not answer", (int) usb_rc,
+		 (unsigned) (devnet_boot_ms() - start));
+	return usb_answered;
+}
+
+// 1.15.19 with the port owner hand-off (dev Wii, 2026-11-08): the port still
+// read connected and enabled to EHCI, and nothing answered. Its connect change
+// was never acknowledged, so IOS58's driver is not looking at port events: the
+// open transfer itself has to fail. The drive most likely NAKs forever (not an
+// error, so the transfer never ends); a pulled drive answers nothing, three
+// errors halt the transfer and the driver wakes. Disabling the port should
+// stop the packets reaching the drive the same way; a port reset is tried
+// next. The port is left disabled: IOS58 does not see the drive again until it
+// is replugged.
+bool bootlog_usb_unplug(u32 ms) {
+	u32 caps, op, ports, i, regs[EHCI_PORTS_MAX], n = 0;
+
+	if (read32(HW_AHBPROT) != 0xffffffff) {
+		hlog("Start-up: no AHBPROT: no USB unplug\n");
+		return false;
+	}
+	caps = read32(EHCI_BASE);
+	op = EHCI_BASE + (caps & 0xff);
+	ports = read32(EHCI_BASE + 4) & 0xf;
+	hlog("Start-up: EHCI caps %08x, hcsparams %08x, configflag %08x, usbcmd %08x, usbsts %08x\n",
+		 (unsigned) caps, (unsigned) read32(EHCI_BASE + 4), (unsigned) read32(op + 0x40),
+		 (unsigned) read32(op), (unsigned) read32(op + 4));
+	ehci_state(op, "stuck");
+	if (ports > EHCI_PORTS_MAX)
+		ports = EHCI_PORTS_MAX;
+	for (i = 0; i < ports; ++i) {
+		u32 reg = op + 0x44 + 4 * i, v = read32(reg);
+
+		regs[i] = 0;
+		if (!(v & PORTSC_CONNECT) || (v & PORTSC_OWNER)) {
+			hlog("Start-up: EHCI port %u %08x: left alone\n", (unsigned) i, (unsigned) v);
+			continue;
+		}
+		regs[i] = reg;
+		stuck_ports[i] = reg;
+		// Its connect change is cleared too, so a later one means the drive
+		// came out (bootlog_usb_replug_needed). IOS58 never acknowledged it.
+		port_write(reg, i, "disable", PORTSC_CHANGE, PORTSC_ENABLE, i);
+		n++;
+	}
+	if (!n)	// nothing to unplug: main_pre falls back to IOS80
+		return false;
+	bool freed = usb_wait("disable", ms);
+
+	ehci_state(op, "after disable");
+	if (!freed) {
+		for (i = 0; i < ports; ++i) {
+			if (!regs[i])
+				continue;
+			port_write(regs[i], i, "reset", PORTSC_RESET, PORTSC_ENABLE, EHCI_PORTS_MAX + i);
+			usleep(50 * 1000);	// USB 2.0: at least 50 ms for a root port
+			write32(regs[i], read32(regs[i]) & ~(PORTSC_W1C | PORTSC_RESET | PORTSC_ENABLE));
+			usleep(2 * 1000);
+			hlog("Start-up: EHCI port %u after the reset: %08x\n", (unsigned) i,
+				 (unsigned) read32(regs[i]));
+		}
+		usb_wait("reset", ms);
+		ehci_state(op, "after reset");
+	}
+	usb_unplugged = usb_answered;
+	return usb_answered;
+}
+
 bool bootlog_usb_stuck(void) {
 	return usb_stuck;
+}
+
+bool bootlog_usb_unplugged(void) {
+	return usb_unplugged;
 }
 
 void bootlog_usb_reloaded(void) {
@@ -248,7 +382,37 @@ void bootlog_usb_reloaded(void) {
 }
 
 bool bootlog_remotes_off(void) {
-	return usb_stuck && !usb_reloaded;
+	return usb_stuck && !usb_reloaded && !usb_unplugged;
+}
+
+// A connect change or no device on a port that held the stuck drive: it was
+// pulled (and maybe plugged back in, as a new device). A re-enabled port is
+// not taken as one: IOS may re-enable the stuck drive itself.
+bool bootlog_usb_replug_needed(void) {
+	u32 i;
+
+	if (!usb_stuck || usb_replugged)
+		return false;
+	if (read32(HW_AHBPROT) != 0xffffffff)
+		return true;
+	for (i = 0; i < EHCI_PORTS_MAX; ++i) {
+		u32 v;
+
+		if (!stuck_ports[i])
+			continue;
+		v = read32(stuck_ports[i]);
+		if ((v & PORTSC_CHANGE) || !(v & PORTSC_CONNECT)) {
+			usb_replugged = true;
+			hlog("USB: port %u %08x: the stuck drive was unplugged\n", (unsigned) i,
+				 (unsigned) v);
+			return false;
+		}
+	}
+	return true;
+}
+
+bool bootlog_usb_replugged(void) {
+	return usb_replugged;
 }
 
 // ---- The TV list --------------------------------------------------------------
@@ -333,6 +497,9 @@ static void draw_list(bool first) {
 	snprintf(row, sizeof(row), "HBC %s: no menu %u.%u s after the start", CHANNEL_BUILD_STR,
 			 (unsigned) (now / 1000), (unsigned) (now % 1000 / 100));
 	draw_row(xfb, stride, top + 16 * r++, row, COLOR_BLACK);
+	if (usb_stuck && !usb_unplugged)
+		draw_row(xfb, stride, top + 16 * r++,
+				 "A USB drive is not responding: unplug it and HBC will go on.", COLOR_MAROON);
 	snprintf(row, sizeof(row), "Last start-up step: %s at %u ms. %d call%s with no answer:",
 			 mark ? mark : "none", (unsigned) mark_ms, open, open == 1 ? "" : "s");
 	draw_row(xfb, stride, top + 16 * r++, row, COLOR_BLACK);

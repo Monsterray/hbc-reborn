@@ -108,14 +108,38 @@ opened only `/dev/usb/oh1`, which answered in 2 ms while the USB 2.0 side
 was stuck, and `WPAD_Init` then waited 67 s). A USB drive a reset left mid-transfer can wedge
 IOS58's USB module until it is unplugged, and while USB requests wait there
 every other IOS request waits too (1.15.17's four USB probes held up ES and
-NAND for 88 minutes on the dev Wii). Then `usb_stuck` is `true`: HBC
-reloads to IOS80, whose USB has no EHCI driver and leaves the drive alone,
-and starts without USB drives and keyboards (startup marks `usb_stuck`,
-`usb_stuck_ios`). `remotes_off` is `true` when that reload failed too: no
-Wii Remotes (Bluetooth is in the stuck module), only the GameCube
-controller. `EXTRA_CFLAGS=-DHBC_TEST_USB_STUCK` builds one that takes that
-path whatever USB says (in Dolphin, whose NAND has no IOS80, the reload
-fails and the remotes stay off). The calls before the first frame are
+NAND for 88 minutes on the dev Wii). Then `usb_stuck` is `true` and HBC
+starts without USB drives and keyboards. First it unplugs the drive in
+software: every EHCI port with a device is disabled (PORTSC, written
+directly with AHBPROT, so it does not queue behind IOS), so the stuck
+transfer should time out as when the drive is pulled; with no answer in 1 s
+the ports are reset and left disabled, and HBC waits 1 s more (handing the
+port to the companion controller did not free it; on the dev Wii disabling
+did, 1 ms later, menu at 1.9 s). HBCS `ehci` has USBCMD, USBSTS and the
+async list address at each step. The calls list shows
+`ehci port N <portsc> disable` and `... reset`, rc the port after.
+When the stuck request then answers, `usb_unplugged` is `true`
+(startup mark `usb_unplugged`): HBC stays on IOS58 with its Wii Remotes,
+and the drive is not seen at USB 2.0 until it is replugged. Otherwise HBC
+reloads to IOS80, whose USB has no EHCI driver (startup marks `usb_stuck`,
+`usb_stuck_ios`); that reload waits behind the stuck request too (217 s on
+the dev Wii with 1.15.19, until the drive was pulled). `remotes_off` is
+`true` when neither worked: no Wii Remotes (Bluetooth is in the stuck
+module), only the GameCube controller. `EXTRA_CFLAGS=-DHBC_TEST_USB_STUCK`
+builds one that takes that path whatever USB says (in Dolphin no EHCI port
+has a device, and its NAND has no IOS80, so the remotes stay off).
+`replug_needed` is `true` while the stuck drive is still in. Only a pull or
+a replug clears the drive (a port reset, a console reset or a power-button
+restart do not while the Wii keeps USB powered), and an app that reloads IOS
+hangs on it: USB Loader GX and the d2x installer on the dev Wii's d2x rc1
+249 (d2x rc3 gives up with -101 after about 7 s). So while it is `true` a
+menu launch asks first ("Unplug it and plug it back in, then press A";
+Cancel has the focus, and either button goes on once the drive is out), and
+a sent app is refused: the upload result is `error` `usb_stuck`, and the
+same message shows on the TV. HBC takes the drive as out when a disabled
+port shows a connect change or no device (it cleared the change when it
+disabled the port); a port IOS re-enables does not count. After the IOS80
+fallback no port is known, so it stays `true`. The calls before the first frame are
 all kept; later ones reuse the oldest slots (`total` counts every call,
 `dropped` the reused). When the menu is not up 5 s after the start, HBC
 draws the same list on the TV twice a second (a stuck call on red), and a

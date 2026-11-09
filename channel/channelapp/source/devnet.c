@@ -236,8 +236,12 @@ static s32 status_json(char *buf, size_t size) {
 				devfile_last.op, devfile_last.bytes, devfile_last.st.wire, MS(devfile_last.total),
 				MS(devfile_last.st.net), MS(devfile_last.st.disk), MS(devfile_last.st.cpu)));
 	// IOS's USB module did not answer at the start: HBC went on without USB.
-	n = grow(n, size, snprintf(buf + n, size - n, ",\"usb_stuck\":%s,\"remotes_off\":%s",
-			bootlog_usb_stuck() ? "true" : "false", bootlog_remotes_off() ? "true" : "false"));
+	// replug_needed: the drive is still in, so launches are guarded.
+	n = grow(n, size, snprintf(buf + n, size - n,
+			",\"usb_stuck\":%s,\"usb_unplugged\":%s,\"replug_needed\":%s,\"remotes_off\":%s",
+			bootlog_usb_stuck() ? "true" : "false", bootlog_usb_unplugged() ? "true" : "false",
+			bootlog_usb_replug_needed() ? "true" : "false",
+			bootlog_remotes_off() ? "true" : "false"));
 	n = grow(n, size, snprintf(buf + n, size - n, ",\"zlib_mem\":\"%s\",\"zlib_peak\":%u,\"zlib_heap\":%u,"
 			"\"tcp_last_failure\":\"%s\"", zmem_where(), zmem_peak(), zmem_heap_peak(),
 			tcp_last_failure()));
@@ -303,6 +307,7 @@ static s32 status_json(char *buf, size_t size) {
 	n = grow(n, size, snprintf(buf + n, size - n, ",\"remotes\":"));
 	n = grow(n, size, agent_remote_diag(buf + n, size - n));
 	// Last: the longest, and a list cut short loses only its own end.
+	n = grow(n, size, bootlog_ehci_json(buf + n, size - n - 1));
 	n = grow(n, size, bootlog_json(buf + n, size - n - 1));
 	n = grow(n, size, snprintf(buf + n, size - n, "}"));
 

@@ -1253,10 +1253,45 @@ void loader_load(loader_result *result, view *sub_view, app_entry *entry) {
 	result->type = LT_EXECUTABLE;
 }
 
+// A USB drive stopped responding at start-up and is still in: the app would
+// most likely reload IOS and hang on it. A remote launch is refused (no one
+// may be at the Wii); a menu launch asks, and goes on when OK is pressed.
+static bool usb_guard(const loader_result *result, view *sub_view) {
+	if (!bootlog_usb_replug_needed())
+		return true;
+	if (result->remote) {
+		hlog("Launch refused: the USB drive that stopped responding is still in\n");
+		// Under 96 bytes, so HBCS "upload" carries all of it.
+		ld_error(result, sub_view, "usb_stuck",
+				 _("A USB drive stopped responding at start-up. "
+				   "Unplug it and plug it back in, then send again."));
+		return false;
+	}
+	// Cancel has the focus, so A pressed without reading does not launch;
+	// either button launches once the drive has come out.
+	bool ok = show_message(sub_view, DLGMT_WARNING, DLGB_OKCANCEL,
+						   _("A USB drive stopped responding when the Homebrew Channel "
+							 "started. Unplug it and plug it back in, then press A. If it "
+							 "stays in, the app can stop on a black screen until the drive "
+							 "is unplugged."),
+						   1) == 0;
+	bool out = !bootlog_usb_replug_needed();
+
+	hlog("Launch %s: the stuck USB drive %s\n", ok || out ? "goes on" : "cancelled",
+		 out ? "was unplugged" : "is still in");
+	return ok || out;
+}
+
 bool loader_load_executable(entry_point *ep, loader_result *result,
 							view *sub_view) {
-	bool res = loader_reloc(ep, result->data, result->data_len,
-							result->args, result->args_len, true);
+	bool res;
+
+	if (!usb_guard(result, sub_view)) {
+		blob_free(result->data);
+		return false;
+	}
+	res = loader_reloc(ep, result->data, result->data_len,
+					   result->args, result->args_len, true);
 
 	if (!res)
 		ld_error (result, sub_view, "not_wii_app", text_err_invalid_bin);

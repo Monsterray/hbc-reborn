@@ -71,6 +71,8 @@
 // goes on with when it does not (see main_pre).
 #define USB_CHECK_MS 1500
 #define USB_STUCK_IOS 80
+// How long the stuck request gets to answer after its ports are unplugged.
+#define USB_UNPLUG_MS 1000
 
 extern const u8 stub_bin[];
 extern const u8 stub_bin_end;
@@ -247,14 +249,21 @@ static void main_pre(void) {
 	// reload keeps HBC's hardware access (AHBPROT).
 	if (!bootlog_usb_check(USB_CHECK_MS)) {
 		mark("usb_stuck");
-		hlog("Start-up: USB did not answer in %u ms: IOS%d, no USB devices\n",
-			 USB_CHECK_MS, USB_STUCK_IOS);
-		BOOTLOG("patch_ahbprot_reset", patch_ahbprot_reset());
-		if (BOOTLOG("IOS_ReloadIOS", IOS_ReloadIOS(USB_STUCK_IOS)) >= 0)
-			bootlog_usb_reloaded();
-		else
-			hlog("Start-up: IOS%d did not load: no Wii Remotes\n", USB_STUCK_IOS);
-		mark("usb_stuck_ios");
+		hlog("Start-up: USB did not answer in %u ms: unplugging its ports, no USB drives\n",
+			 USB_CHECK_MS);
+		if (bootlog_usb_unplug(USB_UNPLUG_MS)) {
+			mark("usb_unplugged");
+		} else {
+			// Still stuck: the reload waits behind it too (217 s on the dev
+			// Wii), but ends once the drive is pulled.
+			hlog("Start-up: USB still stuck: IOS%d\n", USB_STUCK_IOS);
+			BOOTLOG("patch_ahbprot_reset", patch_ahbprot_reset());
+			if (BOOTLOG("IOS_ReloadIOS", IOS_ReloadIOS(USB_STUCK_IOS)) >= 0)
+				bootlog_usb_reloaded();
+			else
+				hlog("Start-up: IOS%d did not load: no Wii Remotes\n", USB_STUCK_IOS);
+			mark("usb_stuck_ios");
+		}
 	}
 
 	SYS_SetResetCallback(reset_cb);
