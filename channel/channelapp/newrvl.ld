@@ -146,7 +146,14 @@ SECTIONS
 	.data1   : { *(.data1) }
 	.tdata	  : { *(.tdata .tdata.* .gnu.linkonce.td.*) }
 	.tbss		  : { *(.tbss .tbss.* .gnu.linkonce.tb.*) *(.tcommon) }
-	.eh_frame : { KEEP (*(.eh_frame)) }
+	/* No unwind tables. HBC is C and nothing in it unwinds through .eh_frame:
+	   crash reports follow the stack's back chain (panic.c), and no C++
+	   exception is thrown. The prebuilt libraries' tables (FreeType, libogc,
+	   libpng and the rest) took 170 KB of MEM1 (2026-11-09, signed-updates),
+	   so only crtbegin's and crtend's, which crtbegin's frame registration
+	   names, are kept; the Makefile's NO_UNWIND keeps HBC's own out. */
+	.eh_frame : { KEEP (*crtbegin.o(.eh_frame)) KEEP (*crtend.o(.eh_frame)) }
+	/DISCARD/ : { *(.eh_frame) }
 	.gcc_except_table : { *(.gcc_except_table) }
 	.fixup          : { *(.fixup) }
 	.got1           : { *(.got1) }
