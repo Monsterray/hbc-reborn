@@ -9,6 +9,7 @@
 // MEM2_PROT is opened for the first patch of either and put back, to what
 // it was, when the last one is undone.
 
+#include <stdio.h>
 #include <string.h>
 
 #include <ogcsys.h>
@@ -129,36 +130,55 @@ void nand_relock(void) {
 // patch someone else made stays.
 
 // The scan (sigscan.c) takes the exact patterns, at even addresses, and at
-// most two matches of each; more means this is not the IOS the patch was
-// made for, and nothing is changed. The scan is done before the first byte
-// is written, so a refusal has nothing to restore. Tightening this further
-// (the exact addresses, a hash of the routines) needs a dump of the IOS
-// versions in use; see REVIEW.md.
+// most two matches of each. Then every site found must be one seen on a Wii
+// for the IOS build running (version and revision), at its address and with
+// the same 32 bytes around it (sigscan_known); else nothing is changed. The
+// checks run before the first byte is written, so a refusal has nothing to
+// restore.
 
 static u8 *sig_patched[SIGSCAN_MAX_SITES];
 static int sig_count;
 static int sig_users;
+static char sig_refusal[96];
+
+const char *nand_sigcheck_refusal(void) {
+	return sig_refusal;
+}
 
 int nand_sigcheck_lift(void) {
 	u8 *p;
 	size_t offsets[SIGSCAN_MAX_SITES];
 	int n, found;
-	u32 level;
+	u32 level, len;
 
 	_CPU_ISR_Disable(level);
 	if (lock == LWP_MUTEX_NULL)
 		LWP_MutexInit(&lock, false);
 	_CPU_ISR_Restore(level);
 	LWP_MutexLock(lock);
+	if (sig_users == 0)
+		snprintf(sig_refusal, sizeof(sig_refusal), "no AHBPROT, or IOS's heap start is not in MEM2");
 	if (sig_users == 0 && (p = ios_start())) {
 		// MEM2_PROT is opened before the scan, as the permission patch above
 		// does. With it as found (1) the PPC does not see IOS's code: on the
-		// bench Wii (IOS 58, 2026-11-05) tests/sigscan_probe found no site
+		// bench Wii (IOS 58, 2026-11-05) tests/apps/sigscan_probe found no site
 		// like this and one (20 07 4B 0B at 0x93A75626) with it open.
 		// Closed again at once if the scan finds nothing.
 		prot_open();
-		found = sigscan_find(p, (u8 *) 0x94000000 - p, offsets);
+		len = (u32) ((u8 *) 0x94000000 - p);
+		found = sigscan_find(p, len, offsets);
+		if (found > 0 && sigscan_known(IOS_GetVersion(), IOS_GetRevision(), p, len, (u32) p,
+									   offsets, found) < 0) {
+			snprintf(sig_refusal, sizeof(sig_refusal),
+					 "IOS %d v%d: %d site(s) found, not a checked IOS build (sigscan.c)",
+					 IOS_GetVersion(), IOS_GetRevision(), found);
+			found = 0;
+		} else if (found <= 0) {
+			snprintf(sig_refusal, sizeof(sig_refusal), "IOS %d v%d: %s", IOS_GetVersion(),
+					 IOS_GetRevision(), found < 0 ? "too many sites" : "no site");
+		}
 		if (found > 0) {
+			sig_refusal[0] = 0;
 			for (n = 0; n < found; ++n) {
 				u8 *site = p + offsets[n];
 

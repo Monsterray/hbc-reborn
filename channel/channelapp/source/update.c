@@ -307,7 +307,7 @@ static void *install_func(void *arg) {
 		// Not newer than what is installed (or not for this channel): refused
 		// before IOS is patched, with install_error saying why.
 	} else if (!(lifted = nand_sigcheck_lift())) {
-		snprintf(install_error, sizeof(install_error), "%s", "IOS can not be patched");
+		snprintf(install_error, sizeof(install_error), "IOS can not be patched: %s", nand_sigcheck_refusal());
 	} else {
 		hlog("Update: %d signature check sites lifted\n", lifted);
 		install_ok = wiiupdate_wad_install(wad.data, wad.len, MY_TITLEID, on_install, NULL,

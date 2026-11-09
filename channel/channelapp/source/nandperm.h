@@ -19,6 +19,9 @@ bool nand_ahbprot(void);
 // lock and its MEM2_PROT window, so the two can overlap safely.
 int nand_sigcheck_lift(void);
 void nand_sigcheck_restore(void);
+// Why the last nand_sigcheck_lift() patched nothing ("" when it did): no
+// AHBPROT, no site, or an IOS build not in sigscan.c's table of checked ones.
+const char *nand_sigcheck_refusal(void);
 
 // True when the check is lifted (now or already); false without AHBPROT or
 // the patch site. Match every true with nand_relock().
