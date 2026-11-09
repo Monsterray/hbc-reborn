@@ -19,7 +19,9 @@ jobs:
     # state too early (docs/history/1.13.md, "libogc 3.2.1: back to 3.1.0 until a fixed
     # release"), and
     # fpurelease.h refuses any libogc but 3.1. Move on with both.
-    container: devkitpro/devkitppc:20260503
+    # Pinned by digest as well as tag, so a re-pushed tag can not change what
+    # CI builds (the same as release.yml; Docker Hub's digest for 20260503, 2026-05-03).
+    container: devkitpro/devkitppc:20260503@sha256:44cb1a920e1ec3ec7c06767493c3b85f8d643d6137cc4661f0201895ac6e4967
     env:
       EXTRA_CFLAGS: -Werror
     steps:
@@ -58,6 +60,8 @@ jobs:
           make -C tests/apps/membench EXTRA_CFLAGS="$EXTRA_CFLAGS"
           make -C tests/apps/mii_app EXTRA_CFLAGS="$EXTRA_CFLAGS"
           make -C tests/apps/wpad_queue_app EXTRA_CFLAGS="$EXTRA_CFLAGS"
+          make -C tests/apps/wiiupdate_app EXTRA_CFLAGS="$EXTRA_CFLAGS"
+          make -C tests/apps/sigscan_probe EXTRA_CFLAGS="$EXTRA_CFLAGS"
           make -C sdk/mii/example EXTRA_CFLAGS="$EXTRA_CFLAGS"
 
       - name: Build the banner

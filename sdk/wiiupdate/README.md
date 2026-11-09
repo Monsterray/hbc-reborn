@@ -1,5 +1,19 @@
 # wiiupdate
 
+*Signed self-updates for a channel, from its GitHub releases.*
+
+| | |
+| --- | --- |
+| **Files** | [`wiiupdate.h`](wiiupdate.h), `https.c`, `release.c`, `url.c`, `tlsverify.c`, `entropy.c`, `verify.c`, `wad.c`, [`certs.h`](certs.h), [`hbc_mbedtls_config.h`](hbc_mbedtls_config.h) and Mbed TLS 3.6.7 in [`mbedtls/`](mbedtls/) |
+| **Needs** | libogc and its network; ES rights to install the title (HBC lifts IOS's signature check for it, `nand_sigcheck_lift` in `channel/channelapp/source/nandperm.c`). The URL, release and signature parts build on a PC (`tests/host/test_wiiupdate.py`) |
+| **Licence** | GPL-2.0-or-later; Mbed TLS is Apache-2.0 or GPL-2.0-or-later ([below](#licence)) |
+| **Changes on the Wii** | Nothing until the user accepts an update; then the channel's own title and ticket, installed through ES. A WAD for another title, an older or equal version, or one the key did not sign is refused before anything is written |
+| **Since** | HBC 1.15.21 |
+
+**Contents:** [What makes an update safe to install](#what-makes-an-update-safe-to-install) ·
+[Publishing a release HBC will offer](#publishing-a-release-hbc-will-offer) ·
+[Tests](#tests) · [Licence](#licence)
+
 How the installed channel updates itself from this project's GitHub
 releases. It is a rewrite of
 [libwiiupdate](https://github.com/quatric/libwiiupdate) for this tree,
@@ -73,7 +87,8 @@ What follows is the background.
 
 ### Making the real key (once, by the project's owner)
 
-Until this is done `UPDATE_PUBLIC_KEY` in `channel/channelapp/config.h`
+The project's key is in `config.h` since HBC 1.15.21; these steps are for
+a fork with its own releases. Until they are done `UPDATE_PUBLIC_KEY` in `channel/channelapp/config.h`
 (the `#else` branch under `UPDATE_KEY_HEADER`) is all zeros: HBC does not
 check for updates at all. The tool needs `pip install cryptography`.
 
@@ -85,8 +100,10 @@ check for updates at all. The tool needs `pip install cryptography`.
    python3 tools/wadsign.py keygen /safe/place/hbc-update.pem
    ```
 
-   It refuses to overwrite a file, and prints the `#define UPDATE_PUBLIC_KEY`
-   block for `config.h`. `python3 tools/wadsign.py pubkey KEY.pem` prints
+   It asks for a passphrase and writes the key encrypted with it (every
+   later command that reads the key asks for it again; `wadsign.py encrypt`
+   adds one to a key made without), refuses to overwrite a file, and prints
+   the `#define UPDATE_PUBLIC_KEY` block for `config.h`. `python3 tools/wadsign.py pubkey KEY.pem` prints
    the same block again later.
 2. Replace the whole `#define UPDATE_PUBLIC_KEY { ... }` in `config.h` with
    that block (65 bytes: `0x04` and then X and Y, 32 bytes each). It is a
@@ -129,7 +146,7 @@ one, which `channel/title/Makefile` makes from `CHANNEL_VERSION`.
 
 ## Tests
 
-`tests/test_wiiupdate.py` builds `release.c` on the PC and checks what it
+`tests/host/test_wiiupdate.py` builds `release.c` on the PC and checks what it
 picks from a sample reply (and the WAD size it reads), and builds
 `verify.c` with the vendored mbedTLS and checks that only a good signature
 by the right key is taken (a changed WAD or signature, another signer, the
@@ -147,7 +164,7 @@ run it by hand now and then, and after any change to `certs.h`. The
 download and install run on the Wii; see REVIEW.md for what has been
 checked.
 
-## License
+## Licence
 
 HBC's own files here are under HBC's license (GPL-2.0-or-later).
 `mbedtls/` is Mbed TLS, under Apache-2.0 or GPL-2.0-or-later

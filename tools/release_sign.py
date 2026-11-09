@@ -30,7 +30,10 @@ asset is there. --dry-run does all of it into the temporary folder and
 uploads nothing. --from-dir takes CI's files from a local folder instead of
 the draft (a dry run only; --tree REV picks the sources to pack with, the tag
 by default). The private key is read, never printed, copied or uploaded, and
-a key file inside a git checkout is refused.
+a key file inside a git checkout is refused. Outside a dry run the key must
+have a passphrase (tools/wadsign.py encrypt), asked for once, and the tag
+must point to the same commit on GitHub as here: CI built the one, the WADs
+are packed from the other.
 
 Needs `gh` (logged in with `gh auth login`), `git`, and the packages in
 requirements.txt (cryptography, pycryptodomex).
@@ -426,6 +429,35 @@ def find_release(repo, tag):
     return found[0]
 
 
+def remote_tag_commit(repo, tag):
+    """The commit the tag points to on GitHub (an annotated tag followed to
+    its commit)."""
+    obj = json.loads(gh("api", "repos/%s/git/ref/tags/%s" % (repo, tag)).decode())["object"]
+    for _ in range(4):
+        if obj["type"] == "commit":
+            return obj["sha"]
+        if obj["type"] != "tag":
+            break
+        obj = json.loads(gh("api", "repos/%s/git/tags/%s" % (repo, obj["sha"])).decode())["object"]
+    raise Refusal("the tag %s on GitHub does not point to a commit" % tag)
+
+
+def local_commit(rev):
+    r = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--verify", "--quiet", rev + "^{commit}"],
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if r.returncode:
+        raise Refusal("%s is not a commit here (git fetch --tags?)" % rev)
+    return r.stdout.decode().strip()
+
+
+def check_same_commit(remote, local, tag):
+    """CI built the remote tag; the WADs are packed from the local one. They
+    must be the same commit, or a moved tag could get a WAD signed."""
+    if remote != local:
+        raise Refusal("the tag %s is %s on GitHub but %s here: fetch the tags (git fetch --tags "
+                      "--force) and look at why it moved before signing" % (tag, remote[:12], local[:12]))
+
+
 def asset_map(release):
     return {a["name"]: a for a in release["assets"]}
 
@@ -501,12 +533,17 @@ def run(args):
     if args.from_dir and not args.dry_run:
         raise Refusal("--from-dir is for a dry run only (--dry-run): nothing local is uploaded")
     check_key_path(args.key)
+    import wadsign
+    if not args.dry_run and not wadsign.is_encrypted(args.key):
+        raise Refusal("the key has no passphrase: run tools/wadsign.py encrypt KEY first "
+                      "(only a --dry-run takes a key without one)")
+    if args.tree and not args.dry_run:
+        raise Refusal("--tree is for a dry run only (--dry-run): a release is packed from its tag")
     if not args.from_dir and not shutil.which("gh"):
         raise Refusal("gh is not installed or not on PATH")
     if not shutil.which("git"):
         raise Refusal("git is not installed or not on PATH")
-    import wadsign
-    key = wadsign.load(args.key)  # exits, without printing the key, on a bad file
+    key = wadsign.load(args.key)  # asks for the passphrase; exits, without printing the key, on a bad file
     check_common_key_present()
 
     tmp = pathlib.Path(tempfile.mkdtemp(prefix="hbc-release-"))
@@ -527,6 +564,8 @@ def run(args):
             if absent:
                 raise Refusal("missing from %s: %s" % (folder, ", ".join(absent)))
         else:
+            check_same_commit(remote_tag_commit(args.repo, args.tag), local_commit(args.tag), args.tag)
+            print("the tag %s is the same commit on GitHub and here: ok" % args.tag)
             release = find_release(args.repo, args.tag)
             if not release["draft"]:
                 raise Refusal("%s is already published; nothing to sign" % args.tag)

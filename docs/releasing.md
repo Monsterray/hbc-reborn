@@ -56,22 +56,28 @@ as an artifact; that one is not used by the PC.
 
 ## One-time setup
 
-1. **The signing key.** Outside every repository (the script refuses a key
-   inside a git checkout):
+1. **The signing key.** In a folder of your own user profile, outside every
+   repository (the script refuses a key inside a git checkout). Set `KEY` to
+   its path once per shell, for example `KEY=~/hbc-signing/hbc-update.pem`:
 
    ```sh
    mkdir -p "$(dirname "$KEY")"
    $PY tools/wadsign.py keygen "$KEY"
    ```
 
-   It refuses to overwrite a file and prints the `#define UPDATE_PUBLIC_KEY`
-   block. `$PY tools/wadsign.py pubkey KEY.pem` prints it again. The public
-   block goes into `channel/channelapp/config.h` (already done: it is there).
+   It asks twice for a passphrase (12 characters or more), refuses to
+   overwrite a file, writes the key encrypted with it, and prints the
+   `#define UPDATE_PUBLIC_KEY` block. A key made before passphrases (HBC
+   1.15.21) is encrypted in place, with the same public key, by
+   `$PY tools/wadsign.py encrypt "$KEY"`; `release_sign.py` refuses a key
+   without a passphrase except in a dry run. `$PY tools/wadsign.py pubkey
+   "$KEY"` prints the block again. The public block goes into
+   `channel/channelapp/config.h` (already done: it is there).
    `release_sign.py` checks that the key you give it is the one in
    `config.h` at the tag, so a wrong key is caught before anything is signed.
 2. **Back the key up in two places** (for example an encrypted drive and a
-   password manager). One copy is one disk failure from losing every
-   installed Wii's update path.
+   password manager), and keep the passphrase in the password manager. One
+   copy is one disk failure from losing every installed Wii's update path.
 3. **The Wii common key, on this PC.** The packing uses the same 16-byte key
    as `make -C channel/title` (README.md, "Retail WAD"): it is read from
    `~/.wii/common-key`, or from `$WII_KEYS_DIR/common-key`. If a retail WAD
@@ -105,7 +111,7 @@ as an artifact; that one is not used by the PC.
    the body. With no file the draft gets a placeholder.
 
    ```sh
-   $PY tests/release_version.py          # both fields agree
+   $PY tests/host/release_version.py          # both fields agree
    git add channel/channelapp/config.h channel/title/Makefile docs/release-notes/v1.16.0.md
    git commit -m "Release HBC 1.16.0"
    git push origin develop
@@ -264,7 +270,7 @@ build) with the asset of the same name plus `.sig` beside it. The names,
 `hbc-reborn-X.Y.Z-OHBC.wad` and its `.wad.sig`, are what past releases used
 and what that matches; the prefix is free. A release whose WAD has no `.sig`
 is skipped, so a draft that is published by hand without the signatures
-offers nothing. `tests/test_release_sign.py` runs HBC's own matcher on these
+offers nothing. `tests/host/test_release_sign.py` runs HBC's own matcher on these
 names.
 
 ## If the key is lost
@@ -290,6 +296,6 @@ offer from them.
 
 | Where | What |
 | --- | --- |
-| Workflow | tag form; tag is on master; tag = `config.h` = `channel/title/Makefile` version (`tests/release_version.py --tag`); host tests; each build's TMD; the files and `SHA256SUMS`, no WAD or signature, the two DOLs differ (`release_sign.py TAG --check-dir`) |
+| Workflow | tag form; tag is on master; tag = `config.h` = `channel/title/Makefile` version (`tests/host/release_version.py --tag`); host tests; each build's TMD; the files and `SHA256SUMS`, no WAD or signature, the two DOLs differ (`release_sign.py TAG --check-dir`) |
 | `release_sign.py` | the key is not in a git checkout and is the key in `config.h` at the tag; the common key is on this PC; the release is a draft; hashes of CI's files; WADs packed from them with the tagged recipe; title IDs and versions; the main content is CI's DOL (TMD record and decrypted); each signature verifies, and fails on a changed WAD; every asset present and `SHA256SUMS` listing them before publishing |
 | HBC on the Wii | the `.sig` against the built-in key; the title ID three times; a newer version than installed |

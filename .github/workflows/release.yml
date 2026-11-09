@@ -27,7 +27,9 @@ jobs:
     name: Build the DOLs, ELF and banner (devkitPPC)
     runs-on: ubuntu-latest
     # The same image and libogc 3.1.0 as ci.yml (see the notes there).
-    container: devkitpro/devkitppc:20260503
+    # Pinned by digest as well as tag, so a re-pushed tag can not change what
+    # builds a release (Docker Hub's digest for 20260503, 2026-05-03).
+    container: devkitpro/devkitppc:20260503@sha256:44cb1a920e1ec3ec7c06767493c3b85f8d643d6137cc4661f0201895ac6e4967
     env:
       EXTRA_CFLAGS: -Werror
       TAG: ${{ github.event.inputs.tag || github.ref_name }}
@@ -70,7 +72,7 @@ jobs:
           .venv/bin/python -m pip install -r requirements.txt
 
       - name: The tag matches config.h and the WAD title version
-        run: .venv/bin/python tests/release_version.py --tag "$TAG"
+        run: .venv/bin/python tests/host/release_version.py --tag "$TAG"
 
       - name: Build WiiPAX
         run: make -C wiipax EXTRA_CFLAGS="$EXTRA_CFLAGS"
@@ -100,9 +102,9 @@ jobs:
       # With the OHBC build in place, as ci.yml runs them.
       - name: Tests
         run: |
-          tests/stub_layout.sh
-          tests/host_bounds.sh
-          .venv/bin/python -m unittest discover -s tests -p 'test_*.py' -v
+          tests/host/stub_layout.sh
+          tests/host/host_bounds.sh
+          .venv/bin/python -m unittest discover -s tests/host -p 'test_*.py' -v
 
       - name: Build the LULZ DOL
         run: |
