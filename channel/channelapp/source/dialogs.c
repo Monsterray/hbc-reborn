@@ -538,8 +538,9 @@ s8 show_message_timed (const view *sub_view, dialog_message_type type,
 	return res;
 }
 
-// The device buttons: three on the first row (SD and the two USB drives),
-// the two SDGecko slots on the second, in the theme's tiny buttons. Widget
+// The device buttons: one row of five, SD, the two USB drives and the two
+// SDGecko slots, in the theme's tiny buttons at DLG_DEV_SCALE (two rows at full
+// size left no room for a fifth setting row above Ok and Back). Widget
 // DLG_DEV_FIRST + n is the n-th button here; dlg_devices[n] is its device
 // (appentry.c's order, which settings.xml stores).
 #define DLG_DEV_FIRST 8
@@ -565,6 +566,7 @@ s8 show_message_timed (const view *sub_view, dialog_message_type type,
 // The row buttons are tiny buttons drawn at this size, this far apart: five
 // rows fit between the device buttons and Ok.
 #define DLG_SMALL_SCALE 0.6f
+#define DLG_DEV_SCALE 0.7f
 #define DLG_SMALL_GAP 6
 #define DLG_BACK (DLG_OK + 1)
 #define DLG_WIDGETS (DLG_BACK + 1)
@@ -572,15 +574,15 @@ s8 show_message_timed (const view *sub_view, dialog_message_type type,
 static const int dlg_devices[DEVICE_COUNT] = { 0, 1, 4, 2, 3 };
 
 // Rows of widgets for up and down, -1 where a row has fewer.
-static const int dlg_rows[][3] = {
-	{ DLG_DEV_FIRST, DLG_DEV_FIRST + 1, DLG_DEV_FIRST + 2 },
-	{ DLG_DEV_FIRST + 3, DLG_DEV_FIRST + 4, -1 },
-	{ DLG_SORT_FIRST, DLG_SORT_FIRST + 1, DLG_SORT_FIRST + 2 },
-	{ DLG_PROG_FIRST, DLG_PROG_FIRST + 1, -1 },
-	{ DLG_EDGE_FIRST, DLG_EDGE_FIRST + 1, -1 },
-	{ DLG_BADGE_FIRST, DLG_BADGE_FIRST + 1, -1 },
-	{ DLG_UPD_FIRST, DLG_UPD_FIRST + 1, -1 },
-	{ DLG_OK, DLG_BACK, -1 },
+#define DLG_COLS 5
+static const int dlg_rows[][DLG_COLS] = {
+	{ DLG_DEV_FIRST, DLG_DEV_FIRST + 1, DLG_DEV_FIRST + 2, DLG_DEV_FIRST + 3, DLG_DEV_FIRST + 4 },
+	{ DLG_SORT_FIRST, DLG_SORT_FIRST + 1, DLG_SORT_FIRST + 2, -1, -1 },
+	{ DLG_PROG_FIRST, DLG_PROG_FIRST + 1, -1, -1, -1 },
+	{ DLG_EDGE_FIRST, DLG_EDGE_FIRST + 1, -1, -1, -1 },
+	{ DLG_BADGE_FIRST, DLG_BADGE_FIRST + 1, -1, -1, -1 },
+	{ DLG_UPD_FIRST, DLG_UPD_FIRST + 1, -1, -1, -1 },
+	{ DLG_OK, DLG_BACK, -1, -1, -1 },
 };
 #define DLG_ROWS (int) (sizeof(dlg_rows) / sizeof(dlg_rows[0]))
 
@@ -594,7 +596,7 @@ static void dlg_move_row(view *v, int dir) {
 	int r, c, x, d, best = 0, to = -1;
 
 	for (r = 0; r < DLG_ROWS; ++r)
-		for (c = 0; c < 3; ++c)
+		for (c = 0; c < DLG_COLS; ++c)
 			if (dlg_rows[r][c] == v->focus)
 				goto found;
 	view_set_focus (v, DLG_BACK);
@@ -602,7 +604,7 @@ static void dlg_move_row(view *v, int dir) {
 found:
 	x = dlg_middle(v, v->focus);
 	for (r += dir; r >= 0 && r < DLG_ROWS && to < 0; r += dir)
-		for (c = 0; c < 3; ++c) {
+		for (c = 0; c < DLG_COLS; ++c) {
 			if (dlg_rows[r][c] < 0 || !(v->widgets[dlg_rows[r][c]].flags & WF_ENABLED))
 				continue;
 			d = abs(dlg_middle(v, dlg_rows[r][c]) - x);
@@ -727,11 +729,12 @@ dialog_options_result show_options_dialog(const view *sub_view) {
 	u16 dw = theme_gfx[THEME_DIALOG]->w, dh = theme_gfx[THEME_DIALOG]->h;
 	u16 tw = theme_gfx[THEME_BUTTON_TINY]->w, th = theme_gfx[THEME_BUTTON_TINY]->h;
 	u16 sw = theme_gfx[THEME_BUTTON_SMALL]->w, sh = theme_gfx[THEME_BUTTON_SMALL]->h;
-	u16 gap = (dw - 3 * tw) / 4, row2 = 64 + th + 4, bottom_y = dh - sh - 6;
+	u16 gap = (dw - 3 * tw) / 4, bottom_y = dh - sh - 6;
+	u16 dtw = tw * DLG_DEV_SCALE, dth = th * DLG_DEV_SCALE, dgap = (dw - 5 * dtw) / 6;
 	// The setting rows: buttons right-aligned to the device rows' edge, each
 	// label in what is left of its row.
 	u16 stw = tw * DLG_SMALL_SCALE, sth = th * DLG_SMALL_SCALE;
-	u16 step = sth + DLG_SMALL_GAP, sort_y = row2 + th + 8, right = dw - gap;
+	u16 step = sth + DLG_SMALL_GAP, sort_y = 64 + dth + 10, right = dw - gap;
 	u16 label_w = right - 3 * stw - 2 * DLG_SMALL_GAP - 32 - 8;
 	static const int row_first[DLG_SETTING_ROWS] = {
 		DLG_SORT_FIRST, DLG_PROG_FIRST, DLG_EDGE_FIRST, DLG_BADGE_FIRST, DLG_UPD_FIRST
@@ -755,12 +758,11 @@ dialog_options_result show_options_dialog(const view *sub_view) {
 	widget_label (&v->widgets[2], 32, 60, 1, caption_device,
 					dw - 64, FA_LEFT, FA_DESCENDER, FONT_LABEL);
 
-	for (i = 0; i < 3; ++i)
-		widget_button (&v->widgets[DLG_DEV_FIRST + i], gap + i * (gap + tw), 64, 1,
+	for (i = 0; i < DEVICE_COUNT; ++i) {
+		widget_button (&v->widgets[DLG_DEV_FIRST + i], dgap + i * (dgap + dtw), 64, 1,
 						BTN_TINY, NULL);
-	for (i = 0; i < 2; ++i)
-		widget_button (&v->widgets[DLG_DEV_FIRST + 3 + i],
-						(dw - 2 * tw - gap) / 2 + i * (gap + tw), row2, 1, BTN_TINY, NULL);
+		widget_button_scale (&v->widgets[DLG_DEV_FIRST + i], DLG_DEV_SCALE);
+	}
 
 	for (r = 0; r < DLG_SETTING_ROWS; ++r) {
 		u16 y = sort_y + r * step;
