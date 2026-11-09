@@ -82,3 +82,18 @@ void blob_free(void *p)
 	gprintf("freed blob size %d at %p\n", blobs[num_blobs].blob_size, p);
 }
 
+
+// blob_free for a caller that may be too late: false, and nothing freed, when
+// p is not the newest blob (something allocated after it is still held).
+bool blob_try_free(void *p)
+{
+	bool top;
+	u32 level;
+
+	_CPU_ISR_Disable(level);
+	top = p && num_blobs > 0 && blobs[num_blobs - 1].the_blob == p && SYS_GetArena2Hi() == p;
+	_CPU_ISR_Restore(level);
+	if (top)
+		blob_free(p);
+	return top;
+}

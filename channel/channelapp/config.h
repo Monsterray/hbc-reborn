@@ -9,7 +9,7 @@
 
 #define ENABLE_WIDESCREEN
 #define ENABLE_SCREENSHOTS
-//#define ENABLE_UPDATES
+#define ENABLE_UPDATES
 //#define FORCE_LANG CONF_LANG_JAPANESE
 
 #ifdef DEBUG_APP
@@ -35,12 +35,28 @@ void memstats(int reset);
 // debug build's chatter and compiles to nothing in a release.
 #define hlog(...) printf(__VA_ARGS__)
 
-#define UPDATE_URL "http://example.com/update.sxml"
-#define UPDATE_PUBLIC_KEY \
-	"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00" \
-	"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00" \
-	"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00" \
-	"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+// Updates (source/update.c): the GitHub repository whose releases carry
+// the channel's WAD, hbc-VERSION-TITLE.wad, and beside it the detached
+// signature hbc-VERSION-TITLE.wad.sig (tools/wadsign.py).
+#define UPDATE_OWNER "Monsterray"
+#define UPDATE_REPO "hbc-reborn"
+// The public key those signatures are checked against: an uncompressed
+// NIST P-256 point, 04 || X || Y (`tools/wadsign.py pubkey KEY.pem`). This
+// is the project's release key; its private half stays with the owner, off
+// every repository and CI. All zeros would mean no key: no update check.
+// A test build (tests/wiiupdate_install_app) names a header of its own that
+// defines UPDATE_PUBLIC_KEY, with -DUPDATE_KEY_HEADER=\"keys/test.h\"; no
+// release build sets it.
+#ifdef UPDATE_KEY_HEADER
+#include UPDATE_KEY_HEADER
+#else
+#define UPDATE_PUBLIC_KEY { \
+	0x04, \
+	0xaf, 0xea, 0xf1, 0xc9, 0x97, 0x46, 0x08, 0xe1, 0x31, 0xd3, 0x78, 0xe1, 0x82, 0x3c, 0x88, 0xca, \
+	0x4c, 0x0b, 0x4d, 0x63, 0x7b, 0x0a, 0x50, 0xdb, 0xc8, 0xd7, 0x6e, 0xd9, 0x95, 0xc1, 0xef, 0xa2, \
+	0x58, 0xd2, 0x66, 0x0f, 0xfa, 0x2f, 0x90, 0x26, 0xf0, 0x65, 0x9f, 0x79, 0xe7, 0xc8, 0xd6, 0x96, \
+	0x48, 0x8e, 0x63, 0x0c, 0xbc, 0xd8, 0x60, 0x39, 0xd8, 0x7d, 0x41, 0xcb, 0x5b, 0x7b, 0x83, 0xf1 }
+#endif
 
 #define USBGECKO_CHANNEL 1
 
@@ -155,7 +171,9 @@ void memstats(int reset);
 #define APPENTRY_THREAD_STACKSIZE (1024 * 16)
 #define APPENTRY_THREAD_PRIO 62
 
-#define UPDATE_THREAD_STACKSIZE (1024 * 8)
+// TLS's handshake (sdk/wiiupdate) needs a deep stack; it is taken from the
+// heap only while a check, download or install runs.
+#define UPDATE_THREAD_STACKSIZE (1024 * 128)
 #define UPDATE_THREAD_PRIO 58
 
 #define FORCE_INLINE __attribute__((always_inline))

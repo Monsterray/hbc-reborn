@@ -59,12 +59,13 @@ def main():
         time.sleep(3)
         shot(wii, out, "options")
         check(options()["focus"] == "back", f"Options opens on Back ({options()})")
-        if step("press PadN; wait 2; press PadN; wait 2", {"focus": "page"},
-                "up, up from Back: Turn page") and \
+        # Up from Back: the update check's row, the badges row, then the grid edges row.
+        if step("press PadN; wait 2; press PadN; wait 2; press PadN; wait 2", {"focus": "page"},
+                "up, up, up from Back (past update and badges rows): Turn page") and \
                 step("press Cross; wait 2", {"edge_choice": "page"}, "A picks Turn page"):
             shot(wii, out, "options-page")
-            if step("press PadS; wait 2; press PadS; wait 2; press PadW; wait 2", {"focus": "ok"},
-                    "down, down, left: Ok"):
+            if step("press PadS; wait 2; press PadS; wait 2; press PadS; wait 2; press PadW; wait 2",
+                    {"focus": "ok"}, "down, down, down, left: Ok"):
                 step("press Cross; wait 3", {"open": False, "edges": "page"},
                      "Ok closes Options, Turn page in use")
         if options()["open"]:
