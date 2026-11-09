@@ -128,7 +128,7 @@ static const char *next_element(const char *p, const char *end, bool first) {
 	return p < end && *p != ']' ? p : NULL;
 }
 
-static void put_utf8(char **o, char *oend, u32 c) {
+static void put_utf8(char **o, char *oend, u32 c, bool *cut) {
 	char t[3];
 	int n, i;
 
@@ -145,17 +145,21 @@ static void put_utf8(char **o, char *oend, u32 c) {
 		t[2] = 0x80 | (c & 0x3f);
 		n = 3;
 	}
-	if (*o + n >= oend)
+	if (*o + n >= oend) {
+		*cut = true;
 		return;
+	}
 	for (i = 0; i < n; i++)
 		*(*o)++ = t[i];
 }
 
 // The string at p, unescaped and cut to fit (a UTF-16 surrogate pair becomes
 // one '?', as HBC's fonts have none of those characters). Returns false when p is
-// not a string.
-static bool get_string(const char *p, const char *end, char *out, size_t len) {
+// not a string. *cut says whether it was cut.
+static bool get_string_cut(const char *p, const char *end, char *out, size_t len, bool *cut) {
 	char *o = out, *oend = out + len;
+
+	*cut = false;
 
 	if (!len || !p || p >= end || *p != '"')
 		return false;
@@ -184,13 +188,23 @@ static bool get_string(const char *p, const char *end, char *out, size_t len) {
 				break;
 			default: c = (u8) *p; break;
 			}
-			put_utf8(&o, oend, c);
+			put_utf8(&o, oend, c, cut);
 		} else if (o + 1 < oend) {
 			*o++ = c;
+		} else {
+			*cut = true;
 		}
 	}
 	*o = 0;
 	return p < end;
+}
+
+// The whole string at p, or false: a name, URL or tag that does not fit its
+// buffer is not used cut short (a cut URL would fetch something else).
+static bool get_string(const char *p, const char *end, char *out, size_t len) {
+	bool cut;
+
+	return get_string_cut(p, end, out, len, &cut) && !cut;
 }
 
 static bool is_true(const char *v, const char *end) {
@@ -263,7 +277,7 @@ static bool find_wad(const char *rel, const char *end, const char *suffix, char 
 
 int wiiupdate_newest_release(const char *json, const char *wad_suffix, wiiupdate_release *out) {
 	const char *end = json + strlen(json), *rel, *best = NULL;
-	bool first = true;
+	bool first = true, cut;
 
 	memset(out, 0, sizeof(*out));
 	for (rel = json; (rel = next_element(rel, end, first)); first = false) {
@@ -287,7 +301,8 @@ int wiiupdate_newest_release(const char *json, const char *wad_suffix, wiiupdate
 	}
 	if (!best)
 		return -1;
-	if (!get_string(member(best, end, "body"), end, out->notes, sizeof(out->notes)))
+	// The notes are only shown, so a long text is cut to fit.
+	if (!get_string_cut(member(best, end, "body"), end, out->notes, sizeof(out->notes), &cut))
 		out->notes[0] = 0;
 	return 0;
 }
