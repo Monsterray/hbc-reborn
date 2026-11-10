@@ -29,3 +29,21 @@ def launch_stress(run):
         run.note(f"round {n}: HBC {version}, sd:/ {len(sd)} entries, inserted {st.get('inserted')}, "
                  f"heap {st.get('heap_free')}")
     run.measure("rounds", ROUNDS, "rounds", better="higher", min=ROUNDS)
+
+
+@scenario(targets=("wii",), timeout=180)
+def overlay_after_return(run):
+    """HBC's HOME overlay opened and closed right after an app returns (HOME only; nothing in
+    HBC's menus is chosen); records HBCS "overlay" and "startup" (tests/wii/wii_overlay_return.py)."""
+    run.send(APP, args=["stay", "8"])
+    run.wait_agent(within=60)
+    run.hbc_back(within=90)
+    run.wait(1)
+    run.press("Home")
+    run.wait(4)
+    run.press("Home")
+    run.wait(1.5)
+    st = run.agent_status("status-after.json")
+    if not st.get("overlay"):
+        raise StepFailed(f"HBCS has no overlay entry after an opening: {sorted(st)}")
+    run.note(f"overlay {st.get('overlay')}; startup {st.get('startup')}")
