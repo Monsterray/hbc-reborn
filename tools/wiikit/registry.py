@@ -27,6 +27,38 @@ SCENARIOS = {}   # "file.py::name" -> Scenario
 STEPS = {}       # name -> Step
 TARGETS = {}     # name -> target class
 COMPARISONS = {}  # name -> fn(old_record, new_record) -> list of lines, or None
+REFUSED_WRITES = {}  # medium -> set of target names the project refuses it on (refuse_writes)
+
+# What a step or scenario can change on the console (`writes=`). A mark, not a sandbox: the kit
+# cannot see what the app itself writes.
+MEDIA = ("sd", "usb", "nand")
+
+
+def _media(where, media):
+    media = (media,) if isinstance(media, str) else tuple(media)
+    unknown = [m for m in media if m not in MEDIA]
+    if unknown:
+        raise ValueError(f"{where} writes unknown medium {', '.join(map(repr, unknown))}; "
+                         f"the media are: {', '.join(MEDIA)}")
+    return media
+
+
+def refuse_writes(*media, on=("wii",)):
+    """Project policy: refuse (ERROR, before anything runs) a scenario that declares, or a step
+    that is marked to write, one of MEDIA on one of the targets ON. Call it from a project's
+    plugin or scenario file; the kit itself refuses nothing (the Wii's sd_writes option aside).
+
+        refuse_writes("nand", "usb")                  # never on a real Wii
+        if os.environ.get("ALLOW_NAND") != "1":       # or let a person allow it for one run
+            refuse_writes("nand")
+    """
+    for m in _media("refuse_writes", media):
+        REFUSED_WRITES.setdefault(m, set()).update(on)
+
+
+def refused_writes(media, target_name):
+    """The media of MEDIA the project refuses on TARGET_NAME."""
+    return [m for m in media if target_name in REFUSED_WRITES.get(m, ())]
 
 
 class StepFailed(Exception):
@@ -229,9 +261,10 @@ def make_target(cls, record, project, options, scenario):
 
 
 class Scenario:
-    def __init__(self, fn, targets, timeout, options, file, crashes=False):
+    def __init__(self, fn, targets, timeout, options, file, crashes=False, writes=()):
         self.fn, self.targets, self.timeout, self.options = fn, tuple(targets), timeout, options
         self.crashes = bool(crashes)
+        self.writes = _media(f"scenario {fn.__name__}", writes)
         self.name, self.file = fn.__name__, file
         self.doc = (fn.__doc__ or "").strip()
 
@@ -240,7 +273,7 @@ class Scenario:
         return f"{self.file.name}::{self.name}"
 
 
-def scenario(targets=("dolphin",), timeout=120, crashes=False, **options):
+def scenario(targets=("dolphin",), timeout=120, crashes=False, writes=(), **options):
     """Register a scenario.
 
         @scenario(targets=("dolphin", "wii"), timeout=60, dolphin={"preset": "fast"})
@@ -256,22 +289,29 @@ def scenario(targets=("dolphin",), timeout=120, crashes=False, **options):
     itself (wii={"crash_recovers": "__exception_setreload"}) and a person set
     WIIKIT_ALLOW_HW_CRASH=1: a crash without that leaves the Wii on libogc's exception screen
     until someone resets it by hand (docs/instruments-wii.md). Dolphin is not affected.
+    writes: the media the scenario changes on the console ("sd", "usb", "nand"; MEDIA), the
+    app's own writes included. `wii_run.py list` shows them and the record keeps them; a project
+    can refuse some (refuse_writes). A marked step that writes a medium the scenario does not
+    declare is noted in the record (undeclared_writes), not stopped.
     """
+    _media("@scenario", writes)
+
     def wrap(fn):
         file = pathlib.Path(sys.modules[fn.__module__].__file__).resolve()
-        s = Scenario(fn, targets, timeout, options, file, crashes)
+        s = Scenario(fn, targets, timeout, options, file, crashes, writes)
         SCENARIOS[s.id] = s
         return fn
     return wrap
 
 
 class Step:
-    def __init__(self, fn, needs):
+    def __init__(self, fn, needs, writes=()):
         self.fn, self.needs, self.name = fn, tuple(needs), fn.__name__
+        self.writes = tuple(writes)
         self.doc = (fn.__doc__ or "").strip()
 
 
-def step(needs=()):
+def step(needs=(), writes=()):
     """Register a step, callable in a scenario as run.NAME(...).
 
         @step(needs=("press",))
@@ -284,14 +324,18 @@ def step(needs=()):
     needs: features the target must have (names in FEATURES, which lists them all); a target
     without one reports the step as not supported, so the run is a SKIP, not a FAIL. An unknown
     name is refused here, when the step is registered.
+    writes: the media the step changes ("sd", "usb", "nand"; MEDIA). Mark every step that
+    writes, so scenarios and projects can see it (`wii_run.py steps`) and refuse it
+    (refuse_writes).
     """
     unknown = [n for n in needs if n not in FEATURES]
     if unknown:
         raise ValueError(f"@step needs unknown feature {', '.join(map(repr, unknown))}; "
                          f"the features are: {', '.join(FEATURES)}")
+    writes = _media("@step", writes)
 
     def wrap(fn):
-        STEPS[fn.__name__] = Step(fn, needs)
+        STEPS[fn.__name__] = Step(fn, needs, writes)
         return fn
     return wrap
 

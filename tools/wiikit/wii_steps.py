@@ -84,7 +84,7 @@ def require_originals(run, manifest, restore_at_end=False):
         run.target.restore_at_finish(path)
 
 
-@step(needs=("originals",))
+@step(needs=("originals",), writes=("sd",))
 def restore_originals(run, manifest, at_end=False):
     """Put back every sd:/ file of the MANIFEST whose hash differs, from the manifest's local
     copies; return the paths put back. With AT_END, do nothing now and do it when the run

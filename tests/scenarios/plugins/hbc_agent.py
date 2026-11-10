@@ -12,7 +12,7 @@ import struct
 import sys
 import time
 
-from wiikit import Abort, StepFailed, step
+from wiikit import Abort, StepFailed, refuse_writes, step
 
 CRASH_ADDR = 0x91800020
 CRASH_WORDS = 3 + 5 + 2 + 2 + 12                # magic .. uptime_ms, frames (hbc_crash_block)
@@ -23,6 +23,10 @@ EXC_NAMES = {2: "machine check", 3: "DSI", 4: "ISI", 6: "alignment", 7: "program
 CRASH_KINDS = {0: "exception", 1: "fatal", 2: "hang", 3: "assert", 4: "abort", 5: "stack"}  # HBC_CRASH_*
 KIND_AT = CRASH_WORDS * 4 + 20                  # after app[20]
 STRIP = (0, 432, 640, 480)                      # the bottom tenth of a 640x480 screenshot
+
+# hbc-reborn's bench rule: no NAND or USB writes on a real Wii without the owner's OK for that
+# exact change. SD writes under sd:/hbctest/ are allowed on dev Wiis (2026-11-10).
+refuse_writes("nand", "usb")
 
 
 def _hbc(run):

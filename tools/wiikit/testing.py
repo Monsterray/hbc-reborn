@@ -104,15 +104,16 @@ class FakeProject:
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(data.encode() if isinstance(data, str) else data)
 
-    def run(self, fn, lines=(), features=None, timeout=10, **options):
+    def run(self, fn, lines=(), features=None, timeout=10, writes=(), **options):
         """Run FN(run) as a scenario. LINES: what the app prints, one per poll. FEATURES: what the
-        target declares (default: press, pad, argv, files, sd). OPTIONS: see the module."""
+        target declares (default: press, pad, argv, files, sd). WRITES: the media the scenario
+        declares (@scenario writes=). OPTIONS: see the module."""
         opts = dict(options, lines=[l if l.endswith("\n") else l + "\n" for l in lines])
         if features is not None:
             opts["features"] = list(features)
         made = opts["_sink"] = []
         name = fn.__name__ if fn.__name__.isidentifier() else "scenario"
-        scen = Scenario(fn, ("fake",), timeout, {"fake": opts}, self.root / "s.py")
+        scen = Scenario(fn, ("fake",), timeout, {"fake": opts}, self.root / "s.py", writes=writes)
         scen.name = name
         data = runner.run(scen, "fake", self.root)
         data["calls"] = made[0].calls if made else []
@@ -134,9 +135,9 @@ class FakeProject:
         self.cleanup()
 
 
-def run_fake(fn, lines=(), features=None, files=None, timeout=10, **options):
+def run_fake(fn, lines=(), features=None, files=None, timeout=10, writes=(), **options):
     """Run the scenario function FN(run) once on a Fake target in a temporary project and return
     its run.json dict, with the Fake's recorded calls under "calls". FILES: project files to
     create ({path: bytes or text}). The folder is gone when this returns."""
     with FakeProject(files) as project:
-        return project.run(fn, lines, features, timeout, **options)
+        return project.run(fn, lines, features, timeout, writes, **options)

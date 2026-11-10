@@ -90,7 +90,7 @@ def stick(run, x, y):
     run.target.stick(float(x), float(y))
 
 
-@step(needs=("sd",))
+@step(needs=("sd",), writes=("sd",))
 def sd(run, folder, to=""):
     """Before boot: copy FOLDER onto the SD card (under TO)."""
     run.target.sd(run.path(folder), to)

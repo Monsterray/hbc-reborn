@@ -79,7 +79,8 @@ def paths_or_default(paths):
 def cmd_list(a):
     for s in registry.find(paths_or_default(a.paths)):
         summary = s.doc.splitlines()[0] if s.doc else ""
-        print(f"{s.id:40} {'/'.join(s.targets):14} {summary}")
+        writes = f" [writes {', '.join(s.writes)}]" if s.writes else ""
+        print(f"{s.id:40} {'/'.join(s.targets):14} {summary}{writes}")
     return 0
 
 
@@ -88,6 +89,11 @@ def cmd_run(a):
     scenarios = [s for s in registry.find(a.paths) if a.on in s.targets]
     if not scenarios:
         raise Abort(f"no scenario in {' '.join(a.paths)} runs on {a.on}")
+    for s in scenarios:     # before a job is queued; the runner checks again
+        refused = registry.refused_writes(s.writes, a.on)
+        if refused:
+            raise Abort(f"{s.id} writes {', '.join(refused)}, which this project refuses on "
+                        f"{a.on} (refuse_writes)")
     if a.on == "wii" and not os.environ.get("WII_BENCH_JOB_START"):
         return queue_self(a, project, scenarios)
     options = {"preset": a.preset, "window": a.window, "input": a.input, "controller": a.controller,
@@ -314,6 +320,7 @@ def cmd_steps(a):
         registry.find(a.paths)
     for name, st in sorted(registry.STEPS.items()):
         needs = f" [needs {', '.join(st.needs)}]" if st.needs else ""
+        needs += f" [writes {', '.join(st.writes)}]" if st.writes else ""
         print(f"run.{name}{needs}\n    {st.doc.splitlines()[0] if st.doc else ''}")
     return 0
 

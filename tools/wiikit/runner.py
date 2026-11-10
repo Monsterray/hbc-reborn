@@ -6,7 +6,7 @@ import traceback
 
 from . import dolphin, steps, wii  # noqa: F401  (register the kit's targets and steps)
 from .record import RunRecord, runs_root
-from .registry import TARGETS, Abort, NotSupported, StepFailed, make_target
+from .registry import TARGETS, Abort, NotSupported, StepFailed, make_target, refused_writes
 from .session import Session
 
 
@@ -33,7 +33,13 @@ def run(scen, target_name, project, options=None):
     tgt = make_target(TARGETS[target_name], rec, project, opts, scen)
     sess = Session(scen, tgt, rec, project)
     verdict, reason = "PASS", "every step held"
+    if scen.writes:
+        rec.data["writes"] = list(scen.writes)
     try:
+        refused = refused_writes(scen.writes, target_name)
+        if refused:
+            raise Abort(f"refusing to run: the scenario writes {', '.join(refused)}, which this "
+                        f"project refuses on {target_name} (refuse_writes). Nothing was sent.")
         tgt.prepare()
         scen.fn(sess)
         sess.poll()                         # a fault printed after the last step still counts

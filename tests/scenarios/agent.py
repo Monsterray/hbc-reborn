@@ -23,7 +23,7 @@ def agent_crash_block(run):
     run.crash_block(elf="tests/apps/agent_app/agent_app-crash.elf", within=90)
 
 
-@scenario(targets=("wii",), timeout=300)
+@scenario(targets=("wii",), timeout=300, writes=("sd",))
 def agent_stop_report(run):
     """hbc_agent_stop() then IOS_ReloadIOS(58): the app's report on sd:/, and no crash in HBC."""
     text = run.report(APP, STOP_REPORT, args=["stop"], within=120,
@@ -32,7 +32,7 @@ def agent_stop_report(run):
     run.no_crash_report()
 
 
-@scenario(targets=("wii",), timeout=300)
+@scenario(targets=("wii",), timeout=300, writes=("sd",))
 def agent_overlay_save(run):
     """HOME overlay: opens over the app's picture (screenshots), DEV > Save runs the app's hook
     and writes sd:/hbctest/agent_save.txt, which the record keeps; then HOME closes it."""
@@ -117,7 +117,7 @@ def agent_listen(run):
     run.agent_exit()
 
 
-@scenario(targets=("wii",), timeout=240)
+@scenario(targets=("wii",), timeout=240, writes=("sd",))
 def agent_restart(run):
     """hbc_agent_stop() and IOS_ReloadIOS(58), then hbc_agent_init() again: the agent answers
     anew, and the app's report is the stopped one (tests/wii/wii_agent_stop.py restart). Writes

@@ -14,7 +14,7 @@ import re
 import time
 
 from . import record as _record
-from .registry import STEPS, Abort, NotSupported, StepFailed, missing_features
+from .registry import STEPS, Abort, NotSupported, StepFailed, missing_features, refused_writes
 
 
 class RunStop(StepFailed):
@@ -45,6 +45,8 @@ class Session:
             if missing:
                 raise NotSupported(f"run.{name} needs {', '.join(missing)}, which the "
                                    f"{self.target.name} target does not have")
+            if st.writes:
+                self._note_writes(name, st.writes)
             shown = [repr(a) for a in args] + [f"{k}={v!r}" for k, v in kw.items()]
             t0, depth = time.monotonic(), self._depth
             self._depth += 1
@@ -63,6 +65,21 @@ class Session:
             return result
         call.__doc__ = st.doc
         return call
+
+    def _note_writes(self, name, media):
+        """Before a marked step runs: ERROR if the project refuses one of its media here; note
+        the media the scenario did not declare in the record's undeclared_writes."""
+        refused = refused_writes(media, self.target.name)
+        if refused:
+            raise Abort(f"refusing run.{name}: it writes {', '.join(refused)}, which this project "
+                        f"refuses on {self.target.name} (refuse_writes)")
+        notes = self.record.data.setdefault("undeclared_writes", [])
+        for m in media:
+            note = f"run.{name}: {m}"
+            if m not in self.scenario.writes and note not in notes:
+                notes.append(note)
+        if not notes:
+            del self.record.data["undeclared_writes"]
 
     # ---- soft checks and timing ----------------------------------------------------------
     @contextlib.contextmanager
