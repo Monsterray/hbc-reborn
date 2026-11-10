@@ -179,5 +179,51 @@ class Strip(unittest.TestCase):
         self.assertIn("strip did not appear", data["reason"])
 
 
+class ListAndServer(unittest.TestCase):
+    def test_list_dir_returns_the_names(self):
+        rows = ([("d", 0, "apps"), ("f", 12, "boot.dol")], False)
+        with mock.patch.object(hbc_agent, "_call", lambda run, fn, *a: rows):
+            data = run(lambda r: (r.boot("app.dol"), r.note(",".join(r.list_dir("sd:/")))),
+                       features=["agent"], agent_link=lambda self: Link())
+        self.assertEqual(data["verdict"], "PASS", data["reason"])
+        self.assertIn("apps,boot.dol", str(data["steps"]))
+
+    def test_list_dir_refuses_another_device(self):
+        data = run(lambda r: r.list_dir("nand:/"), features=["agent"], agent_link=lambda self: Link())
+        self.assertEqual(data["verdict"], "ERROR")
+
+    def serve(self, reply):
+        import socket
+        import threading
+        srv = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(srv.close)
+
+        def answer():
+            try:
+                conn, _ = srv.accept()
+                with conn:
+                    conn.recv(16)
+                    conn.sendall(reply)
+            except OSError:
+                pass
+        threading.Thread(target=answer, daemon=True).start()
+        link = Link()
+        link.host, link.port = "127.0.0.1", srv.getsockname()[1]
+        return link
+
+    def test_app_server_answers_mine(self):
+        link = self.serve(b"MINE")
+        data = run(lambda r: (r.boot("app.dol"), r.app_server(within=5)), features=["agent"],
+                   agent_link=lambda self: link)
+        self.assertEqual(data["verdict"], "PASS", data["reason"])
+
+    def test_the_agent_answering_instead_fails(self):
+        link = self.serve(b"HBC\0")
+        data = run(lambda r: (r.boot("app.dol"), r.app_server(within=1.5)), features=["agent"],
+                   agent_link=lambda self: link)
+        self.assertEqual(data["verdict"], "FAIL")
+        self.assertIn("own server did not answer", data["reason"])
+
+
 if __name__ == "__main__":
     unittest.main()

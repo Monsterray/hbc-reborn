@@ -41,6 +41,48 @@ def _version(run, link, timeout):
         hbc.PORT = old
 
 
+def _call(run, fn_name, *args):
+    """hbc.py's library function FN_NAME(host, *ARGS) against the run's agent link."""
+    link, hbc = run.target.agent_link(), _hbc(run)
+    old, hbc.PORT = hbc.PORT, link.port
+    try:
+        return getattr(hbc, fn_name)(link.host, *args)
+    except (OSError, hbc.HBCError) as e:
+        raise StepFailed(f"{fn_name} from {link.host}:{link.port}: {e}") from e
+    finally:
+        hbc.PORT = old
+
+
+@step(needs=("agent",))
+def list_dir(run, path="sd:/"):
+    """`hbc.py ls PATH` through HBC or the app's agent: the entries' names."""
+    if not isinstance(path, str) or not path.startswith(("sd:/", "usb:/")):
+        raise Abort(f"list_dir: {path!r} is not an sd:/ or usb:/ path")
+    entries = _call(run, "list_dir", path)[0]
+    return [name for _type, _size, name in entries]
+
+
+@step(needs=("agent",))
+def app_server(run, within=30):
+    """Wait until the app's own server (agent_app `listen`, after hbc_agent_listen(false)) holds
+    the agent's port: a PING there is answered MINE. Returns the reply."""
+    import socket
+    link = run.target.agent_link()
+    end, last = time.monotonic() + within, None
+    while time.monotonic() < end:
+        try:
+            with socket.create_connection((link.host, link.port), timeout=3) as s:
+                s.sendall(b"PING" + bytes(12))
+                last = s.recv(8)
+            if last == b"MINE":
+                return last
+        except OSError as e:
+            last = e
+        run.poll()
+        time.sleep(0.5)
+    raise StepFailed(f"the app's own server did not answer on {link.port} within {within} s ({last!r})")
+
+
 @step(needs=("agent",))
 def wait_agent(run, within=60):
     """Wait until an app's agent (not HBC) answers HBCV; return its version text."""

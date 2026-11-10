@@ -96,3 +96,18 @@ def agent_app_overlay(run):
     run.expect(r"agent_app: overlay\b", within=15)
     run.press("Home")
     run.expect(r"agent_app: overlay closed \(0\)", within=15)
+
+
+@scenario(targets=("wii",), timeout=180)
+def agent_listen(run):
+    """hbc_agent_listen(false) frees 4299 for the app's own server; listen(true) brings the agent
+    back (tests/wii/wii_agent_stop.py listen)."""
+    run.send(APP, args=["listen"])
+    run.wait_agent(within=60)
+    run.note(f"the app's server answered {run.app_server(within=30)!r}")
+    run.wait_agent(within=15)
+    log = (run.lastlog() or {}).get("text", "")
+    if "listen(false) 0, bind 0" not in log:
+        raise StepFailed("listen(false) or the app's bind failed: " +
+                         " | ".join(l for l in log.splitlines() if "listen" in l))
+    run.agent_exit()
