@@ -178,3 +178,35 @@ def crash_block(run, elf=None, within=60):
             raise StepFailed(f"pc {crash['pc']} is not in agent_app_crash {where[0]:08x}-{where[1]:08x}")
     run.note(f"crash block: {crash}")
     return crash
+
+
+def _strip_luma(path):
+    """Mean luma of the bottom tenth of a 640x480 PNG, where the overlay's strip sits over the
+    app's colour bars (tests/lib/agent_checks.py strip_luma, on a screenshot instead of HBCP)."""
+    try:
+        from PIL import Image
+    except ImportError:
+        raise NotSupported("comparing screenshots needs Pillow (pip install pillow)")
+    img = Image.open(path).convert("L")
+    w, h = img.size
+    strip = img.crop((0, h * 9 // 10, w, h))
+    return sum(strip.getdata()) / (w * (h - h * 9 // 10))
+
+
+@step()
+def strip_darker(run, before, after, by=20):
+    """The overlay's strip (bottom tenth) in AFTER is at least BY luma darker than in BEFORE;
+    both are screenshots in the record."""
+    a, b = _strip_luma(run.record.dir / before), _strip_luma(run.record.dir / after)
+    run.note(f"strip luma {a:.0f} -> {b:.0f}")
+    if not b < a - by:
+        raise StepFailed(f"the strip did not appear (luma {a:.0f} -> {b:.0f})")
+
+
+@step()
+def strip_same(run, before, after, within=8):
+    """The bottom tenth of AFTER is within WITHIN luma of BEFORE: the app's picture is back."""
+    a, b = _strip_luma(run.record.dir / before), _strip_luma(run.record.dir / after)
+    run.note(f"strip luma {a:.0f} -> {b:.0f}")
+    if abs(a - b) >= within:
+        raise StepFailed(f"the app's picture did not come back (luma {a:.0f} -> {b:.0f})")
