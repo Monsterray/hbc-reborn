@@ -39,9 +39,11 @@ import time
 FIRST, LAST = 55020, 55030
 
 
-def free_ports(host="127.0.0.1"):
+def free_ports(host=""):
     """The ports of the Gecko range that nothing listens on now (checked by binding, never by
-    connecting: a connection would take the app's buffered output)."""
+    connecting: a connection would take the app's buffered output). It binds every address, as
+    Dolphin's listener does: on Windows a bind to 127.0.0.1 succeeds beside a listener on
+    0.0.0.0 (seen 2026-11-09: Dolphin on 0.0.0.0:55020, and 127.0.0.1:55020 still bound)."""
     free = set()
     for port in range(FIRST, LAST + 1):
         s = socket.socket()

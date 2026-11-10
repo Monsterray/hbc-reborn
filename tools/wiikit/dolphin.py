@@ -310,20 +310,20 @@ class Dolphin:
             self.record.save()
 
     # ---- guest memory, through the GDB stub (option gdb=True) -----------------------------
-    def _gdb_call(self, fn, *args):
+    def _gdb_call(self, method, *args):
         if not self.gdb or not self.alive():
             raise StepFailed("Dolphin is not running (or has no GDB stub), so guest memory "
                              "cannot be read")
         try:
-            return fn(*args)
+            return getattr(self.gdb, method)(*args)
         except (_gdb.GdbError, OSError) as e:
             raise StepFailed(f"GDB stub: {e}") from e
 
     def peek(self, addr, length):
-        return self._gdb_call(self.gdb.peek, addr, length)
+        return self._gdb_call("peek", addr, length)
 
     def pc(self):
-        return self._gdb_call(self.gdb.pc)
+        return self._gdb_call("pc")
 
     # ---- while it runs -------------------------------------------------------------------
     def poll(self):
@@ -473,6 +473,7 @@ class Dolphin:
                 self.stopped = "killed"
         else:
             self.stopped = f"exited ({self.proc.returncode})"
+        self.record.data.setdefault("target", {})["stopped"] = self.stopped
         if self.gecko:                  # Dolphin closed its end: read what was left
             self.gecko.close()
         self.poll()
@@ -491,7 +492,12 @@ class Dolphin:
         with img:
             short = img.extract(rel, dest)
             info = self.record.data["target"]
-            info.setdefault("sd_reads", {})[rel] = "image" + (" (card left dirty)" if img.dirty else "")
+            how = "image"
+            if img.dirty:
+                how += " (card left dirty)"
+            if self.stopped == "killed":
+                how += " (Dolphin was killed: what it still held in memory is lost)"
+            info.setdefault("sd_reads", {})[rel] = how
             if short:
                 info.setdefault("sd_short", []).extend(short)
             self.record.save()

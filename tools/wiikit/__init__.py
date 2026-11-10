@@ -14,5 +14,6 @@ The command line is wii_run.py, in the project's tools folder (tools/ or scripts
 `python wii_run.py --help` there lists what it does.
 """
 from .registry import Abort, NotSupported, StepFailed, scenario, step, target  # noqa: F401
+from . import audio  # noqa: F401,E402  (registers audio_collect, audio_matches, tone)
 
 __version__ = "0.1.0"
