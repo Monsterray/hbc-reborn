@@ -83,3 +83,5 @@ desktop.ini
 
 # wii-bench run records
 /.runs/
+# local-LLM review reports (wii-bench tools/llm/llm_review.py)
+.llm/reviews/

@@ -146,6 +146,8 @@ def check_stop_report(run, text):
     reload = next((l for l in lines if l.startswith("reload ")), "")
     if not reload or reload.startswith("reload -"):
         raise StepFailed(f"IOS_ReloadIOS(58) failed: {reload!r}")
+    if " net" not in reload:
+        raise StepFailed(f"the reload line has no network statuses: {reload!r}")
     statuses = reload.split("net", 1)[1].split()
     if {"0", "-16"} & set(statuses):
         raise StepFailed(f"the network started after the stop: {statuses}")

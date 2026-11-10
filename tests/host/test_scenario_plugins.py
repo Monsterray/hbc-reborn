@@ -71,6 +71,10 @@ class StopReport(unittest.TestCase):
         self.assertEqual(data["verdict"], "FAIL")
         self.assertIn("network started", data["reason"])
 
+    def test_a_reload_line_without_statuses_fails(self):
+        data = self.check(GOOD_STOP[:-1] + ["reload 58"])
+        self.assertEqual(data["verdict"], "FAIL", data["reason"])
+
     def test_a_failed_reload_fails(self):
         data = self.check(GOOD_STOP[:-1] + ["reload -1"])
         self.assertIn("IOS_ReloadIOS(58) failed", data["reason"])
