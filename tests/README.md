@@ -148,6 +148,7 @@ Through the bench queue (see [CONTRIBUTING.md](../CONTRIBUTING.md#testing)). Tes
 | [`agent.py`](scenarios/agent.py) | sdk/hbc_agent scenarios (kit pilot): the same checks as tests/wii/wii_agent*.py and tests/dolphin/dolphin_ogc_crash.py, as wii-bench scenarios. |
 | [`launch.py`](scenarios/launch.py) | Launch stress (tests/wii/wii_launch_stress.py as a scenario): send agent_app with `exit` and come back to HBC, over and over; after each return HBC must list sd:/ and answer HBCS. |
 | [`plugins/`](scenarios/plugins/) | (no docstring yet) |
+| [`safety.py`](scenarios/safety.py) | The agent's safety tools (sdk/hbc_agent/safety.c) that end without a crash: tests/wii/wii_agent_safety.py's mallocfail, flip and reset, as scenarios. |
 
 ## apps/: The Wii, sent by the tests above
 
