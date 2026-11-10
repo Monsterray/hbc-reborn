@@ -80,3 +80,6 @@ desktop.ini
 
 # --- wii-bench: the lease server's history on the homeserver ------------
 /tools/wii-bench/history/
+
+# wii-bench run records
+/.runs/
