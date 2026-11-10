@@ -7,6 +7,7 @@ Where the agent is: `run.target.agent_link()` (the kit's `agent` feature): the b
 run's Dolphin when the scenario sets `dolphin={"agent_port": 4299}`.
 """
 import pathlib
+import re
 import struct
 import sys
 import time
@@ -19,6 +20,8 @@ CRASH_CHECK_WORDS = CRASH_WORDS + 5 + 2 + 16    # HBC_CRASH_V2_WORDS
 CRASH_SIZE = (CRASH_CHECK_WORDS + 1 + 4) * 4
 REASON_AT = CRASH_WORDS * 4 + 20 + 4 + 4
 EXC_NAMES = {2: "machine check", 3: "DSI", 4: "ISI", 6: "alignment", 7: "program"}
+CRASH_KINDS = {0: "exception", 1: "fatal", 2: "hang", 3: "assert", 4: "abort", 5: "stack"}  # HBC_CRASH_*
+KIND_AT = CRASH_WORDS * 4 + 20                  # after app[20]
 STRIP = (0, 432, 640, 480)                      # the bottom tenth of a 640x480 screenshot
 
 
@@ -185,7 +188,8 @@ def _crash_dict(raw):
     w = struct.unpack(f">{CRASH_WORDS}I", raw[:CRASH_WORDS * 4])
     app = raw[CRASH_WORDS * 4:CRASH_WORDS * 4 + 20].split(b"\0")[0].decode(errors="replace")
     h = lambda v: f"{v:08x}"
-    return {"magic": w[0], "name": EXC_NAMES.get(w[2], "unknown"), "pc": h(w[3]), "lr": h(w[5]),
+    kind = struct.unpack_from(">I", raw, KIND_AT)[0]
+    return {"magic": w[0], "kind": CRASH_KINDS.get(kind, f"kind {kind}"), "name": EXC_NAMES.get(w[2], "unknown"), "pc": h(w[3]), "lr": h(w[5]),
             "dar": h(w[8]), "dsisr": h(w[9]), "frames": [h(f) for f in w[12:24] if f], "app": app,
             "reason": raw[REASON_AT:REASON_AT + 64].split(b"\0")[0].decode(errors="replace")}
 
@@ -200,10 +204,14 @@ def _function_range(syms, name):
 
 
 @step(needs=("peek",))
-def crash_block(run, elf=None, within=60):
+def crash_block(run, elf=None, within=60, kind="exception", reason=None):
     """Wait until the agent's crash block (HBCC at 0x91800020, read through the GDB stub) shows
-    in guest memory, check its running sum and the app's name, and return it as a dict. With
-    ELF, the crash's pc must be inside agent_app_crash."""
+    in guest memory, check its running sum, the app's name and its KIND (exception, fatal, hang,
+    assert, abort, stack), and return it as a dict. An exception must be agent_app's DSI store to
+    0x10; REASON, a regex, must match the reason. With ELF, the crash's pc must be inside
+    agent_app_crash."""
+    if kind not in CRASH_KINDS.values():
+        raise Abort(f"crash_block: kind {kind!r} is not one of {', '.join(CRASH_KINDS.values())}")
     end = time.monotonic() + within
     raw = b""
     while time.monotonic() < end:
@@ -222,8 +230,12 @@ def crash_block(run, elf=None, within=60):
     if x != words[CRASH_CHECK_WORDS]:
         raise StepFailed(f"crash block check {x:08x} != {words[CRASH_CHECK_WORDS]:08x}")
     crash = _crash_dict(raw)
-    if crash["app"] != "agent_app" or crash["name"] != "DSI" or crash["dar"] != "00000010":
+    if crash["app"] != "agent_app" or crash["kind"] != kind:
+        raise StepFailed(f"not agent_app's {kind}: {crash}")
+    if kind == "exception" and (crash["name"] != "DSI" or crash["dar"] != "00000010"):
         raise StepFailed(f"not agent_app's store to 0x10: {crash}")
+    if reason is not None and not re.search(reason, crash["reason"]):
+        raise StepFailed(f"the reason {crash['reason']!r} does not match {reason!r}")
     if elf:
         where = _function_range(run.symbols(str(run.path(elf, "build the crash app"))), "agent_app_crash")
         if where is None:

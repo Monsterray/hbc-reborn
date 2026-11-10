@@ -38,11 +38,13 @@ def run(fn, features=(), lines=("boot",), **patches):
         return testing.run_fake(fn, lines=list(lines), features=list(features))
 
 
-def crash_block(app=b"agent_app", exc=3, dar=0x10, pc=0x80004000, break_sum=False):
+def crash_block(app=b"agent_app", exc=3, dar=0x10, pc=0x80004000, break_sum=False, kind=0,
+                reason=b""):
     words = [0] * hbc_agent.CRASH_WORDS
     words[0], words[2], words[3], words[8] = 0x48424343, exc, pc, dar
     raw = bytearray(struct.pack(f">{len(words)}I", *words))
     raw += app.ljust(20, b"\0")
+    raw += struct.pack(">II", kind, 0) + reason.ljust(64, b"\0")
     raw += bytes(hbc_agent.CRASH_CHECK_WORDS * 4 - len(raw))
     w = struct.unpack(f">{hbc_agent.CRASH_CHECK_WORDS}I", raw)
     x = 0x5a17c0de
@@ -147,6 +149,28 @@ class CrashBlock(unittest.TestCase):
     def test_another_app_or_exception_fails(self):
         self.assertEqual(self.check(crash_block(app=b"other"))["verdict"], "FAIL")
         self.assertEqual(self.check(crash_block(exc=4))["verdict"], "FAIL")
+
+    def test_an_assert_with_its_reason_passes(self):
+        raw = crash_block(exc=0, dar=0, kind=3, reason=b"main.c:390: argc == 99")
+        data = run(lambda r: (r.boot("app.dol"), r.crash_block(within=2, kind="assert",
+                                                               reason=r"main\.c:\d+: argc == 99")),
+                   features=["peek"], peek=lambda self, addr, n: raw[:n])
+        self.assertEqual(data["verdict"], "PASS", data["reason"])
+
+    def test_the_wrong_kind_or_reason_fails(self):
+        raw = crash_block(exc=0, dar=0, kind=4, reason=b"abort() called")
+        peek = lambda self, addr, n: raw[:n]
+        wrong_kind = run(lambda r: (r.boot("app.dol"), r.crash_block(within=2, kind="assert")),
+                         features=["peek"], peek=peek)
+        wrong_reason = run(lambda r: (r.boot("app.dol"), r.crash_block(within=2, kind="abort",
+                                                                       reason="^nope")),
+                           features=["peek"], peek=peek)
+        self.assertEqual((wrong_kind["verdict"], wrong_reason["verdict"]), ("FAIL", "FAIL"))
+
+    def test_an_unknown_kind_is_an_error(self):
+        data = run(lambda r: r.crash_block(kind="boom"), features=["peek"],
+                   peek=lambda self, addr, n: bytes(n))
+        self.assertEqual(data["verdict"], "ERROR")
 
     def test_no_block_in_time_fails(self):
         data = self.check(bytes(hbc_agent.CRASH_SIZE))
