@@ -35,6 +35,11 @@ LAYERS = [
      "Tests that can hang IOS are never run unattended. `wii_checks.ensure_hbc` skips the DOL send "
      "when this build's HBC already runs (`fresh=True` for a test that needs HBC just started); "
      "`wii_netbench.py` and `netblock_run.py` are on-demand benches, not part of a routine run."),
+    ("scenarios", "Dolphin or a bench Wii, through the wii-bench kit",
+     "`python tools/wii_run.py run tests/scenarios --on dolphin` (or `--on wii`, which queues "
+     "itself); `wii_run.py show -1` reads the record in `.runs/`. HBC's own steps are in "
+     "`plugins/`, tested on the kit's Fake target by `tests/host/test_scenario_plugins.py`. "
+     "Scenarios that crash an app on purpose are Dolphin-only (`crashes=True`)."),
     ("apps", "The Wii, sent by the tests above",
      "`make -C tests/apps/<app>`; each shows a text console on the TV. "
      "`OGC=libogc2` builds need devkitPPC r41-2 (`$DEVKITPRO/devkitPPC-r41-2` or `DEVKITPPC_R41`)."),

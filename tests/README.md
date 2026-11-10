@@ -50,6 +50,7 @@ test's own docstring: edit the docstring, then run the script.
 | [`test_panic_host.py`](host/test_panic_host.py) | Build tests/host/panic_host/test.c on the host: the crash screen's plain logic (channel/channelapp/source/panic_core.h: where a stack walk may read, the backtrace, the cause text, the crash block `hbc.py crash` reads) and the stub's IPC wait (channel/channelapp/stub/ipc_wait.h: a limit, late replies taken). |
 | [`test_pywii.py`](host/test_pywii.py) | Python 3 checks for PyWii that need no Wii keys. |
 | [`test_replug_checks.py`](host/test_replug_checks.py) | Host checks of the replug tests' own logic (tests/lib/replug_checks.py, tests/wii/wii_replug.py): what counts as a device being gone or present, and that the attended Wii test runs only as a bench job and never on a production Wii. |
+| [`test_scenario_plugins.py`](host/test_scenario_plugins.py) | HBC's scenario steps (tests/scenarios/plugins/hbc_agent.py) on the wii-bench kit's Fake target: no Dolphin, no Wii. |
 | [`test_sideways_remote.py`](host/test_sideways_remote.py) | The agent's Sideways remote (sdk/hbc_agent/sideways.h) on synthetic accelerometer reports: when a remote counts as sideways, and its D-pad turned. |
 | [`test_slotled.py`](host/test_slotled.py) | The slot light library (sdk/slotled) on a PC: brightness, the effect builders and the step engine, and the SYSCONF patcher. |
 | [`test_stationery.py`](host/test_stationery.py) | tools/msgboard/stationery.py: the board data that gives a Message Board letter its own stationery, icon and sound (docs/mboard/storage.md). |
@@ -137,6 +138,15 @@ Through the bench queue (see [CONTRIBUTING.md](../CONTRIBUTING.md#testing)). Tes
 | [`wii_usb2.py`](wii/wii_usb2.py) | Both USB drives through HBC (usbmsd.c): "usb" and "usb2". |
 | [`wii_usbguard.py`](wii/wii_usbguard.py) | sdk/usbguard on a Wii with a really stuck USB drive. |
 | [`wii_way_out.py`](wii/wii_way_out.py) | The agent's way out (sdk/hbc_agent/way_out.c) on a real Wii, from a bench queue job. |
+
+## scenarios/: Dolphin or a bench Wii, through the wii-bench kit
+
+`python tools/wii_run.py run tests/scenarios --on dolphin` (or `--on wii`, which queues itself); `wii_run.py show -1` reads the record in `.runs/`. HBC's own steps are in `plugins/`, tested on the kit's Fake target by `tests/host/test_scenario_plugins.py`. Scenarios that crash an app on purpose are Dolphin-only (`crashes=True`).
+
+| Test | What it covers |
+| --- | --- |
+| [`agent.py`](scenarios/agent.py) | sdk/hbc_agent scenarios (kit pilot): the same checks as tests/wii/wii_agent*.py and tests/dolphin/dolphin_ogc_crash.py, as wii-bench scenarios. |
+| [`plugins/`](scenarios/plugins/) | (no docstring yet) |
 
 ## apps/: The Wii, sent by the tests above
 
