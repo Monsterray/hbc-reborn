@@ -28,10 +28,12 @@ import pathlib
 import shutil
 import subprocess
 import sys
+import tempfile
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from wiikit import dolphin as wdolphin  # noqa: E402
-from wiikit import record, registry, retention, runner  # noqa: E402
+from wiikit import compare, record, registry, retention, runner  # noqa: E402
+from wiikit import wii as wwii  # noqa: E402
 from wiikit.registry import Abort  # noqa: E402
 
 EPILOG = """examples:
@@ -98,6 +100,16 @@ def cmd_run(a):
     for s in scenarios:
         print(f"{s.id} on {a.on} ...", flush=True)
         r = runner.run(s, a.on, project, options)
+        if a.on == "wii":       # inside a queue job: the queue's results and archive hold it too
+            try:
+                out = wwii.export_record(r["_dir"])
+            except (OSError, ValueError) as e:    # a full drive or a bad WIIKIT_* value: the verdict stands
+                out = None
+                print(f"  note: the record was not copied to the job's folder ({type(e).__name__}: {e}); "
+                      "the local .runs/ record has it", flush=True)
+            if out:
+                print(f"  copied to {out['dest']} ({out['files']} file(s), {len(out['skipped'])} over the cap)",
+                      flush=True)
         code = record.VERDICT_EXIT[r["verdict"]]
         worst = max(worst, code)
         print(f"  {r['verdict']}: {r['reason'].splitlines()[0] if r['reason'] else ''} "
@@ -115,12 +127,19 @@ def queue_self(a, project, scenarios):
         shim = str(wii_paths.wii_bench())
     except Exception as e:
         raise Abort(f"--on wii needs the bench queue: {e}")
-    argv = [sys.executable, str(pathlib.Path(__file__).resolve()), "run", *a.paths, "--on", "wii"]
+    # the job runs with --cwd <project root>: paths relative to the caller's folder must not move
+    paths = [os.path.abspath(f) + sep + name for f, sep, name in (p.partition("::") for p in a.paths)]
+    argv = [sys.executable, str(pathlib.Path(__file__).resolve()), "run", *paths, "--on", "wii"]
     name = "wii_run: " + ", ".join(s.name for s in scenarios)[:80]
     add = [sys.executable, shim, "add", "--name", name, "--cwd", str(project)]
-    if a.wii:
+    if a.wii:       # without --wii the queue picks the Wii: its pool rules decide
         add += ["--wii", a.wii]
-    timeout = sum(s.timeout for s in scenarios) + 120 * len(scenarios)
+    # JOB_MARGIN_S per scenario beyond its own timeout (wii.py: prepare 30 + upload 120 + finish
+    # 290 = 440 s); the queue's `add` default is 1800 s
+    timeout = sum(s.timeout + wwii.JOB_MARGIN_S for s in scenarios)
+    for opt, flag in (("collect", "--collect"), ("needs", "--needs")):   # wii={"collect": [...]}
+        for v in dict.fromkeys(v for s in scenarios for v in _as_list(s.options.get("wii", {}).get(opt))):
+            add += [flag, v]
     add += ["--timeout", str(timeout), "--", *argv]
     print("not in a queue job: queueing\n  " + subprocess.list2cmdline(add), flush=True)
     r = subprocess.run(add, capture_output=True, text=True)
@@ -128,7 +147,29 @@ def queue_self(a, project, scenarios):
         raise Abort(f"the queue refused the job: {(r.stderr or r.stdout).strip()}")
     job = r.stdout.split()[0]
     print(f"  job {job}; waiting (the records go to this checkout's .runs/)", flush=True)
-    return subprocess.run([sys.executable, shim, "wait", job]).returncode
+    code = subprocess.run([sys.executable, shim, "wait", job]).returncode
+    _attach_job(shim, job, project)
+    return code
+
+
+def _as_list(v):
+    return [] if not v else [v] if isinstance(v, str) else [str(x) for x in v]
+
+
+def _attach_job(shim, job, project):
+    """Put the finished job's hbc_back_s, wii_left and freeze files into the run records it made
+    (wii.attach_job). The records are in this checkout's .runs/ when the queue is this
+    workstation's. Never fails the run: a note says why nothing was attached."""
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            r = subprocess.run([sys.executable, shim, "results", job, "--to", tmp],
+                               capture_output=True, text=True, timeout=120)
+            ids = wwii.attach_job(tmp, record.runs_root(project)) if r.returncode == 0 else []
+        except (OSError, subprocess.SubprocessError, ValueError) as e:
+            print(f"  the job record was not attached: {e}", flush=True)
+            return
+    if ids:
+        print(f"  the job's hbc_back_s, wii_left and freeze files are in: {', '.join(ids)}", flush=True)
 
 
 def _limits(a):
@@ -147,6 +188,8 @@ def cmd_runs(a):
     runs = record.load_runs(root)
     if a.scenario:
         runs = [r for r in runs if r["scenario"] == a.scenario]
+    if a.metric:
+        return _metric_trend(runs, a.metric, a.last)
     for r in runs[-a.last:]:
         img = (r.get("image") or {}).get("sha256", "")[:8]
         d = pathlib.Path(r["_dir"])
@@ -163,6 +206,25 @@ def cmd_runs(a):
         free = ""
     print(f"total: {len(every)} runs {_mb(total)}, shared caches {_mb(cache)}, "
           f"{root} {_mb(total + cache)}{free}")
+    return 0
+
+
+def _metric_trend(runs, name, last):
+    """One line per recent run that measured NAME, each with its change from the run before."""
+    rows = [(r, r["metrics"][name]) for r in runs if name in (r.get("metrics") or {})][-last:]
+    if not rows:
+        print(f"no recent run measured {name!r}")
+        return 0
+    prev = None
+    for r, m in rows:
+        change = ""
+        if prev and (prev["unit"], prev["better"]) == (m["unit"], m["better"]):
+            pct, word = record.metric_change(prev["value"], m["value"], m["better"])
+            change = f"  {word}" + ("" if pct is None else f" ({pct:+.1f}%)")
+        flag = "  functional only" if m.get("functional_only") else ""
+        print(f"{r['id']:52} {r['layer']:8} {m['value']:>10g} {m['unit']:4} "
+              f"x{len(m['samples'])}{change}{flag}")
+        prev = m
     return 0
 
 
@@ -199,6 +261,16 @@ def cmd_show(a):
         print(f"  {st['status']:4} {st['seconds']:>6} s  {'  ' * st.get('depth', 0)}"
               f"{st['step']}({', '.join(st['args'])})"
               + (f"  -> {st['detail']}" if st["detail"] else ""))
+    if r.get("checks"):
+        print("  checks (in order; a failed one can make later ones fail):")
+        for c in r["checks"]:
+            print(f"    {c['status']:4} {c['name']}" + (f"  -> {c['detail'].splitlines()[0]}" if c["detail"] else ""))
+    for name, m in (r.get("metrics") or {}).items():
+        n = len(m["samples"])
+        bounds = "".join(f" {k} {m[k]:g}" for k in ("min", "max") if m.get(k) is not None)
+        print(f"  metric {name}: {m['value']:g} {m['unit']}  ({m['better']} is better; "
+              f"{n} sample{'s' * (n != 1)}{';' + bounds if bounds else ''})"
+              + ("  [functional only: Dolphin's speed is not the console's]" if m.get("functional_only") else ""))
     return 0
 
 
@@ -219,30 +291,22 @@ def cmd_compare(a):
     for label, p, q in rows:
         mark = "" if str(p) == str(q) else "  <"
         print(f"{label:12} {str(p):{w}}  {q}{mark}")
-    _compare_audio(x, y, a.audio_seconds)
+    _load_project_comparisons()
+    for line in compare.compare_all(x, y, {"audio_seconds": a.audio_seconds,
+                                            "image_tolerance": a.image_tolerance}):
+        print(line)
     return 0
 
 
-def _compare_audio(x, y, seconds):
-    """For each WAV artifact both records hold under one name: the exact comparison, and when
-    the samples differ, the aligned RMS and peak difference over the first SECONDS of sound."""
-    from wiikit import audio
-    wavs = lambda r: {n: pathlib.Path(r["_dir"]) / p for n, p in (r.get("artifacts") or {}).items()  # noqa: E731
-                      if p.lower().endswith(".wav")}
-    wx, wy = wavs(x), wavs(y)
-    for name in sorted(set(wx) & set(wy)):
+def _load_project_comparisons():
+    """The project's own comparisons register the way its steps do: by the modules its scenario
+    files import."""
+    scen = project_root() / "tests" / "scenarios"
+    if scen.is_dir():
         try:
-            ax, ay = audio.read_wav(wx[name]), audio.read_wav(wy[name])
-            ex = audio.compare_exact(ax, ay)
-            print(f"audio {name}: {ax.info()} | {ay.info()}")
-            print(f"  exact: {ex['reason']}")
-            if not ex["identical"] and ex["format_a"] == ex["format_b"]:
-                t = audio.compare_tolerant(ax, ay, duration_s=seconds)
-                print(f"  aligned: lag {t['lag_frames']} frames ({t['lag_ms']} ms), RMS {t['rms']} "
-                      f"({t['rms_db']} dBFS), peak {t['peak']}, correlation {t['correlation']} "
-                      f"(first {seconds:g} s of sound)")
-        except (OSError, ValueError, EOFError, audio.wave.Error, audio.NeedsFfmpeg) as e:
-            print(f"audio {name}: cannot compare: {e}")
+            registry.find([scen])
+        except Abort:       # no scenario files: nothing to load
+            pass
 
 
 def cmd_steps(a):
@@ -266,10 +330,12 @@ def cmd_clean(a):
     root = record.runs_root(project_root())
     n = retention.prune(root, _limits(a), dry_run=a.dry_run)
     if not n:
+        lim = _limits(a)
         total = sum(i["bytes"] for i in retention.survey(root))
-        print(f"nothing to prune: the runs are {_mb(total)}, within the "
-              f"{_limits(a)['runs_budget_gb']:g} GB budget (--runs-budget-gb 0 prunes everything "
-              f"not protected)")
+        if total <= lim["runs_budget_gb"] * retention.GB:      # over the budget: prune() said why
+            print(f"nothing to prune: the runs are {_mb(total)}, within the "
+                  f"{lim['runs_budget_gb']:g} GB budget (--runs-budget-gb 0 prunes everything "
+                  f"not protected)")
     return 0
 
 
@@ -325,12 +391,19 @@ def parser():
                    help="refuse to start with less free on the drive holding .runs (default 5)")
     _retention_args(s)
     w = s.add_argument_group("Wii")
-    w.add_argument("--wii", metavar="NAME", help="the queue's --wii: a Wii or a group")
+    w.add_argument("--wii", metavar="NAME", help="the queue's --wii: a Wii or a group (default: none, so the queue picks any free "
+                        "Wii that is not pinned; the pool decides which Wii a job may use)")
     s.set_defaults(fn=cmd_run)
 
-    s = sub.add_parser("runs", help="the records", description="One line per record, newest last.")
+    s = sub.add_parser("runs", help="the records", formatter_class=fmt,
+                       description="One line per record, newest last. With --metric, one line per "
+                                   "recent run that measured that metric, with its change from "
+                                   "the run before (docs/instruments-metrics.md)."
+                                   "\n\nexample:\n  python tools/wii_run.py runs --metric load "
+                                   "--scenario boots --last 10\n\nexit codes: 0 done.")
     s.add_argument("--last", type=int, default=20, metavar="N")
     s.add_argument("--scenario", metavar="NAME")
+    s.add_argument("--metric", metavar="NAME", help="a trend of this metric over the recent runs")
     s.set_defaults(fn=cmd_runs)
 
     s = sub.add_parser("show", help="one record", description="One record's target, steps and verdict.")
@@ -343,15 +416,22 @@ def parser():
                        description="Two records side by side; '<' marks what differs. When both "
                                    "hold a WAV artifact of the same name (an audio dump or "
                                    "capture), the audio is compared too: exactly, and when it "
-                                   "differs, aligned (RMS, peak, lag). See docs/instruments-audio.md."
+                                   "differs, aligned (RMS, peak, lag). PNG artifacts of the same "
+                                   "name are compared pixel by pixel (count, largest step, "
+                                   "bounding box). Then every comparison the project "
+                                   "registers with @comparison (docs/extending.md). See "
+                                   "docs/instruments-audio.md and docs/instruments-image.md."
                                    "\n\nexample:\n  python tools/wii_run.py compare -2 -1 "
-                                   "--audio-seconds 30\n\nexit codes: 0 done; 2 no single "
-                                   "record matches a RUN.")
+                                   "--audio-seconds 30 --image-tolerance 2\n\nexit codes: 0 done; "
+                                   "2 no single record matches a RUN.")
     s.add_argument("a", metavar="RUN")
     s.add_argument("b", metavar="RUN")
     s.add_argument("--audio-seconds", type=float, default=10, metavar="S",
                    help="how much of the audio, from its first sound, the aligned comparison "
                         "covers (default 10; the work is pure Python)")
+    s.add_argument("--image-tolerance", type=int, default=0, metavar="N",
+                   help="the largest per-channel step still counted the same when comparing "
+                        "PNG artifacts (default 0: exact)")
     s.set_defaults(fn=cmd_compare)
 
     s = sub.add_parser("steps", help="the steps a scenario can call",

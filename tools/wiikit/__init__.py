@@ -9,11 +9,14 @@ run: Dolphin in a throwaway profile, or a bench Wii through the queue. Everythin
     @scenario(...)   a test: a function that drives one run          (wiikit.registry)
     @step(...)       a verb a scenario can call as run.NAME(...)     (wiikit.registry)
     @target(...)     a place a scenario can run                      (wiikit.registry)
+    @comparison(...) a part of `wii_run.py compare`                   (wiikit.registry)
 
 The command line is wii_run.py, in the project's tools folder (tools/ or scripts/);
 `python wii_run.py --help` there lists what it does.
 """
-from .registry import Abort, NotSupported, StepFailed, scenario, step, target  # noqa: F401
+from .registry import Abort, NotSupported, StepFailed, comparison, scenario, step, target  # noqa: F401
+from . import compare  # noqa: F401,E402  (registers the metrics comparison, first)
 from . import audio  # noqa: F401,E402  (registers audio_collect, audio_matches, tone)
+from . import image  # noqa: F401,E402  (registers image_matches, image_changed, image_unchanged, region_luma)
 
 __version__ = "0.1.0"

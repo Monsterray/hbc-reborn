@@ -36,6 +36,7 @@ Script (Dolphin already running with the stub on; it stops at the entry until th
     python gdbstub.py PORT [--seconds 3] [--xfb 0x80c00000 --png shot.png]
 """
 import argparse
+import contextlib
 import re
 import socket
 import struct
@@ -43,7 +44,13 @@ import sys
 import time
 import zlib
 
-CHUNK = 0x1000                          # bytes per "m" request (8192 hex characters < 9996)
+try:
+    from .symbols import lookup, symbols
+except ImportError:                     # run as a script: python gdbstub.py PORT
+    from symbols import lookup, symbols
+
+REGS = {"pc": 64, "msr": 65, "cr": 66, "lr": 67, "ctr": 68, "xer": 69}   # GDBStub.cpp ReadRegister
+CHUNK = 0x1000                         # bytes per "m" request (8192 hex characters < 9996)
 STOP = re.compile(r"T[0-9a-f]{2}40:([0-9a-f]{8});")
 
 
@@ -56,6 +63,7 @@ class GdbStub:
         """Connect (retrying for WAIT seconds: Dolphin opens the port a moment after it starts),
         and with RUN let the CPU go on."""
         self.port, self.timeout, self.buf, self.running = port, timeout, b"", False
+        self._holds = 0
         end = time.monotonic() + wait
         while True:
             try:
@@ -136,16 +144,45 @@ class GdbStub:
         return int(self.ask("p40"), 16)
 
     # ---- the calls a scenario wants ---------------------------------------------------------
+    @contextlib.contextmanager
+    def paused(self):
+        """Stop the CPU for the whole block: every read inside sees one frozen moment (a stack
+        walk needs that). Blocks nest; the CPU runs on when the outermost one ends. Outside a
+        block each call stops and resumes the CPU by itself."""
+        self._holds += 1
+        try:
+            if self._holds == 1:
+                self._stop_pc = self.interrupt()
+            yield self
+        finally:
+            self._holds -= 1
+            if self._holds == 0:
+                self.cont()
+
     def pc(self):
         """The PC, read with the CPU stopped; the CPU runs on afterwards."""
-        pc = self.interrupt()
-        self.cont()
-        return pc
+        with self.paused():
+            return self._stop_pc            # the CPU is stopped: it is still where it stopped
+
+    def _reg(self, n):
+        reply = self.ask(f"p{n:x}")
+        if len(reply) != 8 or reply.startswith("E"):
+            raise GdbError(f"reading register {n}: stub said {reply[:40]!r}")
+        return int(reply, 16)
+
+    def regs(self):
+        """{"r0".."r31", "pc", "msr", "cr", "lr", "ctr", "xer"} as ints, read at one stop. Dolphin's
+        stub numbers them: 0-31 the GPRs, 64 pc, 65 msr, 66 cr, 67 lr, 68 ctr, 69 xer
+        (PowerPC/GDBStub.cpp, ReadRegister). Its "g" packet holds the GPRs only."""
+        with self.paused():
+            out = {f"r{i}": self._reg(i) for i in range(32)}
+            out.update({name: self._reg(n) for name, n in REGS.items()})
+        return out
 
     def peek(self, addr, length):
-        """LENGTH bytes of guest memory at ADDR, read with the CPU stopped (it runs on after)."""
-        self.interrupt()
-        try:
+        """LENGTH bytes of guest memory at ADDR, read with the CPU stopped (it runs on after,
+        unless inside `paused()`)."""
+        with self.paused():
             out = bytearray()
             while len(out) < length:
                 n = min(CHUNK, length - len(out))
@@ -155,8 +192,56 @@ class GdbStub:
                                    f"{reply[:40]!r}")
                 out += bytes.fromhex(reply)
             return bytes(out)
-        finally:
-            self.cont()
+
+    def poke(self, addr, data):
+        """Write DATA (bytes) to guest memory at ADDR, then read it back and check it (a write
+        to an address outside RAM answers E00; a write the guest overwrites at once, or a page
+        the stub cannot reach, shows in the read-back). Dolphin clears its instruction cache
+        after the write, so code can be patched. Returns the number of bytes written."""
+        data = bytes(data)
+        with self.paused():
+            for off in range(0, len(data), CHUNK):
+                part = data[off:off + CHUNK]
+                reply = self.ask(f"M{addr + off:x},{len(part):x}:{part.hex()}")
+                if reply != "OK":
+                    raise GdbError(f"writing {len(part)} bytes at {addr + off:08x}: stub said "
+                                   f"{reply[:40]!r}")
+            back = self.peek(addr, len(data)) if data else b""
+        if back != data:
+            raise GdbError(f"read-back at {addr:08x} differs: wrote {data[:16].hex()}, "
+                           f"read {back[:16].hex()}")
+        return len(data)
+
+    def backtrace(self, elf=None, depth=16):
+        """Walk the PPC EABI stack at one stop: the frame list [(pc, name_or_None, offset)],
+        innermost first. Frame 0 is the PC; frame 1 the LR (the caller of a leaf function, or of
+        a function that has not yet saved LR); then each saved LR at 4(sp) of the frame whose
+        back chain is at 0(sp), starting from r1. The walk stops at a null or non-ascending back
+        chain, an unreadable word, or DEPTH frames. ELF (a path) gives the names."""
+        syms = symbols(elf) if elf else []
+        with self.paused():
+            r = self.regs()
+            pcs = [r["pc"]]
+            if r["lr"] and r["lr"] != r["pc"]:
+                pcs.append(r["lr"])
+            sp = r["r1"]
+            while len(pcs) < depth:
+                try:
+                    chain = struct.unpack(">I", self.peek(sp, 4))[0]
+                    if not chain or chain <= sp:
+                        break
+                    sp = chain
+                    nxt = struct.unpack(">I", self.peek(sp + 4, 4))[0]
+                except (GdbError, struct.error):
+                    break
+                if not nxt:
+                    break
+                pcs.append(nxt)
+        out = []
+        for pc in pcs[:depth]:
+            hit = lookup(syms, pc)
+            out.append((pc, hit[0] if hit else None, hit[1] if hit else None))
+        return out
 
     def close(self):
         """Disconnect, with the CPU running (the stub has no detach)."""

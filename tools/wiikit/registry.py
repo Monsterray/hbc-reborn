@@ -1,21 +1,36 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Monty Perrotti (wii-bench)
-"""The three plugin kinds (scenarios, steps, targets) and how scenario files are found.
+"""The plugin kinds (scenarios, steps, targets, comparisons) and how scenario files are found.
 
 A scenario file is plain Python. Importing it runs its @scenario decorators, which register
 the scenarios; a project's own steps are registered the same way by any module it imports.
+
+The one error rule (every step, target and plugin follows it):
+  Abort       bad scenario input: a wrong argument type, an unknown name, a bad or missing path,
+              an unsafe request. The scenario is wrong, so the run is an ERROR (exit 2).
+  StepFailed  the app or the target misbehaved: a check did not hold, a timeout, an upload that
+              failed. The run is a FAIL. RunStop (wiikit.session), a StepFailed that `run.check`
+              does not catch, ends the run at once (a fault line, a dead target, the timeout).
+  NotSupported  the target lacks a feature the step needs. The run is a SKIP.
+Anything else a step raises is an ERROR with a traceback.
+
+Targets: subclass `Target` (below), the one declared interface, and declare the features the
+target really has in `self.features` (names from FEATURES). A test checks that each built-in
+target overrides the methods of every feature it declares.
 """
 import importlib.util
+import inspect
 import pathlib
 import sys
 
 SCENARIOS = {}   # "file.py::name" -> Scenario
 STEPS = {}       # name -> Step
 TARGETS = {}     # name -> target class
+COMPARISONS = {}  # name -> fn(old_record, new_record) -> list of lines, or None
 
 
 class StepFailed(Exception):
-    """A check in a step did not hold: the run FAILs with this message."""
+    """The app or the target misbehaved (a check did not hold): the run FAILs with this message."""
 
 
 class NotSupported(Exception):
@@ -24,12 +39,199 @@ class NotSupported(Exception):
 
 
 class Abort(Exception):
-    """The run could not be carried out (no Dolphin, no queue): exit 2, verdict ERROR."""
+    """Bad scenario input, or the run could not be carried out (no Dolphin, no queue, a bad
+    argument or path): exit 2, verdict ERROR."""
+
+
+# Features a target can have and a step can need (`@step(needs=("press",))`). One line each; a
+# step naming any other feature is refused when it is registered.
+FEATURES = {
+    "press": "run.press: single button taps (Dolphin's pad; a real Wii through hbc.py key)",
+    "pad": "run.hold, run.release, run.stick: a pad the scenario holds and moves (Dolphin only)",
+    "input": "DEPRECATED alias for press and pad together; as a step need, press or pad is enough",
+    "argv": "arguments passed to the app at boot (a real Wii; Dolphin cannot)",
+    "sd": "run.sd: files put on the SD card before boot (Dolphin; a Wii only with sd_writes)",
+    "files": "run.collect: files fetched from the console after the run (sd:/, nand:/ on Dolphin)",
+    "send": "run.send: upload and launch without owning the app's log",
+    "report": "run.report and the steps built on it: send a DOL, wait for HBC, fetch its sd:/ report",
+    "originals": "run.require_originals, run.restore_originals: SD files checked by SHA-256",
+    "screen": "run.screenshot: a PNG of the TV (a real Wii, hbc.py screen)",
+    "crash": "run.crash_report: HBC's crash report for the app that ran last",
+    "agent": "run.agent_status, agent_request, agent_exit, lastlog: hbc-reborn's agent on TCP 4299",
+    "gecko": "the app's USB Gecko output joins the log stream (Dolphin option gecko)",
+    "peek": "run.peek, run.pc: read guest memory and the PC (Dolphin option gdb)",
+    "poke": "run.poke: write guest memory (Dolphin option gdb)",
+    "regs": "run.regs, run.paused, run.backtrace: CPU registers and the stack (Dolphin option gdb)",
+    "xfb": "run.xfb: a framebuffer in guest RAM as a PNG (Dolphin option gdb)",
+    "audio_dump": "run.audio_collect: the audio the app made, as a WAV (Dolphin)",
+}
+# The Target methods a declared feature relies on: the test in tests/test_wiikit.py checks that a
+# target declaring the feature overrides every one. Features with () are not a method.
+FEATURE_METHODS = {
+    "press": ("tap",), "pad": ("buttons", "stick"), "input": ("tap", "buttons", "stick"),
+    "argv": (), "sd": ("sd",), "files": ("fetch",), "send": ("send",), "report": ("report",),
+    "originals": ("sd_io", "restore_at_finish"), "screen": ("screenshot",),
+    "crash": ("fetch_crash",), "agent": ("agent_link",), "gecko": (), "peek": ("peek", "pc"),
+    "poke": ("poke",), "regs": ("regs", "paused", "backtrace"), "xfb": ("peek",),
+    "audio_dump": ("audio_dump_dir",),
+}
+_INPUT = ("press", "pad")       # what the old feature "input" meant
+
+
+def expand_features(features):
+    """FEATURES as a target declares them, with the old name "input" turned into press and pad."""
+    have = set(features)
+    return have | set(_INPUT) if "input" in have else have
+
+
+def missing_features(features, needs):
+    """The names in NEEDS that FEATURES (a target's) lacks. The old need "input" is met by press
+    or pad, as it was when the Wii declared it for taps only."""
+    have = expand_features(features)
+    return [n for n in needs if not (have & set(_INPUT) if n == "input" else n in have)]
+
+
+class Target:
+    """The interface of a target: a place a scenario runs (`@target("name")`, `--on name`).
+
+    Subclass it, override what the target can do, and list the features it really has in
+    `self.features` (FEATURES). Every method below not overridden raises NotSupported, which
+    reports the step as a SKIP, or does nothing (the lifecycle methods). Steps call these
+    methods directly; they never probe with hasattr.
+    """
+    name = "target"
+    FAULTS = None                   # a regex: an output line that matches stops the run (FAIL)
+    features = frozenset()          # feature names this target has (set in __init__)
+    scenario = None
+    scenario_timeout = None         # the scenario's timeout in seconds
+    scenario_crashes = False        # the scenario makes the app crash on purpose
+
+    def __init__(self, record, project, options, scenario=None):
+        self.record, self.project, self.opt = record, pathlib.Path(project), dict(options)
+        self.scenario = scenario
+        if scenario is not None:
+            self.scenario_timeout, self.scenario_crashes = scenario.timeout, scenario.crashes
+
+    def _no(self, what):
+        return NotSupported(f"the {self.name} target cannot {what}")
+
+    # ---- lifecycle and core ----------------------------------------------------------------
+    def prepare(self):
+        """Before the scenario: check the target can run (raise Abort if not); start nothing."""
+
+    def boot(self, image, args):
+        """Start IMAGE (a copy in the record) with ARGS as argv."""
+        raise self._no("boot an app")
+
+    def poll(self):
+        """The text the app printed since the last call ("" when none)."""
+        return ""
+
+    def alive(self):
+        """True while the app runs or output is still waiting to be read."""
+        return False
+
+    def stop(self):
+        """Stop the app (idempotent); a target with nothing to stop does nothing."""
+
+    def finish(self, verdict, reason=""):
+        """After the scenario, whatever the verdict: clean up, write the target's artifacts.
+        May return (verdict, reason) to replace a PASS (the Wii: not back in HBC, a late fault)."""
+
+    # ---- features --------------------------------------------------------------------------
+    def tap(self, button, hold=0.2, wait=None):
+        """(press) One press of BUTTON; WAIT(seconds) is the session's idle, for HOLD seconds."""
+        raise self._no("tap a button")
+
+    def buttons(self, add=None, remove=None):
+        """(pad) Press the button ADD and release the button REMOVE (kit names, wiikit.inputs)."""
+        raise self._no("hold or release a button")
+
+    def stick(self, x, y):
+        """(pad) Move the stick to X, Y in -1..1."""
+        raise self._no("move a stick")
+
+    def sd(self, folder, to=""):
+        """(sd) Put the files of FOLDER on the SD card under TO, before boot."""
+        raise self._no("put files on the SD card")
+
+    def fetch(self, path, dest):
+        """(files) Copy PATH ("sd:/...") from the console to the local file DEST."""
+        raise self._no("fetch files")
+
+    def send(self, image, args):
+        """(send) Upload and launch IMAGE without owning the app's output."""
+        raise self._no("send an app")
+
+    def report(self, image, path, args, within):
+        """(report) Send IMAGE, wait up to WITHIN s for HBC, fetch PATH; return the local file."""
+        raise self._no("run a report app")
+
+    def sd_io(self):
+        """(originals) An object that reads, writes and hashes the console's SD card files."""
+        raise self._no("read the SD card")
+
+    def restore_at_finish(self, manifest):
+        """(originals) Put back the files MANIFEST lists when the run finishes."""
+        raise self._no("restore files at the end")
+
+    def screenshot(self, dest):
+        """(screen) Save a PNG of the TV at the local path DEST."""
+        raise self._no("take a screenshot")
+
+    def fetch_crash(self):
+        """(crash) The crash report of the app that ran last (a dict), or None."""
+        raise self._no("read a crash report")
+
+    def agent_link(self):
+        """(agent) A wiikit.agent_steps.AgentLink to the app's or HBC's agent."""
+        raise self._no("reach an agent")
+
+    def peek(self, addr, length):
+        """(peek, xfb) LENGTH bytes of guest memory at ADDR."""
+        raise self._no("read guest memory")
+
+    def pc(self):
+        """(peek) The program counter, as an int."""
+        raise self._no("read the program counter")
+
+    def poke(self, addr, data):
+        """(poke) Write the bytes DATA at ADDR, check them, return the count."""
+        raise self._no("write guest memory")
+
+    def regs(self):
+        """(regs) The CPU registers as a dict of ints."""
+        raise self._no("read registers")
+
+    def backtrace(self, elf, depth):
+        """(regs) [(pc, name, offset)] from the stack, innermost first, named from ELF."""
+        raise self._no("walk the stack")
+
+    def paused(self):
+        """(regs) A context manager that stops the CPU for its block."""
+        raise self._no("pause the CPU")
+
+    def audio_dump_dir(self):
+        """(audio_dump) The folder holding the audio dump's WAV files."""
+        raise self._no("dump audio")
+
+
+def make_target(cls, record, project, options, scenario):
+    """An instance of the target class CLS for SCENARIO. A target written for the old signature
+    (record, project, options) still works: it gets the scenario afterwards."""
+    params = inspect.signature(cls).parameters.values()
+    if any(p.kind is p.VAR_POSITIONAL for p in params) or sum(
+            p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD) for p in params) >= 4:
+        return cls(record, project, options, scenario)
+    tgt = cls(record, project, options)
+    tgt.scenario, tgt.scenario_timeout, tgt.scenario_crashes = scenario, scenario.timeout, scenario.crashes
+    return tgt
 
 
 class Scenario:
-    def __init__(self, fn, targets, timeout, options, file):
+    def __init__(self, fn, targets, timeout, options, file, crashes=False):
         self.fn, self.targets, self.timeout, self.options = fn, tuple(targets), timeout, options
+        self.crashes = bool(crashes)
         self.name, self.file = fn.__name__, file
         self.doc = (fn.__doc__ or "").strip()
 
@@ -38,7 +240,7 @@ class Scenario:
         return f"{self.file.name}::{self.name}"
 
 
-def scenario(targets=("dolphin",), timeout=120, **options):
+def scenario(targets=("dolphin",), timeout=120, crashes=False, **options):
     """Register a scenario.
 
         @scenario(targets=("dolphin", "wii"), timeout=60, dolphin={"preset": "fast"})
@@ -49,10 +251,15 @@ def scenario(targets=("dolphin",), timeout=120, **options):
 
     targets: where it can run. timeout: seconds for the whole run. Other keywords are options
     per target (dolphin={...}, wii={...}); the command line can override them.
+    crashes: True when the scenario makes the app crash on purpose. A real Wii then refuses it
+    (ERROR, before anything is sent) unless the scenario also says the app brings the Wii back by
+    itself (wii={"crash_recovers": "__exception_setreload"}) and a person set
+    WIIKIT_ALLOW_HW_CRASH=1: a crash without that leaves the Wii on libogc's exception screen
+    until someone resets it by hand (docs/instruments-wii.md). Dolphin is not affected.
     """
     def wrap(fn):
         file = pathlib.Path(sys.modules[fn.__module__].__file__).resolve()
-        s = Scenario(fn, targets, timeout, options, file)
+        s = Scenario(fn, targets, timeout, options, file, crashes)
         SCENARIOS[s.id] = s
         return fn
     return wrap
@@ -67,16 +274,22 @@ class Step:
 def step(needs=()):
     """Register a step, callable in a scenario as run.NAME(...).
 
-        @step(needs=("input",))
+        @step(needs=("press",))
         def open_menu(run, item):
             '''Press Home, then move down to ITEM.'''
             run.press("Home")
             for _ in range(item):
                 run.press("Down")
 
-    needs: features the target must have ("input", "argv", "sd", "files"); a target without
-    one reports the step as not supported, so the run is a SKIP, not a FAIL.
+    needs: features the target must have (names in FEATURES, which lists them all); a target
+    without one reports the step as not supported, so the run is a SKIP, not a FAIL. An unknown
+    name is refused here, when the step is registered.
     """
+    unknown = [n for n in needs if n not in FEATURES]
+    if unknown:
+        raise ValueError(f"@step needs unknown feature {', '.join(map(repr, unknown))}; "
+                         f"the features are: {', '.join(FEATURES)}")
+
     def wrap(fn):
         STEPS[fn.__name__] = Step(fn, needs)
         return fn
@@ -84,11 +297,30 @@ def step(needs=()):
 
 
 def target(name):
-    """Register a target class under NAME (`--on NAME`). See wiikit.dolphin for the methods."""
+    """Register a target class under NAME (`--on NAME`). It should subclass `Target`."""
     def wrap(cls):
         cls.name = name
         TARGETS[name] = cls
         return cls
+    return wrap
+
+
+def comparison(name):
+    """Register a comparison of two run records, which `wii_run.py compare` calls for every pair.
+
+        @comparison("fps")
+        def fps(old, new):
+            '''Lines to print, or None when the two runs have nothing to compare.'''
+            a, b = old.get("metrics", {}).get("fps"), new.get("metrics", {}).get("fps")
+            return [f"fps {a['value']:g} -> {b['value']:g}"] if a and b else None
+
+    The records are the run.json dicts (plus "_dir", the run's folder). A function may take a
+    third argument, a dict of the command's options (audio_seconds, image_tolerance). A
+    comparison that raises is reported and the others still run.
+    """
+    def wrap(fn):
+        COMPARISONS[name] = fn
+        return fn
     return wrap
 
 

@@ -10,19 +10,30 @@ From the wii-bench kit (docs/bench.md). Two kinds of console:
   protected   everyday consoles with real saves and settings. Test tools refuse them,
               in every spelling of the address (scheme, port, decimal, hex, trailing dot).
 
+The queue is the authority on which Wii a job may use. Inside a queue job the Wii it granted
+($WII_BENCH_IP: the pool's decision under its pinned, group and lacks rules) is accepted,
+except where the project or the person set a guard on purpose: $WII_PROTECTED, or the
+project's .dev/wiis.json "protected". The workstation's wiis.json is not such a guard (it
+mirrors the pool, and goes stale when an admin changes the pool), so a job ignores its
+protected list, and a job with no guard at all is accepted (no fail-closed there). Why: an
+admin changes the pool and every script follows; a project that must never touch a console
+sets its own guard. A pinned Wii still takes only jobs that name it: that is the queue's rule.
+
 No queue on the workstation: a contributor with one Wii and no queue sets WII_IP, and
-bench_wii() runs directly on it (one line says so). The protected-Wii check and the
-fail-closed rule still apply. With a queue ($WII_BENCH set, or the shim `wiibench.py setup`
-wrote), outside a job it still refuses. With neither a queue nor WII_IP it refuses and says
-how to get a Wii.
+bench_wii() runs directly on it (one line says so). There is no pool to ask, so the protected
+list applies (all three sources, the workstation's wiis.json included) and fails closed:
+with no list, every Wii is refused. With a queue ($WII_BENCH set, or the shim `wiibench.py
+setup` wrote), outside a job it still refuses. With neither a queue nor WII_IP it refuses and
+says how to get a Wii.
 
 Addresses are local to each workstation, never in the repo:
   $WII_BENCH_IP                 the bench Wii (the queue sets it inside a job)
   $WII_IP                       the one Wii of a workstation with no queue
   $WII_PROTECTED                comma-separated protected Wiis ("none" if there are none)
-  .dev/wiis.json (ignored)      {"bench": "...", "protected": ["...", "..."]}
+  .dev/wiis.json (ignored)      {"bench": "...", "protected": ["...", "..."]}: a guard, also in jobs
   the workstation's wiis.json   the same, for every project: in the queue's folder
-                                (wiis.example.json in wii-bench; its tools/wiis.py writes it)
+                                (wiis.example.json in wii-bench; its tools/wiis.py writes it).
+                                A mirror of the pool, used by direct runs only
 Tools, found as wii_paths.py finds them (docs/paths.md):
   $HBC_PY                       hbc-reborn's tools/hbc.py (else $HBC_REBORN/tools/hbc.py,
                                 else ../hbc-reborn beside the project)
@@ -45,6 +56,7 @@ Helpers:
 Self-check (touches no Wii): python tools/wii_targets.py
 """
 import argparse
+import importlib
 import json
 import os
 import pathlib
@@ -56,6 +68,20 @@ import time
 import zlib
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
+
+try:                    # an optional link: beside wiikit, a refusal is an Abort (verdict ERROR)
+    _Base = importlib.import_module("wiikit.registry").Abort
+except Exception:       # alone: still importable
+    _Base = Exception
+
+
+class Refused(_Base, SystemExit):
+    """This tool will not (or could not) use the Wii: outside a queue job, a protected Wii, no
+    Wii to run on. Raised, never sys.exit, so a caller can catch it; it is also a SystemExit
+    carrying the message, so a script that does not catch it exits with the same message and
+    status 1 as before. Inside wiikit it is an Abort: the run is an ERROR."""
+    def __init__(self, message):
+        SystemExit.__init__(self, message)
 
 
 def _workstation_list():
@@ -98,6 +124,19 @@ def _config():
     else:
         protected = None
     return bench, protected
+
+
+def _project_guard():
+    """The protected list the project or the person set on purpose: $WII_PROTECTED, else the
+    project's .dev/wiis.json. None when neither is set. The workstation's wiis.json is not
+    one: it mirrors the queue's pool, and inside a queue job the pool decides."""
+    env = os.environ.get("WII_PROTECTED", "").strip()
+    if env:
+        return () if env.lower() == "none" else tuple(p.strip() for p in env.split(",") if p.strip())
+    d = _read_list(REPO / ".dev" / "wiis.json")
+    if "protected" in d:
+        return tuple(dict.fromkeys(d.get("protected") or ()))
+    return None
 
 
 BENCH_WII, PROTECTED_WIIS = _config()
@@ -160,20 +199,36 @@ def _same(a, b):
         return False
 
 
+def in_job():
+    """True inside a wii-bench queue job (the queue sets $WII_BENCH_JOB_START)."""
+    return bool(os.environ.get("WII_BENCH_JOB_START"))
+
+
+def _active_list():
+    """The protected list that applies now. Inside a queue job: only the guard the project or
+    the person set ($WII_PROTECTED, the project's .dev/wiis.json), or () when there is none:
+    the queue's pool already chose the Wii. In a direct run: every list, or None (fail closed)
+    when nothing says which Wiis are protected."""
+    if in_job():
+        return _project_guard() or ()
+    return PROTECTED_WIIS
+
+
 def is_production(ip, protected=None):
     """True for a protected Wii, in any spelling of its address."""
-    return any(_same(ip, p) for p in (PROTECTED_WIIS if protected is None else protected) or ())
+    return any(_same(ip, p) for p in (_active_list() if protected is None else protected) or ())
 
 
 def refuse_production(ip, what):
-    """Stop a test tool aimed at a protected Wii, or at any Wii when the protected list is
-    not configured."""
-    if PROTECTED_WIIS is None:
-        sys.exit(f"{what}: refused -- no protected-Wii list on this workstation. Set "
+    """Stop a test tool aimed at a protected Wii. Direct runs (no queue job) also refuse every
+    Wii when the protected list is not configured; a queue job does not, because the pool is
+    the list."""
+    if not in_job() and PROTECTED_WIIS is None:
+        raise Refused(f"{what}: refused -- no protected-Wii list on this workstation. Set "
                  "WII_PROTECTED (comma-separated, or none) or .dev/wiis.json "
                  '{"protected": [...]}; see docs/bench.md in wii-bench.')
     if is_production(ip):
-        sys.exit(f"{what}: refused -- {ip} is a protected Wii (real saves and data). "
+        raise Refused(f"{what}: refused -- {ip} is a protected Wii (real saves and data). "
                  "Test tools run on the bench Wii through the queue; see docs/bench.md "
                  "in wii-bench.")
 
@@ -222,24 +277,29 @@ def bench_wii(what, ip=None):
         keeps two workstations, or two agents, off one console);
       - no queue: runs directly on $WII_IP (or ip), after the protected-Wii check, and says so;
       - no queue and no WII_IP: exits, naming both ways to get a Wii."""
-    if not os.environ.get("WII_BENCH_JOB_START"):
+    if not in_job():
         if queue_configured():
-            sys.exit(f"{what}: run it as a wii-bench queue job, not directly (nothing was sent):\n"
+            raise Refused(f"{what}: run it as a wii-bench queue job, not directly (nothing was sent):\n"
                      f"  {queue_cmd(what + ' ...')}\n"
                      f"then: {PY} {QUEUE} wait ID")
         ip = ip or _wii_ip()
         if not ip:
-            sys.exit(f"{what}: no Wii to run on (nothing was sent). Either set up a queue "
+            raise Refused(f"{what}: no Wii to run on (nothing was sent). Either set up a queue "
                      "(python <wii-bench>/bench/wiibench.py setup, then run this as a queue job) "
                      "or set WII_IP to your Wii's address; see docs/bench.md in wii-bench.")
         refuse_production(ip, what)
         print(f"{what}: no queue on this workstation; running directly on WII_IP {ip}", flush=True)
         return ip
-    ip = ip or os.environ.get("WII_BENCH_IP") or BENCH_WII
-    if not ip:
-        sys.exit(f"{what}: no bench Wii address ($WII_BENCH_IP)")
-    refuse_production(ip, what)
-    return ip
+    # In a job the Wii the queue granted is the only one: no other address, no fallback.
+    granted = os.environ.get("WII_BENCH_IP", "").strip()
+    if not granted:
+        raise Refused(f"{what}: inside a queue job but $WII_BENCH_IP is not set, so no Wii was granted "
+                 "(nothing was sent)")
+    if ip and str(ip).strip() != granted:
+        raise Refused(f"{what}: refusing {ip}: inside a queue job the only Wii is the granted one "
+                 f"({granted}) (nothing was sent)")
+    refuse_production(granted, what)
+    return granted
 
 
 def parser(doc):
@@ -278,6 +338,14 @@ def hbc(wii, *args, timeout=120, show=False, env=None):
     return res
 
 
+def hbc_port():
+    """The agent/loader port: $HBC_PORT (the queue sets it per Wii), else 4299."""
+    try:
+        return int(os.environ.get("HBC_PORT") or 4299)
+    except ValueError:
+        return 4299
+
+
 def hbc_ready(wii, secs):
     """True once TCP 4299 accepts a connection. The probe sends a header HBC rejects at
     once: a bare connect and close holds HBC's loader for 10 s, and repeated bare probes
@@ -285,7 +353,7 @@ def hbc_ready(wii, secs):
     end = time.monotonic() + secs
     while time.monotonic() < end:
         try:
-            with socket.create_connection((wii, 4299), timeout=2) as s:
+            with socket.create_connection((wii, hbc_port()), timeout=2) as s:
                 s.sendall(b"PING" + bytes(12))
             return True
         except OSError:
@@ -319,7 +387,7 @@ def wiiload(wii, dol, args):
     argb = b"".join(a.encode() + b"\0" for a in [pathlib.Path(dol).name] + list(args)) + b"\0"
     for attempt in range(6):          # HBC takes one connection at a time
         try:
-            with socket.create_connection((wii, 4299), timeout=10) as s:
+            with socket.create_connection((wii, hbc_port()), timeout=10) as s:
                 s.sendall(b"HAXX" + bytes([0, 5]) + struct.pack(">HII", len(argb), len(z), len(data)))
                 s.sendall(z)
                 s.sendall(argb)
@@ -327,12 +395,12 @@ def wiiload(wii, dol, args):
         except OSError as e:
             print(f"  wiiload attempt {attempt + 1}: {e}")
             time.sleep(5)
-    sys.exit("HBC did not take the DOL")
+    raise Refused("HBC did not take the DOL")
 
 
 def local_ip_towards(wii):
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as u:
-        u.connect((wii, 4299))
+        u.connect((wii, hbc_port()))
         return u.getsockname()[0]
 
 

@@ -19,7 +19,7 @@ Library:
 
     with FatImage("sd.raw") as img:
         data = img.read("hello-input/last.txt")          # bytes; FileNotFoundError if absent
-        info = img.read_file("a/b.bin")                  # FileData(data, size, complete)
+        info = img.read_file("a/b.bin")                  # FileData(data, size), with .complete
         for e in img.listdir("hello-input"): print(e.name, e.is_dir, e.size)
         img.extract("hello-input", "out/")                # a file or a tree
 

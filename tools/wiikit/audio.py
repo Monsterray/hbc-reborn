@@ -27,7 +27,7 @@ import tempfile
 import wave
 from operator import mul, sub
 
-from .registry import NotSupported, StepFailed, step
+from .registry import Abort, NotSupported, StepFailed, comparison, step
 
 FLOOR_DB = -140.0
 DEFAULT_TOLERANCE = 64.0     # RMS difference in 16-bit steps: about -54 dBFS, below anything audible
@@ -485,7 +485,7 @@ def _artifact(run, name):
     path = run.record.dir / rel if rel else pathlib.Path(run.project, name)
     if not path.is_file():
         have = ", ".join(sorted(run.record.data["artifacts"])) or "none"
-        raise StepFailed(f"no audio artifact {name!r} in this record (artifacts: {have}); "
+        raise Abort(f"no audio artifact {name!r} in this record (artifacts: {have}); "
                          f"run.audio_collect(...) saves Dolphin's dump, run.collect/run.artifact "
                          f"save any other WAV")
     return path
@@ -505,18 +505,16 @@ def _read_or_fail(path):
         raise StepFailed(f"cannot read {path}: {e}")
 
 
-@step()
+@step(needs=("audio_dump",))
 def audio_collect(run, name="audio", which="dsp"):
     """End the run and save Dolphin's audio dump as artifact NAME (a WAV). WHICH is "dsp"
     (what the game's DSP made; the one to compare) or "dtk" (streamed disc audio). The scenario
     must turn the dump on: dolphin={"set": ["Dolphin.DSP.DumpAudio=True",
-    "Dolphin.DSP.DumpAudioSilent=True"]} (docs/instruments-audio.md)."""
-    profile = getattr(run.target, "profile", None)
-    if profile is None:
-        raise NotSupported(f"the {run.target.name} target has no audio dump: use run.artifact(NAME, "
-                           f"PATH) for a WAV recorded elsewhere (the capture card)")
+    "Dolphin.DSP.DumpAudioSilent=True"]} (docs/instruments-audio.md). A target without the
+    audio_dump feature (a real Wii) skips it: use run.artifact(NAME, PATH) for a WAV recorded
+    elsewhere (the capture card)."""
     run.target.stop()          # Dolphin corrects the WAV's header only when it closes
-    found = sorted(pathlib.Path(profile, "Dump", "Audio").glob(f"*_{which}dump.wav"),
+    found = sorted(pathlib.Path(run.target.audio_dump_dir()).glob(f"*_{which}dump.wav"),
                    key=lambda p: p.stat().st_mtime)
     if not found:
         raise StepFailed(f"Dolphin wrote no *_{which}dump.wav: set Dolphin.DSP.DumpAudio=True "
@@ -537,7 +535,7 @@ def audio_matches(run, reference, actual=None, exact=False, tolerance=DEFAULT_TO
     path = _artifact(run, name)
     ref = pathlib.Path(run.project, reference)
     if not ref.is_file():
-        raise StepFailed(f"no reference {ref}: record one from a run you trust (copy the "
+        raise Abort(f"no reference {ref}: record one from a run you trust (copy the "
                          f"artifact {name!r} from its record) and commit it")
     ra, rb = _read_or_fail(ref), _read_or_fail(path)
     try:
@@ -572,3 +570,28 @@ def tone(run, name, freq_hz, min_level=-40.0, tol_hz=5.0, window_s=1.0):
         raise StepFailed(f"{name}: no {freq_hz} Hz tone of at least {min_level} dBFS; strongest near "
                          f"it: {text}")
     return None
+
+
+@comparison("audio")
+def compare_records(old, new, opts=None):
+    """For each WAV artifact both records hold under one name: the exact comparison, and when
+    the samples differ, the aligned RMS and peak difference over the first
+    opts["audio_seconds"] (default 10) seconds of sound."""
+    seconds = (opts or {}).get("audio_seconds", 10)
+    wavs = lambda r: {n: pathlib.Path(r["_dir"]) / p for n, p in (r.get("artifacts") or {}).items()  # noqa: E731
+                      if p.lower().endswith(".wav")}
+    wx, wy = wavs(old), wavs(new)
+    lines = []
+    for name in sorted(set(wx) & set(wy)):
+        try:
+            ax, ay = read_wav(wx[name]), read_wav(wy[name])
+            ex = compare_exact(ax, ay)
+            lines += [f"audio {name}: {ax.info()} | {ay.info()}", f"  exact: {ex['reason']}"]
+            if not ex["identical"] and ex["format_a"] == ex["format_b"]:
+                t = compare_tolerant(ax, ay, duration_s=seconds)
+                lines.append(f"  aligned: lag {t['lag_frames']} frames ({t['lag_ms']} ms), RMS {t['rms']} "
+                             f"({t['rms_db']} dBFS), peak {t['peak']}, correlation {t['correlation']} "
+                             f"(first {seconds:g} s of sound)")
+        except (OSError, ValueError, EOFError, wave.Error, NeedsFfmpeg) as e:
+            lines.append(f"audio {name}: cannot compare: {e}")
+    return lines or None

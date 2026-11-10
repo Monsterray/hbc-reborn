@@ -8,14 +8,24 @@ run.json. While a step waits, the session reads the target's output and stops th
 fault line (the target's own list, such as Dolphin's "Invalid write") or on a pattern the
 scenario refused with run.refuse(...).
 """
+import contextlib
+import pathlib
 import re
 import time
 
-from .registry import STEPS, NotSupported, StepFailed
+from . import record as _record
+from .registry import STEPS, Abort, NotSupported, StepFailed, missing_features
+
+
+class RunStop(StepFailed):
+    """A failure that ends the run at once and that `run.check` does not catch: a target
+    fault, a refused pattern, the scenario's timeout, a dead target, a second boot."""
 
 
 class Session:
     def __init__(self, scenario, target, record, project):
+        self.failed_checks = []    # (name, message) of every soft check that failed, in order
+        self.booted = False
         self.scenario, self.target, self.record, self.project = scenario, target, record, project
         self.text = ""             # everything the target printed since the first boot
         self.cursor = 0            # run.expect searches from here: each match moves it on
@@ -31,7 +41,7 @@ class Session:
         st = STEPS[name]
 
         def call(*args, **kw):
-            missing = [n for n in st.needs if n not in self.target.features]
+            missing = missing_features(self.target.features, st.needs)
             if missing:
                 raise NotSupported(f"run.{name} needs {', '.join(missing)}, which the "
                                    f"{self.target.name} target does not have")
@@ -54,6 +64,62 @@ class Session:
         call.__doc__ = st.doc
         return call
 
+    # ---- soft checks and timing ----------------------------------------------------------
+    @contextlib.contextmanager
+    def check(self, name):
+        """`with run.check("files"):` runs the block; a step failure inside it is recorded as a
+        failed check and the scenario goes on. The run ends FAIL naming every failed check.
+        Faults, refused patterns, the timeout and a dead target still stop the run at once."""
+        t0, depth = time.monotonic(), self._depth
+        self._depth += 1
+        try:
+            yield
+        except RunStop:
+            self._depth -= 1
+            self.record.step("check", [repr(name)], "fail", time.monotonic() - t0, "stopped the run", depth)
+            self.record.check(name, "fail", "stopped the run")
+            raise
+        except StepFailed as e:
+            self._depth -= 1
+            self.failed_checks.append((name, str(e)))
+            self.record.step("check", [repr(name)], "fail", time.monotonic() - t0, str(e), depth)
+            self.record.check(name, "fail", str(e))
+        except BaseException:
+            self._depth -= 1
+            raise
+        else:
+            self._depth -= 1
+            self.record.step("check", [repr(name)], "ok", time.monotonic() - t0, "", depth)
+            self.record.check(name, "ok")
+
+    @contextlib.contextmanager
+    def timed(self, name, **bounds):
+        """`with run.timed("load"):` measures the block's host seconds as metric NAME (lower is
+        better; min=/max= as in run.measure). Repeat it for more samples; the value is the median."""
+        t0 = time.monotonic()
+        yield
+        self.measure(name, round(time.monotonic() - t0, 3), "s", better="lower", **bounds)
+
+    # ---- files and earlier runs (docs/instruments.md has the table of what a step can use) ----
+    def path(self, p, hint=""):
+        """P as a Path: absolute as given, else relative to the project. Abort (the scenario is
+        wrong, so the run is an ERROR) when it does not exist; HINT is added to the message."""
+        p = pathlib.Path(p)
+        full = p if p.is_absolute() else pathlib.Path(self.project, p)
+        if not full.exists():
+            raise Abort(f"no {full}" + (f": {hint}" if hint else ""))
+        return full
+
+    def baseline(self, ref):
+        """Another run's record (its run.json dict, plus "_dir"), by REF: a number -N (the Nth
+        run before this one: -1 is the previous run), a run id or a unique prefix of it, or a
+        folder path. This run is never a candidate (in `wii_run.py compare` and record.resolve,
+        -1 counts the newest run, which inside a run is the live one). Abort when none matches."""
+        found = _record.resolve(self.record.dir.parent, ref, exclude=self.record.data["id"])
+        if found is None:
+            raise Abort(f"no earlier run matches {ref!r} (see `wii_run.py runs`)")
+        return found
+
     # ---- reading the target --------------------------------------------------------------
     def poll(self):
         """Read the target's new output; raise StepFailed on a fault or a refused pattern, or
@@ -66,10 +132,10 @@ class Session:
             for rx in [self.target.FAULTS] + self.refusals:
                 m = rx.search(window) if rx else None
                 if m:
-                    raise StepFailed(f"{self._line(start + m.start())}  (matched {rx.pattern!r})")
+                    raise RunStop(f"{self._line(start + m.start())}  (matched {rx.pattern!r})")
             self._checked = len(self.text)
         if time.monotonic() > self.deadline:
-            raise StepFailed(f"the scenario's timeout ({self.scenario.timeout} s) passed")
+            raise RunStop(f"the scenario's timeout ({self.scenario.timeout} s) passed")
         return new
 
     def _line(self, pos):
@@ -77,8 +143,9 @@ class Session:
         b = self.text.find("\n", pos)
         return self.text[a:b if b >= 0 else None].strip()
 
-    def wait_for(self, pattern, within):
-        """The first match of PATTERN after the cursor, waiting up to WITHIN seconds."""
+    def _match(self, pattern, within):
+        """The first match of PATTERN after the cursor, waiting up to WITHIN seconds (the step
+        `expect` is this, recorded; `wait_for` is the old name)."""
         rx = re.compile(pattern)
         end = time.monotonic() + within
         while True:
@@ -92,12 +159,14 @@ class Session:
                 if m:
                     self.cursor = m.end()
                     return m
-                raise StepFailed(f"{self.target.name} exited before {pattern!r} appeared; "
+                raise RunStop(f"{self.target.name} exited before {pattern!r} appeared; "
                                  f"last lines:\n{self.tail()}")
             if time.monotonic() > end:
                 raise StepFailed(f"no {pattern!r} within {within} s; last lines:\n{self.tail()}")
             self.poll()
             time.sleep(0.1)
+
+    wait_for = _match
 
     def tail(self, n=8):
         return "\n".join("    " + l for l in self.text.rstrip().splitlines()[-n:]) or "    (nothing)"

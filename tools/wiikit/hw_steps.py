@@ -14,8 +14,9 @@ import fnmatch
 import json
 import pathlib
 import re
+import sys
 
-from .registry import StepFailed, step
+from .registry import Abort, NotSupported, StepFailed, step
 
 IOS_SLOTS_IMAGE = "probes/ios_slots/ios_slots.dol"
 NAND_SNAPSHOT_IMAGE = "probes/nand_snapshot/nand_snapshot.dol"
@@ -24,6 +25,29 @@ _NAME = re.compile(r"[A-Za-z0-9_-]{1,40}\Z")
 _TITLE = re.compile(r"[0-9a-fA-F]{16}\Z")
 _SLOT = re.compile(r"^IOS(\d+) v(\d+)(?: (.*))?$")
 _KINDS = ("title", "content", "dir", "subdir", "file")
+
+
+def probe_image(image, default):
+    """IMAGE as given, or when None the probe DOL DEFAULT ("probes/...") in the wii-bench checkout
+    (wii_paths.wii_bench_repo: $WII_BENCH_REPO, else the sibling checkout): adopt.py does not copy
+    probes/ into a project. NotSupported, with the way out, when there is no checkout or no DOL."""
+    if image is not None:
+        return image
+    here = str(pathlib.Path(__file__).resolve().parents[1])
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    try:
+        import wii_paths
+        path = wii_paths.wii_bench_repo() / default
+    except ImportError:
+        raise NotSupported("the probe images live in wii-bench: pass image=, or add wii_paths.py "
+                           "beside wii_run.py")
+    except wii_paths.NotFound as e:
+        raise NotSupported(f"the probe image {default} is in the wii-bench repository, not in "
+                           f"this project: {e}")
+    if not path.is_file():
+        raise NotSupported(f"{path} is not built: make -C {path.parents[1]} (or pass image=)")
+    return str(path)
 
 
 # ---- parsing (pure: tested on sample reports) -------------------------------------------------
@@ -103,7 +127,7 @@ def _snapshot_text(run, snap):
             p = pathlib.Path(base, snap)
             if p.is_file():
                 return p.read_text(errors="replace")
-        raise StepFailed(f"no snapshot file {snap}: pass the text run.nand_snapshot returned")
+        raise Abort(f"no snapshot file {snap}: pass the text run.nand_snapshot returned")
     return snap
 
 
@@ -114,25 +138,26 @@ def _check_complete(label, text, entries):
 
 # ---- steps ------------------------------------------------------------------------------------
 @step(needs=("report",))
-def ios_slots(run, name="ios_slots", image=IOS_SLOTS_IMAGE, within=90):
+def ios_slots(run, name="ios_slots", image=None, within=90):
     """Run the ios_slots probe (read only: it never reloads IOS) and return {slot: info} for
     every installed IOS 200-255: info has "version" (the TMD's), "kind" ("cios", "stock" or
     "unreadable") and, for a cIOS, "base", "name" and "ver". The report text and the slots as
     JSON go into the record as NAME.txt and NAME.json: give each call its own NAME to keep a
     before and an after."""
     if not _NAME.match(name):
-        raise StepFailed(f"{name!r}: a plain name (letters, digits, - and _)")
+        raise Abort(f"{name!r}: a plain name (letters, digits, - and _)")
+    image = probe_image(image, IOS_SLOTS_IMAGE)
     text = run.report(image, "sd:/wiikit/ios_slots.txt", within=within)
     slots = parse_ios_slots(text)
     if not slots:
         raise StepFailed("ios_slots: the report lists no installed IOS (an empty 200-255 range?)")
-    _keep(run, name + ".txt", text.encode())
-    _keep(run, name + ".json", json.dumps({str(k): v for k, v in sorted(slots.items())}, indent=2).encode() + b"\n")
+    run.record.keep(name + ".txt", text.encode())
+    run.record.keep(name + ".json", json.dumps({str(k): v for k, v in sorted(slots.items())}, indent=2).encode() + b"\n")
     return slots
 
 
 @step(needs=("report",))
-def nand_snapshot(run, name, titles=(SYSTEM_MENU,), folders=("/tmp",), image=NAND_SNAPSHOT_IMAGE,
+def nand_snapshot(run, name, titles=(SYSTEM_MENU,), folders=("/tmp",), image=None,
                   within=180):
     """Run the nand_snapshot probe: read only, no IOS patch, so it sees only what ES and ISFS
     show an ordinary homebrew (docs/instruments-hw.md). TITLES: 16-digit hex title ids (their
@@ -140,23 +165,24 @@ def nand_snapshot(run, name, titles=(SYSTEM_MENU,), folders=("/tmp",), image=NAN
     installed title and its version). FOLDERS: NAND folders to list, with each file's size and
     SHA-1. Keeps the report as artifact nand_NAME.txt and returns its text, for nand_unchanged."""
     if not _NAME.match(name):
-        raise StepFailed(f"{name!r}: a plain name (letters, digits, - and _)")
+        raise Abort(f"{name!r}: a plain name (letters, digits, - and _)")
     if isinstance(titles, str):
         titles = (titles,)
     if isinstance(folders, str):
         folders = (folders,)
     if "all" in titles and len(titles) != 1:
-        raise StepFailed("titles: 'all' stands alone")
+        raise Abort("titles: 'all' stands alone")
     for t in titles:
         if t != "all" and not _TITLE.match(t):
-            raise StepFailed(f"title {t!r}: 16 hex digits, or 'all'")
+            raise Abort(f"title {t!r}: 16 hex digits, or 'all'")
     for f in folders:
         if not f.startswith("/") or ".." in f.split("/") or re.search(r"[,\s*?]", f):
-            raise StepFailed(f"folder {f!r}: an absolute NAND path, no comma, space, wildcard or '..'")
+            raise Abort(f"folder {f!r}: an absolute NAND path, no comma, space, wildcard or '..'")
+    image = probe_image(image, NAND_SNAPSHOT_IMAGE)
     path = f"sd:/wiikit/nand_snapshot_{name}.txt"
     args = [f"--titles={','.join(titles)}", f"--folders={','.join(folders)}", f"--out={path}"]
     text = run.report(image, path, args=args, within=within, fail=r"^RESULT (?!ok)")
-    _keep(run, f"nand_{name}.txt", text.encode())
+    run.record.keep(f"nand_{name}.txt", text.encode())
     return text
 
 
@@ -176,15 +202,10 @@ def nand_unchanged(run, before, after, allow=()):
     bad = [(k, t) for k, t in diffs if not any(fnmatch.fnmatchcase(k, p) for p in allow)]
     ok = [(k, t) for k, t in diffs if (k, t) not in bad]
     if ok:
-        _keep(run, "nand_allowed_changes.txt", "".join(f"{k}: {t}\n" for k, t in ok).encode())
+        run.record.keep("nand_allowed_changes.txt", "".join(f"{k}: {t}\n" for k, t in ok).encode())
     if bad:
         shown = "\n".join(f"    {k}: {t}" for k, t in bad[:20])
         more = f"\n    ... and {len(bad) - 20} more" if len(bad) > 20 else ""
         raise StepFailed(f"the NAND changed in {len(bad)} place(s) not allowed:\n{shown}{more}")
     return ok
 
-
-def _keep(run, name, data):
-    dest = pathlib.Path(run.record.dir, name)
-    dest.write_bytes(data)
-    run.record.artifact(name, dest)
