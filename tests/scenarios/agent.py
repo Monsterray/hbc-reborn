@@ -70,13 +70,16 @@ def agent_mem2(run):
         run.wait_agent(within=60)
         run.check_agent_mem2(run.agent_status("status-running.json"))
         run.set_log_target(4406)            # nobody listens there: only HBC's record of it counts
+        run.note(f"the agent's log target: {run.agent_status('status-target.json').get('log')}")
         run.hbc_back(within=120)            # the app leaves by itself after its 20 s
         run.wait(2)
+        # HBCS before HBCL, in the old test's order
+        st = run.agent_status("status-back.json")
         log = (run.lastlog() or {}).get("text", "")
+        run.note(f"after HBCL: {run.agent_status('status-after-lastlog.json').get('log')}")
         if "agent_app: records untouched" not in log:
             raise StepFailed("the app's kept log lacks 'records untouched': " +
                              " | ".join(l for l in log.splitlines() if "records" in l))
-        st = run.agent_status("status-back.json")
         if not (st.get("log") or "").endswith(":4406"):
             raise StepFailed(f"HBC lost the log target the app's stop handed over: {st.get('log')}")
     finally:
