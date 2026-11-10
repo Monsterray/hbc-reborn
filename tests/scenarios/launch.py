@@ -1,5 +1,4 @@
-"""Launch stress (tests/wii/wii_launch_stress.py as a scenario): send agent_app with `exit`
-and come back to HBC, over and over; after each return HBC must list sd:/ and answer HBCS.
+"""Launch stress (tests/wii/wii_launch_stress.py as a scenario): send agent_app and come back to HBC, over and over; after each return HBC must list sd:/ and answer HBCS.
 For the random crashes seen with HBC built on libogc 3.2.1 (HBC's Guru Meditation, the network
 going quiet, the SD card gone). Wii only: Dolphin runs no HBC to come back to.
 
@@ -15,12 +14,16 @@ ROUNDS = 25
 
 @scenario(targets=("wii",), timeout=ROUNDS * 60)
 def launch_stress(run):
-    """Send agent_app `exit` 25 times; after each, HBC is back, lists sd:/ and answers HBCS."""
+    """Send agent_app `stay 2` 25 times; after each, HBC is back, lists sd:/ and answers HBCS.
+
+    The old test sends `exit`. Here the app stays 2 s: `run.send` (hbc.py send) waits for the
+    upload's outcome, and an app that quits at once brings HBC back with its upload counter at
+    0, which HBC before 1.16.1 (no `uptime_ms`) cannot tell from no result: 60 s, then a FAIL.
+    An app whose agent answers is "launched" at once."""
     run.refuse(r"PANIC|Guru")
     for n in range(1, ROUNDS + 1):
         with run.timed("round_s"):
-            run.send(APP, args=["exit"])
-            run.wait(3)                      # HBC answers for a moment before the app starts
+            run.send(APP, args=["stay", "2"])
             version = run.hbc_back(within=90)
             sd = run.list_dir("sd:/")
             st = run.agent_status(f"status-{n}.json")
