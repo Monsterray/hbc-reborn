@@ -310,6 +310,7 @@ int main(int argc, char **argv) {
 	s32 res;
 
 	video_init();
+	SYS_STDIO_Report(true);   // after console_init: printf to Dolphin's log too (wii-bench scenarios)
 	WPAD_Init();
 	fat = fatInitDefault();
 	hbc_netlog_init();
