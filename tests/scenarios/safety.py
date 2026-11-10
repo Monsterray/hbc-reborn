@@ -53,11 +53,15 @@ def safety_reset(run):
     """The Reset callback the agent installs exits to HBC: no crash report, and the kept log
     says why: exit, "Reset pressed"."""
     run.send(APP, args=["reset"])
-    run.wait_agent(within=60)
+    # The app presses Reset 2 s after it starts, often before send returns: no wait for its
+    # agent (the old test's "a quick crash can be over before the agent is ever seen"); the
+    # kept log shows it ran.
     run.hbc_back(within=60)
     run.wait(1)
     run.no_crash_report()
     kept = run.lastlog() or {}
+    if kept.get("app") != "agent_app":
+        raise StepFailed(f"the kept log is not agent_app's: {kept.get('app')!r}")
     if kept.get("why") != "exit" or "Reset pressed" not in kept.get("text", ""):
         raise StepFailed(f"kept log: why {kept.get('why')!r}, text ends "
                          f"{kept.get('text', '')[-200:]!r}")
