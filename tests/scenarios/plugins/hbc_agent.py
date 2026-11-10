@@ -145,7 +145,10 @@ def set_log_target(run, port):
     """HBCN: tell HBC or the agent to copy the app's log to this PC:PORT; 0 clears it."""
     if not isinstance(port, int) or not 0 <= port < 65536:
         raise Abort(f"set_log_target: {port!r} is not a port")
-    run.agent_request(b"HBCN", struct.pack(">H", port))
+    # The port goes inside the 16-byte header, right after the word (hbc.py: request(wii,
+    # b"HBCN" + port)). agent_request pads CODE to 16 bytes and puts PAYLOAD after it, so
+    # payload=port would land at offset 16 and the agent would read port 0: a clear.
+    run.agent_request(b"HBCN" + struct.pack(">H", port))
 
 
 @step()

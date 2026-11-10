@@ -102,7 +102,7 @@ class AgentSteps(unittest.TestCase):
         data = run(lambda r: (r.boot("app.dol"), r.set_log_target(4406)), features=["agent"],
                    agent_link=lambda self: link)
         self.assertEqual(data["verdict"], "PASS", data["reason"])
-        self.assertEqual(link.sent, [(b"HBCN", struct.pack(">H", 4406))])
+        self.assertEqual(link.sent, [(b"HBCN" + struct.pack(">H", 4406), b"")])   # in the header
 
     def test_set_log_target_refuses_a_bad_port(self):
         data = run(lambda r: r.set_log_target(70000), features=["agent"], agent_link=lambda self: Link())
