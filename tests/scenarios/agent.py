@@ -12,6 +12,7 @@ from plugins import hbc_agent  # noqa: F401  registers the steps
 
 APP = "tests/apps/agent_app/agent_app.dol"
 CRASH_APP = "tests/apps/agent_app/agent_app-crash.dol"
+STOP_REPORT = "sd:/hbctest/agent_stop.txt"
 
 
 @scenario(targets=("dolphin",), timeout=150, crashes=True, dolphin={"gdb": True, "mmu": True})
@@ -25,7 +26,7 @@ def agent_crash_block(run):
 @scenario(targets=("wii",), timeout=300)
 def agent_stop_report(run):
     """hbc_agent_stop() then IOS_ReloadIOS(58): the app's report on sd:/, and no crash in HBC."""
-    text = run.report(APP, "sd:/hbctest/agent_stop.txt", args=["stop"], within=120,
+    text = run.report(APP, STOP_REPORT, args=["stop"], within=120,
                       ok=r"^stop 0$", fail=r"^reload -")
     run.check_stop_report(text)
     run.no_crash_report()
@@ -111,3 +112,24 @@ def agent_listen(run):
         raise StepFailed("listen(false) or the app's bind failed: " +
                          " | ".join(l for l in log.splitlines() if "listen" in l))
     run.agent_exit()
+
+
+@scenario(targets=("wii",), timeout=240)
+def agent_restart(run):
+    """hbc_agent_stop() and IOS_ReloadIOS(58), then hbc_agent_init() again: the agent answers
+    anew, and the app's report is the stopped one (tests/wii/wii_agent_stop.py restart). Writes
+    sd:/hbctest/agent_stop.txt (approved for dev Wiis, 2026-11-10); deletes nothing."""
+    before = run.remote_mtime(STOP_REPORT)
+    run.send(APP, args=["restart"])
+    run.wait(16)                            # the stop, the reload and its 12 s
+    run.wait_agent(within=60)
+    st = run.agent_status("status-again.json")
+    if st.get("uptime_ms", 1 << 30) >= 30000:
+        raise StepFailed(f"the agent that answers is not a new one: uptime {st.get('uptime_ms')} ms")
+    run.note(f"agent again: uptime {st['uptime_ms']} ms, IOS {st.get('ios')}")
+    run.agent_exit()
+    after = run.remote_mtime(STOP_REPORT)
+    if after is None or (before is not None and after <= before):
+        raise StepFailed(f"the app wrote no new {STOP_REPORT} (mtime {before} -> {after})")
+    run.collect(STOP_REPORT, "agent_stop.txt")
+    run.check_stop_report((run.record.dir / "agent_stop.txt").read_text(errors="replace"))

@@ -63,6 +63,26 @@ def list_dir(run, path="sd:/"):
 
 
 @step(needs=("agent",))
+def remote_mtime(run, path):
+    """The modification time hbc.py reports for PATH ("sd:/..."), or None when it is not there.
+    Lets a scenario tell a report the app writes now from one an earlier run left, without
+    deleting anything."""
+    if not isinstance(path, str) or not path.startswith("sd:/"):
+        raise Abort(f"remote_mtime: {path!r} is not an sd:/ path")
+    hbc = _hbc(run)
+    link = run.target.agent_link()
+    old, hbc.PORT = hbc.PORT, link.port
+    try:
+        return hbc.stat_remote(link.host, path).get("mtime")
+    except hbc.HBCError:
+        return None                         # not there
+    except OSError as e:
+        raise StepFailed(f"stat {path} from {link.host}:{link.port}: {e}") from e
+    finally:
+        hbc.PORT = old
+
+
+@step(needs=("agent",))
 def app_server(run, within=30):
     """Wait until the app's own server (agent_app `listen`, after hbc_agent_listen(false)) holds
     the agent's port: a PING there is answered MINE. Returns the reply."""

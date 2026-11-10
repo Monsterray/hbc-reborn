@@ -196,6 +196,11 @@ class ListAndServer(unittest.TestCase):
         data = run(lambda r: r.list_dir("nand:/"), features=["agent"], agent_link=lambda self: Link())
         self.assertEqual(data["verdict"], "ERROR")
 
+    def test_remote_mtime_refuses_a_non_sd_path(self):
+        data = run(lambda r: r.remote_mtime("nand:/title"), features=["agent"],
+                   agent_link=lambda self: Link())
+        self.assertEqual(data["verdict"], "ERROR")
+
     def serve(self, reply):
         import socket
         import threading
