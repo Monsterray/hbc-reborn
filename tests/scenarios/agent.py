@@ -64,8 +64,19 @@ def agent_mem2(run):
     the app runs is still HBC's once the app has left, and the app's records stay untouched.
     tests/wii/wii_agent_mem2.py as a scenario: `send`, not `boot`, because `hbc.py run` owns
     the log target and would clear it when the app ends."""
+    mem2_checks(run, APP)
+
+
+@scenario(targets=("wii",), timeout=300)
+def agent_mem2_libogc2(run):
+    """agent_mem2 with agent_app built against libogc2 (`make OGC=libogc2`, devkitPPC r41-2):
+    the old test's `--dol agent_app-libogc2.dol`."""
+    mem2_checks(run, "tests/apps/agent_app/agent_app-libogc2.dol")
+
+
+def mem2_checks(run, app):
     run.set_log_target(0)
-    run.send(APP, args=["mem2", "20"])
+    run.send(app, args=["mem2", "20"])
     try:
         run.wait_agent(within=60)
         run.check_agent_mem2(run.agent_status("status-running.json"))
@@ -73,10 +84,8 @@ def agent_mem2(run):
         run.note(f"the agent's log target: {run.agent_status('status-target.json').get('log')}")
         run.hbc_back(within=120)            # the app leaves by itself after its 20 s
         run.wait(2)
-        # HBCS before HBCL, in the old test's order
-        st = run.agent_status("status-back.json")
+        st = run.agent_status("status-back.json")       # HBCS before HBCL, as the old test
         log = (run.lastlog() or {}).get("text", "")
-        run.note(f"after HBCL: {run.agent_status('status-after-lastlog.json').get('log')}")
         if "agent_app: records untouched" not in log:
             raise StepFailed("the app's kept log lacks 'records untouched': " +
                              " | ".join(l for l in log.splitlines() if "records" in l))

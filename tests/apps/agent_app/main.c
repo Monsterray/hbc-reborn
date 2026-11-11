@@ -60,6 +60,7 @@
 #include <unistd.h>
 
 #include <ogcsys.h>
+#include <ogc/libversion.h>
 #include <ogc/machine/processor.h>
 #include <fat.h>
 #include <wiiuse/wpad.h>
@@ -310,7 +311,10 @@ int main(int argc, char **argv) {
 	s32 res;
 
 	video_init();
-	SYS_STDIO_Report(true);   // after console_init: printf to Dolphin's log too (wii-bench scenarios)
+#if _V_MAJOR_ >= 3
+	SYS_STDIO_Report(true);   // after console_init: printf to Dolphin's log too (wii-bench scenarios);
+	                          // libogc 3 only: libogc2 and 1.8.23 have no such call
+#endif
 	WPAD_Init();
 	fat = fatInitDefault();
 	hbc_netlog_init();
