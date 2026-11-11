@@ -44,11 +44,15 @@ def overlay_after_return(run):
     run.hbc_back(within=90)
     run.wait(1)
     first = open_close(run, "status-after.json")
-    run.note(f"opening right after the return: overlay {first.get('overlay')}; "
-             f"startup {first.get('startup')}")
     run.wait(25)
     later = open_close(run, "status-later.json")
-    run.note(f"opening about 30 s after the return: overlay {later.get('overlay')}")
+    # metrics, so `wii_run.py compare` lines builds up (HBCS times are microseconds)
+    for when, st in (("return", first), ("later", later)):
+        run.measure(f"overlay_avg_ms_{when}", st["overlay"]["avg_us"] / 1000, "ms", better="lower")
+        run.measure(f"overlay_max_ms_{when}", st["overlay"]["max_us"] / 1000, "ms", better="lower")
+    if "first_frame" in (first.get("startup") or {}):
+        run.measure("startup_first_frame_ms", first["startup"]["first_frame"], "ms", better="lower")
+    run.note(f"startup {first.get('startup')}")
 
 
 def open_close(run, name):
