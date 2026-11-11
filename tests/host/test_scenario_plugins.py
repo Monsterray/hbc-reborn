@@ -1,9 +1,8 @@
 """HBC's scenario steps (tests/scenarios/plugins/hbc_agent.py) on the wii-bench kit's Fake target: no Dolphin, no Wii.
 
-Fake has no agent, guest memory or crash report of its own, so the tests give it one: they
-patch `Fake.agent_link`, `Fake.peek` and `Fake.fetch_crash` and declare the matching features.
+Fake has no agent, guest memory or crash report of its own, so the tests give it stand-ins with
+run_fake's `methods=` (agent_link, peek, fetch_crash) and declare the matching features.
 """
-import contextlib
 import pathlib
 import struct
 import sys
@@ -20,10 +19,15 @@ GOOD_STOP = ["stop 0", "again 0", "exit_requested 0", "home_pending 0", "home -1
 
 
 class Link:
-    """A stand-in for wiikit.agent_steps.AgentLink: records requests, answers HBCS."""
+    """A stand-in for wiikit.agent_steps.AgentLink: records requests, answers HBCS and HBCV
+    (VERSIONS in turn, the last one repeated)."""
 
-    def __init__(self, status=None):
+    def __init__(self, status=None, versions=("1.16.1",)):
         self.host, self.port, self.sent, self._status = "192.0.2.5", 4299, [], status or {}
+        self.versions = list(versions)
+
+    def version(self):
+        return self.versions.pop(0) if len(self.versions) > 1 else self.versions[0]
 
     def request(self, code, payload=b"", timeout=None):
         self.sent.append((code, payload))
@@ -33,9 +37,8 @@ class Link:
         return self._status
 
 
-def run(fn, features=(), lines=("boot",), **patches):
-    with mock.patch.multiple(testing.Fake, **patches) if patches else contextlib.nullcontext():
-        return testing.run_fake(fn, lines=list(lines), features=list(features))
+def run(fn, features=(), lines=("boot",), **methods):
+    return testing.run_fake(fn, lines=list(lines), features=list(features), methods=methods)
 
 
 def crash_block(app=b"agent_app", exc=3, dar=0x10, pc=0x80004000, break_sum=False, kind=0,
@@ -100,12 +103,12 @@ class AgentSteps(unittest.TestCase):
     def test_set_log_target_sends_hbcn_with_the_port(self):
         link = Link()
         data = run(lambda r: (r.boot("app.dol"), r.set_log_target(4406)), features=["agent"],
-                   agent_link=lambda self: link)
+                   agent_link=lambda: link)
         self.assertEqual(data["verdict"], "PASS", data["reason"])
         self.assertEqual(link.sent, [(b"HBCN" + struct.pack(">H", 4406), b"")])   # in the header
 
     def test_set_log_target_refuses_a_bad_port(self):
-        data = run(lambda r: r.set_log_target(70000), features=["agent"], agent_link=lambda self: Link())
+        data = run(lambda r: r.set_log_target(70000), features=["agent"], agent_link=lambda: Link())
         self.assertEqual(data["verdict"], "ERROR")
 
     def test_agent_steps_skip_without_the_feature(self):
@@ -113,31 +116,29 @@ class AgentSteps(unittest.TestCase):
         self.assertEqual(data["verdict"], "SKIP")
 
     def test_wait_agent_returns_the_agents_version(self):
-        answers = iter(["1.16.0", "1.16.0 agent"])         # HBC first, then the app's agent
-        with mock.patch.object(hbc_agent, "_version", lambda run, link, t: next(answers)):
-            data = run(lambda r: (r.boot("app.dol"), r.note(r.wait_agent(within=5))),
-                       features=["agent"], agent_link=lambda self: Link())
+        link = Link(versions=["1.16.1", "1.16.1 agent"])   # HBC first, then the app's agent
+        data = run(lambda r: (r.boot("app.dol"), r.note(r.wait_agent(within=5))),
+                   features=["agent"], agent_link=lambda: link)
         self.assertEqual(data["verdict"], "PASS", data["reason"])
 
     def test_hbc_back_fails_while_only_the_agent_answers(self):
-        with mock.patch.object(hbc_agent, "_version", lambda run, link, t: "1.16.0 agent"):
-            data = run(lambda r: (r.boot("app.dol"), r.hbc_back(within=1.5)),
-                       features=["agent"], agent_link=lambda self: Link(), lines=["boot"])
+        data = run(lambda r: (r.boot("app.dol"), r.hbc_back(within=1.5)),
+                   features=["agent"], agent_link=lambda: Link(versions=["1.16.1 agent"]))
         self.assertEqual(data["verdict"], "FAIL")
         self.assertIn("HBC did not answer", data["reason"])
 
     def test_no_crash_report(self):
         none = run(lambda r: (r.boot("app.dol"), r.no_crash_report()), features=["crash"],
-                   fetch_crash=lambda self: None)
+                   fetch_crash=lambda: None)
         some = run(lambda r: (r.boot("app.dol"), r.no_crash_report()), features=["crash"],
-                   fetch_crash=lambda self: {"exception": "DSI"})
+                   fetch_crash=lambda: {"exception": "DSI"})
         self.assertEqual((none["verdict"], some["verdict"]), ("PASS", "FAIL"))
 
 
 class CrashBlock(unittest.TestCase):
     def check(self, raw):
         return run(lambda r: (r.boot("app.dol"), r.crash_block(within=2)), features=["peek"],
-                   peek=lambda self, addr, n: raw[:n])
+                   peek=lambda addr, n: raw[:n])
 
     def test_agent_apps_dsi_passes(self):
         data = self.check(crash_block())
@@ -154,12 +155,12 @@ class CrashBlock(unittest.TestCase):
         raw = crash_block(exc=0, dar=0, kind=3, reason=b"main.c:390: argc == 99")
         data = run(lambda r: (r.boot("app.dol"), r.crash_block(within=2, kind="assert",
                                                                reason=r"main\.c:\d+: argc == 99")),
-                   features=["peek"], peek=lambda self, addr, n: raw[:n])
+                   features=["peek"], peek=lambda addr, n: raw[:n])
         self.assertEqual(data["verdict"], "PASS", data["reason"])
 
     def test_the_wrong_kind_or_reason_fails(self):
         raw = crash_block(exc=0, dar=0, kind=4, reason=b"abort() called")
-        peek = lambda self, addr, n: raw[:n]
+        peek = lambda addr, n: raw[:n]
         wrong_kind = run(lambda r: (r.boot("app.dol"), r.crash_block(within=2, kind="assert")),
                          features=["peek"], peek=peek)
         wrong_reason = run(lambda r: (r.boot("app.dol"), r.crash_block(within=2, kind="abort",
@@ -169,17 +170,18 @@ class CrashBlock(unittest.TestCase):
 
     def test_an_unknown_kind_is_an_error(self):
         data = run(lambda r: r.crash_block(kind="boom"), features=["peek"],
-                   peek=lambda self, addr, n: bytes(n))
+                   peek=lambda addr, n: bytes(n))
         self.assertEqual(data["verdict"], "ERROR")
 
     def test_no_block_in_time_fails(self):
         data = self.check(bytes(hbc_agent.CRASH_SIZE))
         self.assertIn("no crash block", data["reason"])
 
-    def test_function_range_ends_at_the_next_function(self):
-        syms = {"main": 0x80003000, "agent_app_crash": 0x80004000, "later": 0x80004100}
-        self.assertEqual(hbc_agent._function_range(syms, "agent_app_crash"), (0x80004000, 0x80004100))
+    def test_function_range_uses_the_symbols_size(self):
+        syms = {"main": (0x80003000, 0x40), "agent_app_crash": (0x80004000, 0x24), "nosize": (0x80005000, 0)}
+        self.assertEqual(hbc_agent._function_range(syms, "agent_app_crash"), (0x80004000, 0x80004024))
         self.assertIsNone(hbc_agent._function_range(syms, "missing"))
+        self.assertIsNone(hbc_agent._function_range(syms, "nosize"))
 
 
 class Strip(unittest.TestCase):
@@ -212,17 +214,17 @@ class ListAndServer(unittest.TestCase):
         rows = ([("d", 0, "apps"), ("f", 12, "boot.dol")], False)
         with mock.patch.object(hbc_agent, "_call", lambda run, fn, *a: rows):
             data = run(lambda r: (r.boot("app.dol"), r.note(",".join(r.list_dir("sd:/")))),
-                       features=["agent"], agent_link=lambda self: Link())
+                       features=["agent"], agent_link=lambda: Link())
         self.assertEqual(data["verdict"], "PASS", data["reason"])
         self.assertIn("apps,boot.dol", str(data["steps"]))
 
     def test_list_dir_refuses_another_device(self):
-        data = run(lambda r: r.list_dir("nand:/"), features=["agent"], agent_link=lambda self: Link())
+        data = run(lambda r: r.list_dir("nand:/"), features=["agent"], agent_link=lambda: Link())
         self.assertEqual(data["verdict"], "ERROR")
 
     def test_remote_mtime_refuses_a_non_sd_path(self):
         data = run(lambda r: r.remote_mtime("nand:/title"), features=["agent"],
-                   agent_link=lambda self: Link())
+                   agent_link=lambda: Link())
         self.assertEqual(data["verdict"], "ERROR")
 
     def serve(self, reply):
@@ -247,15 +249,42 @@ class ListAndServer(unittest.TestCase):
     def test_app_server_answers_mine(self):
         link = self.serve(b"MINE")
         data = run(lambda r: (r.boot("app.dol"), r.app_server(within=5)), features=["agent"],
-                   agent_link=lambda self: link)
+                   agent_link=lambda: link)
         self.assertEqual(data["verdict"], "PASS", data["reason"])
 
     def test_the_agent_answering_instead_fails(self):
         link = self.serve(b"HBC\0")
         data = run(lambda r: (r.boot("app.dol"), r.app_server(within=1.5)), features=["agent"],
-                   agent_link=lambda self: link)
+                   agent_link=lambda: link)
         self.assertEqual(data["verdict"], "FAIL")
         self.assertIn("own server did not answer", data["reason"])
+
+
+class KitRulesThePluginRelies(unittest.TestCase):
+    """What the kit guarantees and hbc-reborn's plugin depends on (wii-bench 915e87c)."""
+
+    def test_a_second_step_of_the_same_name_is_refused(self):
+        from wiikit import step
+        with self.assertRaises(ValueError):          # the kit's agent_status is taken
+            @step()
+            def agent_status(run):
+                return {}
+
+    def test_replace_true_is_the_only_way_to_take_a_kit_steps_name(self):
+        from wiikit import registry, step
+        kit = registry.STEPS["lastlog"]
+        try:
+            @step(replace=True)
+            def lastlog(run):
+                return "mine"
+            self.assertTrue(registry.STEPS["lastlog"].replaced)
+        finally:
+            registry.STEPS["lastlog"] = kit
+
+    def test_the_plugin_refuses_nand_and_usb_on_a_real_wii(self):
+        from wiikit import registry
+        self.assertEqual(set(registry.refused_writes(("sd", "usb", "nand"), "wii")), {"usb", "nand"})
+        self.assertFalse(registry.refused_writes(("sd", "usb", "nand"), "dolphin"))
 
 
 if __name__ == "__main__":

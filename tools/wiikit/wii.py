@@ -322,18 +322,21 @@ class Wii(Target):
         self.started.wait(float(self.opt.get("upload_timeout") or 60))
         self.record.data["target"]["upload_seconds"] = round(time.monotonic() - t0, 1)
 
-    def send(self, image, args):
+    def send(self, image, args, wait=True):
         """Upload and launch IMAGE through `hbc.py send`: no log target is set or cleared, and
         nothing is read back, so the run's output stays empty unless the app logs elsewhere.
+        WAIT=False passes --no-wait: back after a few seconds, without HBC's verdict (it can
+        take up to 60 s, and an app that exits at once can leave HBC 1.16.0 with none).
         finish() asks the app to leave for HBC."""
-        cmd = self.hbc + ["send", str(image)] + list(map(str, args or []))
+        opts = [] if wait else ["--no-wait"]
+        cmd = self.hbc + ["send"] + opts + [str(image)] + list(map(str, args or []))
         (self.record.dir / "command.txt").write_bytes(subprocess.list2cmdline(cmd).encode() + b"\n")
         self.image = image
         self.clear_crash()
         t0 = time.monotonic()
-        r = self.wt.hbc(self.ip, "send", str(image), *map(str, args or []), timeout=180)
+        r = self.wt.hbc(self.ip, "send", *opts, str(image), *map(str, args or []), timeout=180)
         self.record.data["target"]["send"] = {"rc": r.rc, "seconds": round(time.monotonic() - t0, 1),
-                                              "text": r.text[-200:]}
+                                              "text": r.text[-200:], "waited": bool(wait)}
         self.record.save()
         if r.rc:
             raise StepFailed(f"hbc.py send failed: {r.text[-300:]}")

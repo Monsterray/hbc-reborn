@@ -4,7 +4,7 @@
 SDK. Docs: docs/instruments-agent.md.
 
   run.agent_status()               HBCS: the status as a dict (kept as status.json)
-  run.agent_request(code, payload) one raw request; the reply body as bytes
+  run.agent_request(header, payload) one raw request (header: word + header args, 1-16 bytes)
   run.agent_exit(within=90)        HBCX: ask the app to leave, wait for HBC
   run.lastlog()                    HBCL: the kept log of the last app (kept as lastlog.json)
   run.send(image, args=())         upload and launch without owning the network log (feature send)
@@ -19,10 +19,11 @@ Moved into the kit from hbc-reborn's tests/scenarios/plugins/hbc_agent.py (same 
 These register themselves when wiikit.steps is imported.
 """
 import importlib.util
+import inspect
 import json
 import threading
 
-from .registry import Abort, StepFailed, step
+from .registry import Abort, NotSupported, StepFailed, step
 
 _LIBS = {}
 _LOCK = threading.Lock()        # hbc.PORT is one module global: one call at a time
@@ -73,6 +74,10 @@ class AgentLink:
     def lastlog(self):
         return self._do("HBCL", lambda lib: lib.lastlog)
 
+    def version(self):
+        """HBCV: the agent's version string (hbc.py's `version`)."""
+        return self._do("HBCV", lambda lib: lib.version)
+
 
 @step(needs=("agent",))
 def agent_status(run, name="status.json"):
@@ -85,14 +90,16 @@ def agent_status(run, name="status.json"):
 
 @step(needs=("agent",))
 def agent_request(run, code, payload=b"", timeout=None):
-    """One raw request: CODE (4 ASCII bytes such as b"HBCV", or a str; up to 16) padded to the
-    16-byte header, then PAYLOAD. Returns the reply body as bytes. A negative reply status is
-    a FAIL (hbc.py's HBCError). Example: run.agent_request(b"HBCN", struct.pack(">H", 4300))
-    sets the log target."""
+    """One raw request. The first argument (named CODE, used positionally) is the HEADER: 1 to 16
+    bytes, the request word plus any header arguments the request carries, or a str; it is padded
+    with zeros to 16 bytes. PAYLOAD is what follows the 16 bytes. Returns the reply body as
+    bytes. A negative reply status is a FAIL (hbc.py's HBCError). Example: HBCN carries its port
+    in the header: run.agent_request(b"HBCN" + struct.pack(">H", 4300)) sets the log target."""
     if isinstance(code, str):
         code = code.encode("ascii")
     if not code or len(code) > 16:
-        raise Abort(f"request code {code!r}: 1 to 16 bytes (a 4-letter code such as b'HBCS')")
+        raise Abort(f"request header {code!r}: 1 to 16 bytes (a 4-letter code such as b'HBCS', "
+                    f"plus any header arguments)")
     return run.target.agent_link().request(bytes(code), bytes(payload or b""), timeout)
 
 
@@ -115,10 +122,22 @@ def lastlog(run, name="lastlog.json"):
 
 
 @step(needs=("send",))
-def send(run, image, args=()):
+def send(run, image, args=(), wait=True):
     """Upload IMAGE (.dol, .elf) and launch it with ARGS through `hbc.py send`, which leaves the
     network log target alone (run.boot uses `hbc.py run`, which owns it and clears it when the
     app exits). The app's output is then empty unless it logs elsewhere. Wii: send; Dolphin:
-    the same as boot (docs/instruments-agent.md says why)."""
+    the same as boot (docs/instruments-agent.md says why).
+
+    WAIT (default True): hbc.py waits up to 60 s for HBC's verdict on the launch. WAIT=False
+    passes --no-wait: back after a few seconds, the outcome recorded as not waited for. Use it
+    for an app that exits at once (HBC 1.16.0 may give no verdict then). Dolphin ignores WAIT; a
+    target whose send(image, args) has no WAIT parameter is a SKIP with WAIT=False."""
     image = run.path(image, "build it first")
-    run.target.send(run.record.keep_image(image), list(args))
+    kept = run.record.keep_image(image)
+    if wait:
+        # old targets: send(image, args) still works; only a new one is asked with wait
+        run.target.send(kept, list(args))
+    else:
+        if "wait" not in inspect.signature(run.target.send).parameters:
+            raise NotSupported(f"the {run.target.name} target's send has no wait option")
+        run.target.send(kept, list(args), wait=False)

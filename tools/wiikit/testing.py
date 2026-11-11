@@ -18,7 +18,9 @@ folder (data["_dir"]) and lists it as the artifact "log", as the real targets do
 that reads files can be tested. `FakeProject.compare(a, b)` runs the registered comparisons on two
 records. For two runs that must share a folder (a baseline), use one
 `FakeProject`. Fake options (the keyword arguments): lines, features, forever (the app never
-exits), faults (a regex: a line that matches stops the run), abort (prepare raises Abort).
+exits), faults (a regex: a line that matches stops the run), abort (prepare raises Abort),
+methods ({Target method name: callable}: stand-ins for features Fake lacks, such as peek,
+agent_link or fetch_crash; list the feature in `features` too).
 """
 import pathlib
 import re
@@ -28,6 +30,22 @@ from . import runner
 from .registry import TARGETS, Abort, Scenario, Target
 
 FEATURES = ("press", "pad", "argv", "files", "sd")      # what Fake implements, and declares
+
+
+_LIFECYCLE = ("prepare", "boot", "poll", "alive", "stop", "finish")
+
+
+def check_methods(methods):
+    """METHODS ({Target method name: callable}) if every name is a feature method of
+    registry.Target (peek, agent_link, fetch_crash ...); ValueError for any other."""
+    methods = dict(methods or {})
+    ok = [n for n in dir(Target) if not n.startswith("_") and n not in _LIFECYCLE
+          and callable(getattr(Target, n))]
+    bad = [n for n in methods if n not in ok]
+    if bad:
+        raise ValueError(f"methods: {', '.join(map(repr, bad))} is not a Target feature method; "
+                         f"the names are: {', '.join(ok)}")
+    return methods
 
 
 class Fake(Target):
@@ -42,6 +60,8 @@ class Fake(Target):
         self.calls = []                 # (method, *arguments), in order
         if "features" in self.opt:
             self.features = frozenset(self.opt["features"])
+        for name, fn in check_methods(self.opt.get("methods")).items():
+            setattr(self, name, fn)     # the instance's own: called without self
         if self.opt.get("faults"):
             self.FAULTS = re.compile(self.opt["faults"])
         if isinstance(self.opt.get("_sink"), list):
@@ -104,11 +124,16 @@ class FakeProject:
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(data.encode() if isinstance(data, str) else data)
 
-    def run(self, fn, lines=(), features=None, timeout=10, writes=(), **options):
+    def run(self, fn, lines=(), features=None, timeout=10, writes=(), methods=None, **options):
         """Run FN(run) as a scenario. LINES: what the app prints, one per poll. FEATURES: what the
         target declares (default: press, pad, argv, files, sd). WRITES: the media the scenario
-        declares (@scenario writes=). OPTIONS: see the module."""
+        declares (@scenario writes=). METHODS: {Target method name: callable} the Fake gets as
+        its own, to stand in for a feature it lacks, e.g. {"peek": lambda addr, n: b"\\0" * n};
+        declare the feature in FEATURES too. A name that is not a Target method is a ValueError.
+        OPTIONS: see the module."""
         opts = dict(options, lines=[l if l.endswith("\n") else l + "\n" for l in lines])
+        if methods:
+            opts["methods"] = check_methods(methods)
         if features is not None:
             opts["features"] = list(features)
         made = opts["_sink"] = []
@@ -135,9 +160,11 @@ class FakeProject:
         self.cleanup()
 
 
-def run_fake(fn, lines=(), features=None, files=None, timeout=10, writes=(), **options):
+def run_fake(fn, lines=(), features=None, files=None, timeout=10, writes=(), methods=None,
+             **options):
     """Run the scenario function FN(run) once on a Fake target in a temporary project and return
     its run.json dict, with the Fake's recorded calls under "calls". FILES: project files to
-    create ({path: bytes or text}). The folder is gone when this returns."""
+    create ({path: bytes or text}). METHODS: Target methods to bind (see FakeProject.run). The
+    folder is gone when this returns."""
     with FakeProject(files) as project:
-        return project.run(fn, lines, features, timeout, writes, **options)
+        return project.run(fn, lines, features, timeout, writes, methods, **options)

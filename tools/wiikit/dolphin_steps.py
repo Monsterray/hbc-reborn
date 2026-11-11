@@ -130,11 +130,14 @@ def backtrace(run, elf, depth=16):
 
 
 @step()
-def symbols(run, elf):
+def symbols(run, elf, sizes=False):
     """{function name: address} of the FUNC symbols in ELF (pure Python; no devkitPro needed).
-    Use with peek to read a global function's code, or poke to patch it."""
+    With SIZES=True: {name: (address, size)}, the size from the symbol table (0 when it has
+    none). Use with peek to read a global function's code, or poke to patch it."""
     from .symbols import ElfError, symbols as read
     try:
+        if sizes:
+            return {name: (addr, size) for addr, size, name in read(run.path(elf))}
         return {name: addr for addr, _size, name in read(run.path(elf))}
     except (ElfError, OSError) as e:
         raise Abort(f"symbols: {e}") from e

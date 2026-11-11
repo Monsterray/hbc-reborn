@@ -17,7 +17,7 @@ from . import originals
 from .registry import Abort, StepFailed, step
 
 
-@step(needs=("report",))
+@step(needs=("report",), writes=("sd",))
 def report(run, image, path, ok=r"^RESULT ok", fail=r"^RESULT (?!ok)|error=", within=180, args=(),
            artifact=None):
     """Send IMAGE (a DOL that may reload IOS, which drops the network) with ARGS, wait up to

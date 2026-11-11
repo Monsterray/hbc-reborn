@@ -334,11 +334,16 @@ class Dolphin(Target):
             raise StepFailed(f"TCP port {port} is held by {port_owner(port)}, not by this run's "
                              f"Dolphin (pid {self.proc.pid}): refusing to talk to it")
 
-    def send(self, image, args):
+    def send(self, image, args, wait=True):
         """run.send on Dolphin is run.boot: Dolphin has no uploader, and its output is its own
-        log, which nothing in the guest can own or clear."""
+        log, which nothing in the guest can own or clear. WAIT is ignored. A second send (or a
+        send after run.boot) stops the run, as a second run.boot does."""
+        from .session import RunStop
         if args:
             raise NotSupported("the dolphin target cannot pass argv to an app")
+        if self.proc:
+            raise RunStop("run.send on Dolphin is a boot, and a scenario boots once; make the "
+                          "second send its own scenario")
         self.boot(image, args)
 
     def _check_free_space(self):

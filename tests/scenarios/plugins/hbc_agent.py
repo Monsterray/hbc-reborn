@@ -30,22 +30,13 @@ refuse_writes("nand", "usb")
 
 
 def _hbc(run):
-    """tools/hbc.py of this project, as a library (HBCV and the wait for HBC, which the kit's
-    AgentLink does not offer)."""
+    """tools/hbc.py of this project, as a library: is_agent, and the file requests (ls, stat)
+    that the kit's AgentLink has no member for."""
     tools = str(pathlib.Path(run.project) / "tools")
     if tools not in sys.path:
         sys.path.insert(0, tools)
     import hbc
     return hbc
-
-
-def _version(run, link, timeout):
-    hbc = _hbc(run)
-    old, hbc.PORT = hbc.PORT, link.port
-    try:
-        return hbc.version(link.host, timeout)
-    finally:
-        hbc.PORT = old
 
 
 def _call(run, fn_name, *args):
@@ -105,8 +96,7 @@ def app_server(run, within=30):
                 return last
         except OSError as e:
             last = e
-        run.poll()
-        time.sleep(0.5)
+        run.idle(0.5)
     raise StepFailed(f"the app's own server did not answer on {link.port} within {within} s ({last!r})")
 
 
@@ -117,13 +107,12 @@ def wait_agent(run, within=60):
     end, last = time.monotonic() + within, None
     while time.monotonic() < end:
         try:
-            last = _version(run, link, hbc.POLL_TIMEOUT)
+            last = link.version()
             if hbc.is_agent(last):
                 return last
-        except (OSError, hbc.HBCError) as e:
+        except StepFailed as e:             # no answer yet: AgentLink turns socket errors into this
             last = e
-        run.poll()                          # faults and refused lines still end the run
-        time.sleep(0.5)
+        run.idle(0.5)                       # faults and refused lines still end the run
     raise StepFailed(f"the agent did not answer within {within} s ({last})")
 
 
@@ -134,13 +123,12 @@ def hbc_back(run, within=90):
     end, last = time.monotonic() + within, None
     while time.monotonic() < end:
         try:
-            last = _version(run, link, hbc.POLL_TIMEOUT)
+            last = link.version()
             if not hbc.is_agent(last):
                 return last
-        except (OSError, hbc.HBCError) as e:
+        except StepFailed as e:
             last = e
-        run.poll()
-        time.sleep(1)
+        run.idle(1)
     raise StepFailed(f"HBC did not answer within {within} s ({last})")
 
 
@@ -202,12 +190,10 @@ def _crash_dict(raw):
 
 
 def _function_range(syms, name):
-    """(start, end) of NAME: from its address to the next function's (symbols() has no sizes)."""
-    start = syms.get(name)
-    if start is None:
-        return None
-    later = [a for a in syms.values() if a > start]
-    return start, min(later) if later else start + 0x1000
+    """(start, end) of NAME from symbols(elf, sizes=True); None when the ELF has no such
+    function or gives it no size."""
+    start, size = syms.get(name, (None, 0))
+    return (start, start + size) if start is not None and size else None
 
 
 @step(needs=("peek",))
@@ -225,8 +211,7 @@ def crash_block(run, elf=None, within=60, kind="exception", reason=None):
         raw = run.target.peek(CRASH_ADDR, CRASH_SIZE)
         if struct.unpack_from(">I", raw)[0] == 0x48424343:
             break
-        run.poll()
-        time.sleep(1)
+        run.idle(1)
     else:
         raise StepFailed(f"no crash block at {CRASH_ADDR:08x} within {within} s: {raw[:16].hex()}")
     run.peek(CRASH_ADDR, CRASH_SIZE)        # record it (hex in run.json)
@@ -244,9 +229,10 @@ def crash_block(run, elf=None, within=60, kind="exception", reason=None):
     if reason is not None and not re.search(reason, crash["reason"]):
         raise StepFailed(f"the reason {crash['reason']!r} does not match {reason!r}")
     if elf:
-        where = _function_range(run.symbols(str(run.path(elf, "build the crash app"))), "agent_app_crash")
+        where = _function_range(run.symbols(str(run.path(elf, "build the crash app")), sizes=True),
+                                "agent_app_crash")
         if where is None:
-            raise Abort(f"{elf} has no agent_app_crash symbol")
+            raise Abort(f"{elf} has no agent_app_crash symbol with a size")
         if not where[0] <= int(crash["pc"], 16) < where[1]:
             raise StepFailed(f"pc {crash['pc']} is not in agent_app_crash {where[0]:08x}-{where[1]:08x}")
     run.note(f"crash block: {crash}")

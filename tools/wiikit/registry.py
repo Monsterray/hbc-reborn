@@ -191,8 +191,10 @@ class Target:
         """(files) Copy PATH ("sd:/...") from the console to the local file DEST."""
         raise self._no("fetch files")
 
-    def send(self, image, args):
-        """(send) Upload and launch IMAGE without owning the app's output."""
+    def send(self, image, args, wait=True):
+        """(send) Upload and launch IMAGE without owning the app's output. WAIT=False: return
+        once the upload is done, without waiting for HBC's verdict (hbc.py --no-wait). An old
+        target whose send(image, args) has no WAIT works; run.send(wait=False) on it is a SKIP."""
         raise self._no("send an app")
 
     def report(self, image, path, args, within):
@@ -305,13 +307,23 @@ def scenario(targets=("dolphin",), timeout=120, crashes=False, writes=(), **opti
 
 
 class Step:
-    def __init__(self, fn, needs, writes=()):
+    def __init__(self, fn, needs, writes=(), replaced=False):
         self.fn, self.needs, self.name = fn, tuple(needs), fn.__name__
         self.writes = tuple(writes)
+        self.replaced = bool(replaced)      # True: this step replaced an earlier one (replace=True)
         self.doc = (fn.__doc__ or "").strip()
 
 
-def step(needs=(), writes=()):
+def _same_function(a, b):
+    """The same function defined by the same source, even when its module was imported twice."""
+    ca, cb = getattr(a, "__code__", None), getattr(b, "__code__", None)
+    if ca is not None and cb is not None:
+        return (ca.co_filename, ca.co_firstlineno, a.__qualname__) == \
+               (cb.co_filename, cb.co_firstlineno, b.__qualname__)
+    return a is b
+
+
+def step(needs=(), writes=(), replace=False):
     """Register a step, callable in a scenario as run.NAME(...).
 
         @step(needs=("press",))
@@ -327,6 +339,10 @@ def step(needs=(), writes=()):
     writes: the media the step changes ("sd", "usb", "nand"; MEDIA). Mark every step that
     writes, so scenarios and projects can see it (`wii_run.py steps`) and refuse it
     (refuse_writes).
+    replace: a step name can be registered once. A second, different function with the same
+    name is a ValueError unless it says replace=True, which swaps it in and sets `replaced` on
+    the Step (`wii_run.py steps` can show it). The same function registered again (a module
+    imported twice) is not an error.
     """
     unknown = [n for n in needs if n not in FEATURES]
     if unknown:
@@ -335,7 +351,17 @@ def step(needs=(), writes=()):
     writes = _media("@step", writes)
 
     def wrap(fn):
-        STEPS[fn.__name__] = Step(fn, needs, writes)
+        old = STEPS.get(fn.__name__)
+        if old is not None and not _same_function(old.fn, fn):
+            if not replace:
+                where = getattr(old.fn, "__module__", "?")
+                raise ValueError(f"step {fn.__name__!r} is already registered (by {where}); "
+                                 f"use @step(replace=True) to replace it")
+            STEPS[fn.__name__] = Step(fn, needs, writes, replaced=True)
+        elif old is not None:
+            STEPS[fn.__name__] = Step(fn, needs, writes, replaced=old.replaced)
+        else:
+            STEPS[fn.__name__] = Step(fn, needs, writes)
         return fn
     return wrap
 

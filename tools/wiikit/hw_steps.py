@@ -137,7 +137,7 @@ def _check_complete(label, text, entries):
 
 
 # ---- steps ------------------------------------------------------------------------------------
-@step(needs=("report",))
+@step(needs=("report",), writes=("sd",))
 def ios_slots(run, name="ios_slots", image=None, within=90):
     """Run the ios_slots probe (read only: it never reloads IOS) and return {slot: info} for
     every installed IOS 200-255: info has "version" (the TMD's), "kind" ("cios", "stock" or
@@ -156,7 +156,7 @@ def ios_slots(run, name="ios_slots", image=None, within=90):
     return slots
 
 
-@step(needs=("report",))
+@step(needs=("report",), writes=("sd",))
 def nand_snapshot(run, name, titles=(SYSTEM_MENU,), folders=("/tmp",), image=None,
                   within=180):
     """Run the nand_snapshot probe: read only, no IOS patch, so it sees only what ES and ISFS

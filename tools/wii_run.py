@@ -8,9 +8,11 @@ runs it on a target with that target's rules built in, and writes one record per
 .runs/. See wii-bench docs/instruments.md for how to write scenarios and plugins.
 
 commands:
-  list     [PATH...]            the scenarios in PATH (default tests/scenarios)
+  list     [PATH...]            the scenarios in PATH (default tests/scenarios); [writes ...]
+                                and [crashes] mark the ones a real Wii restricts
   run      PATH... --on TARGET  run them; PATH may be FILE::NAME for one scenario
-  runs     [--last N]           the records, newest last, one line each, with sizes
+  runs     [--last N]           the records, newest last, one line each, with sizes and,
+                                for a Wii record, the console it ran on
   show     RUN                  one record: target, steps, verdict
   keep     RUN [--off]          never prune this run (a `keep` file in its folder)
   compare  RUN RUN              two records side by side (a Dolphin run and a Wii run, say)
@@ -80,13 +82,18 @@ def cmd_list(a):
     for s in registry.find(paths_or_default(a.paths)):
         summary = s.doc.splitlines()[0] if s.doc else ""
         writes = f" [writes {', '.join(s.writes)}]" if s.writes else ""
-        print(f"{s.id:40} {'/'.join(s.targets):14} {summary}{writes}")
+        crashes = " [crashes]" if s.crashes else ""
+        print(f"{s.id:40} {'/'.join(s.targets):14} {summary}{writes}{crashes}")
     return 0
 
 
 def cmd_run(a):
     project = project_root()
-    scenarios = [s for s in registry.find(a.paths) if a.on in s.targets]
+    found = registry.find(a.paths)
+    scenarios = [s for s in found if a.on in s.targets]
+    other = [s.name for s in found if a.on not in s.targets]
+    if other and scenarios:
+        print(f"not for {a.on}: {', '.join(other)}", flush=True)
     if not scenarios:
         raise Abort(f"no scenario in {' '.join(a.paths)} runs on {a.on}")
     for s in scenarios:     # before a job is queued; the runner checks again
@@ -133,8 +140,9 @@ def queue_self(a, project, scenarios):
         shim = str(wii_paths.wii_bench())
     except Exception as e:
         raise Abort(f"--on wii needs the bench queue: {e}")
-    # the job runs with --cwd <project root>: paths relative to the caller's folder must not move
-    paths = [os.path.abspath(f) + sep + name for f, sep, name in (p.partition("::") for p in a.paths)]
+    # The job names each scenario outright (absolute FILE::NAME): a whole file would mean "every
+    # scenario in it when the job starts", so an edit while the job waits would change the run.
+    paths = [f"{s.file}::{s.name}" for s in scenarios]
     argv = [sys.executable, str(pathlib.Path(__file__).resolve()), "run", *paths, "--on", "wii"]
     name = "wii_run: " + ", ".join(s.name for s in scenarios)[:80]
     add = [sys.executable, shim, "add", "--name", name, "--cwd", str(project)]
@@ -200,7 +208,7 @@ def cmd_runs(a):
         img = (r.get("image") or {}).get("sha256", "")[:8]
         d = pathlib.Path(r["_dir"])
         mark = " keep" if retention.is_kept(d) else ""
-        print(f"{r['id']:52} {r['layer']:8} {r['verdict'] or 'running':6} "
+        print(f"{r['id']:52} {r['layer']:8} {_which_wii(r):15} {r['verdict'] or 'running':6} "
               f"{r['seconds'] if r['seconds'] is not None else '':>7} s  {img}  "
               f"{_mb(wdolphin.tree_bytes(d)):>9}{mark}  {r['reason'].splitlines()[0][:60] if r['reason'] else ''}")
     every = record.load_runs(root)
@@ -213,6 +221,15 @@ def cmd_runs(a):
     print(f"total: {len(every)} runs {_mb(total)}, shared caches {_mb(cache)}, "
           f"{root} {_mb(total + cache)}{free}")
     return 0
+
+
+def _which_wii(r):
+    """For a Wii record the console it ran on (the queue's name for it when the record holds
+    one, else the address); blank for any other layer."""
+    if r.get("layer") != "wii":
+        return ""
+    q = r.get("queue") or {}
+    return str(q.get("wii_name") or q.get("name") or (r.get("target") or {}).get("wii") or "?")
 
 
 def _metric_trend(runs, name, last):
@@ -321,6 +338,7 @@ def cmd_steps(a):
     for name, st in sorted(registry.STEPS.items()):
         needs = f" [needs {', '.join(st.needs)}]" if st.needs else ""
         needs += f" [writes {', '.join(st.writes)}]" if st.writes else ""
+        needs += " [replaces the kit's]" if getattr(st, "replaced", False) else ""
         print(f"run.{name}{needs}\n    {st.doc.splitlines()[0] if st.doc else ''}")
     return 0
 
