@@ -38,7 +38,7 @@ def launch_stress(run):
 def overlay_after_return(run):
     """HBC's HOME overlay opened and closed right after an app returns, and again about 30 s
     later (HOME only; nothing in HBC's menus is chosen); records HBCS "overlay" and "startup"
-    for each (tests/wii/wii_overlay_return.py, with and without --later)."""
+    for each (the former tests/wii/wii_overlay_return.py, with and without --later)."""
     run.send(APP, args=["stay", "8"])
     run.wait_agent(within=60)
     run.hbc_back(within=90)

@@ -551,7 +551,8 @@ with `guard_reload_stub`: 22 KiB) comes from the top of the MEM2 arena at
 `hbc_agent_init()`, as libogc takes WPAD's and the network's buffers, and
 the agent's `HBCS` says where: `"agent_mem":{"addr","bytes","from"}`, from
 `arena2_top`, or `heap` when the app had already taken the whole arena.
-`tests/wii/wii_agent_mem2.py` checks both on a Wii.
+The `agent_mem2` scenarios in `tests/scenarios/agent.py` check both on a Wii
+(libogc 3 and libogc2 builds).
 
 ### Stopping the agent, and lending the port
 

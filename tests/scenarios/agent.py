@@ -62,7 +62,7 @@ def agent_overlay_save(run):
 def agent_mem2(run):
     """The agent's lasting memory comes from the top of MEM2, the log target the PC sets while
     the app runs is still HBC's once the app has left, and the app's records stay untouched.
-    tests/wii/wii_agent_mem2.py as a scenario: `send`, not `boot`, because `hbc.py run` owns
+    The former tests/wii/wii_agent_mem2.py as a scenario: `send`, not `boot`, because `hbc.py run` owns
     the log target and would clear it when the app ends."""
     mem2_checks(run, APP)
 

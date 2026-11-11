@@ -103,7 +103,6 @@ Through the bench queue (see [CONTRIBUTING.md](../CONTRIBUTING.md#testing)). Tes
 | [`agent_cost.py`](wii/agent_cost.py) | Measure what sdk/hbc_agent costs, on a real Wii and in the build. |
 | [`netblock_run.py`](wii/netblock_run.py) | Run tests/apps/netblock on a Wii and print TCP throughput by IOS call size. |
 | [`wii_agent.py`](wii/wii_agent.py) | Test sdk/hbc_agent on a real Wii, through tests/lib/agent_checks.py. |
-| [`wii_agent_mem2.py`](wii/wii_agent_mem2.py) | The agent and the app's MEM2, on a Wii. |
 | [`wii_agent_safety.py`](wii/wii_agent_safety.py) | The agent's safety tools on a real Wii (sdk/hbc_agent/safety.c). |
 | [`wii_agent_stop.py`](wii/wii_agent_stop.py) | hbc_agent_stop() and hbc_agent_listen() on a real Wii. |
 | [`wii_app_badges.py`](wii/wii_app_badges.py) | Options > App badges on the bench Wii: the amber Updated pill and light. |
@@ -126,7 +125,6 @@ Through the bench queue (see [CONTRIBUTING.md](../CONTRIBUTING.md#testing)). Tes
 | [`wii_mplus.py`](wii/wii_mplus.py) | The agent's overlay with a MotionPlus remote, on a Wii. |
 | [`wii_net_restart.py`](wii/wii_net_restart.py) | HOME > HBC > Restart network, on a Wii or in Dolphin. |
 | [`wii_netbench.py`](wii/wii_netbench.py) | Measure developer-network throughput on a real Wii (or Dolphin). |
-| [`wii_overlay_return.py`](wii/wii_overlay_return.py) | HBC's HOME overlay right after an app returns to HBC, against later. |
 | [`wii_overlay_speed.py`](wii/wii_overlay_speed.py) | How fast HBC's HOME overlay draws: the first opening after HBC starts, then later ones (HBCS "overlay": frames drawn, average and worst time each). |
 | [`wii_port_outage.py`](wii/wii_port_outage.py) | Does HBC's port 4299 stop answering for minutes? |
 | [`wii_put_readback.py`](wii/wii_put_readback.py) | hbc.py put and sync reading each upload back (PR 2), on a Wii, as a queue job, against the HBC that is running (nothing is sent to it): |
