@@ -44,11 +44,10 @@ If the device is read-only or fails, the badges simply do not persist. With
 badges off (the default) HBC neither reads nor writes the file, so turning
 them on for the first time shows every app as new.
 
-A theme can colour the pills with `badge_new` and `badge_updated` in its
-`theme.xml`, each with a `<fill>` and a `<text>` colour (red, green, blue and
-alpha, 0 to 255, like `font_color`). The defaults are a blue fill `#4fa3e0`
-with text `#062a44` for New, and an amber fill `#e8b04a` with text `#3a2604`
-for Updated. The text is 12 px; a font entry targeting `badge` changes it.
+The theme decides how the badges look. HBC's own theme draws a blue "New"
+pill and an amber "Updated" one, with an amber light along an updated app's
+top edge. Another theme can change their colours, corner and size, or draw
+its own pictures instead, such as a dot ([making a theme](themes.md#app-badges)).
 
 ## Your own app order
 

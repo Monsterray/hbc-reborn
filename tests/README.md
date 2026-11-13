@@ -54,6 +54,7 @@ test's own docstring: edit the docstring, then run the script.
 | [`test_slotled.py`](host/test_slotled.py) | The slot light library (sdk/slotled) on a PC: brightness, the effect builders and the step engine, and the SYSCONF patcher. |
 | [`test_stationery.py`](host/test_stationery.py) | tools/msgboard/stationery.py: the board data that gives a Message Board letter its own stationery, icon and sound (docs/mboard/storage.md). |
 | [`test_tests_index.py`](host/test_tests_index.py) | tests/README.md lists every test as its docstring says (tests/lib/make_index.py). |
+| [`test_theme_pack.py`](host/test_theme_pack.py) | tools/make_theme_pack.py and docs/themes.md: the default theme as a pack has every picture theme.c can load, at the size it wants; its theme.xml parses and sets the same defaults as theme.c's theme_init; and docs/themes.md lists every picture with its size. |
 | [`test_transfer_arc.py`](host/test_transfer_arc.py) | Exercise the transfer line's progress circle renderer with the host C compiler. |
 | [`test_transfer_name.py`](host/test_transfer_name.py) | Compile the transfer label selector used by HBC and the in-app agent. |
 | [`test_usbguard.py`](host/test_usbguard.py) | The stuck-USB guard (sdk/usbguard) on a PC: the phases and their timing, a retry after a replug, the free path and the no-AHBPROT path. |

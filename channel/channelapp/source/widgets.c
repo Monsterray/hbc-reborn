@@ -12,14 +12,16 @@
 
 static const char *app_entry_default_description;
 
-// Options > App badges: a solid pill in a tile's top-right corner, "New" or
-// "Updated", and for Updated an amber light inside the tile's top edge in the
-// same colour. The shapes are white textures, tinted with the theme's badge colours
-// (theme.badge_new, theme.badge_updated) when drawn.
+// Options > App badges. The theme chooses the look (theme.badges, <badges> in
+// theme.xml, docs/themes.md): by default a solid pill in a tile's top-right
+// corner, "New" or "Updated", and for Updated an amber light inside the tile's
+// top edge in the same colour. The shapes are white textures, tinted with the
+// theme's badge colours (theme.badge_new, theme.badge_updated) when drawn. A
+// theme with <style>image</style> draws its own badge_new.png and
+// badge_updated.png instead, untinted, in the same corner.
 #define BADGE_H 16
 #define BADGE_MAX_W 96
-#define BADGE_INSET 8
-#define GLOW_Z 0                         // over the button, under the name
+#define GLOW_Z 0                        // over the button, under the name
 #define BADGE_GLOW_TAU (13.0f / 3.0f)   // how far the light reaches down, in rows
 
 enum { BADGE_NEW, BADGE_UPDATED, BADGE_COUNT };
@@ -450,36 +452,59 @@ void widget_button_set_caption(widget *w, font_id font, const char *caption) {
 						bw - margin, FA_CENTERED, FA_EM_CENTERED);
 }
 
+// Where a badge of size `size` starts along a tile side of `side`: `inset` in
+// from the near edge, or from the far edge. A tiny theme tile would wrap the
+// u16, so it is clamped to the tile.
+static u16 badge_offset(int side, int size, int inset, bool far) {
+	int p = far ? side - inset - size : inset;
+
+	if (p > side - size)
+		p = side - size;
+	return p < 0 ? 0 : p;
+}
+
 // An app's badge goes in the widget's last layer, empty when unbadged.
 static void widget_new_badge(widget *w, const app_entry *entry, badge_glow *glow_src) {
 	widget_layer *l = &w->layers[w->layer_count - 1];
 	const badge_pill *bp;
 	const theme_badge_t *colors;
 	bool updated = entry->run_state == APP_RUN_UPDATED;
-	const badge_glow *glow = updated && glow_src->pixels ? glow_src : NULL;
-	int count, glyphs, n = 0, x;
-	u16 pill_x, text_w;
+	const badge_glow *glow = updated && theme.badges.glow && glow_src->pixels ? glow_src : NULL;
+	gfx_entity *image = NULL;
+	int count, glyphs = 0, n = 0, inset = theme.badges.inset;
+	u16 bx, by, bw, bh, text_w = 0;
 
 	memset(l, 0, sizeof(*l));
 	if (!settings.new_badges || entry->run_state == APP_RUN_UNCHANGED || entry->type == AET_THEME)
 		return;
 	bp = &badge_pills[updated ? BADGE_UPDATED : BADGE_NEW];
 	colors = updated ? &theme.badge_updated : &theme.badge_new;
-	// A tiny theme tile would wrap the u16.
-	x = w->width - BADGE_INSET - bp->pill.w;
-	pill_x = x < 0 ? 0 : x;
-	text_w = bp->pill.w - 6;
-	glyphs = font_get_char_count(FONT_BADGE, bp->label, text_w);
+	// A theme that chose pictures but left one out gets the pill for it.
+	if (theme.badges.style == TBS_IMAGE)
+		image = theme_badge_gfx[updated ? THEME_BADGE_UPDATED : THEME_BADGE_NEW];
+	bw = image ? image->w : bp->pill.w;
+	bh = image ? image->h : BADGE_H;
+	bx = badge_offset(w->width, bw, inset,
+			theme.badges.corner == TBC_TOP_RIGHT || theme.badges.corner == TBC_BOTTOM_RIGHT);
+	by = badge_offset(w->height, bh, inset,
+			theme.badges.corner == TBC_BOTTOM_RIGHT || theme.badges.corner == TBC_BOTTOM_LEFT);
+	if (!image) {
+		text_w = bp->pill.w - 6;
+		glyphs = font_get_char_count(FONT_BADGE, bp->label, text_w);
+	}
 	count = 1 + glyphs + (glow ? 1 : 0);
 	l->gfx_entry_count = count;
 	l->gfx_entries = pmalloc(count * sizeof(gfx_queue_entry));
-	gfx_qe_entity(&l->gfx_entries[n++], (gfx_entity *) &bp->pill, pill_x, BADGE_INSET, 2,
-			colors->fill);
+	if (image)
+		gfx_qe_entity(&l->gfx_entries[n++], image, bx, by, 2, COL_DEFAULT);
+	else
+		gfx_qe_entity(&l->gfx_entries[n++], (gfx_entity *) &bp->pill, bx, by, 2,
+				colors->fill);
 	if (glyphs) {
 		int i;
 
-		font_plot_string(&l->gfx_entries[n], glyphs, FONT_BADGE, bp->label, pill_x + 3,
-				BADGE_INSET + BADGE_H / 2, 3, text_w, FA_CENTERED, FA_EM_CENTERED);
+		font_plot_string(&l->gfx_entries[n], glyphs, FONT_BADGE, bp->label, bx + 3,
+				by + BADGE_H / 2, 3, text_w, FA_CENTERED, FA_EM_CENTERED);
 		// The glyphs take the pill's text colour, not the theme's font colour.
 		for (i = 0; i < glyphs; ++i)
 			if (l->gfx_entries[n + i].type == GFXQ_ENTITY)

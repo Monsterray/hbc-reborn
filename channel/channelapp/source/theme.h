@@ -67,6 +67,19 @@ typedef struct {
 
 extern gfx_entity *theme_gfx[THEME_LAST];
 
+// A theme's own badge pictures (<badges><style>image</style>), each
+// THEME_BADGE_W x THEME_BADGE_H; NULL when the theme has none.
+typedef enum {
+	THEME_BADGE_NEW = 0,
+	THEME_BADGE_UPDATED,
+	THEME_BADGE_LAST
+} theme_badge_entry;
+
+#define THEME_BADGE_W 64
+#define THEME_BADGE_H 32
+
+extern gfx_entity *theme_badge_gfx[THEME_BADGE_LAST];
+
 extern theme_font theme_fonts[FONT_MAX];
 
 extern const char *theme_fn_xml;

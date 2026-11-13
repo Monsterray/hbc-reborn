@@ -134,6 +134,35 @@ static void _get_badge(mxml_node_t *node, const char *element, theme_badge_t *ba
 	_get_color(node, "text", &badge->text);
 }
 
+// <badges>: <style>, <glow>, <corner>, <inset>. A missing or unknown value
+// keeps what theme_init set (docs/themes.md).
+static void _get_badges(mxml_node_t *node, theme_badges_t *badges) {
+	static const char *const styles[] = { "pill", "image" };
+	static const char *const corners[] = {
+		"top_right", "top_left", "bottom_right", "bottom_left"
+	};
+	const char *s;
+	int i;
+
+	node = node ? mxmlFindElement(node, node, "badges", NULL, NULL, MXML_DESCEND_FIRST) : NULL;
+	if (!node)
+		return;
+	s = _get_elem_cdata(node, "style");
+	for (i = 0; s && i < (int) (sizeof(styles) / sizeof(styles[0])); ++i)
+		if (!strcasecmp(s, styles[i]))
+			badges->style = (theme_badge_style_t) i;
+	s = _get_elem_cdata(node, "glow");
+	if (s && (!strcasecmp(s, "yes") || !strcasecmp(s, "no")))
+		badges->glow = !strcasecmp(s, "yes");
+	s = _get_elem_cdata(node, "corner");
+	for (i = 0; s && i < (int) (sizeof(corners) / sizeof(corners[0])); ++i)
+		if (!strcasecmp(s, corners[i]))
+			badges->corner = (theme_badge_corner_t) i;
+	i = _get_elem_int(node, "inset", -1);
+	if (i >= 0 && i <= 32)
+		badges->inset = i;
+}
+
 static const char *targets[FONT_MAX] = {
 	"label",
 	"dlgtitle",
@@ -661,6 +690,7 @@ bool load_theme_xml(char *buf) {
 	_get_gradient(node, "progress_gradient", &theme.progress);
 	_get_badge(node, "badge_new", &theme.badge_new);
 	_get_badge(node, "badge_updated", &theme.badge_updated);
+	_get_badges(node, &theme.badges);
 
 	fnode = mxmlFindElement(node, root, "font", NULL, NULL, MXML_DESCEND_FIRST);
 	while (fnode != NULL) {

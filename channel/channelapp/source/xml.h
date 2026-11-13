@@ -73,9 +73,30 @@ typedef struct {
 	u32 fill, text;
 } theme_badge_t;
 
+// How a theme draws app badges (<badges> in theme.xml, docs/themes.md).
+typedef enum {
+	TBS_PILL = 0,	// a "New" or "Updated" pill, drawn by HBC (the default)
+	TBS_IMAGE,	// the theme's badge_new.png and badge_updated.png
+} theme_badge_style_t;
+
+typedef enum {
+	TBC_TOP_RIGHT = 0,
+	TBC_TOP_LEFT,
+	TBC_BOTTOM_RIGHT,
+	TBC_BOTTOM_LEFT,
+} theme_badge_corner_t;
+
+typedef struct {
+	theme_badge_style_t style;
+	bool glow;			// the Updated light along the tile's top edge
+	theme_badge_corner_t corner;
+	int inset;			// from the corner, in pixels (0-32)
+} theme_badges_t;
+
 typedef struct {
 	theme_gradient_t progress;
 	theme_badge_t badge_new, badge_updated;
+	theme_badges_t badges;
 	char *description;
 	theme_font_t default_font;
 	theme_font_t fonts[FONT_MAX];

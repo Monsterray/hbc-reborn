@@ -30,6 +30,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 PAGES = [
     ("Home", "README.md", "Start"),
     ("Using-the-channel", "docs/using-hbc.md", "Start"),
+    ("Making-a-theme", "docs/themes.md", "Start"),
     ("hbc-py", "docs/hbc-py.md", "Develop"),
     ("Developer-network", "docs/devnet.md", "Develop"),
     ("SDKs", "sdk/README.md", "SDKs"),

@@ -12,6 +12,12 @@
                 and apps_seen.txt has its new stamp
   sort_id       its meta.xml gets only a <sort_id> (hbc.py order): still no
                 Updated pill
+  theme         a theme.zip with <badges><style>image</style>, no glow, the
+                bottom-left corner, and its own badge_new.png (magenta) and
+                badge_updated.png (green), sent like an app: the pictures
+                replace the pills, with no amber light (docs/themes.md)
+  default pack  the default theme as a pack (tools/make_theme_pack.py) is
+                taken whole and brings the pills and the light back
 
 HBCS says where the focus is before every A. Pictures go to OUTDIR (default:
 a temporary folder). Needs the retail WAD (make -C channel) and
@@ -20,10 +26,14 @@ tests/apps/agent_app/agent_app.dol.
 usage: tests/dolphin/dolphin_app_badges.py [OUTDIR]
 """
 
+import io
 import pathlib
+import struct
 import sys
 import tempfile
 import time
+import zipfile
+import zlib
 
 root = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(root / "tests" / "lib"))
@@ -31,6 +41,7 @@ import testenv  # noqa: E402,F401  tools/ and every test layer on sys.path
 from waits import wait_until  # noqa: E402
 import dolphin_smoke  # noqa: E402
 import hbc  # noqa: E402
+import make_theme_pack  # noqa: E402
 from dolphin_meta import PAD_MAP, PAD_SETTINGS, Pad, launch, shot  # noqa: E402
 
 APPS = ("1 Already run", "2 Never run", "3 Updated app")
@@ -60,6 +71,56 @@ def color_counts(data):
             blue += r < 120 and 130 < g < 200 and b > 190
             amber += r > 200 and 150 < g < 200 and b < 110
     return blue, amber
+
+
+def image_counts(data):
+    """Magenta (the theme's New) and green (its Updated) pixels in a YUYV screen."""
+    magenta = green = 0
+    for i in range(0, len(data), 4):
+        y0, cb, y1, cr = data[i:i + 4]
+        d, e = cb - 128, cr - 128
+        for y in (y0, y1):
+            c = 298 * (y - 16)
+            r = (c + 409 * e + 128) >> 8
+            g = (c - 100 * d - 208 * e + 128) >> 8
+            b = (c + 516 * d + 128) >> 8
+            magenta += r > 200 and g < 80 and b > 200
+            green += r < 80 and g > 200 and b < 80
+    return magenta, green
+
+
+def png(width, height, rgba):
+    """A minimal RGBA PNG: rgba(x, y) gives each pixel's four bytes."""
+    rows = b"".join(b"\0" + b"".join(bytes(rgba(x, y)) for x in range(width))
+                    for y in range(height))
+
+    def chunk(kind, body):
+        return (struct.pack(">I", len(body)) + kind + body
+                + struct.pack(">I", zlib.crc32(kind + body)))
+
+    return (b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+def badge_theme_zip():
+    """A theme with image badges: a 16 px disc in the 64 x 32 picture's
+    bottom-left corner, magenta for New and green for Updated."""
+    def disc(color):
+        def px(x, y):
+            inside = (x - 8) ** 2 + (y - 23) ** 2 <= 64
+            return color + (255,) if inside else (0, 0, 0, 0)
+        return png(64, 32, px)
+
+    xml = (b'<?xml version="1.0"?><theme><description>Badge test</description>'
+           b"<badges><style>image</style><glow>no</glow>"
+           b"<corner>bottom_left</corner><inset>4</inset></badges></theme>")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("theme.xml", xml)
+        z.writestr("badge_new.png", disc((255, 0, 255)))
+        z.writestr("badge_updated.png", disc((0, 255, 0)))
+    return buf.getvalue()
 
 
 def main():
@@ -181,6 +242,50 @@ def main():
         pad.done()
         blue, amber = picture("badges-after-sort-id")
         check(blue >= 8 and amber == 0, f"a new <sort_id> alone: no Updated pill ({blue} blue, {amber} amber)")
+
+        # The theme chooses the look: its own pictures, no light.
+        hbc.put_file(wii, "sd:/apps/3 Updated app/meta.xml",
+                     meta_xml("3 Updated app", "Updated again", "again"))
+        time.sleep(3)
+        pad.send("stick 0 -1; wait 2")
+        pad.done()
+        # The background and a focused tile have some pill-blue pixels too:
+        # count the pills' blue as what the theme takes away.
+        blue_before, amber_before = picture("badges-before-theme")
+        check(amber_before >= 8, f"before the theme: an Updated pill ({blue_before} blue, {amber_before} amber)")
+        theme = out / "badge-theme.zip"
+        theme.write_bytes(badge_theme_zip())
+        before = hbc.upload_seq(wii)
+        hbc.send(wii, str(theme), [])
+        result = hbc.upload_outcome(wii, before, 30)
+        check(result.get("result") == "theme", f"the badge theme was taken ({result})")
+        time.sleep(3)
+        pad.send("stick 0 -1; wait 2")
+        pad.done()
+        width, height, data = hbc.screen(wii)
+        (out / "badges-theme-images.png").write_bytes(hbc.yuyv_png(width, height, data))
+        blue, amber = color_counts(data)
+        magenta, green = image_counts(data)
+        check(magenta >= 8 and green >= 8 and blue <= blue_before - 100 and amber == 0,
+              f"theme pictures replace the pills, no light "
+              f"({magenta} magenta, {green} green, {blue} blue, {amber} amber)")
+
+        # The default theme as a pack (tools/make_theme_pack.py) brings the
+        # pills and the light back: HBC takes the whole pack.
+        pack, problems = make_theme_pack.build_theme_zip()
+        check(not problems, f"the default theme pack builds ({problems})")
+        default = out / "theme.zip"
+        default.write_bytes(pack)
+        before = hbc.upload_seq(wii)
+        hbc.send(wii, str(default), [])
+        result = hbc.upload_outcome(wii, before, 30)
+        check(result.get("result") == "theme", f"the default theme pack was taken ({result})")
+        time.sleep(3)
+        pad.send("stick 0 -1; wait 2")
+        pad.done()
+        blue, amber = picture("badges-default-pack")
+        check(blue >= blue_before - 50 and amber >= 8,
+              f"the default pack: pills and the light again ({blue} blue, {amber} amber)")
     finally:
         pad.close()
         faults = dolphin.faults()

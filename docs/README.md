@@ -9,6 +9,7 @@ Every document in hbc-reborn, by who it is for. Start with the
 | Document | What it covers |
 | --- | --- |
 | [using-hbc.md](using-hbc.md) | The app picker, app badges, your own app order |
+| [themes.md](themes.md) | Making a theme: every picture and `theme.xml` setting, app badge styles, the default theme as a pack |
 | [README: installing](../README.md#installing-the-channel-on-a-wii) | Installing the WAD, and replacing the original Homebrew Channel |
 
 ## Writing apps

@@ -82,6 +82,24 @@
 
 gfx_entity *theme_gfx[THEME_LAST];
 
+// A theme's own badge pictures, for <badges><style>image: no built-in
+// default, so they are not in theme_data. NULL when the theme has none.
+gfx_entity *theme_badge_gfx[THEME_BADGE_LAST];
+static const char *const theme_badge_fn[THEME_BADGE_LAST] = {
+	"badge_new.png", "badge_updated.png"
+};
+
+static bool theme_get_badge_index(u32 *index, const char *filename) {
+	u32 i;
+
+	for (i = 0; i < THEME_BADGE_LAST; ++i)
+		if (!strcasecmp(theme_badge_fn[i], filename)) {
+			*index = i;
+			return true;
+		}
+	return false;
+}
+
 theme_font theme_fonts[FONT_MAX];
 
 const char *theme_fn_xml = "theme.xml";
@@ -280,6 +298,27 @@ static void theme_load(u8 *data, u32 data_len) {
 
 		if ((fi.uncompressed_size > 0) &&
 				(fi.uncompressed_size <= MAX_THEME_ZIP_SIZE) &&
+				theme_get_badge_index(&index, filename)) {
+			res = unzOpenCurrentFile(uf);
+			if (res != UNZ_OK) {
+				gprintf("unzOpenCurrentFile failed: %d\n", res);
+				goto error;
+			}
+			buf = (u8 *) pmalloc(fi.uncompressed_size);
+			res = unzReadCurrentFile(uf, buf, fi.uncompressed_size);
+			unzCloseCurrentFile(uf);
+			if (res < 0) {
+				gprintf("unzReadCurrentFile failed: %d\n", res);
+				free(buf);
+				goto error;
+			}
+			gprintf("loading from theme: %s (%u)\n", filename, (u32) fi.uncompressed_size);
+			tex_free(theme_badge_gfx[index]);
+			theme_badge_gfx[index] = tex_from_png(buf, fi.uncompressed_size,
+					THEME_BADGE_W, THEME_BADGE_H);
+			free(buf);
+		} else if ((fi.uncompressed_size > 0) &&
+				(fi.uncompressed_size <= MAX_THEME_ZIP_SIZE) &&
 				((!strcasecmp(filename, theme_fn_xml)) ||
 				((theme_get_index(&index, &ws, filename)) &&
 				(!theme_data[index].data_ws || (widescreen == ws))))) {
@@ -364,11 +403,19 @@ void theme_init(u8 *data, u32 data_len) {
 	theme.progress.lr = 0x183848ff;
 	theme.progress.ll = 0x183848ff;
 
-	// App badges: a blue "New" pill and an amber "Updated" one (widgets.c).
+	// App badges: a blue "New" pill and an amber "Updated" one, with the
+	// Updated light, 8 px in from the top-right corner (widgets.c). Keep
+	// these and tools/make_theme_pack.py's theme.xml the same.
 	theme.badge_new.fill = 0x4fa3e0ff;
 	theme.badge_new.text = 0x062a44ff;
 	theme.badge_updated.fill = 0xe8b04aff;
 	theme.badge_updated.text = 0x3a2604ff;
+	theme.badges.style = TBS_PILL;
+	theme.badges.glow = true;
+	theme.badges.corner = TBC_TOP_RIGHT;
+	theme.badges.inset = 8;
+	for (i = 0; i < THEME_BADGE_LAST; ++i)
+		theme_badge_gfx[i] = NULL;
 
 	titlepath = title_get_path();
 	if (titlepath[0])
@@ -459,6 +506,11 @@ void theme_deinit(void) {
 		tex_free(theme_gfx[i]);
 		theme_gfx[i] = NULL;
 	}
+
+	for (i = 0; i < THEME_BADGE_LAST; ++i) {
+		tex_free(theme_badge_gfx[i]);
+		theme_badge_gfx[i] = NULL;
+	}
 }
 
 bool theme_is_valid_fn(const char *filename) {
@@ -482,6 +534,7 @@ bool theme_is_valid_fn(const char *filename) {
 		filename[l-4] == '.')
 		return true;
 
-	return theme_get_index(&index, &ws, filename);
+	return theme_get_index(&index, &ws, filename) ||
+		theme_get_badge_index(&index, filename);
 }
 
