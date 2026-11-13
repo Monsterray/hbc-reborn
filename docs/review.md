@@ -96,6 +96,45 @@ ideas for a networking cIOS: [research/ios-tcp.md](research/ios-tcp.md);
 reproduce with `tests/wii/wii_port_outage.py`. Next step: an elevated
 `pktmon` capture during an outage.
 
+### Wi-Fi does not rejoin after an app returns (issue 27)
+
+Matt reports that after an app goes back to HBC, IOS58's Wi-Fi sometimes does
+not finish joining: NCD's link goes to 4 about 60 ms after `net_init`, every
+socket gets `-ENETRESET` about 1.25 s in, and only a fresh IOS brings it
+back. That happened on 8 of 20 returns on one of his Wiis (static IP) and 1
+of 20 on the other ([issue 27](https://github.com/Monsterray/hbc-reborn/issues/27)).
+
+Not seen here, 2026-11-13, on HBC 1.16.1: 20 agent_app launch-and-return
+rounds on each of lrwii (back in 15.6-27.5 s) and devwii (9.3-16.6 s), no
+loss. Every round had `net_starts` 1, no `tcp_last_failure`, and `init_ms`
+about 950, so HBC's own start never retried or timed out.
+
+HBC never reads NCD's link status itself; libogc's `net_init` samples it once.
+Two leads, each needing a Wii that shows the fault: (a) libogc's private
+`_init_busy` flag is the only thing that stops a restart in the same HBC
+after an in-process IOS reload; (b) WiiConnect24 (KD) reconfigures the
+interface about 1.25 s after the reload. Next step: Matt's
+`sd:/hbc-network.log` for failing rounds, and his Wii's network and WC24
+settings, before deciding between a fix and a rebuild of the network start.
+
+### Moving past libogc 3.1.0 (issue 26)
+
+HBC stays on libogc 3.1.0 until a libogc release has both fixes from its
+master: `ef718e2` (`WPAD_Shutdown` frees the Wii Remotes before
+`BTE_Shutdown`, docs/history/1.13.md) and `7d4b8b3` (a thread that exits
+while it owns the FPU). Then, in one change on that release:
+
+- `wpadqueue.c` and its `-Wl,--wrap=wiiuse_init_cmd_queue` go. libogc 3.2
+  made `wiiuse_init_cmd_queue` return `int` and allocates the queues itself;
+  our `void` wrapper makes `wiiuse_init` read junk, so no Wii Remote connects
+  ([issue 26](https://github.com/Monsterray/hbc-reborn/issues/26)). Check
+  with `tests/dolphin/dolphin_wpad_queue.py` and a Balance Board on a Wii.
+- `fpurelease.h` stops doing anything from that release on, rather than
+  having its 3.1 guard widened.
+
+Decided 2026-11-13 (Monty): no version guard in `wpadqueue.c` before then.
+Trigger: a libogc release after 3.2.1.
+
 ### More keyboard keys
 
 The keyboard works but needs a lot more bindings to feel right (Monty,
