@@ -25,6 +25,31 @@ That writes, in `channel/channelapp/dist/`:
 Unzip `theme.zip`, change what you want, delete what you don't change, and
 zip the rest again.
 
+## Phosphor: one theme, any colour
+
+Phosphor is an old terminal: a dark screen with scanlines, framed boxes, a
+lit frame for the focus, block icons, and `[NEW]` / `[UPD]` app badges
+(`<style>image</style>`). Every picture is drawn by a script from one colour,
+so each phosphor is a whole theme:
+
+```bash
+python tools/themes/phosphor.py                           # green, amber, white, cyan, plasma
+python tools/themes/phosphor.py --rgb ff40c0 --name pink  # any other
+```
+
+It writes `channel/channelapp/dist/phosphor/<colour>/theme.zip` and an SD
+card zip for each (`apps/phosphor-<colour>/`). It needs Pillow
+(`pip install -r requirements.txt`).
+
+![Phosphor in green, amber, white, cyan and plasma: the app list, the grid and Options](design/phosphor-themes.png)
+
+The script is also an example of a theme made in code: it takes the list of
+pictures and their sizes from `theme.c`, so it stops with an error when a
+later HBC adds a picture it does not draw. One lesson from it: HBC writes a
+chosen Options button (Name, Wrap rows, On) in the `button` font on the
+plain `button` picture, the same font as the focused button. Inverse-video
+focus, with dark text, leaves those chosen buttons blank.
+
 ## Install and try a theme
 
 - Put it on the SD card or USB drive as `apps/<your theme>/theme.zip`, with a
