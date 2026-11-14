@@ -76,6 +76,10 @@ jobs:
           tests/host/host_bounds.sh
           .venv/bin/python -m unittest discover -s tests/host -p 'test_*.py' -v
 
+      # The default theme as a pack, for releases and theme makers (docs/themes.md).
+      - name: Build the default theme pack
+        run: .venv/bin/python tools/make_theme_pack.py --out channel/channelapp/dist
+
       - uses: actions/upload-artifact@v7
         with:
           name: channelapp-channel-dol
@@ -88,6 +92,7 @@ jobs:
             sdk/hbc_agent/libhbcagent.a
             sdk/hbc_agent/hbc_agent.h
             sdk/hbc_netlog/hbc_netlog.h
+            channel/channelapp/dist/*default-theme.zip
 
   host:
     name: Host tools and Python (${{ matrix.os }})

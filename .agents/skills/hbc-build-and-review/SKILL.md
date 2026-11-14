@@ -67,3 +67,5 @@ The second command polls port 4299 with a read-only `HBCV` query until HBC answe
 ## Packaging and release checks
 
 For WAD changes, parse the ticket and TMD and verify both content sizes and decrypted SHA-1 hashes. Do not print, copy into the repo, or stage keys. Before a commit, inspect staged names; before a push, bump both version fields named in `AGENTS.md` once. State whether validation covers a DOL boot, a WAD build, or an installed channel.
+
+A release attaches the default theme pack beside the WADs: `python tools/make_theme_pack.py` writes `channel/channelapp/dist/hbc-reborn-X.Y.Z-default-theme.zip` (CI builds it too). A theme change (`theme.c`'s `theme_data` or `theme_init`, `xml.c`'s theme parsing) updates `docs/themes.md` and the pack's `theme.xml` in `tools/make_theme_pack.py` in the same commit; `tests/host/test_theme_pack.py` fails until they agree, and `tests/dolphin/dolphin_app_badges.py` checks the badge styles and the pack on HBC itself.

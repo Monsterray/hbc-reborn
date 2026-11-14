@@ -37,13 +37,16 @@ zip the rest again.
 HBC refuses the whole `theme.zip`, and keeps the theme it has, when:
 
 - a file is in a folder: everything goes at the top of the zip;
-- a file name is not one listed here, a `.ttf` font or a `.txt` file;
+- a file is not `theme.xml`, a `.png` picture, a `.ttf` font or a `.txt`
+  file;
 - there is no `theme.xml`;
 - the zip is over 20 MB, or a file in it is encrypted.
 
-A picture of the wrong size is skipped (HBC uses its own for it) rather than
-refused. Check sizes on the PC: a wrong one is the usual reason a picture
-"does not show".
+HBC skips, rather than refuses, a picture of the wrong size or one it does
+not know (it uses its own for it), so a theme made for a later HBC still
+installs. HBC before 1.16.2 refuses a theme with any picture not listed
+here, such as the badge pictures. Check sizes on the PC: a wrong one is the
+usual reason a picture "does not show".
 
 ## Pictures
 
@@ -117,7 +120,7 @@ older HBC ignores `<badges>`, and refuses a theme with `badge_new.png` or
 ```xml
 <badges>
   <style>pill</style>          <!-- pill or image -->
-  <glow>yes</glow>             <!-- yes or no -->
+  <glow>yes</glow>             <!-- yes or no (true/false, 1/0) -->
   <corner>top_right</corner>   <!-- top_right, top_left, bottom_right, bottom_left -->
   <inset>8</inset>             <!-- pixels from that corner, 0 to 32 -->
 </badges>
@@ -144,6 +147,10 @@ older HBC ignores `<badges>`, and refuses a theme with `badge_new.png` or
   `badge_updated`'s fill colour, with either style.
 - **`corner`** and **`inset`**: where the badge sits on the app's tile, in
   the list and the grid. A badge too big for a tile is kept inside it.
+
+Values ignore case and spaces around them, and `top-right` works as well as
+`top_right`. A value HBC does not know, or an inset outside 0 to 32, leaves
+the default for that setting.
 
 ## Check a theme
 

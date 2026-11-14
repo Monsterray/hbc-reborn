@@ -13,9 +13,11 @@
   sort_id       its meta.xml gets only a <sort_id> (hbc.py order): still no
                 Updated pill
   theme         a theme.zip with <badges><style>image</style>, no glow, the
-                bottom-left corner, and its own badge_new.png (magenta) and
-                badge_updated.png (green), sent like an app: the pictures
-                replace the pills, with no amber light (docs/themes.md)
+                bottom-left corner (spelt loosely), its own badge_new.png
+                (magenta) and badge_updated.png (green), and a picture HBC
+                does not know, sent like an app: it is taken, and the
+                pictures replace the pills, with no amber light
+                (docs/themes.md)
   default pack  the default theme as a pack (tools/make_theme_pack.py) is
                 taken whole and brings the pills and the light back
 
@@ -73,20 +75,25 @@ def color_counts(data):
     return blue, amber
 
 
-def image_counts(data):
-    """Magenta (the theme's New) and green (its Updated) pixels in a YUYV screen."""
-    magenta = green = 0
+def image_counts(data, width):
+    """Magenta (the theme's New) and green (its Updated) pixels in a YUYV
+    screen, and how many of either are in its right half."""
+    magenta = green = right = 0
     for i in range(0, len(data), 4):
         y0, cb, y1, cr = data[i:i + 4]
         d, e = cb - 128, cr - 128
+        x = (i // 2) % width
         for y in (y0, y1):
             c = 298 * (y - 16)
             r = (c + 409 * e + 128) >> 8
             g = (c - 100 * d - 208 * e + 128) >> 8
             b = (c + 516 * d + 128) >> 8
-            magenta += r > 200 and g < 80 and b > 200
-            green += r < 80 and g > 200 and b < 80
-    return magenta, green
+            is_m = r > 200 and g < 80 and b > 200
+            is_g = r < 80 and g > 200 and b < 80
+            magenta += is_m
+            green += is_g
+            right += (is_m or is_g) and x >= width // 2
+    return magenta, green, right
 
 
 def png(width, height, rgba):
@@ -113,13 +120,16 @@ def badge_theme_zip():
         return png(64, 32, px)
 
     xml = (b'<?xml version="1.0"?><theme><description>Badge test</description>'
-           b"<badges><style>image</style><glow>no</glow>"
-           b"<corner>bottom_left</corner><inset>4</inset></badges></theme>")
+           # Loose spellings on purpose: case, spaces, '-' and 0 for no.
+           b"<badges><style> Image </style><glow>0</glow>"
+           b"<corner> Bottom-Left </corner><inset>4</inset></badges></theme>")
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
         z.writestr("theme.xml", xml)
         z.writestr("badge_new.png", disc((255, 0, 255)))
         z.writestr("badge_updated.png", disc((0, 255, 0)))
+        # A picture this HBC does not know: skipped, not refused.
+        z.writestr("from_a_later_hbc.png", disc((255, 255, 255)))
     return buf.getvalue()
 
 
@@ -265,10 +275,11 @@ def main():
         width, height, data = hbc.screen(wii)
         (out / "badges-theme-images.png").write_bytes(hbc.yuyv_png(width, height, data))
         blue, amber = color_counts(data)
-        magenta, green = image_counts(data)
+        magenta, green, right = image_counts(data, width)
         check(magenta >= 8 and green >= 8 and blue <= blue_before - 100 and amber == 0,
               f"theme pictures replace the pills, no light "
               f"({magenta} magenta, {green} green, {blue} blue, {amber} amber)")
+        check(right == 0, f"the pictures sit at the tiles' left ({right} in the right half)")
 
         # The default theme as a pack (tools/make_theme_pack.py) brings the
         # pills and the light back: HBC takes the whole pack.

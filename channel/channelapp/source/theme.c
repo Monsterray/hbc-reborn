@@ -534,7 +534,17 @@ bool theme_is_valid_fn(const char *filename) {
 		filename[l-4] == '.')
 		return true;
 
-	return theme_get_index(&index, &ws, filename) ||
-		theme_get_badge_index(&index, filename);
+	if (theme_get_index(&index, &ws, filename) ||
+			theme_get_badge_index(&index, filename))
+		return true;
+
+	// Any other picture: theme_load skips it. A theme made for a later HBC,
+	// with pictures this one does not know, still installs (HBC before
+	// 1.16.2 refused the whole theme for one).
+	return l >= 5 &&
+		tolower((unsigned char)filename[l-1]) == 'g' &&
+		tolower((unsigned char)filename[l-2]) == 'n' &&
+		tolower((unsigned char)filename[l-3]) == 'p' &&
+		filename[l-4] == '.';
 }
 

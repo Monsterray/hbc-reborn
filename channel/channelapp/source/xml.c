@@ -3,6 +3,7 @@
 #include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
+#include <ctype.h>
 
 #include <ogcsys.h>
 #include <ogc/machine/processor.h>
@@ -134,30 +135,56 @@ static void _get_badge(mxml_node_t *node, const char *element, theme_badge_t *ba
 	_get_color(node, "text", &badge->text);
 }
 
+// Whether a theme.xml value is `word`: case, spaces around it, and '-' for
+// '_' do not matter ("Top-Right " is top_right).
+static bool _word_is(const char *s, const char *word) {
+	if (!s)
+		return false;
+	while (isspace((unsigned char) *s))
+		++s;
+	for (; *word; ++s, ++word)
+		if (tolower((unsigned char) (*s == '-' ? '_' : *s)) != *word)
+			return false;
+	while (isspace((unsigned char) *s))
+		++s;
+	return !*s;
+}
+
+// Which of `words` a value is, or -1.
+static int _word_index(const char *s, const char *const *words, int count) {
+	int i;
+
+	for (i = 0; i < count; ++i)
+		if (_word_is(s, words[i]))
+			return i;
+	return -1;
+}
+
+#define WORDS_LEN(a) ((int) (sizeof(a) / sizeof((a)[0])))
+
 // <badges>: <style>, <glow>, <corner>, <inset>. A missing or unknown value
 // keeps what theme_init set (docs/themes.md).
 static void _get_badges(mxml_node_t *node, theme_badges_t *badges) {
+	// In the enums' order (xml.h).
 	static const char *const styles[] = { "pill", "image" };
 	static const char *const corners[] = {
 		"top_right", "top_left", "bottom_right", "bottom_left"
 	};
-	const char *s;
+	static const char *const yes_no[] = { "no", "yes", "false", "true", "0", "1" };
 	int i;
 
 	node = node ? mxmlFindElement(node, node, "badges", NULL, NULL, MXML_DESCEND_FIRST) : NULL;
 	if (!node)
 		return;
-	s = _get_elem_cdata(node, "style");
-	for (i = 0; s && i < (int) (sizeof(styles) / sizeof(styles[0])); ++i)
-		if (!strcasecmp(s, styles[i]))
-			badges->style = (theme_badge_style_t) i;
-	s = _get_elem_cdata(node, "glow");
-	if (s && (!strcasecmp(s, "yes") || !strcasecmp(s, "no")))
-		badges->glow = !strcasecmp(s, "yes");
-	s = _get_elem_cdata(node, "corner");
-	for (i = 0; s && i < (int) (sizeof(corners) / sizeof(corners[0])); ++i)
-		if (!strcasecmp(s, corners[i]))
-			badges->corner = (theme_badge_corner_t) i;
+	i = _word_index(_get_elem_cdata(node, "style"), styles, WORDS_LEN(styles));
+	if (i >= 0)
+		badges->style = (theme_badge_style_t) i;
+	i = _word_index(_get_elem_cdata(node, "glow"), yes_no, WORDS_LEN(yes_no));
+	if (i >= 0)
+		badges->glow = i & 1;
+	i = _word_index(_get_elem_cdata(node, "corner"), corners, WORDS_LEN(corners));
+	if (i >= 0)
+		badges->corner = (theme_badge_corner_t) i;
 	i = _get_elem_int(node, "inset", -1);
 	if (i >= 0 && i <= 32)
 		badges->inset = i;
