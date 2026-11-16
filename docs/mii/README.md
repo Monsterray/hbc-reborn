@@ -444,6 +444,14 @@ So the user provides their own copy, and HBC makes that one press:
   ([bodies.md](bodies.md#3-the-mii-channels-body-model)).
   0.7 to 0.9 s for faces and bodies on the bench Wii. Without a Mii Channel
   the faces are still saved, and the toast says so.
+- **The Wii Menu's pointer hands too** (1.16.2): the same press copies the
+  Menu's `layout/common/cursor.ash` as it is (ASH0-compressed U8: the
+  pointing, grabbing and open hands, their shadows, the player numbers and
+  the per-player layouts) to `sd:/mii/cursor.ash`, for apps that draw the
+  Menu's own pointers. One walk over the Menu's contents finds it and the
+  faces together, each archive's node table read once; only the NAND reads
+  run with the check lifted, the SD writes after it is back. Without it the
+  faces still save, and the toast says "no pointers".
 - **Keep them on your own SD card.** The files are Nintendo's: an app
   reads them from `sd:/mii` at run time and never ships them.
 - **`tools/mii_res.py`** lists a copy (`info`) and dumps every shape as OBJ

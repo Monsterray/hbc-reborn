@@ -26,6 +26,7 @@
 #include <unistd.h>
 
 #include <ogcsys.h>
+#include <ogc/lwp_watchdog.h>
 #include <ogc/machine/processor.h>
 
 #include "../config.h"
@@ -69,22 +70,40 @@ static bool res_ok(const u8 *d, u32 size) {
 	return true;
 }
 
-// cursor.ash: ASH0 (its unpacked size in the low 24 bits, the second
-// stream inside the file), or an uncompressed U8 archive in a Menu that
-// keeps it so.
+// cursor.ash: ASH0 (its unpacked size in the low 24 bits, at most a few
+// hundred KB; the second bit stream inside the file), or an uncompressed U8
+// archive in a Menu that keeps it so.
 static bool cursor_ok(const u8 *d, u32 size) {
-	if (size >= 12 && !memcmp(d, "ASH0", 4))
-		return (be32(d + 4) & 0xffffff) && be32(d + 8) >= 12 && be32(d + 8) < size;
+	if (size >= 12 && !memcmp(d, "ASH0", 4)) {
+		u32 unpacked = be32(d + 4) & 0xffffff;
+
+		return unpacked > size && unpacked <= 4 * MAX_CURSOR && be32(d + 8) >= 12 && be32(d + 8) < size;
+	}
 	return size >= 0x20 && be32(d) == U8_MAGIC;
 }
 
-// The file called `name` in the U8 archive at NAND `path` (at any depth);
-// on finding it, its bytes in *out (memalign'd) and its size.
-static s32 find_in(const char *path, const char *name, u32 max, u8 **out, u32 *size) {
+// A file wanted from a title's U8 archives: found when res is 0, with its
+// bytes in data (memalign'd) and where it came from.
+typedef struct {
+	const char *name;
+	u32 max;
+	bool (*ok)(const u8 *, u32);
+	u8 *data;
+	u32 size;
+	s32 res;
+	char where[48];
+} want;
+
+// Every still-missing wanted file in the U8 archive at NAND `path` (at any
+// depth), reading the header and the node table once. A file `ok` refuses
+// is passed over, so a later archive may still have a good one. 0, or
+// -ENOMEM, or why the archive could not be read.
+static s32 find_in_all(const char *path, want *w, int n) {
 	static u8 head[32] ATTRIBUTE_ALIGN(32);
 	u8 *table = NULL;
 	u32 root, table_len, count, i;
-	s32 fd = ISFS_Open(path, ISFS_OPEN_READ), res = -ENOENT;
+	s32 fd = ISFS_Open(path, ISFS_OPEN_READ), res = -EINVAL;
+	int k;
 
 	if (fd < 0)
 		return fd;
@@ -104,35 +123,56 @@ static s32 find_in(const char *path, const char *name, u32 max, u8 **out, u32 *s
 	count = be32(table + 8);
 	if (count < 2 || count > table_len / 12)   // no u32 wrap for a huge count
 		goto done;
-	for (i = 1; i < count; ++i) {
-		const u8 *n = table + i * 12;
-		u32 at = (be32(n) & 0xffffff) + count * 12, off = be32(n + 4), len = be32(n + 8);
+	res = 0;
+	for (i = 1; i < count && !res; ++i) {
+		const u8 *node = table + i * 12;
+		u32 at = (be32(node) & 0xffffff) + count * 12, off = be32(node + 4), len = be32(node + 8);
 
-		if (n[0] != 0 || at >= table_len || strncasecmp((const char *) table + at, name, table_len - at))
+		if (node[0] != 0 || at >= table_len)
 			continue;
-		if (len < 16 || len > max) {
-			res = -EINVAL;
+		for (k = 0; k < n; ++k) {
+			if (!w[k].res || strncasecmp((const char *) table + at, w[k].name, table_len - at))
+				continue;
+			if (len < 16 || len > w[k].max)
+				break;
+			w[k].data = memalign(32, (len + 31) & ~31);
+			if (!w[k].data) {
+				res = -ENOMEM;
+				break;
+			}
+			if (!read_at(fd, off, w[k].data, len) || !w[k].ok(w[k].data, len)) {
+				free(w[k].data);
+				w[k].data = NULL;
+				break;
+			}
+			w[k].size = len;
+			w[k].res = 0;
 			break;
 		}
-		*out = memalign(32, (len + 31) & ~31);
-		if (!*out) {
-			res = -ENOMEM;
-			break;
-		}
-		if (!read_at(fd, off, *out, len)) {
-			free(*out);
-			*out = NULL;
-			res = -EIO;
-			break;
-		}
-		*size = len;
-		res = 0;
-		break;
 	}
 done:
 	free(table);
 	ISFS_Close(fd);
 	return res;
+}
+
+static bool any_ok(const u8 *d, u32 size) {
+	(void) d;
+	(void) size;
+	return true;
+}
+
+// The file called `name` in the U8 archive at NAND `path`: 0 with its bytes
+// in *out (memalign'd) and its size, or why not.
+static s32 find_in(const char *path, const char *name, u32 max, u8 **out, u32 *size) {
+	want w = { name, max, any_ok, NULL, 0, -ENOENT, "" };
+	s32 r = find_in_all(path, &w, 1);
+
+	if (r)
+		return r;
+	*out = w.data;
+	*size = w.size;
+	return w.res;
 }
 
 // The file called `name` in a U8 archive in memory: its offset and size.
@@ -218,17 +258,18 @@ bad:
 }
 
 // Each of the System Menu's contents, shared ones (TMD type 0x8000) by the
-// name /shared1/content.map gives their SHA-1, until one holds the file
-// called `name` that `ok` accepts. By name, not by content, so other Menu
-// versions and regions work.
-static s32 find_menu(const char *name, u32 max, bool (*ok)(const u8 *, u32), u8 **out, u32 *size,
-					 char *where, size_t where_len) {
+// name /shared1/content.map gives their SHA-1, until every wanted file is
+// found: one walk, each archive's node table read once. By name, not by
+// content, so other Menu versions and regions work. 0, or -ENOMEM, or why
+// the Menu's TMD could not be read; each want says if it was found.
+static s32 find_menu(want *w, int n) {
 	static u8 tmd_buf[MAX_SIGNED_TMD_SIZE] ATTRIBUTE_ALIGN(32);
 	static fstats st ATTRIBUTE_ALIGN(32);
 	char path[64];
 	u8 *map = NULL;
 	u32 tmd_size = 0, map_len = 0, i, e;
-	s32 r, res = -ENOENT;
+	s32 r, res = 0;
+	int k, missing = n;
 	tmd *t;
 
 	if ((r = ES_GetStoredTMDSize(MENU, &tmd_size)) < 0)
@@ -250,7 +291,7 @@ static s32 find_menu(const char *name, u32 max, bool (*ok)(const u8 *, u32), u8 
 		ISFS_Close(r);
 	}
 
-	for (i = 0; i < t->num_contents && res; ++i) {
+	for (i = 0; i < t->num_contents && missing && !res; ++i) {
 		tmd_content *c = &t->contents[i];
 
 		path[0] = 0;
@@ -266,18 +307,14 @@ static s32 find_menu(const char *name, u32 max, bool (*ok)(const u8 *, u32), u8 
 		}
 		if (!path[0])
 			continue;
-		r = find_in(path, name, max, out, size);
-		if (!r && !ok(*out, *size)) {
-			free(*out);
-			*out = NULL;
-			r = -EINVAL;
-		}
-		if (!r) {
-			snprintf(where, where_len, "System Menu v%u, content %u", (unsigned) t->title_version,
-					 (unsigned) c->index);
-			res = 0;
-		} else if (r == -ENOMEM) {
-			res = r;
+		if (find_in_all(path, w, n) == -ENOMEM)
+			res = -ENOMEM;
+		for (k = 0, missing = 0; k < n; ++k) {
+			if (w[k].res)
+				++missing;
+			else if (!w[k].where[0])
+				snprintf(w[k].where, sizeof(w[k].where), "System Menu v%u, content %u",
+						 (unsigned) t->title_version, (unsigned) c->index);
 		}
 	}
 	free(map);
@@ -308,15 +345,14 @@ static s32 save(const char *dest, const u8 *data, u32 size) {
 	return 0;
 }
 
-// The Mii Channel's Character.szs (in a U8 archive in one of its contents):
-// its male and female bodies, to sd:/mii. 0, or why not.
-static s32 save_bodies(char *where, size_t where_len) {
+// The Mii Channel's Character.szs (in a U8 archive in one of its contents),
+// read under the lifted NAND check: 0 with its bytes in *szs (memalign'd),
+// or why not.
+static s32 find_bodies(u8 **szs, u32 *szs_size, char *where, size_t where_len) {
 	static const char regions[] = "AEJPK";
-	static const char *files[] = { "maleBody.brres", "femaleBody.brres" };
 	static u8 tmd_buf[MAX_SIGNED_TMD_SIZE] ATTRIBUTE_ALIGN(32);
 	char path[64];
-	u32 tmd_size = 0, i, szs_size = 0, arc_size = 0;
-	u8 *szs = NULL, *arc = NULL;
+	u32 tmd_size = 0, i;
 	u64 title = 0;
 	s32 r = -ENOENT;
 	tmd *t;
@@ -336,21 +372,30 @@ static s32 save_bodies(char *where, size_t where_len) {
 			continue;
 		snprintf(path, sizeof(path), "/title/%08x/%08x/content/%08x.app", (unsigned) (title >> 32),
 				 (unsigned) title, (unsigned) t->contents[i].cid);
-		r = find_in(path, "Character.szs", MAX_SZS, &szs, &szs_size);
+		r = find_in(path, "Character.szs", MAX_SZS, szs, szs_size);
 		if (!r)
 			snprintf(where, where_len, "Mii Channel v%u, content %u", (unsigned) t->title_version,
 					 (unsigned) t->contents[i].index);
+		else if (r == -ENOMEM)
+			break;
 	}
-	if (r)
-		return r;
-	arc = yaz0(szs, szs_size, &arc_size);
-	free(szs);
+	return r;
+}
+
+// Character.szs's male and female bodies, and its effects when it has
+// them, to sd:/mii; after the NAND check is back. 0, or why not.
+static s32 save_bodies(const u8 *szs, u32 szs_size) {
+	static const char *files[] = { "maleBody.brres", "femaleBody.brres" };
+	static const char *effects[] = { "effect_nigaoe.breff", "effect_nigaoe.breft" };
+	u32 arc_size = 0, off, len;
+	char dest[48];
+	s32 r = 0;
+	u8 *arc = yaz0(szs, szs_size, &arc_size);
+	int k;
+
 	if (!arc)
 		return -EINVAL;
 	for (k = 0; k < 2 && !r; ++k) {
-		u32 off, len;
-		char dest[48];
-
 		if (!find_mem(arc, arc_size, files[k], &off, &len) || len < 16 || memcmp(arc + off, "bres", 4)) {
 			r = -EINVAL;
 			break;
@@ -361,10 +406,6 @@ static s32 save_bodies(char *where, size_t where_len) {
 	// Its effects too (sneezes, talk balloons, smoke: sdk/mii's player),
 	// when this Mii Channel has them; the bodies do without.
 	for (k = 0; k < 2 && !r; ++k) {
-		static const char *effects[] = { "effect_nigaoe.breff", "effect_nigaoe.breft" };
-		u32 off, len;
-		char dest[48];
-
 		if (find_mem(arc, arc_size, effects[k], &off, &len) && len >= 16 && !memcmp(arc + off, "REF", 3)) {
 			snprintf(dest, sizeof(dest), DEST_DIR "/%s", effects[k]);
 			save(dest, arc + off, len);
@@ -375,51 +416,63 @@ static s32 save_bodies(char *where, size_t where_len) {
 }
 
 s32 miires_save(char *msg, size_t len) {
-	char where[48] = "", body_where[48] = "", cursor_where[48] = "";
-	u8 *data = NULL, *cursor = NULL;
-	u32 size = 0, cursor_size = 0, level;
-	s32 res, bodies = -ENOENT, cursors = -ENOENT;
+	enum { FACES, POINTERS };
+	want w[] = {
+		{ "RFL_Res.dat", MAX_RES, res_ok, NULL, 0, -ENOENT, "" },
+		// The pointers are extra: without them the faces still save.
+		{ CURSOR_NAME, MAX_CURSOR, cursor_ok, NULL, 0, -ENOENT, "" },
+	};
+	char body_where[48] = "";
+	u8 *szs = NULL;
+	u32 szs_size = 0, level;
+	s32 res, bodies = -ENOENT, cursors;
+	u64 t0 = gettime();
 
 	_CPU_ISR_Disable(level);
 	if (lock == LWP_MUTEX_NULL)
 		LWP_MutexInit(&lock, false);
 	_CPU_ISR_Restore(level);
 	if (LWP_MutexTryLock(lock)) {
-		snprintf(msg, len, "Already saving the Mii faces");
+		snprintf(msg, len, "Already saving the Wii Menu art");
 		return -EBUSY;
 	}
 	if (!nand_unlock()) {
-		snprintf(msg, len, "Mii faces: needs AHBPROT (HBC's own IOS)");
-		res = -EACCES;
-	} else {
-		res = find_menu("RFL_Res.dat", MAX_RES, res_ok, &data, &size, where, sizeof(where));
-		if (!res)
-			bodies = save_bodies(body_where, sizeof(body_where));
-		// The pointers are extra: without them the faces still save.
-		cursors = find_menu(CURSOR_NAME, MAX_CURSOR, cursor_ok, &cursor, &cursor_size, cursor_where,
-							sizeof(cursor_where));
-		nand_relock();
-		if (!cursors)
-			cursors = save(CURSOR_DEST, cursor, cursor_size);
-		hlog("Wii Menu pointers: %s (%d)%s%s\n", cursors ? "not saved" : CURSOR_DEST, (int) cursors,
-			 cursor_where[0] ? ", from " : "", cursor_where);
-		if (res == -ENOENT)
-			snprintf(msg, len, "No Mii faces in the System Menu");
-		else if (res)
-			snprintf(msg, len, "Mii faces: could not read the System Menu (%d)", (int) res);
-		else if ((res = save(DEST, data, size)))
-			snprintf(msg, len, "Mii faces: could not write " DEST " (%d)", (int) res);
-		else
-			snprintf(msg, len, "Saved Mii faces%s%s to " DEST_DIR, bodies ? "" : ", bodies",
-					 cursors ? "" : ", pointers");
-		if (!res && (bodies || cursors))
-			snprintf(msg + strlen(msg), len - strlen(msg), "; no %s%s%s", bodies ? "bodies" : "",
-					 bodies && cursors ? " or " : "", cursors ? "pointers" : "");
+		snprintf(msg, len, "Wii Menu art: needs AHBPROT (HBC's own IOS)");
+		LWP_MutexUnlock(lock);
+		hlog("Wii Menu art: %s\n", msg);
+		return -EACCES;
 	}
-	hlog("Mii faces: %s%s%s%s%s\n", msg, where[0] ? ", from " : "", where, body_where[0] ? " and " : "",
-		 body_where);
-	free(data);
-	free(cursor);
+	// Only the NAND reads run with the check lifted; the SD writes and the
+	// Yaz0 unpacking come after it is back.
+	res = find_menu(w, 2);
+	if (!res)
+		res = w[FACES].res;
+	if (!res)
+		bodies = find_bodies(&szs, &szs_size, body_where, sizeof(body_where));
+	nand_relock();
+
+	cursors = w[POINTERS].res ? w[POINTERS].res : save(CURSOR_DEST, w[POINTERS].data, w[POINTERS].size);
+	if (!bodies)
+		bodies = save_bodies(szs, szs_size);
+	if (res == -ENOENT)
+		snprintf(msg, len, "No Mii faces in the System Menu%s", cursors ? "" : "; saved pointers");
+	else if (res)
+		snprintf(msg, len, "Mii faces: could not read the System Menu (%d)", (int) res);
+	else if ((res = save(DEST, w[FACES].data, w[FACES].size)))
+		snprintf(msg, len, "Mii faces: could not write " DEST " (%d)", (int) res);
+	else
+		snprintf(msg, len, "Saved Mii faces%s%s to " DEST_DIR, bodies ? "" : ", bodies",
+				 cursors ? "" : ", pointers");
+	if (!res && (bodies || cursors))
+		snprintf(msg + strlen(msg), len - strlen(msg), "; no %s%s%s", bodies ? "bodies" : "",
+				 bodies && cursors ? " or " : "", cursors ? "pointers" : "");
+	hlog("Wii Menu art: %s in %u ms (faces %s%s; bodies %d%s%s; pointers %d%s%s)\n", msg,
+		 (unsigned) ticks_to_millisecs(gettime() - t0), w[FACES].where[0] ? "from " : "", w[FACES].where,
+		 (int) bodies, body_where[0] ? ", from " : "", body_where, (int) cursors,
+		 w[POINTERS].where[0] ? ", from " : "", w[POINTERS].where);
+	free(w[FACES].data);
+	free(w[POINTERS].data);
+	free(szs);
 	LWP_MutexUnlock(lock);
 	return res;
 }

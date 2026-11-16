@@ -430,12 +430,12 @@ class HBCToolTest(unittest.TestCase):
         self.fake.version = "1.10.20"
         self.assertEqual(self.cli("mii-faces"), "Saved Mii faces to sd:/mii/RFL_Res.dat (671 KB)\n")
         # A failure prints HBC's own message and exits 1.
-        self.fake.mii_faces = (-13, b"Mii faces: needs AHBPROT (HBC's own IOS)")
+        self.fake.mii_faces = (-13, b"Wii Menu art: needs AHBPROT (HBC's own IOS)")
         try:
             with self.assertRaises(SystemExit) as caught:
                 self.cli("mii-faces")
             self.assertEqual(caught.exception.code, 1)
-            self.assertEqual(hbc.mii_faces(WII), (False, "Mii faces: needs AHBPROT (HBC's own IOS)"))
+            self.assertEqual(hbc.mii_faces(WII), (False, "Wii Menu art: needs AHBPROT (HBC's own IOS)"))
         finally:
             self.fake.mii_faces = (0, b"Saved Mii faces to sd:/mii/RFL_Res.dat (671 KB)")
         # An HBC before 1.10.20 has no HBCM: refused before asking.
