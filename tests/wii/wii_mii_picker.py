@@ -72,7 +72,7 @@ def main():
         av = avatar(wii)
         if av.get("state") == "none":
             ok, text = hbc.mii_faces(wii)
-            print(f"no avatar yet; Save Mii faces: {text}", flush=True)
+            print(f"no avatar yet; Save Wii Menu art: {text}", flush=True)
             time.sleep(2)
             av = avatar(wii)
         print(f"avatar: {av}", flush=True)

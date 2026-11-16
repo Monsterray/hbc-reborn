@@ -183,7 +183,7 @@ def main():
         ok = slot_change(ok and ok2, before, after)
     elif step == "draw":
         # sdk/mii's drawing on the Wii: icons (96 and 256 px) and a capture,
-        # from sd:/mii/RFL_Res.dat (Save Mii faces), as PNGs in the run folder.
+        # from sd:/mii/RFL_Res.dat (Save Wii Menu art), as PNGs in the run folder.
         ok = app_ok(run_app(out, "draw", *sys.argv[2:3], label="draw"))
         for name in ("icon_normal", "icon_smile", "icon_large", "body", *(f"body_lod{k}" for k in range(5)),
                      *(f"head_lod{k}" for k in range(5)), "face_cpu", "face_gpu"):

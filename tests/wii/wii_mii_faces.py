@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""HOME > HBC > Save Mii faces on a Wii, as a queue job: this tree's HBC
+"""HOME > HBC > Save Wii Menu art on a Wii, as a queue job: this tree's HBC
 (channel DOL, through the installed HBC) copies the Wii Menu's RFL_Res.dat
-to sd:/mii/RFL_Res.dat and the Mii Channel's maleBody.brres and
-femaleBody.brres beside it (`hbc.py mii-faces`, the button's request), twice;
+to sd:/mii/RFL_Res.dat, the Mii Channel's maleBody.brres and
+femaleBody.brres and the Wii Menu's cursor.ash (1.16.2) beside it (`hbc.py
+mii-faces`, the button's request), twice;
 the copy is fetched to the job's run folder, checked with tools/mii_res.py
 and dumped there (OBJ, PNG). Then tests/apps/mii_res_probe shows IOS's NAND
 permission check is back: an app is refused /shared1 again.
@@ -71,6 +72,18 @@ def main():
                 print(f"{name}: {len(body)} bytes, sha1 {hashlib.sha1(body).hexdigest()}", flush=True)
                 if body[:4] != b"bres" or len(body) < 100000:
                     failed.append(f"{name} is not a body model")
+            # The Wii Menu's pointer hands, as they are (HBC 1.16.2 on).
+            if "pointers" not in text.split(";")[0]:
+                failed.append(f"the message does not list the pointers: {text}")
+            try:
+                ash = hbc.get_file(wii, "sd:/mii/cursor.ash")
+            except hbc.HBCError as exc:
+                failed.append(f"cursor.ash: {exc}")
+            else:
+                (out / "cursor.ash").write_bytes(ash)
+                print(f"cursor.ash: {len(ash)} bytes, sha1 {hashlib.sha1(ash).hexdigest()}", flush=True)
+                if ash[:4] not in (b"ASH0", b"\x55\xaa\x38\x2d") or not 1024 < len(ash) <= 256 * 1024:
+                    failed.append(f"cursor.ash is not an ASH0 or U8 archive: {ash[:4]!r}, {len(ash)} bytes")
     finally:
         # The probe, from this HBC: ends in the installed one through the stub.
         wm.launch(PROBE)

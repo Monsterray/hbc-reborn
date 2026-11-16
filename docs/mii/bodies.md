@@ -217,7 +217,7 @@ Mechanics (from `helpers/SkeletonScalingExtensions.js`, same repository):
 content `00000019.app`, a U8 archive: `Channel/Character.szs` (Yaz0, then
 U8) holds `maleBody.brres` (180,352 bytes), `femaleBody.brres` (180,864),
 `maleBodyEmpty.brres`, `femaleBodyEmpty.brres`, `graund_model.brres`,
-`road_model.brres`, `editBG.brres` and effects. HBC's Save Mii faces copies
+`road_model.brres`, `editBG.brres` and effects. HBC's Save Wii Menu art copies
 the two bodies to `sd:/mii` (`channel/channelapp/source/miires.c`).
 
 - **MDL0 version 8.** 20 bones: `all_root`, `aslope_root`, `position_root`,

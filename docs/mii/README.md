@@ -22,7 +22,7 @@ says so.
   U8 archive in one of the Wii Menu's own content files, not as a loose
   file. The bench Wii's `FaceLib` folder holds only `RFL_DB.dat`. An app
   cannot read the Wii Menu's copy without NAND rights: HBC's HOME >
-  HBC > Save Mii faces copies it to the SD card (below, and
+  HBC > Save Wii Menu art copies it to the SD card (below, and
   [rendering.md](rendering.md) for drawing Miis).
 
 ## RFL_DB.dat
@@ -428,7 +428,7 @@ An app cannot read it: `ES_OpenTitleContent` refuses the Wii Menu's contents
 (`tests/apps/mii_res_probe`, [rendering.md](rendering.md#62-finding-rfl_resdat)).
 So the user provides their own copy, and HBC makes that one press:
 
-- **HOME > HBC > Save Mii faces** (or `hbc.py mii-faces`, request `HBCM`)
+- **HOME > HBC > Save Wii Menu art** (or `hbc.py mii-faces`, request `HBCM`)
   copies it to `sd:/mii/RFL_Res.dat` (`channel/channelapp/source/miires.c`).
   HBC lifts IOS's NAND permission check for the reads, as it does for the
   Message Board's play log (`nandperm.c`; it needs HBC's IOS, with

@@ -118,6 +118,6 @@ HBC will offer both modes, with a setting.
 
 ## Not changing
 
-- The face models stay the user's own (Save Mii faces).
+- The face models stay the user's own (Save Wii Menu art).
 - `mii_res_*`, `mii_db_*`, `mii_remote_*` and the `mii` struct stay as
   they are.

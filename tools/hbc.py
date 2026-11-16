@@ -205,7 +205,7 @@ def recv_reply(conn, what="Wii returned"):
 
 
 def mii_faces(wii):
-    """HOME > HBC > Save Mii faces: (ok, HBC's message). The copy takes a
+    """HOME > HBC > Save Wii Menu art: (ok, HBC's message). The copy takes a
     second or two; HBC says what happened, failure too."""
     with connect(wii, 60) as conn:
         conn.sendall(b"HBCM".ljust(16, b"\0"))
@@ -526,7 +526,7 @@ FLAG_REPLACE = 0x02   # op R: replace a file at the destination
 PUT_MAX = 512 << 20    # the largest upload the Wii takes (devfile.c DEVFILE_PUT_MAX)
 MOVE_SINCE = (1, 10, 14)   # the first HBC with op R
 ATTR_SINCE = (1, 10, 15)   # the first with op A, and every attribute in a listing
-MII_FACES_SINCE = (1, 10, 20)   # the first with HBCM (Save Mii faces)
+MII_FACES_SINCE = (1, 10, 20)   # the first with HBCM (Save Wii Menu art)
 # FAT's attributes, as op A's bits and the listing's letters (in this order).
 ATTR_BITS = {"r": 0x01, "h": 0x02, "s": 0x04, "a": 0x20}
 ATTR_NAMES = {"r": "read-only", "h": "hidden", "s": "system", "a": "archive"}
@@ -1846,7 +1846,7 @@ picker's or playground's keys.
 The avatar plays the Mii Channel body's animation NAME once, then goes back
 to its own (for looking at them). `hbc.py status` lists the body's
 animations ("anims") and the one shown ("anim"); nothing plays without the
-Mii Channel body (Save Mii faces copies it).
+Mii Channel body (Save Wii Menu art copies it).
 
     hbc.py anim bodyCatnap_00""",
     "screen": """\
@@ -1867,11 +1867,13 @@ of the app's output follow the report.""",
     "mii-faces": """\
 hbc.py mii-faces
 
-The same as HOME > HBC > Save Mii faces: HBC copies the Mii face resource
+The same as HOME > HBC > Save Wii Menu art: HBC copies the Mii face resource
 (RFL_Res.dat, the models and textures every Mii is drawn with) out of the
 Wii Menu, and the Mii Channel's bodies (maleBody.brres, femaleBody.brres:
 skeleton, meshes, animations; HBC 1.10.26 on), to sd:/mii, for apps that
-draw Miis. The files are Nintendo's and come from your own Wii: keep them
+draw Miis. HBC 1.16.2 on also copies the Wii Menu's pointer hands
+(layout/common/cursor.ash, ASH0-compressed, as it is) to sd:/mii/cursor.ash.
+The files are Nintendo's and come from your own Wii: keep them
 on your SD card, and never ship them with an app. An app cannot read
 them itself; HBC lifts IOS's NAND permission check for the reads (it
 needs HBC's own IOS, with AHBPROT) and puts it back. HBC 1.10.20 on.""",

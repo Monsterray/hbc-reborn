@@ -4,7 +4,7 @@
   sizes: a default Mii builds, every part it should have has triangles,
   each expression's face is composited where RFL puts the eyes and mouth,
   and a damaged resource is refused;
-- with MII_REAL_RES (your own RFL_Res.dat, from HOME > HBC > Save Mii faces)
+- with MII_REAL_RES (your own RFL_Res.dat, from HOME > HBC > Save Wii Menu art)
   and MII_REAL_DB (your RFL_DB.dat): every Mii in the database builds.
 """
 

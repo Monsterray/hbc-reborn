@@ -353,7 +353,7 @@ framebuffers and handling Exit through HBC's own shutdown. Its HBC slot holds
 what the old HOME menu had: HBC's and IOS's versions, the Wii's IP, About,
 Launch BootMii, Exit to System Menu, and Shutdown, plus Restart network, which
 shuts the network down and joins it again (for a Wi-Fi connection that went
-stale), and Save Mii faces, which copies the Wii Menu's Mii face models
+stale), and Save Wii Menu art, which copies the Wii Menu's Mii face models
 (`RFL_Res.dat`) and the Mii Channel's male and female bodies with their
 animations (`maleBody.brres`, `femaleBody.brres`) and effects
 (`effect_nigaoe.breff`, `.breft`) to `sd:/mii` for apps that draw Miis

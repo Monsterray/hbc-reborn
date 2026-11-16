@@ -268,7 +268,7 @@ Declared in `miidraw.h`, built from `miifx.c`.
 
 | Code | What to do |
 | --- | --- |
-| `MII_E_NO_FILE` | No database: the Mii Channel has never been opened. The library does not create one. For drawing: a file the user has not saved yet; ask them to run Save Mii faces. |
+| `MII_E_NO_FILE` | No database: the Mii Channel has never been opened. The library does not create one. For drawing: a file the user has not saved yet; ask them to run Save Wii Menu art. |
 | `MII_E_FORMAT` | The database or a Remote's set is not as the Wii makes it. Leave it alone: nothing was written. |
 | `MII_E_CHANGED` | Someone else saved the database since you loaded it. Load it again and make the change again. |
 | `MII_E_IO`, `MII_E_VERIFY` | A save did not finish. Call `mii_db_save` again. |
@@ -411,11 +411,11 @@ if (ok) {
 ### The user's files
 
 - **The face models are the user's.** `RFL_Res.dat` is Nintendo's: never
-  ship it. HBC's HOME > HBC > Save Mii faces (or `hbc.py mii-faces`) copies
+  ship it. HBC's HOME > HBC > Save Wii Menu art (or `hbc.py mii-faces`) copies
   the Wii's own to `sd:/mii/RFL_Res.dat`, where `mii_res_load(&res, NULL)`
   looks. An app cannot read the Wii Menu's copy itself. `MII_E_NO_FILE`
   means: ask the user to save it.
-- **The bodies and effects are the user's too.** Save Mii faces also copies
+- **The bodies and effects are the user's too.** Save Wii Menu art also copies
   `maleBody.brres` and `femaleBody.brres` from the Mii Channel to `sd:/mii`.
   The effect files (`effect_nigaoe.breff`, `effect_nigaoe.breft`) are
   Nintendo's as well: the user copies their own to `sd:/mii`. Nothing ships

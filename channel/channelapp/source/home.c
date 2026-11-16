@@ -54,14 +54,14 @@ static void pick(void *user) {
 	picked = (home_action) (u32) user;
 }
 
-// Save Mii faces: a button without HBC_AGENT_ITEM_CLOSE runs while the
+// Save Wii Menu art: a button without HBC_AGENT_ITEM_CLOSE runs while the
 // overlay is still up, so its toast can say how the copy went (a second or
 // two; the overlay waits). See miires.c.
 static void save_mii_faces(void *user) {
 	char msg[64];
 
 	(void) user;
-	hbc_agent_toast("Saving Mii faces...");
+	hbc_agent_toast("Saving Wii Menu art...");
 	if (miires_save(msg, sizeof(msg)) >= 0)
 		avatar_reload();   // the avatar can stand now
 	hbc_agent_toast(msg);
@@ -80,7 +80,7 @@ static hbc_agent_item hbc_items[] = {
 	{ "Exit to System Menu", NULL, pick, (void *) HOME_SYSTEM_MENU, HBC_AGENT_ITEM_CLOSE },
 	{ "Shutdown", NULL, pick, (void *) HOME_SHUTDOWN, HBC_AGENT_ITEM_CLOSE },
 	{ "Restart network", NULL, pick, (void *) HOME_NETWORK, HBC_AGENT_ITEM_CLOSE },
-	{ "Save Mii faces", NULL, save_mii_faces, NULL, 0 },
+	{ "Save Wii Menu art", NULL, save_mii_faces, NULL, 0 },
 	{ "Mii playground", NULL, pick, (void *) HOME_PLAYGROUND, HBC_AGENT_ITEM_CLOSE },
 };
 #define BOOTMII_ITEM 4

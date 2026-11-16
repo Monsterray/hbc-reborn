@@ -630,7 +630,7 @@ static void draw_test(int slot) {
 	DCFlushRange(fifo, sizeof(fifo));   // .bss's zeros, cached: not over the commands later
 	GX_Init(fifo, sizeof(fifo));
 	if ((r = mii_res_load(&res, NULL)) < 0) {
-		result("mii_res_load sd:/mii/RFL_Res.dat (HOME > HBC > Save Mii faces)", r);
+		result("mii_res_load sd:/mii/RFL_Res.dat (HOME > HBC > Save Wii Menu art)", r);
 		return;
 	}
 	say("RFL_Res.dat: version %#x, %u bytes\n", res.version, (unsigned) res.size);
@@ -682,7 +682,7 @@ static void draw_test(int slot) {
 	memset(&pose, 0, sizeof(pose));
 	pose.arm_raise[0] = 2.3f;
 	pose.expression = MII_EXPR_SMILE;
-	/* The Mii Channel's body for the Mii's sex, if Save Mii faces saved it. */
+	/* The Mii Channel's body for the Mii's sex, if Save Wii Menu art saved it. */
 	{
 		static mii_body wb;
 
@@ -917,7 +917,7 @@ static void crowd_test(const char *counts, int seconds, int mask, void *xfb, GXR
 	GX_SetColorUpdate(GX_TRUE);
 	if ((r = mii_res_load(&res, NULL)) < 0 || (r = mii_body_load(&bodies[0], MII_BODY_MALE_PATH)) < 0 ||
 			(r = mii_body_load(&bodies[1], MII_BODY_FEMALE_PATH)) < 0) {
-		result("RFL_Res.dat and the Mii Channel bodies (Save Mii faces)", r);
+		result("RFL_Res.dat and the Mii Channel bodies (Save Wii Menu art)", r);
 		return;
 	}
 	walk[0] = 1 + mii_body_anim(&bodies[0], "bodyWalk");
@@ -1154,7 +1154,7 @@ static void walk_test(const char *counts, int seconds, int cols, float gap, floa
 	GX_SetColorUpdate(GX_TRUE);
 	if ((r = mii_res_load(&res, NULL)) < 0 || (r = mii_body_load(&bodies[0], MII_BODY_MALE_PATH)) < 0 ||
 			(r = mii_body_load(&bodies[1], MII_BODY_FEMALE_PATH)) < 0) {
-		result("RFL_Res.dat and the Mii Channel bodies (Save Mii faces)", r);
+		result("RFL_Res.dat and the Mii Channel bodies (Save Wii Menu art)", r);
 		return;
 	}
 	for (i = 0; i < 2; ++i) {
@@ -1721,7 +1721,7 @@ static void party_test(int seconds, int max, GXRModeObj *rmode) {
 		refresh = 30e6f / diff_usec(v0, gettime());
 	}
 	if ((r = mii_res_load(&res, NULL)) < 0) {
-		result("mii_res_load sd:/mii/RFL_Res.dat (HOME > HBC > Save Mii faces)", r);
+		result("mii_res_load sd:/mii/RFL_Res.dat (HOME > HBC > Save Wii Menu art)", r);
 		goto out;
 	}
 	if ((r = mii_db_load(&db)) < 0) {
@@ -2181,7 +2181,7 @@ static void sizes_test(int seconds, GXRModeObj *rmode) {
 	GX_SetPixelFmt(GX_PF_RGB8_Z24, GX_ZC_LINEAR);
 	GX_SetColorUpdate(GX_TRUE);
 	if ((r = mii_res_load(&res, NULL)) < 0) {
-		result("mii_res_load sd:/mii/RFL_Res.dat (HOME > HBC > Save Mii faces)", r);
+		result("mii_res_load sd:/mii/RFL_Res.dat (HOME > HBC > Save Wii Menu art)", r);
 		return;
 	}
 	if ((r = mii_db_load(&db)) < 0) {

@@ -8,14 +8,14 @@
 // The user's Mii, standing beside the app list (avatar.c).
 
 // Starts loading it in the background: the face models from
-// sd:/mii/RFL_Res.dat (HOME > HBC > Save Mii faces) and the Mii from the
+// sd:/mii/RFL_Res.dat (HOME > HBC > Save Wii Menu art) and the Mii from the
 // Wii's Mii Channel database. Without either, HBC shows no avatar.
 // mii_id: the creation ID (hex) of the Mii chosen in the picker, from
 // settings.xml; "" or NULL, or a Mii no longer there: the first favourite.
 void avatar_init(const char *mii_id);
 void avatar_deinit(void);
 
-// Loads it again (after Save Mii faces, or a new SD card).
+// Loads it again (after Save Wii Menu art, or a new SD card).
 void avatar_reload(void);
 
 // Call before gfx_frame_start: poses the Mii for this frame. Returns the

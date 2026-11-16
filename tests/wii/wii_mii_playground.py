@@ -73,10 +73,10 @@ def main():
 
     try:
         wii_checks.ensure_hbc(wii, str(snap), fresh=True)
-        # Save Mii faces: the bodies and (1.12.2) the effects on the SD card;
+        # Save Wii Menu art: the bodies and (1.12.2) the effects on the SD card;
         # the avatar loads again with them.
         ok, text = hbc.mii_faces(wii)
-        print(f"Save Mii faces: {text}", flush=True)
+        print(f"Save Wii Menu art: {text}", flush=True)
         time.sleep(4)
         av = avatar(wii)
         check(av.get("state") == "ready" and bool(av.get("anims")),

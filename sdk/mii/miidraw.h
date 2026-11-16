@@ -5,7 +5,7 @@
  *
  *   mii_res_load(&res, NULL)      the face models: RFL_Res.dat, which the
  *                                 user saves to sd:/mii with HBC's HOME >
- *                                 HBC > Save Mii faces (never ship it)
+ *                                 HBC > Save Wii Menu art (never ship it)
  *   mii_model_make(&res, &m, ...) one Mii, built: its head's shapes placed
  *                                 as the Wii places them, its face drawn for
  *                                 each expression, a body in its colours
@@ -35,7 +35,7 @@
  *     textures. So drawing needs only "texture times light": no EFB format
  *     change, no TEV state beyond one stage.
  *   - The body: RFL has none. With the Mii Channel's own (maleBody.brres,
- *     femaleBody.brres, which Save Mii faces copies beside RFL_Res.dat:
+ *     femaleBody.brres, which Save Wii Menu art copies beside RFL_Res.dat:
  *     mii_body_load, mii_model_set_body) it is the Wii's, posed by the Mii
  *     Channel's animations; without, this library's own. Either way a shirt
  *     in the favourite colour, trousers grey (gold for a special Mii), and
@@ -105,7 +105,7 @@ void mii_res_free(mii_res *res);
 /* ---- The Wii's own bodies (miibody.c) ------------------------------------ */
 
 /* The Mii Channel's male and female bodies (maleBody.brres, femaleBody.brres
- * in its Character.szs), which HBC's Save Mii faces copies next to the
+ * in its Character.szs), which HBC's Save Wii Menu art copies next to the
  * faces. Nintendo's, like RFL_Res.dat: read the user's own, never ship them.
  * Each holds a 20-bone skeleton, two skinned meshes (the shirt with its
  * hands, and the trousers) and 21 animations (bodyWait, bodyGreeting,

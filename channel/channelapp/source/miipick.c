@@ -145,7 +145,7 @@ static void *worker_body(void *arg) {
 	mii_db_free(&db);
 	loaded = 1;
 
-	// Without the face models (no Save Mii faces yet) the plain coins.
+	// Without the face models (no Save Wii Menu art yet) the plain coins.
 	if (quit || (r = mii_res_load(&res, NULL)) < 0)
 		return NULL;
 	cache = mii_cache_new();

@@ -1,8 +1,12 @@
-// "Save Mii faces": copies the Wii's own Mii models to sd:/mii for apps that
-// draw Miis (docs/mii/rendering.md, docs/mii/bodies.md,
-// sdk/mii): the faces, RFL_Res.dat, from the Wii Menu, and the bodies,
-// maleBody.brres and femaleBody.brres, with its effects (effect_nigaoe.breff
-// and .breft, 1.12.2), from the Mii Channel. The files are
+// "Save Wii Menu art" (1.16.2; "Save Mii faces" before): copies the Wii's own
+// Mii models to sd:/mii for apps that draw Miis (docs/mii/rendering.md,
+// docs/mii/bodies.md, sdk/mii): the faces, RFL_Res.dat, from the Wii Menu,
+// and the bodies, maleBody.brres and femaleBody.brres, with its effects
+// (effect_nigaoe.breff and .breft, 1.12.2), from the Mii Channel. Also the
+// Wii Menu's pointer hands, layout/common/cursor.ash, copied as it is (an
+// ASH0-compressed U8 archive: the hands, their shadows, the player numbers
+// and the per-player layouts), for apps that draw the Menu's own pointers
+// (WiiStation). The files are
 // Nintendo's and stay on the user's own SD card; they are never shipped with
 // an app.
 //
@@ -35,8 +39,11 @@
 #define MAX_TABLE (256 * 1024)    // a U8 node and name table this big is not one
 #define MAX_RES (4 * 1024 * 1024)
 #define MAX_SZS (2 * 1024 * 1024)
+#define MAX_CURSOR (256 * 1024)   // 42,752 bytes in System Menu 4.3U
 #define DEST_DIR "sd:/mii"
 #define DEST DEST_DIR "/RFL_Res.dat"
+#define CURSOR_NAME "cursor.ash"
+#define CURSOR_DEST DEST_DIR "/" CURSOR_NAME
 #define DEST_TMP_SUFFIX ".part"   // written whole, then renamed
 
 static mutex_t lock = LWP_MUTEX_NULL;
@@ -60,6 +67,15 @@ static bool res_ok(const u8 *d, u32 size) {
 		if (be32(d + 4 + 4 * i) + 4 > size)
 			return false;
 	return true;
+}
+
+// cursor.ash: ASH0 (its unpacked size in the low 24 bits, the second
+// stream inside the file), or an uncompressed U8 archive in a Menu that
+// keeps it so.
+static bool cursor_ok(const u8 *d, u32 size) {
+	if (size >= 12 && !memcmp(d, "ASH0", 4))
+		return (be32(d + 4) & 0xffffff) && be32(d + 8) >= 12 && be32(d + 8) < size;
+	return size >= 0x20 && be32(d) == U8_MAGIC;
 }
 
 // The file called `name` in the U8 archive at NAND `path` (at any depth);
@@ -202,8 +218,11 @@ bad:
 }
 
 // Each of the System Menu's contents, shared ones (TMD type 0x8000) by the
-// name /shared1/content.map gives their SHA-1, until one holds the faces.
-static s32 find_faces(u8 **out, u32 *size, char *where, size_t where_len) {
+// name /shared1/content.map gives their SHA-1, until one holds the file
+// called `name` that `ok` accepts. By name, not by content, so other Menu
+// versions and regions work.
+static s32 find_menu(const char *name, u32 max, bool (*ok)(const u8 *, u32), u8 **out, u32 *size,
+					 char *where, size_t where_len) {
 	static u8 tmd_buf[MAX_SIGNED_TMD_SIZE] ATTRIBUTE_ALIGN(32);
 	static fstats st ATTRIBUTE_ALIGN(32);
 	char path[64];
@@ -247,8 +266,8 @@ static s32 find_faces(u8 **out, u32 *size, char *where, size_t where_len) {
 		}
 		if (!path[0])
 			continue;
-		r = find_in(path, "RFL_Res.dat", MAX_RES, out, size);
-		if (!r && !res_ok(*out, *size)) {
+		r = find_in(path, name, max, out, size);
+		if (!r && !ok(*out, *size)) {
 			free(*out);
 			*out = NULL;
 			r = -EINVAL;
@@ -356,10 +375,10 @@ static s32 save_bodies(char *where, size_t where_len) {
 }
 
 s32 miires_save(char *msg, size_t len) {
-	char where[48] = "", body_where[48] = "";
-	u8 *data = NULL;
-	u32 size = 0, level;
-	s32 res, bodies = -ENOENT;
+	char where[48] = "", body_where[48] = "", cursor_where[48] = "";
+	u8 *data = NULL, *cursor = NULL;
+	u32 size = 0, cursor_size = 0, level;
+	s32 res, bodies = -ENOENT, cursors = -ENOENT;
 
 	_CPU_ISR_Disable(level);
 	if (lock == LWP_MUTEX_NULL)
@@ -373,24 +392,34 @@ s32 miires_save(char *msg, size_t len) {
 		snprintf(msg, len, "Mii faces: needs AHBPROT (HBC's own IOS)");
 		res = -EACCES;
 	} else {
-		res = find_faces(&data, &size, where, sizeof(where));
+		res = find_menu("RFL_Res.dat", MAX_RES, res_ok, &data, &size, where, sizeof(where));
 		if (!res)
 			bodies = save_bodies(body_where, sizeof(body_where));
+		// The pointers are extra: without them the faces still save.
+		cursors = find_menu(CURSOR_NAME, MAX_CURSOR, cursor_ok, &cursor, &cursor_size, cursor_where,
+							sizeof(cursor_where));
 		nand_relock();
+		if (!cursors)
+			cursors = save(CURSOR_DEST, cursor, cursor_size);
+		hlog("Wii Menu pointers: %s (%d)%s%s\n", cursors ? "not saved" : CURSOR_DEST, (int) cursors,
+			 cursor_where[0] ? ", from " : "", cursor_where);
 		if (res == -ENOENT)
 			snprintf(msg, len, "No Mii faces in the System Menu");
 		else if (res)
 			snprintf(msg, len, "Mii faces: could not read the System Menu (%d)", (int) res);
 		else if ((res = save(DEST, data, size)))
 			snprintf(msg, len, "Mii faces: could not write " DEST " (%d)", (int) res);
-		else if (bodies)
-			snprintf(msg, len, "Saved Mii faces to " DEST_DIR "; no Mii Channel bodies (%d)", (int) bodies);
 		else
-			snprintf(msg, len, "Saved Mii faces and bodies to " DEST_DIR);
+			snprintf(msg, len, "Saved Mii faces%s%s to " DEST_DIR, bodies ? "" : ", bodies",
+					 cursors ? "" : ", pointers");
+		if (!res && (bodies || cursors))
+			snprintf(msg + strlen(msg), len - strlen(msg), "; no %s%s%s", bodies ? "bodies" : "",
+					 bodies && cursors ? " or " : "", cursors ? "pointers" : "");
 	}
 	hlog("Mii faces: %s%s%s%s%s\n", msg, where[0] ? ", from " : "", where, body_where[0] ? " and " : "",
 		 body_where);
 	free(data);
+	free(cursor);
 	LWP_MutexUnlock(lock);
 	return res;
 }

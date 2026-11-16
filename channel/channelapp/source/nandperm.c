@@ -22,7 +22,7 @@ static int users;
 // MEM2_PROT as it was before the first unlock: put back with the check. Left
 // at 2 (the PPC may write IOS's memory), it outlived HBC until IOS reloaded,
 // and on the bench Wii HBC 1.10.22 with its avatar then hung 20 to 50 s into
-// the next run (twice, right after Save Mii faces; never after a power cycle).
+// the next run (twice, right after Save Wii Menu art; never after a power cycle).
 static u16 mem2_prot;
 
 bool nand_ahbprot(void) {

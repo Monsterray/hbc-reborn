@@ -9,7 +9,7 @@
 //
 //   1. mii_res_load: the face models, RFL_Res.dat. They are Nintendo's, so
 //      HBC never ships them: the user saves the Wii's own copy to the SD card
-//      with HOME > HBC > Save Mii faces (miires.c), and every app reads that.
+//      with HOME > HBC > Save Wii Menu art (miires.c), and every app reads that.
 //   2. mii_db_load and mii_db_get: the Mii, from the Mii Channel's database.
 //   3. mii_model_build: shapes, face textures for all seven expressions
 //      (the playground shows each), a body; then mii_body_load and
@@ -83,7 +83,7 @@ static u8 stack[AV_STACK] ATTRIBUTE_ALIGN(32);
 static gfx_entity entity;
 static mii_pose pose;   // this frame's, from avatar_frame() for avatar_draw()
 static gfx_queue_entry entry;
-// The Mii Channel's effects (sdk/mii's player), when Save Mii faces saved
+// The Mii Channel's effects (sdk/mii's player), when Save Wii Menu art saved
 // them: loaded with the first body, kept for every Mii after (a reload
 // only clears what is playing, fx_reset).
 static mii_fx fx;
@@ -156,7 +156,7 @@ static void *loader_body(void *arg) {
 	(void) arg;
 	bootlog_thread("avatar");
 	// HBC mounts its devices as it starts: while the card is not mounted yet,
-	// try for a minute. A mounted card without the file (no Save Mii faces
+	// try for a minute. A mounted card without the file (no Save Wii Menu art
 	// yet) is an answer, not a wait. Every sleep checks for avatar_deinit,
 	// which launching an app or exiting calls right away.
 	for (tries = 0; tries < 30 && !stopping; ++tries) {
@@ -177,7 +177,7 @@ static void *loader_body(void *arg) {
 		return NULL;
 	}
 	if (r < 0) {
-		hlog("Avatar: no Mii faces (%s): HOME > HBC > Save Mii faces\n", mii_strerror(r));
+		hlog("Avatar: no Mii faces (%s): HOME > HBC > Save Wii Menu art\n", mii_strerror(r));
 		state = AV_NONE;
 		return NULL;
 	}
@@ -199,7 +199,7 @@ static void *loader_body(void *arg) {
 		state = AV_NONE;
 		return NULL;
 	}
-	// The Wii's own body for this Mii, if Save Mii faces saved them; else
+	// The Wii's own body for this Mii, if Save Wii Menu art saved them; else
 	// the library's.
 	anim_wait = anim_greet = 0;
 	if (!fx_ok && mii_fx_load(&fx, NULL, NULL) >= 0) {

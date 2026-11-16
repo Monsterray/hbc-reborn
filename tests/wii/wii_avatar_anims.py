@@ -87,7 +87,7 @@ def main():
         av = avatar(wii)
         if not av.get("anims"):
             ok, text = hbc.mii_faces(wii)
-            print(f"no Mii Channel body yet; Save Mii faces: {text}", flush=True)
+            print(f"no Mii Channel body yet; Save Wii Menu art: {text}", flush=True)
             time.sleep(3)
             av = avatar(wii)
         names = sys.argv[1:] or [n for n in av.get("anims", []) if n not in SKIP]
