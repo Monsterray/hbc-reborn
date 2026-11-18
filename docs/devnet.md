@@ -27,7 +27,7 @@ closes without sending anything costs between nothing and 2 s.
 Every request starts with a 16-byte header whose first four bytes select the
 request. Integers are big-endian. One request per connection; HBC closes the
 connection after its reply. A probe must send a header: a bare
-connect-and-close holds the loader for its 10 s receive timeout.
+connect-and-close costs up to 2 s (see above).
 
 Replies to `HBCS`, `HBCF` and `HBCN` start with an 8-byte header:
 
@@ -446,7 +446,7 @@ thread for the whole transfer.
 Incompressible data is bound by the IOS network stack: about 1.35 MB/s
 received and 0.63 MB/s sent. Larger IOS blocks helped (4 KiB to 16 KiB,
 libogc's heap limit, raised uploads from 0.67 to 0.94 MB/s); socket buffer
-sizes, blocking receives, and zlib level 6 did not. Before 1.2.3 the loader
+sizes, blocking receives, and zlib level 6 did not. Before 1.3.0 the loader
 slept 20 ms whenever IOS had no data ready and uploads ran at 0.62 MB/s.
 
 ### Network log
@@ -520,7 +520,8 @@ An app linked with [`sdk/hbc_agent`](../sdk/hbc_agent/README.md) answers on port
 | `HAXX` | closes the connection without reading, then exits to HBC: the upload fails once, and the retry reaches HBC |
 
 The agent is HBC's own `devfile.c`, `devstream.c` and `tcp.c` built into a
-library, with two transfer slots instead of four and a 16 KiB worker stack.
+library, with two transfer slots instead of four, a 12 KiB worker stack and a 4 KiB
+watchdog stack (`AGENT_STACK` and `WATCHDOG_STACK` in `sdk/hbc_agent/agent.c`).
 Its thread runs at priority 40 (libogc's main thread runs at 64) and at 48
 during a transfer, and it frees its transfer buffers after each request.
 
