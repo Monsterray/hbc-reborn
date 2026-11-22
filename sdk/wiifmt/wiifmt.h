@@ -78,7 +78,6 @@ typedef struct {
 	uint32_t nodes;      /* offset of the node table */
 	uint32_t count;      /* nodes, the root included */
 	uint32_t names;      /* offset of the name table */
-	uint32_t data_base;  /* added to file offsets (0 for ordinary archives) */
 } wf_u8;
 
 typedef struct {

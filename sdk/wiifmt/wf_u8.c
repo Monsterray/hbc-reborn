@@ -3,8 +3,9 @@
  *
  * Header: 0x55AA382D, the node table's offset (0x20), the size of the nodes
  * and names, the data's offset. Nodes are 12 bytes: type (0 file, 1 folder),
- * a 24-bit name offset, then a file's data offset and size, or a folder's
- * parent and the number one past its last node. Node 0 is the root.
+ * a 24-bit name offset, then a file's data offset (from the archive's start,
+ * not from the header's data offset) and size, or a folder's parent and the
+ * number one past its last node. Node 0 is the root.
  */
 
 #include <ctype.h>
@@ -55,7 +56,7 @@ static const char *name_of(const wf_u8 *a, uint32_t i) {
 
 static int file_of(const wf_u8 *a, uint32_t i, const uint8_t **data, uint32_t *size) {
 	const uint8_t *e = node(a, i);
-	uint32_t off = be32(e + 4) + a->data_base, len = be32(e + 8);
+	uint32_t off = be32(e + 4), len = be32(e + 8);
 
 	if (off > a->size || len > a->size - off)
 		return WF_E_SHORT;
