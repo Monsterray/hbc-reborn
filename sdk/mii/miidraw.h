@@ -4,7 +4,7 @@
  * sdk/mii, with mii.h. MIIDRAW_VERSION below.
  *
  *   mii_res_load(&res, NULL)      the face models: RFL_Res.dat, which the
- *                                 user saves to sd:/mii with HBC's HOME >
+ *                                 user saves to sd:/wiimenu/mii with HBC's HOME >
  *                                 HBC > Save Wii Menu art (never ship it)
  *   mii_model_make(&res, &m, ...) one Mii, built: its head's shapes placed
  *                                 as the Wii places them, its face drawn for
@@ -65,8 +65,11 @@
 #ifndef MIIDRAW_H
 #define MIIDRAW_H
 
+#include <errno.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <string.h>
 
 #include "mii.h"
 
@@ -79,8 +82,27 @@
 extern "C" {
 #endif
 
-#define MIIDRAW_VERSION "1.5.1"   /* 1.1.0 (HBC 1.11.0): the Wii's body, mii_view; 1.1.1: its depth; 1.2.0 (HBC 1.12.0): crowds; 1.2.1: levels by eye, hair whole; 1.3.0: animations loop or play once (mii_anim_frame), 4-byte rotation keys (bodyWallow); 1.4.0: the Mii Channel's look (env shading, the shadow, faces for the animations); 1.4.1: the C matrix product, not libogc's paired-single one; 1.5.0: Z writes left on (the effects, GPU faces: a crowd in the clear colour), mii_fx_place_in, mii_fx_state.replaced, pose.reuse for mii_body_pose and mii_fx_place; 1.5.1: the shadow on the floor at every height and build, not lifted with the feet */
-#define MII_RES_PATH "sd:/mii/RFL_Res.dat"
+#define MIIDRAW_VERSION "1.6.0"   /* 1.6.0 (HBC 1.16.2): the files in sd:/wiimenu/mii, with sd:/mii as the fallback (mii_art_fopen); 1.1.0 (HBC 1.11.0): the Wii's body, mii_view; 1.1.1: its depth; 1.2.0 (HBC 1.12.0): crowds; 1.2.1: levels by eye, hair whole; 1.3.0: animations loop or play once (mii_anim_frame), 4-byte rotation keys (bodyWallow); 1.4.0: the Mii Channel's look (env shading, the shadow, faces for the animations); 1.4.1: the C matrix product, not libogc's paired-single one; 1.5.0: Z writes left on (the effects, GPU faces: a crowd in the clear colour), mii_fx_place_in, mii_fx_state.replaced, pose.reuse for mii_body_pose and mii_fx_place; 1.5.1: the shadow on the floor at every height and build, not lifted with the feet */
+/* Where HBC's HOME > HBC > Save Wii Menu art puts the Wii's own Mii files
+ * (HBC 1.16.2 on). Older HBCs used MII_OLD_DIR: mii_art_fopen falls back to
+ * it, so a card saved before still works. */
+#define MII_ART_DIR "sd:/wiimenu/mii"
+#define MII_OLD_DIR "sd:/mii"
+#define MII_RES_PATH MII_ART_DIR "/RFL_Res.dat"
+
+/* fopen(path, "rb"); a file in MII_ART_DIR that is not there is looked for
+ * under the same name in MII_OLD_DIR. NULL with errno set when neither is. */
+static inline FILE *mii_art_fopen(const char *path) {
+	static const char dir[] = MII_ART_DIR "/";
+	char old[160];
+	FILE *f = fopen(path, "rb");
+
+	if (f || (errno != ENOENT && errno != ENOTDIR) || strncmp(path, dir, sizeof(dir) - 1) ||
+			strlen(path) - (sizeof(dir) - 1) >= sizeof(old) - sizeof(MII_OLD_DIR "/"))
+		return f;
+	snprintf(old, sizeof(old), MII_OLD_DIR "/%s", path + sizeof(dir) - 1);
+	return fopen(old, "rb");
+}
 
 /* ---- The face models ----------------------------------------------------- */
 
@@ -111,8 +133,8 @@ void mii_res_free(mii_res *res);
  * hands, and the trousers) and 21 animations (bodyWait, bodyGreeting,
  * bodyWalk, bodyRun, bodyTalk, ...). Without them mii_model_make builds a
  * body of its own. */
-#define MII_BODY_MALE_PATH "sd:/mii/maleBody.brres"
-#define MII_BODY_FEMALE_PATH "sd:/mii/femaleBody.brres"
+#define MII_BODY_MALE_PATH MII_ART_DIR "/maleBody.brres"
+#define MII_BODY_FEMALE_PATH MII_ART_DIR "/femaleBody.brres"
 #define MII_BODY_BONES 32
 #define MII_PALETTES 4
 #define MII_BODY_ANIMS 32
@@ -580,7 +602,7 @@ void mii_model_bounds(const mii_model *model, int head_only, float *top, float *
 
 /* The Mii Channel's particle effects: effect_nigaoe.breff (the emitters) and
  * effect_nigaoe.breft (their textures), in its Character.szs. Nintendo's,
- * like the bodies: the user copies their own to sd:/mii, never ship them.
+ * like the bodies: the user copies their own to sd:/wiimenu/mii, never ship them.
  * 14 emitters: Nc_sneeze01 (the splash of a sneeze), Nc_talk01 (speech
  * balloons; it starts nc_talk01_b three times), Nc_bodyslip01,
  * Nc_run_smoke01, Nc_slapsmoke01 and 02 (dust), Nc_zzz01 (a Z rising every
@@ -608,8 +630,8 @@ void mii_model_bounds(const mii_model *model, int head_only, float *top, float *
  * Particles live in the world: moving the matrix (mii_fx_move) moves where
  * new ones start, not the ones already out. Fields with coord 0 (gravity,
  * vortex) push along the world's axes as given. */
-#define MII_FX_BREFF_PATH "sd:/mii/effect_nigaoe.breff"
-#define MII_FX_BREFT_PATH "sd:/mii/effect_nigaoe.breft"
+#define MII_FX_BREFF_PATH MII_ART_DIR "/effect_nigaoe.breff"
+#define MII_FX_BREFT_PATH MII_ART_DIR "/effect_nigaoe.breft"
 #define MII_FX_EMITTERS 256    /* emitters a file may hold */
 #define MII_FX_TEXTURES 32     /* textures a file may hold */
 #define MII_FX_TRACKS 16       /* curves per emitter, particle and emitter each */

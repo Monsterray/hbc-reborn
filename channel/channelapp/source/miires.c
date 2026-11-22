@@ -1,14 +1,17 @@
 // "Save Wii Menu art" (1.16.2; "Save Mii faces" before): copies the Wii's own
-// Mii models to sd:/mii for apps that draw Miis (docs/mii/rendering.md,
-// docs/mii/bodies.md, sdk/mii): the faces, RFL_Res.dat, from the Wii Menu,
-// and the bodies, maleBody.brres and femaleBody.brres, with its effects
-// (effect_nigaoe.breff and .breft, 1.12.2), from the Mii Channel. Also the
-// Wii Menu's pointer hands, layout/common/cursor.ash, copied as it is (an
-// ASH0-compressed U8 archive: the hands, their shadows, the player numbers
-// and the per-player layouts), for apps that draw the Menu's own pointers
-// (WiiStation). The files are
-// Nintendo's and stay on the user's own SD card; they are never shipped with
-// an app.
+// art to sd:/wiimenu (sd:/mii before 1.16.2), one folder per kind:
+//   mii/       the faces, RFL_Res.dat, from the Wii Menu, and the bodies,
+//              maleBody.brres and femaleBody.brres, with their effects
+//              (effect_nigaoe.breff and .breft), from the Mii Channel: for
+//              apps that draw Miis (docs/mii/rendering.md, sdk/mii)
+//   pointer/   the Wii Menu's pointer hands, layout/common/cursor.ash
+//   keyboard/  its software keyboard, layout/common/sofkeybd.ash (sdk/kbd)
+//   font/      the Wii's system font, wbf1.brfna (WiiBitmapFontType1, in a
+//              shared content of the Menu): the keyboard's labels
+// The Menu's files are copied as they are: the archives ASH0-compressed U8
+// of layouts and textures, the font a BRFNA (Huffman-packed glyph sheets). They are Nintendo's and stay on the user's own SD
+// card; they are never shipped with an app. A save also removes the copies
+// an older HBC left in sd:/mii.
 //
 // Both titles keep them in U8 archives inside their content files, and an
 // app cannot read any of them: ES_OpenTitleContent refuses another title's
@@ -40,11 +43,13 @@
 #define MAX_TABLE (256 * 1024)    // a U8 node and name table this big is not one
 #define MAX_RES (4 * 1024 * 1024)
 #define MAX_SZS (2 * 1024 * 1024)
-#define MAX_CURSOR (256 * 1024)   // 42,752 bytes in System Menu 4.3U
-#define DEST_DIR "sd:/mii"
-#define DEST DEST_DIR "/RFL_Res.dat"
-#define CURSOR_NAME "cursor.ash"
-#define CURSOR_DEST DEST_DIR "/" CURSOR_NAME
+#define MAX_ARC (2 * 1024 * 1024)       // a Menu archive, packed: 138,768 bytes at most in 4.3U
+#define MAX_UNPACKED (16 * 1024 * 1024) // unpacked: 1,338,848 at most in 4.3U
+#define MAX_FONT (4 * 1024 * 1024)      // wbf1.brfna: 1,839,732 bytes in 4.3U
+#define ART_DIR "sd:/wiimenu"
+#define MII_DIR ART_DIR "/mii"
+#define DEST MII_DIR "/RFL_Res.dat"
+#define OLD_DIR "sd:/mii"                 // before 1.16.2
 #define DEST_TMP_SUFFIX ".part"   // written whole, then renamed
 
 static mutex_t lock = LWP_MUTEX_NULL;
@@ -70,16 +75,22 @@ static bool res_ok(const u8 *d, u32 size) {
 	return true;
 }
 
-// cursor.ash: ASH0 (its unpacked size in the low 24 bits, at most a few
-// hundred KB; the second bit stream inside the file), or an uncompressed U8
-// archive in a Menu that keeps it so.
-static bool cursor_ok(const u8 *d, u32 size) {
+// A Menu archive (cursor.ash, sofkeybd.ash): ASH0 (its unpacked
+// size in the low 24 bits; the second bit stream inside the file), or an
+// uncompressed U8 archive in a Menu that keeps it so.
+static bool arc_ok(const u8 *d, u32 size) {
 	if (size >= 12 && !memcmp(d, "ASH0", 4)) {
 		u32 unpacked = be32(d + 4) & 0xffffff;
 
-		return unpacked > size && unpacked <= 4 * MAX_CURSOR && be32(d + 8) >= 12 && be32(d + 8) < size;
+		return unpacked > size && unpacked <= MAX_UNPACKED && be32(d + 8) >= 12 && be32(d + 8) < size;
 	}
 	return size >= 0x20 && be32(d) == U8_MAGIC;
+}
+
+// wbf1.brfna: an RFNA (a BRFNT with packed sheets), big-endian, its own
+// size in the header.
+static bool font_ok(const u8 *d, u32 size) {
+	return size >= 0x40 && !memcmp(d, "RFNA\xfe\xff", 6) && be32(d + 8) == size;
 }
 
 // A file wanted from a title's U8 archives: found when res is 0, with its
@@ -321,14 +332,19 @@ static s32 find_menu(want *w, int n) {
 	return res;
 }
 
+// dest (in a folder of ART_DIR) written whole, then renamed over the old
+// copy. 0, or why not.
 static s32 save(const char *dest, const u8 *data, u32 size) {
-	char part[64];
+	char part[64], dir[48];
 	FILE *f;
 	size_t n;
+	const char *slash = strrchr(dest, '/');
 
 	snprintf(part, sizeof(part), "%s" DEST_TMP_SUFFIX, dest);
+	snprintf(dir, sizeof(dir), "%.*s", slash ? (int) (slash - dest) : 0, dest);
 	app_entry_mount_for(dest);
-	mkdir(DEST_DIR, 0777);
+	mkdir(ART_DIR, 0777);
+	mkdir(dir, 0777);
 	f = fopen(part, "wb");
 	if (!f)
 		return errno ? -errno : -EIO;
@@ -383,7 +399,7 @@ static s32 find_bodies(u8 **szs, u32 *szs_size, char *where, size_t where_len) {
 }
 
 // Character.szs's male and female bodies, and its effects when it has
-// them, to sd:/mii; after the NAND check is back. 0, or why not.
+// them, to MII_DIR; after the NAND check is back. 0, or why not.
 static s32 save_bodies(const u8 *szs, u32 szs_size) {
 	static const char *files[] = { "maleBody.brres", "femaleBody.brres" };
 	static const char *effects[] = { "effect_nigaoe.breff", "effect_nigaoe.breft" };
@@ -400,14 +416,14 @@ static s32 save_bodies(const u8 *szs, u32 szs_size) {
 			r = -EINVAL;
 			break;
 		}
-		snprintf(dest, sizeof(dest), DEST_DIR "/%s", files[k]);
+		snprintf(dest, sizeof(dest), MII_DIR "/%s", files[k]);
 		r = save(dest, arc + off, len);
 	}
 	// Its effects too (sneezes, talk balloons, smoke: sdk/mii's player),
 	// when this Mii Channel has them; the bodies do without.
 	for (k = 0; k < 2 && !r; ++k) {
 		if (find_mem(arc, arc_size, effects[k], &off, &len) && len >= 16 && !memcmp(arc + off, "REF", 3)) {
-			snprintf(dest, sizeof(dest), DEST_DIR "/%s", effects[k]);
+			snprintf(dest, sizeof(dest), MII_DIR "/%s", effects[k]);
 			save(dest, arc + off, len);
 		}
 	}
@@ -415,18 +431,45 @@ static s32 save_bodies(const u8 *szs, u32 szs_size) {
 	return r;
 }
 
+// The copies an older HBC (1.16.1 and before) left in sd:/mii, once their
+// new ones are saved; then sd:/mii itself, if nothing else is in it.
+static void remove_old(bool mii, bool bodies, bool pointers) {
+	static const char *const mii_files[] = { "RFL_Res.dat", NULL };
+	static const char *const body_files[] = { "maleBody.brres", "femaleBody.brres",
+											  "effect_nigaoe.breff", "effect_nigaoe.breft", NULL };
+	static const char *const pointer_files[] = { "cursor.ash", NULL };
+	const char *const *lists[] = { mii ? mii_files : NULL, bodies ? body_files : NULL,
+								   pointers ? pointer_files : NULL };
+	char path[48];
+	int k, i;
+
+	for (k = 0; k < 3; ++k)
+		for (i = 0; lists[k] && lists[k][i]; ++i) {
+			snprintf(path, sizeof(path), OLD_DIR "/%s", lists[k][i]);
+			unlink(path);
+		}
+	rmdir(OLD_DIR);   // fails, and stays, while anything else is there
+}
+
 s32 miires_save(char *msg, size_t len) {
-	enum { FACES, POINTERS };
-	want w[] = {
+	enum { FACES, POINTERS, KEYBOARD, FONT, WANTS };
+	// The Menu's files other than the faces are extra: without any of them
+	// the rest still save.
+	want w[WANTS] = {
 		{ "RFL_Res.dat", MAX_RES, res_ok, NULL, 0, -ENOENT, "" },
-		// The pointers are extra: without them the faces still save.
-		{ CURSOR_NAME, MAX_CURSOR, cursor_ok, NULL, 0, -ENOENT, "" },
+		{ "cursor.ash", MAX_ARC, arc_ok, NULL, 0, -ENOENT, "" },
+		{ "sofkeybd.ash", MAX_ARC, arc_ok, NULL, 0, -ENOENT, "" },
+		{ "wbf1.brfna", MAX_FONT, font_ok, NULL, 0, -ENOENT, "" },
 	};
-	char body_where[48] = "";
+	static const char *const dests[WANTS] = { DEST, ART_DIR "/pointer/cursor.ash",
+											  ART_DIR "/keyboard/sofkeybd.ash", ART_DIR "/font/wbf1.brfna" };
+	static const char *const what[WANTS] = { "faces", "pointers", "keyboard", "font" };
+	char body_where[48] = "", got[48] = "", missing[48] = "";
 	u8 *szs = NULL;
 	u32 szs_size = 0, level;
-	s32 res, bodies = -ENOENT, cursors;
+	s32 res, bodies = -ENOENT, saved[WANTS];
 	u64 t0 = gettime();
+	int k;
 
 	_CPU_ISR_Disable(level);
 	if (lock == LWP_MUTEX_NULL)
@@ -444,34 +487,51 @@ s32 miires_save(char *msg, size_t len) {
 	}
 	// Only the NAND reads run with the check lifted; the SD writes and the
 	// Yaz0 unpacking come after it is back.
-	res = find_menu(w, 2);
+	res = find_menu(w, WANTS);
 	if (!res)
 		res = w[FACES].res;
 	if (!res)
 		bodies = find_bodies(&szs, &szs_size, body_where, sizeof(body_where));
 	nand_relock();
 
-	cursors = w[POINTERS].res ? w[POINTERS].res : save(CURSOR_DEST, w[POINTERS].data, w[POINTERS].size);
-	if (!bodies)
+	for (k = 0; k < WANTS; ++k)
+		saved[k] = w[k].res ? w[k].res : save(dests[k], w[k].data, w[k].size);
+	if (!res && !bodies)
 		bodies = save_bodies(szs, szs_size);
-	if (res == -ENOENT)
-		snprintf(msg, len, "No Mii faces in the System Menu%s", cursors ? "" : "; saved pointers");
-	else if (res)
+	if (!res && saved[FACES])
+		res = saved[FACES];
+	if (!res)
+		remove_old(true, !bodies, !saved[POINTERS]);
+	else if (!saved[POINTERS])
+		remove_old(false, false, true);
+
+	// "sd:/wiimenu: saved faces, bodies, pointers, keyboard, font", or what
+	// is missing: 63 characters at most.
+	for (k = 0; k < WANTS; ++k) {
+		char *list = saved[k] ? missing : got;
+
+		snprintf(list + strlen(list), sizeof(got) - strlen(list), "%s%s", list[0] ? ", " : "", what[k]);
+		if (k == FACES) {
+			list = bodies ? missing : got;
+			snprintf(list + strlen(list), sizeof(got) - strlen(list), "%s%s", list[0] ? ", " : "", "bodies");
+		}
+	}
+	if (res == -ENOENT && w[FACES].res)
+		snprintf(msg, len, "No Mii faces in the System Menu%s%s", got[0] ? "; saved " : "", got);
+	else if (res && w[FACES].res)
 		snprintf(msg, len, "Mii faces: could not read the System Menu (%d)", (int) res);
-	else if ((res = save(DEST, w[FACES].data, w[FACES].size)))
+	else if (res)
 		snprintf(msg, len, "Mii faces: could not write " DEST " (%d)", (int) res);
 	else
-		snprintf(msg, len, "Saved Mii faces%s%s to " DEST_DIR, bodies ? "" : ", bodies",
-				 cursors ? "" : ", pointers");
-	if (!res && (bodies || cursors))
-		snprintf(msg + strlen(msg), len - strlen(msg), "; no %s%s%s", bodies ? "bodies" : "",
-				 bodies && cursors ? " or " : "", cursors ? "pointers" : "");
-	hlog("Wii Menu art: %s in %u ms (faces %s%s; bodies %d%s%s; pointers %d%s%s)\n", msg,
-		 (unsigned) ticks_to_millisecs(gettime() - t0), w[FACES].where[0] ? "from " : "", w[FACES].where,
-		 (int) bodies, body_where[0] ? ", from " : "", body_where, (int) cursors,
-		 w[POINTERS].where[0] ? ", from " : "", w[POINTERS].where);
-	free(w[FACES].data);
-	free(w[POINTERS].data);
+		snprintf(msg, len, ART_DIR ": saved %s%s%s", got, missing[0] ? "; no " : "", missing);
+
+	hlog("Wii Menu art: %s in %u ms (faces %s%s; bodies %d%s%s; pointers %d, keyboard %d, font %d%s%s)\n",
+		 msg, (unsigned) ticks_to_millisecs(gettime() - t0), w[FACES].where[0] ? "from " : "",
+		 w[FACES].where, (int) bodies, body_where[0] ? ", from " : "", body_where, (int) saved[POINTERS],
+		 (int) saved[KEYBOARD], (int) saved[FONT], w[KEYBOARD].where[0] ? ", keyboard from " : "",
+		 w[KEYBOARD].where);
+	for (k = 0; k < WANTS; ++k)
+		free(w[k].data);
 	free(szs);
 	LWP_MutexUnlock(lock);
 	return res;

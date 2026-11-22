@@ -893,7 +893,7 @@ int mii_body_load(mii_body *body, const char *path) {
 	if (!body)
 		return MII_E_ARG;
 	memset(body, 0, sizeof(*body));
-	f = fopen(path ? path : MII_BODY_MALE_PATH, "rb");
+	f = mii_art_fopen(path ? path : MII_BODY_MALE_PATH);
 	if (!f)
 		return errno == ENOENT || errno == ENOTDIR ? MII_E_NO_FILE : MII_E_IO;
 	if (fseek(f, 0, SEEK_END) || (size = ftell(f)) <= 0 || size > 0x1000000 || fseek(f, 0, SEEK_SET)) {

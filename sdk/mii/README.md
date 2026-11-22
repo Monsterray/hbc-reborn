@@ -34,7 +34,7 @@
 - **A Wii Remote's Miis.** It reads and writes the 10 Miis a Remote carries
   (`mii_remote_read()` and `mii_remote_write()`).
 - **Drawing.** It draws a Mii with GX: the head as the Wii draws it, from the
-  user's own face models (`sd:/mii/RFL_Res.dat`, saved with HOME > HBC > Save
+  user's own face models (`sd:/wiimenu/mii/RFL_Res.dat`, saved with HOME > HBC > Save
   Mii faces), all seven expressions, and a body, posed. Capture it into a
   texture with alpha, make a head icon, or draw it in your own 3D scene.
   HBC's avatar ([avatar.c](../../channel/channelapp/source/avatar.c)) is the
@@ -238,7 +238,7 @@ Declared in `miidraw.h`. Described under [Drawing Miis](#drawing-miis-miidraw).
 
 | Name | What it does |
 | --- | --- |
-| `mii_res_load(&res, path)`, `mii_res_attach`, `mii_res_free` | The face models (`RFL_Res.dat`; path `NULL`: `sd:/mii/RFL_Res.dat`). |
+| `mii_res_load(&res, path)`, `mii_res_attach`, `mii_res_free` | The face models (`RFL_Res.dat`; path `NULL`: `sd:/wiimenu/mii/RFL_Res.dat`). |
 | `mii_model_make(&res, &m, mask_size, &model)` | Builds a Mii with every expression. |
 | `mii_model_build(&res, &m, &opts, &model)` | The same with `mii_model_opts` (face size, expressions, cache, levels, GPU faces); `opts` NULL: 128 px, every expression. |
 | `mii_model_set_mask_size`, `mii_model_make_faces`, `mii_model_free`, `mii_mesh_free` | Resize a model's faces, draw its pending GPU faces, free it. |
@@ -256,7 +256,7 @@ Declared in `miidraw.h`, built from `miifx.c`.
 
 | Name | What it does |
 | --- | --- |
-| `mii_fx_load(&fx, breff_path, breft_path)`, `mii_fx_attach`, `mii_fx_free` | Read the Mii Channel's effect files (`NULL`: `sd:/mii/effect_nigaoe.*`). |
+| `mii_fx_load(&fx, breff_path, breft_path)`, `mii_fx_attach`, `mii_fx_free` | Read the Mii Channel's effect files (`NULL`: `sd:/wiimenu/mii/effect_nigaoe.*`). |
 | `mii_fx_find(&fx, name)` | An emitter by name (`"Nc_zzz01"`), or -1. |
 | `mii_fx_init(&fxs, &fx, seed)` | Starts a `mii_fx_state`. |
 | `mii_fx_play(&fxs, emitter, at)`, `mii_fx_move`, `mii_fx_stop`, `mii_fx_playing` | Start an emitter at a world matrix, follow, stop it, ask if it still runs. |
@@ -383,7 +383,7 @@ mii m;
 int ok;
 
 /* Once, outside the frame loop (about 0.1 s; any thread). */
-ok = mii_res_load(&res, NULL) == MII_OK;           /* sd:/mii/RFL_Res.dat */
+ok = mii_res_load(&res, NULL) == MII_OK;           /* sd:/wiimenu/mii/RFL_Res.dat */
 ok = ok && mii_get(0, &m) == MII_OK;               /* or any Mii you have */
 ok = ok && mii_model_make(&res, &m, 128, &model) == MII_OK;
 mii_res_free(&res);                                /* the model keeps what it needs */
@@ -412,13 +412,13 @@ if (ok) {
 
 - **The face models are the user's.** `RFL_Res.dat` is Nintendo's: never
   ship it. HBC's HOME > HBC > Save Wii Menu art (or `hbc.py mii-faces`) copies
-  the Wii's own to `sd:/mii/RFL_Res.dat`, where `mii_res_load(&res, NULL)`
+  the Wii's own to `sd:/wiimenu/mii/RFL_Res.dat`, where `mii_res_load(&res, NULL)`
   looks. An app cannot read the Wii Menu's copy itself. `MII_E_NO_FILE`
   means: ask the user to save it.
 - **The bodies and effects are the user's too.** Save Wii Menu art also copies
-  `maleBody.brres` and `femaleBody.brres` from the Mii Channel to `sd:/mii`.
+  `maleBody.brres` and `femaleBody.brres` from the Mii Channel to `sd:/wiimenu/mii`.
   The effect files (`effect_nigaoe.breff`, `effect_nigaoe.breft`) are
-  Nintendo's as well: the user copies their own to `sd:/mii`. Nothing ships
+  Nintendo's as well: the user copies their own to `sd:/wiimenu/mii`. Nothing ships
   them.
 
 ### Building a model
@@ -455,7 +455,7 @@ breathing, the expression. All zero stands still.
 
 ### The Wii's own bodies
 
-With `sd:/mii/maleBody.brres` and `femaleBody.brres`, `mii_body_load` reads
+With `sd:/wiimenu/mii/maleBody.brres` and `femaleBody.brres`, `mii_body_load` reads
 one and `mii_model_set_body` puts it under a model: Nintendo's skeleton, the
 shirt and trousers skinned on the GPU from the Mii Channel's own display
 lists (a matrix per bone a frame), and its animations. Pose it with
@@ -518,7 +518,7 @@ from running, slipping and landing, the Zzz of a nap, the sparkles of a
 favourite and of a changed face part. They are in its
 `Character.szs/effect` as `effect_nigaoe.breff` (14 emitters) and
 `effect_nigaoe.breft` (6 textures). These are Nintendo's, like the bodies:
-the user copies their own to `sd:/mii`, and nothing ships them.
+the user copies their own to `sd:/wiimenu/mii`, and nothing ships them.
 
 - `mii_fx_load` reads them. A `mii_fx_state` (about 25 KB, no allocation
   after that) plays up to 16 emitters and 128 particles; when it is full,
@@ -553,7 +553,7 @@ the user copies their own to `sd:/mii`, and nothing ships them.
 ```c
 static mii_fx fx;
 static mii_fx_state fxs;
-if (mii_fx_load(&fx, NULL, NULL) == MII_OK)      /* sd:/mii/effect_nigaoe.* */
+if (mii_fx_load(&fx, NULL, NULL) == MII_OK)      /* sd:/wiimenu/mii/effect_nigaoe.* */
     mii_fx_init(&fxs, &fx, 1);
 float head[3][4];
 mii_fx_place_in(&model, &pose, 1, place, head);  /* place: as mii_draw's, or NULL */

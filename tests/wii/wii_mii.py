@@ -20,7 +20,7 @@
             of data may differ (RFL leaves them too)
   draw [SLOT] sdk/mii's drawing: the Mii's icons (96 and 256 px, normal and
             smiling) and a full-body capture, checked by mii_app and saved
-            as PNGs in the run folder (needs sd:/mii/RFL_Res.dat)
+            as PNGs in the run folder (needs sd:/wiimenu/mii/RFL_Res.dat)
   crowd COUNTS [SECONDS] [MASK]
             sdk/mii's cost: COUNTS (e.g. 20,40,60) random Miis walking with the
             Mii Channel's bodies, SECONDS each, faces MASK px (64, 128): memory a
@@ -183,7 +183,7 @@ def main():
         ok = slot_change(ok and ok2, before, after)
     elif step == "draw":
         # sdk/mii's drawing on the Wii: icons (96 and 256 px) and a capture,
-        # from sd:/mii/RFL_Res.dat (Save Wii Menu art), as PNGs in the run folder.
+        # from sd:/wiimenu/mii/RFL_Res.dat (Save Wii Menu art), as PNGs in the run folder.
         ok = app_ok(run_app(out, "draw", *sys.argv[2:3], label="draw"))
         for name in ("icon_normal", "icon_smile", "icon_large", "body", *(f"body_lod{k}" for k in range(5)),
                      *(f"head_lod{k}" for k in range(5)), "face_cpu", "face_gpu"):

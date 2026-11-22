@@ -1,10 +1,12 @@
 // Copy NAND files to the SD card, read-only: for backing up and studying the
 // Wii Menu's data (the Message Board's cdb.vff, play_rec.dat).
 //
-// usage (argv from Wiiload): nandget.dol [--unlock] NAND-DIR [SD-DIR]
-//   copies every file in NAND-DIR (not subfolders) to SD-DIR, default
-//   sd:/nandget, and writes SD-DIR/result.txt: one line per file with its
-//   size or the ISFS error. Nothing on NAND is opened for writing.
+// usage (argv from Wiiload): nandget.dol [--unlock] NAND-DIR [SD-DIR [NAMES]]
+//   copies every file in NAND-DIR (not subfolders; up to MAX_FILES) to SD-DIR,
+//   default sd:/nandget, and writes SD-DIR/result.txt: one line per file with
+//   its size or the ISFS error. NAMES, a comma-separated list
+//   ("content.map,00000009.app"), copies only those (any folder size; the
+//   listing names every file). Nothing on NAND is opened for writing.
 //   --unlock lifts IOS's NAND permission check for the copy, as HBC's play
 //   log does (channel/channelapp/source/playtime.c), and puts it back after:
 //   that needs AHBPROT, and checks the patch on a real IOS.
@@ -26,6 +28,7 @@
 extern void __exception_setreload(int t);
 
 #define CHUNK (64 * 1024)
+#define MAX_FILES 512   // /shared1 held 99 on the bench Wii
 
 static FILE *report;
 
@@ -143,8 +146,8 @@ static void kd_resume(void) {
 }
 
 int main(int argc, char **argv) {
-	static char names[64 * 13] ATTRIBUTE_ALIGN(32);
-	const char *dir, *sd_dir;
+	static char names[MAX_FILES * 13] ATTRIBUTE_ALIGN(32);
+	const char *dir, *sd_dir, *only;
 	char nand[ISFS_MAXPATH + 16], sd[256];
 	u32 count = 0, i;
 	char *p;
@@ -171,6 +174,7 @@ int main(int argc, char **argv) {
 	}
 	dir = argc > 1 ? argv[1] : "/title/00000001/00000002/data";
 	sd_dir = argc > 2 ? argv[2] : "sd:/nandget";
+	only = argc > 3 ? argv[3] : NULL;
 	if (!fatInitDefault()) {
 		printf("nandget: no SD card\n");
 		sleep(5);
@@ -189,12 +193,23 @@ int main(int argc, char **argv) {
 			(unsigned) *(u32 *) 0x80003134);
 	}
 	r = ISFS_ReadDir(dir, NULL, &count);
-	if (r < 0 || count > 64) {
+	if (r < 0 || count > MAX_FILES) {
 		say("%s: readdir %d (count %u)\n", dir, (int) r, (unsigned) count);
 	} else if ((r = ISFS_ReadDir(dir, names, &count)) < 0) {
 		say("%s: readdir %d\n", dir, (int) r);
 	} else {
 		for (i = 0, p = names; i < count; ++i, p += strlen(p) + 1) {
+			if (only) {
+				const char *at = only;
+				size_t n = strlen(p);
+
+				while ((at = strstr(at, p)) && ((at != only && at[-1] != ',') || (at[n] && at[n] != ',')))
+					at += n;
+				if (!at) {
+					say("  %s (not asked for)\n", p);
+					continue;
+				}
+			}
 			if (snprintf(nand, sizeof(nand), "%s/%s", dir, p) >= (int) sizeof(nand) ||
 					snprintf(sd, sizeof(sd), "%s/%s", sd_dir, p) >= (int) sizeof(sd)) {
 				say("%s: name too long\n", p);

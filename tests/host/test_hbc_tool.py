@@ -67,7 +67,7 @@ class FakeHBC:
         self.version = "1.2.0"   # what HBCV answers
         self.attrs = {}          # path -> FAT attribute bits (op A, listings)
         self.full = set()        # paths whose put fails with ENOSPC
-        self.mii_faces = (0, b"Saved Mii faces to sd:/mii/RFL_Res.dat (671 KB)")  # HBCM's reply
+        self.mii_faces = (0, b"sd:/wiimenu: saved faces, bodies, pointers, keyboard, font")  # HBCM's reply
         self.lock = threading.Lock()
         threading.Thread(target=self.serve, daemon=True).start()
 
@@ -428,7 +428,7 @@ class HBCToolTest(unittest.TestCase):
 
     def test_mii_faces(self):
         self.fake.version = "1.10.20"
-        self.assertEqual(self.cli("mii-faces"), "Saved Mii faces to sd:/mii/RFL_Res.dat (671 KB)\n")
+        self.assertEqual(self.cli("mii-faces"), "sd:/wiimenu: saved faces, bodies, pointers, keyboard, font\n")
         # A failure prints HBC's own message and exits 1.
         self.fake.mii_faces = (-13, b"Wii Menu art: needs AHBPROT (HBC's own IOS)")
         try:
@@ -437,7 +437,7 @@ class HBCToolTest(unittest.TestCase):
             self.assertEqual(caught.exception.code, 1)
             self.assertEqual(hbc.mii_faces(WII), (False, "Wii Menu art: needs AHBPROT (HBC's own IOS)"))
         finally:
-            self.fake.mii_faces = (0, b"Saved Mii faces to sd:/mii/RFL_Res.dat (671 KB)")
+            self.fake.mii_faces = (0, b"sd:/wiimenu: saved faces, bodies, pointers, keyboard, font")
         # An HBC before 1.10.20 has no HBCM: refused before asking.
         self.fake.version = "1.10.19"
         with self.assertRaises(SystemExit):

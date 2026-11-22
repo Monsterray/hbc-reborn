@@ -582,7 +582,7 @@ fail:
 }
 
 static int read_file(const char *path, void **data, size_t *size) {
-	FILE *f = fopen(path, "rb");
+	FILE *f = mii_art_fopen(path);
 	long n;
 
 	*data = NULL;

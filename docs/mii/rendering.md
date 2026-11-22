@@ -405,7 +405,7 @@ So an SDK app gets the file only by one of these:
 
 **Chosen (2026-10-24): the user supplies the file, and HBC makes that one
 press.** HOME > HBC > Save Wii Menu art (`hbc.py mii-faces`) lifts the check
-for its reads only, copies the file to `sd:/mii/RFL_Res.dat` and puts the
+for its reads only, copies the file to `sd:/wiimenu/mii/RFL_Res.dat` and puts the
 check back ([the Mii guide](README.md#the-face-models-rfl_resdat)). SDK apps
 read the SD copy and never lift the check themselves.
 - **No resource**: a placeholder or a renderer of our own (step 5).

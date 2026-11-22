@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """HOME > HBC > Save Wii Menu art on a Wii, as a queue job: this tree's HBC
 (channel DOL, through the installed HBC) copies the Wii Menu's RFL_Res.dat
-to sd:/mii/RFL_Res.dat, the Mii Channel's maleBody.brres and
-femaleBody.brres and the Wii Menu's cursor.ash (1.16.2) beside it (`hbc.py
-mii-faces`, the button's request), twice;
+to sd:/wiimenu/mii/RFL_Res.dat, the Mii Channel's maleBody.brres and
+femaleBody.brres beside it, and the Wii Menu's cursor.ash (1.16.2),
+sofkeybd.ash and the system font wbf1.brfna (1.16.2) to sd:/wiimenu/pointer, keyboard and font
+(`hbc.py mii-faces`, the button's request), twice; an old sd:/mii/cursor.ash
+is removed, another file in sd:/mii kept;
 the copy is fetched to the job's run folder, checked with tools/mii_res.py
 and dumped there (OBJ, PNG). Then tests/apps/mii_res_probe shows IOS's NAND
 permission check is back: an app is refused /shared1 again.
@@ -45,6 +47,10 @@ def main():
     try:
         wii_checks.ensure_hbc(wii, str(snap))
         time.sleep(3)
+        # A copy an older HBC left in sd:/mii, and a file of someone else's
+        # there: the save removes the first and keeps the second (1.16.2).
+        hbc.put_file(wii, "sd:/mii/cursor.ash", b"old copy")
+        hbc.put_file(wii, "sd:/mii/keep.txt", b"not HBC's")
         for n in (1, 2):
             t0 = time.monotonic()
             ok, text = hbc.mii_faces(wii)
@@ -53,7 +59,7 @@ def main():
                 failed.append(f"save {n}: {text}")
         if not failed:
             dest = out / "RFL_Res.dat"
-            dest.write_bytes(hbc.get_file(wii, "sd:/mii/RFL_Res.dat"))
+            dest.write_bytes(hbc.get_file(wii, "sd:/wiimenu/mii/RFL_Res.dat"))
             data = dest.read_bytes()
             print(f"RFL_Res.dat: {len(data)} bytes, sha1 {hashlib.sha1(data).hexdigest()}", flush=True)
             try:
@@ -64,7 +70,7 @@ def main():
             # The Mii Channel's bodies, saved beside the faces (HBC 1.10.26 on).
             for name in ("maleBody.brres", "femaleBody.brres"):
                 try:
-                    body = hbc.get_file(wii, f"sd:/mii/{name}")
+                    body = hbc.get_file(wii, f"sd:/wiimenu/mii/{name}")
                 except hbc.HBCError as exc:
                     failed.append(f"{name}: {exc}")
                     continue
@@ -72,18 +78,36 @@ def main():
                 print(f"{name}: {len(body)} bytes, sha1 {hashlib.sha1(body).hexdigest()}", flush=True)
                 if body[:4] != b"bres" or len(body) < 100000:
                     failed.append(f"{name} is not a body model")
-            # The Wii Menu's pointer hands, as they are (HBC 1.16.2 on).
-            if "pointers" not in text.split(";")[0]:
-                failed.append(f"the message does not list the pointers: {text}")
+            # The Wii Menu's pointer hands, keyboard and font (1.16.2 on), as
+            # they are.
+            saved = text.split(";")[0]
+            for word, remote, low, high in (("pointers", "pointer/cursor.ash", 1024, 256 * 1024),
+                                            ("keyboard", "keyboard/sofkeybd.ash", 16 * 1024, 2 * 1024 * 1024),
+                                            ("font", "font/wbf1.brfna", 256 * 1024, 4 * 1024 * 1024)):
+                name = remote.split("/")[1]
+                if word not in saved:
+                    failed.append(f"the message does not list the {word}: {text}")
+                try:
+                    ash = hbc.get_file(wii, f"sd:/wiimenu/{remote}")
+                except hbc.HBCError as exc:
+                    failed.append(f"{name}: {exc}")
+                    continue
+                (out / name).write_bytes(ash)
+                print(f"{name}: {len(ash)} bytes, sha1 {hashlib.sha1(ash).hexdigest()}", flush=True)
+                if ash[:4] not in (b"ASH0", b"\x55\xaa\x38\x2d", b"RFNA") or not low < len(ash) <= high:
+                    failed.append(f"{name} is not an ASH0/U8 archive or RFNA font: {ash[:4]!r}, {len(ash)} bytes")
+            # The old copy is gone, the other file stays.
             try:
-                ash = hbc.get_file(wii, "sd:/mii/cursor.ash")
+                hbc.get_file(wii, "sd:/mii/cursor.ash")
+                failed.append("sd:/mii/cursor.ash is still there after the save")
+            except hbc.HBCError:
+                pass
+            try:
+                if hbc.get_file(wii, "sd:/mii/keep.txt") != b"not HBC's":
+                    failed.append("sd:/mii/keep.txt changed")
             except hbc.HBCError as exc:
-                failed.append(f"cursor.ash: {exc}")
-            else:
-                (out / "cursor.ash").write_bytes(ash)
-                print(f"cursor.ash: {len(ash)} bytes, sha1 {hashlib.sha1(ash).hexdigest()}", flush=True)
-                if ash[:4] not in (b"ASH0", b"\x55\xaa\x38\x2d") or not 1024 < len(ash) <= 256 * 1024:
-                    failed.append(f"cursor.ash is not an ASH0 or U8 archive: {ash[:4]!r}, {len(ash)} bytes")
+                failed.append(f"sd:/mii/keep.txt was removed: {exc}")
+            hbc.remove_one(wii, "sd:/mii/keep.txt", force=True)
     finally:
         # The probe, from this HBC: ends in the installed one through the stub.
         wm.launch(PROBE)

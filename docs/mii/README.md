@@ -429,7 +429,7 @@ An app cannot read it: `ES_OpenTitleContent` refuses the Wii Menu's contents
 So the user provides their own copy, and HBC makes that one press:
 
 - **HOME > HBC > Save Wii Menu art** (or `hbc.py mii-faces`, request `HBCM`)
-  copies it to `sd:/mii/RFL_Res.dat` (`channel/channelapp/source/miires.c`).
+  copies it to `sd:/wiimenu/mii/RFL_Res.dat` (`channel/channelapp/source/miires.c`).
   HBC lifts IOS's NAND permission check for the reads, as it does for the
   Message Board's play log (`nandperm.c`; it needs HBC's IOS, with
   AHBPROT), reads only the U8 header, its node table and the one file, and
@@ -439,7 +439,7 @@ So the user provides their own copy, and HBC makes that one press:
 - **The bodies too** (1.10.26): the same press copies the Mii Channel's
   (title 00010002-48414341) `maleBody.brres` and `femaleBody.brres` out of
   `Channel/Character.szs` (Yaz0, in a U8 archive in its content
-  `00000019.app` on the bench Wii) to `sd:/mii`: Nintendo's skeleton, the
+  `00000019.app` on the bench Wii) to `sd:/wiimenu/mii`: Nintendo's skeleton, the
   skinned shirt and trousers, and 21 animations
   ([bodies.md](bodies.md#3-the-mii-channels-body-model)).
   0.7 to 0.9 s for faces and bodies on the bench Wii. Without a Mii Channel
@@ -447,13 +447,22 @@ So the user provides their own copy, and HBC makes that one press:
 - **The Wii Menu's pointer hands too** (1.16.2): the same press copies the
   Menu's `layout/common/cursor.ash` as it is (ASH0-compressed U8: the
   pointing, grabbing and open hands, their shadows, the player numbers and
-  the per-player layouts) to `sd:/mii/cursor.ash`, for apps that draw the
+  the per-player layouts) to `sd:/wiimenu/pointer/cursor.ash`, for apps that draw the
   Menu's own pointers. One walk over the Menu's contents finds it and the
   faces together, each archive's node table read once; only the NAND reads
   run with the check lifted, the SD writes after it is back. Without it the
   faces still save, and the toast says "no pointers".
+- **Its keyboard and font, and one folder for all of it** (1.16.2): the
+  same walk also copies `layout/common/sofkeybd.ash` (the software
+  keyboard's layouts and textures, for `sdk/kbd`) and `wbf1.brfna` (the
+  Wii's system font, WiiBitmapFontType1, which the keyboard's labels use;
+  from a shared content of the Menu) as they are. Everything now goes under `sd:/wiimenu`, one
+  folder per kind (`mii`, `pointer`, `keyboard`, `font`). A save removes
+  the copies an older HBC left in `sd:/mii` (only HBC's own files; the folder
+  goes only when empty), and `sdk/mii` still finds a card saved before:
+  `mii_art_fopen` falls back to `sd:/mii`.
 - **Keep them on your own SD card.** The files are Nintendo's: an app
-  reads them from `sd:/mii` at run time and never ships them.
+  reads them from `sd:/wiimenu/mii` at run time and never ships them.
 - **`tools/mii_res.py`** lists a copy (`info`) and dumps every shape as OBJ
   and every texture as PNG (`dump`), for study. Its layout is in the
   research notes; `tests/host/test_mii_res.py` checks the tool on a synthetic

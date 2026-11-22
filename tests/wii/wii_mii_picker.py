@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """HBC's Mii picker on a Wii, as a queue job: this tree's HBC (channel DOL,
 through the installed HBC), with the Wii's own Mii database and the faces
-on its SD card (sd:/mii/RFL_Res.dat; `hbc.py mii-faces` first when they
+on its SD card (sd:/wiimenu/mii/RFL_Res.dat; `hbc.py mii-faces` first when they
 are missing). Nobody holds the Wii Remote, so HBC's menu is pressed from
 the PC (`hbc.py buttons`):
 

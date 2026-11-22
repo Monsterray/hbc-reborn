@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """HBC's avatar on a Wii, as a queue job: this tree's HBC (channel DOL,
 through the installed HBC), with the Wii's own Mii database and the faces
-on its SD card (sd:/mii/RFL_Res.dat: HOME > HBC > Save Wii Menu art, or
+on its SD card (sd:/wiimenu/mii/RFL_Res.dat: HOME > HBC > Save Wii Menu art, or
 `hbc.py mii-faces`, which this runs first when they are missing). Checks
 HBCS "avatar" (ready; the CPU time it takes; HBC at 60 frames a second
 for a minute) and saves a series of TV pictures (`hbc.py screen`) to the job's
@@ -47,7 +47,7 @@ def avatar(wii, seconds=60):
         time.sleep(1)
 
 
-BODIES = ("sd:/mii/maleBody.brres", "sd:/mii/femaleBody.brres")
+BODIES = ("sd:/wiimenu/mii/maleBody.brres", "sd:/wiimenu/mii/femaleBody.brres")
 
 
 def main():

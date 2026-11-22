@@ -23,7 +23,7 @@
 //                                  "hbc-reborn"): any mii.h field, name=TEXT,
 //                                  birthday=M/D, mingle=0|1
 //   mii_app.dol draw [SLOT]        sdk/mii's drawing: the Mii in SLOT (or the
-//                                  next one there) built from sd:/mii/
+//                                  next one there) built from sd:/wiimenu/mii/
 //                                  RFL_Res.dat, its icon (normal, smiling;
 //                                  and 256 px)
 //                                  and a full-body capture, saved as
@@ -630,7 +630,7 @@ static void draw_test(int slot) {
 	DCFlushRange(fifo, sizeof(fifo));   // .bss's zeros, cached: not over the commands later
 	GX_Init(fifo, sizeof(fifo));
 	if ((r = mii_res_load(&res, NULL)) < 0) {
-		result("mii_res_load sd:/mii/RFL_Res.dat (HOME > HBC > Save Wii Menu art)", r);
+		result("mii_res_load sd:/wiimenu/mii/RFL_Res.dat (HOME > HBC > Save Wii Menu art)", r);
 		return;
 	}
 	say("RFL_Res.dat: version %#x, %u bytes\n", res.version, (unsigned) res.size);
@@ -1721,7 +1721,7 @@ static void party_test(int seconds, int max, GXRModeObj *rmode) {
 		refresh = 30e6f / diff_usec(v0, gettime());
 	}
 	if ((r = mii_res_load(&res, NULL)) < 0) {
-		result("mii_res_load sd:/mii/RFL_Res.dat (HOME > HBC > Save Wii Menu art)", r);
+		result("mii_res_load sd:/wiimenu/mii/RFL_Res.dat (HOME > HBC > Save Wii Menu art)", r);
 		goto out;
 	}
 	if ((r = mii_db_load(&db)) < 0) {
@@ -2181,7 +2181,7 @@ static void sizes_test(int seconds, GXRModeObj *rmode) {
 	GX_SetPixelFmt(GX_PF_RGB8_Z24, GX_ZC_LINEAR);
 	GX_SetColorUpdate(GX_TRUE);
 	if ((r = mii_res_load(&res, NULL)) < 0) {
-		result("mii_res_load sd:/mii/RFL_Res.dat (HOME > HBC > Save Wii Menu art)", r);
+		result("mii_res_load sd:/wiimenu/mii/RFL_Res.dat (HOME > HBC > Save Wii Menu art)", r);
 		return;
 	}
 	if ((r = mii_db_load(&db)) < 0) {

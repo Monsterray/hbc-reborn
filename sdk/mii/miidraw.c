@@ -102,7 +102,7 @@ int mii_res_load(mii_res *res, const char *path) {
 	if (!res)
 		return MII_E_ARG;
 	memset(res, 0, sizeof(*res));
-	f = fopen(path ? path : MII_RES_PATH, "rb");
+	f = mii_art_fopen(path ? path : MII_RES_PATH);
 	if (!f)
 		return errno == ENOENT || errno == ENOTDIR ? MII_E_NO_FILE : MII_E_IO;
 	if (fseek(f, 0, SEEK_END) || (size = ftell(f)) <= 0 || size > 0x1000000 ||

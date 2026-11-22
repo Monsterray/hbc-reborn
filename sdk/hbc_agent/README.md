@@ -356,7 +356,7 @@ shuts the network down and joins it again (for a Wi-Fi connection that went
 stale), and Save Wii Menu art, which copies the Wii Menu's Mii face models
 (`RFL_Res.dat`) and the Mii Channel's male and female bodies with their
 animations (`maleBody.brres`, `femaleBody.brres`) and effects
-(`effect_nigaoe.breff`, `.breft`) to `sd:/mii` for apps that draw Miis
+(`effect_nigaoe.breff`, `.breft`) to `sd:/wiimenu/mii` for apps that draw Miis
 ([docs/mii/README.md](../../docs/mii/README.md#the-face-models-rfl_resdat)).
 
 When the network fails to start, HBC tries again by itself. Each start has 30

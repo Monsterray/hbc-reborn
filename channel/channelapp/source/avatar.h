@@ -8,7 +8,7 @@
 // The user's Mii, standing beside the app list (avatar.c).
 
 // Starts loading it in the background: the face models from
-// sd:/mii/RFL_Res.dat (HOME > HBC > Save Wii Menu art) and the Mii from the
+// sd:/wiimenu/mii/RFL_Res.dat (HOME > HBC > Save Wii Menu art) and the Mii from the
 // Wii's Mii Channel database. Without either, HBC shows no avatar.
 // mii_id: the creation ID (hex) of the Mii chosen in the picker, from
 // settings.xml; "" or NULL, or a Mii no longer there: the first favourite.
