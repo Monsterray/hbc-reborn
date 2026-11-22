@@ -154,7 +154,7 @@ Through the bench queue (see [CONTRIBUTING.md](../CONTRIBUTING.md#testing)). Tes
 | [`membench/`](apps/membench/) | Memory benchmark for HBC's transfer paths, printed over the network log. |
 | [`mii_app/`](apps/mii_app/) | Test app for sdk/mii on a Wii (tests/wii/wii_mii.py drives it). |
 | [`mii_res_probe/`](apps/mii_res_probe/) | Where is the Wii's Mii face resource (RFL_Res.dat), and can an app read it? |
-| [`nandget/`](apps/nandget/) | Copy NAND files to the SD card, read-only: for backing up and studying the Wii Menu's data (the Message Board's cdb.vff, play_rec.dat). |
+| [`nandget/`](apps/nandget/) | Copy NAND files to the SD card, read-only, any depth (`--depth N`, `--all`), with a `manifest.tsv` of every file and folder: size, owner, permissions, and whether an app can read it without `--unlock`. `nandget_job.py` runs it as a queue job, fetches the copy and checks every size (and /shared1 against content.map's SHA-1s). For backing up and studying the Wii's own data and mapping what apps can reach. |
 | [`nandput/`](apps/nandput/) | Put NAND files back from the SD card: the restore half of tests/apps/nandget, for undoing a test's writes to the Wii Menu's data (cdb.vff) or the WiiConnect24 mailboxes from a nandget backup. |
 | [`netblock/`](apps/netblock/) | Network block-size experiment: is the Wii's TCP throughput bound by the size of each IOS socket call? |
 | [`netlog_app/`](apps/netlog_app/) | Test app for the HBC network log: prints its arguments to the PC and exits. |

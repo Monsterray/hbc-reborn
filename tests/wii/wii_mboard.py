@@ -80,7 +80,7 @@ def _wiicap():
 
 
 CAPTURE = _wiicap()
-SD_BAK = "sd:/mbbak_"  # + the folder name: nandget makes one folder level only
+SD_BAK = "sd:/mbbak_"  # + the folder name
 WC24 = ("/shared2/wc24", "wc24", False)
 MBOX = ("/shared2/wc24/mbox", "mbox", False)
 MENU = ("/title/00000001/00000002/data", "menu", True)
