@@ -51,6 +51,7 @@ class FakeHBC:
         # acts as an older HBC that does not say.
         self.next_result = None
         self.keep_result = False  # an HBC that restarted: its counter is back at 0
+        self.reset_upload = False  # reset the connection of an upload after 1000 bytes
         self.upload = None
         self.requests = []  # (op, path) of every HBCF request
         self.truncate = False
@@ -224,6 +225,10 @@ class FakeHBC:
             self.reply(conn, 0)
         elif magic == b"HAXX":
             args_len, size, size_un = struct.unpack(">HII", hdr[6:16])
+            if self.reset_upload:   # an HBC that restarts mid-upload: the connection resets
+                self.recv(conn, 1000)
+                conn.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+                return
             data = self.recv(conn, size)
             args = self.recv(conn, args_len)
             self.uploads.append((zlib.decompress(data) if size_un else data, args))
@@ -402,6 +407,7 @@ class HBCToolTest(unittest.TestCase):
         self.fake.exits = 0
         self.fake.next_result = None
         self.fake.keep_result = False
+        self.fake.reset_upload = False
         self.fake.upload = None
         self.fake.no_rename = False
         self.fake.version = "1.2.0"
@@ -783,6 +789,24 @@ class HBCToolTest(unittest.TestCase):
         self.assertEqual(self.fake.uploads[-1][1], b"app.dol\0log-me\0-v\0\0")
         self.assertEqual(self.fake.log_ports[-1], 0)
         self.assertIsNone(self.fake.log)
+
+    def test_run_says_where_a_reset_upload_stopped(self):
+        app = self.tmp / "app.dol"
+        app.write_bytes(os.urandom(8 << 20))   # incompressible: more than the socket buffers hold
+        self.fake.reset_upload = True
+        with self.assertRaises(SystemExit) as caught:
+            self.cli("run", str(app))
+        msg = str(caught.exception)
+        self.assertEqual(caught.exception.code, msg)   # a message: exit status 1
+        self.assertRegex(msg, r"^hbc\.py: run failed while uploading \(stopped at \d+ of \d+ bytes\): "
+                              r"\w+Error: ")
+        self.assertEqual(self.fake.log_ports[-1], 0)
+
+    def test_run_names_the_timeout_stage(self):
+        app = self.tmp / "app.dol"
+        app.write_bytes(bytes(1024))
+        with self.assertRaisesRegex(SystemExit, "run failed while waiting for the app's log: HBCError"):
+            self.cli("--timeout", "0.2", "run", str(app))
 
     def test_run_unregisters_on_timeout(self):
         app = self.tmp / "app.dol"

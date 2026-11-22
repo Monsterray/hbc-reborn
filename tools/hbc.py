@@ -1349,10 +1349,11 @@ def upload_file(path):
 UPLOAD_YES = 1  # HBCA flag: install a ZIP without asking
 
 
-def send(wii, path, args, name=None, yes=False):
+def send(wii, path, args, name=None, yes=False, progress=None):
     """Wiiload path to HBC. `name` (default upload_name(path)) is what HBC's
     play log calls it, unless the app's own agent names it. `yes` installs a
-    ZIP without the question on the Wii (HBC 1.9.5 on)."""
+    ZIP without the question on the Wii (HBC 1.9.5 on). `progress`, a dict,
+    gets "total", "connected" and "sent" (bytes) for an error message."""
     data = read_file(path)
     # The PC has CPU to spare, and the Wii's inflate cost does not depend on the level.
     packed = zlib.compress(data, 9)
@@ -1377,8 +1378,17 @@ def send(wii, path, args, name=None, yes=False):
             request(wii, struct.pack(">4sHH", b"HBCA", len(label), flags), label)
         except HBCError:
             pass  # an HBC before 1.9.1 (or an agent app): no name, nothing else changes
+    body = memoryview(header + packed + argv)
+    if progress is not None:
+        progress["total"], progress["sent"] = len(body), 0
     with connect(wii) as conn:
-        conn.sendall(header + packed + argv)
+        if progress is None:
+            conn.sendall(body)
+            return
+        progress["connected"] = True
+        for at in range(0, len(body), 65536):
+            conn.sendall(body[at:at + 65536])
+            progress["sent"] = min(at + 65536, len(body))
 
 
 def upload_seq(wii):
@@ -1989,6 +1999,15 @@ def split_flags(cmd, args):
     return flags, rest
 
 
+def run_stage(stage, progress):
+    """`run`'s stage for an error line; an upload says how far it got."""
+    if stage.startswith("uploading") and progress.get("total"):
+        if not progress.get("connected"):
+            return "uploading (could not connect or send HBC's name)"
+        return f"uploading (stopped at {progress['sent']} of {progress['total']} bytes)"
+    return stage
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if not argv or argv[0] in ("-h", "--help", "help"):
@@ -2044,6 +2063,7 @@ def main(argv=None):
         if len(args) < n:
             raise SystemExit(f"usage: hbc.py {cmd} {usage}")
 
+    stage, progress = None, {}   # `run`: where it was, for the message of a failure
     try:
         if cmd == "version":
             text = version(wii)
@@ -2142,26 +2162,34 @@ def main(argv=None):
         elif cmd in ("run", "log"):
             if cmd == "run":
                 need(1, "FILE [ARG ...]")
+                stage = "connecting to HBC"
                 if exit_app(wii):
                     print("[hbc log] the running app exited to HBC", file=sys.stderr, flush=True)
                 if proto(wii) >= 3:
                     request(wii, b"HBCC")  # so a crash after this is this app's
+            stage = "starting the log server"
             server = LogServer(opts.log_port, wii if cmd == "run" else None)
             crashed = None
             try:
+                stage = "registering the log port with HBC"
                 server.register(wii)
                 print(f"[hbc log] listening on port {server.port}", file=sys.stderr, flush=True)
                 if cmd == "log":
+                    stage = "log"
                     server.serve()
                     return
                 threading.Thread(target=server.serve, args=(True,), daemon=True).start()
+                stage = "reading HBC's status before the upload"
                 before = upload_seq(wii)
-                send(wii, args[0], args[1:], flags.get("name"), flags.get("yes", False))
+                stage = "uploading (connecting)"
+                send(wii, args[0], args[1:], flags.get("name"), flags.get("yes", False), progress)
                 if before is not None:
+                    stage = "waiting for HBC's launch verdict"
                     result = check_outcome(upload_outcome(wii, before))
                     if result != "launched":
                         print(f"[hbc log] {result}", file=sys.stderr, flush=True)
                         return
+                stage = "waiting for the app's log"
                 deadline = time.monotonic() + opts.timeout
                 while not server.done.wait(0.5):  # short waits keep ^C working
                     if time.monotonic() >= deadline:
@@ -2284,6 +2312,9 @@ def main(argv=None):
             raise SystemExit(f"hbc.py: {exc.filename}: no such file or folder on this PC")
         raise SystemExit(f"hbc.py: {exc}")
     except (OSError, HBCError) as exc:
+        if cmd == "run" and stage:
+            raise SystemExit(f"hbc.py: run failed while {run_stage(stage, progress)}: "
+                             f"{type(exc).__name__}: {exc}")
         raise SystemExit(f"hbc.py: {exc}")
     except KeyboardInterrupt:
         pass
