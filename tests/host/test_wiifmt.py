@@ -1,0 +1,564 @@
+"""The format library (sdk/wiifmt) on files built here, and on damaged ones.
+
+Every reader gets a small file made by this test (no Nintendo files in the
+repository): the compressions with encoders written here, a U8 archive, TPLs
+in four formats, a font with all three character-map kinds, a layout with
+nested panes, and a BRRES with a TEX0. Each is then cut short and has bytes
+flipped at random: the readers must return an error or a result, never read
+outside the buffer (built with AddressSanitizer where the compiler has it).
+
+Set WIIFMT_SHARED1 to a dump of a Wii's /shared1 to also read its archives,
+fonts, layouts and the globe (the reference check against our Python readers
+lives with those files, outside the repository)."""
+
+import os
+import pathlib
+import random
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+
+root = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root / "tests" / "lib"))
+import testenv  # noqa: E402,F401
+import test_cdblog  # noqa: E402
+
+CC = test_cdblog.CC
+SDK = root / "sdk" / "wiifmt"
+E_FORMAT, E_SHORT, E_SPACE, E_NOTFOUND = -1, -2, -3, -4
+
+# ---- encoders (simple, greedy; enough to exercise every code path) ----
+
+
+def matches(data, i, window, max_len):
+    best = (0, 0)
+    for back in range(1, min(window, i) + 1):
+        n = 0
+        while n < max_len and i + n < len(data) and data[i + n] == data[i + n - back]:
+            n += 1
+        if n > best[0]:
+            best = (n, back)
+    return best
+
+
+def lz10(data):
+    out, i = bytearray([0x10]) + len(data).to_bytes(3, "little"), 0
+    while i < len(data):
+        flags, chunk = 0, bytearray()
+        for k in range(8):
+            if i >= len(data):
+                break
+            n, back = matches(data, i, 0x1000, 18)
+            if n >= 3:
+                flags |= 0x80 >> k
+                chunk += bytes([(n - 3) << 4 | (back - 1) >> 8, (back - 1) & 0xFF])
+                i += n
+            else:
+                chunk.append(data[i])
+                i += 1
+        out += bytes([flags]) + chunk
+    return bytes(out)
+
+
+def lz11(data):
+    out, i = bytearray([0x11]) + len(data).to_bytes(3, "little"), 0
+    while i < len(data):
+        flags, chunk = 0, bytearray()
+        for k in range(8):
+            if i >= len(data):
+                break
+            n, back = matches(data, i, 0x1000, 0x10110)
+            b = back - 1
+            if n >= 3:
+                flags |= 0x80 >> k
+                if n <= 0x10:
+                    chunk += bytes([(n - 1) << 4 | b >> 8, b & 0xFF])
+                elif n <= 0x110:
+                    m = n - 0x11
+                    chunk += bytes([m >> 4, (m & 0xF) << 4 | b >> 8, b & 0xFF])
+                else:
+                    m = n - 0x111
+                    chunk += bytes([0x10 | m >> 12, (m >> 4) & 0xFF, (m & 0xF) << 4 | b >> 8, b & 0xFF])
+                i += n
+            else:
+                chunk.append(data[i])
+                i += 1
+        out += bytes([flags]) + chunk
+    return bytes(out)
+
+
+def yaz0(data):
+    out, i = bytearray(b"Yaz0" + struct.pack(">I", len(data)) + bytes(8)), 0
+    while i < len(data):
+        code, chunk = 0, bytearray()
+        for k in range(8):
+            if i >= len(data):
+                break
+            n, back = matches(data, i, 0x1000, 0x111)
+            b = back - 1
+            if n >= 3:
+                if n <= 0x11:
+                    chunk += bytes([(n - 2) << 4 | b >> 8, b & 0xFF])
+                else:
+                    chunk += bytes([b >> 8, b & 0xFF, n - 0x12])
+                i += n
+            else:
+                code |= 0x80 >> k
+                chunk.append(data[i])
+                i += 1
+        out += bytes([code]) + chunk
+    return bytes(out)
+
+
+def huff8(data):
+    """Huffman 0x28 with a comb-shaped tree: the most frequent byte is "0", the
+    next "10", then "110", and so on; the last two share the deepest node.
+
+    The table: byte 0 is (its length / 2) - 1, the root is byte 1. A node byte
+    holds the distance to its children (in pairs, from the pair after its own)
+    and flags 0x80 / 0x40 (the left / right child is a symbol). In a comb each
+    node's children are the very next pair, so every distance is 0, and the
+    right child of each pair is the next node."""
+    syms = [c for c, _ in sorted(((c, data.count(c)) for c in set(data)), key=lambda x: -x[1])]
+    if len(syms) == 1:
+        syms.append((syms[0] + 1) & 0xFF)
+    table = bytearray([0])
+    for i in range(len(syms) - 1):          # node i sits at byte 2i+1; its children at 2i+2, 2i+3
+        last = i == len(syms) - 2
+        table.append(0x80 | (0x40 if last else 0))
+        if not last:
+            table.append(syms[i])           # left: a symbol; right: the next node (appended next)
+    table += bytes([syms[-2], syms[-1]])
+    if len(table) % 4:
+        table += bytes(4 - len(table) % 4)
+    table[0] = len(table) // 2 - 1
+    code = {s: [1] * i + [0] for i, s in enumerate(syms[:-1])}
+    code[syms[-1]] = [1] * (len(syms) - 1)
+    bits = []
+    for c in data:
+        bits += code[c]
+    while len(bits) % 32:
+        bits.append(0)
+    words = b"".join(struct.pack("<I", int("".join(map(str, bits[i:i + 32])), 2)) for i in range(0, len(bits), 32))
+    return bytes([0x28]) + len(data).to_bytes(3, "little") + bytes(table) + words
+
+
+class Bits:
+    def __init__(self):
+        self.bits = []
+
+    def put(self, v, n):
+        self.bits += [(v >> (n - 1 - k)) & 1 for k in range(n)]
+
+    def bytes(self):
+        b = self.bits + [0] * (-len(self.bits) % 32)
+        return b"".join(struct.pack(">I", int("".join(map(str, b[i:i + 32])), 2)) for i in range(0, len(b), 32))
+
+
+def ash0(data):
+    """ASH0 with a balanced 9-bit symbol tree over 512 leaves (8 bits of choice
+    give 256 literals; one more level reaches the 256 copy lengths) and a
+    balanced 11-bit distance tree over 2048 distances."""
+    def tree(bits, width, depth, prefix=0, d=0):
+        if d == depth:
+            bits.put(0, 1)
+            bits.put(prefix, width)
+            return
+        bits.put(1, 1)
+        tree(bits, width, depth, prefix << 1, d + 1)
+        tree(bits, width, depth, prefix << 1 | 1, d + 1)
+    a, b = Bits(), Bits()
+    tree(a, 9, 9)
+    tree(b, 11, 11)
+    i = 0
+    while i < len(data):
+        n, back = matches(data, i, 2048, 258)
+        if n >= 3:
+            a.put(0x100 + n - 3, 9)
+            b.put(back - 1, 11)
+            i += n
+        else:
+            a.put(data[i], 9)
+            i += 1
+    sa = a.bytes()
+    return b"ASH0" + struct.pack(">II", len(data), 12 + len(sa)) + sa + b.bytes()
+
+
+# ---- containers ----
+
+
+def u8(files):
+    """files: {"dir/name": bytes}; folders made from the paths, like the Wii's."""
+    tree = {}
+    for path, data in files.items():
+        node = tree
+        parts = path.split("/")
+        for p in parts[:-1]:
+            node = node.setdefault(p, {})
+        node[parts[-1]] = data
+    nodes, names = [], bytearray(b"\0")
+    blobs = []
+
+    def add(name, value, parent):
+        off = len(names)
+        names.extend(name.encode() + b"\0")
+        i = len(nodes)
+        if isinstance(value, dict):
+            nodes.append([1, off, parent, 0])
+            for k in sorted(value):
+                add(k, value[k], i)
+            nodes[i][3] = len(nodes)
+        else:
+            nodes.append([0, off, len(blobs), len(value)])
+            blobs.append(value)
+    nodes.append([1, 0, 0, 0])
+    for k in sorted(tree):
+        add(k, tree[k], 0)
+    nodes[0][3] = len(nodes)
+    head = 0x20 + 12 * len(nodes) + len(names)
+    data_at = (head + 0x3F) & ~0x3F
+    body, offs = bytearray(), []
+    for blob in blobs:
+        offs.append(data_at + len(body))
+        body += blob + bytes(-len(blob) % 32)
+    table = bytearray()
+    for kind, name, a, b in nodes:
+        if kind == 0:
+            a = offs[a]
+        table += bytes([kind]) + name.to_bytes(3, "big") + struct.pack(">II", a, b)
+    out = struct.pack(">IIII", 0x55AA382D, 0x20, len(table) + len(names), data_at) + bytes(16)
+    out += table + names
+    return bytes(out + bytes(data_at - len(out)) + body)
+
+
+def tile(w, h, fmt, texel):
+    """GX blocks of fmt from texel(x, y) -> bytes for one texel (16/32-bit) or
+    an int (4/8-bit)."""
+    bw, bh, bpp = {0: (8, 8, 4), 1: (8, 4, 8), 5: (4, 4, 16), 6: (4, 4, 32)}[fmt]
+    out = bytearray()
+    for by in range(0, h, bh):
+        for bx in range(0, w, bw):
+            if fmt == 0:
+                for y in range(8):
+                    for x in range(0, 8, 2):
+                        out.append(texel(bx + x, by + y) << 4 | texel(bx + x + 1, by + y))
+            elif fmt == 1:
+                out += bytes(texel(bx + x, by + y) for y in range(4) for x in range(8))
+            elif fmt == 5:
+                out += b"".join(texel(bx + x, by + y) for y in range(4) for x in range(4))
+            else:
+                px = [texel(bx + k % 4, by + k // 4) for k in range(16)]   # (r, g, b, a)
+                out += bytes(v for p in px for v in (p[3], p[0]))
+                out += bytes(v for p in px for v in (p[1], p[2]))
+    return bytes(out)
+
+
+def tpl(images):
+    """images: [(w, h, fmt, data)]."""
+    head = 12 + 8 * len(images)
+    out = bytearray(struct.pack(">III", 0x0020AF30, len(images), 12))
+    hdrs, datas = bytearray(), bytearray()
+    at_h = head
+    at_d = head + 0x24 * len(images)
+    at_d = (at_d + 31) & ~31
+    for i, (w, h, fmt, data) in enumerate(images):
+        out += struct.pack(">II", at_h + 0x24 * i, 0)
+    for i, (w, h, fmt, data) in enumerate(images):
+        hdrs += struct.pack(">HHIIIIIIfBBBB", h, w, fmt, at_d + len(datas), 1, 1, 1, 1, 0.0, 0, 0, 0, 0)
+        datas += data + bytes(-len(data) % 32)
+    out += hdrs
+    out += bytes(at_d - len(out))
+    return bytes(out + datas)
+
+
+def font(packed=False):
+    """A 2-sheet I4 font, 8x8 cells in a 2x2 grid per 32x32... (cells sit one
+    pixel apart): glyph g's texels all have value g + 1. Maps: 'A'-'D' direct
+    (glyphs 0-3), 'a','c' by table ('b' none), U+E042 -> 4 and U+3042 -> 7 as pairs."""
+    cw, ch, cols, rows, sw, sh, sheets = 8, 8, 2, 2, 24, 24, 2
+    sheet_size = sw * sh // 2
+    sheet_data = []
+    for s in range(sheets):
+        def texel(x, y, s=s):
+            c, r = x // (cw + 1), y // (ch + 1)
+            return (s * 4 + r * cols + c + 1) & 15 if c < cols and r < rows else 0
+        sheet_data.append(tile(sw, sh, 0, texel))
+    sections = []
+
+    def sec(tag, body):
+        body = body + bytes(-len(body) % 4)
+        sections.append([tag, body])
+    # placeholder offsets filled below
+    sec(b"FINF", bytes(24))
+    tglp_fixed = struct.pack(">BBBBIHHHHHH", cw, ch, 6, 8, sheet_size, sheets, 0, cols, rows, sw, sh)
+    sec(b"TGLP", tglp_fixed + bytes(4))
+    sec(b"CWDH", struct.pack(">HHI", 0, 7, 0) + b"".join(struct.pack(">bBB", -1 + g % 3, 6, 7 + g) for g in range(8)))
+    cmaps = [struct.pack(">HHHHI", 0x41, 0x44, 0, 0, 0) + struct.pack(">H", 0),
+             struct.pack(">HHHHI", 0x61, 0x63, 1, 0, 0) + struct.pack(">HHH", 5, 0xFFFF, 6),
+             struct.pack(">HHHHI", 0, 0xFFFF, 2, 0, 0) + struct.pack(">H", 2) + struct.pack(">HHHH", 0x3042, 7, 0xE042, 4)]
+    for c in cmaps:
+        sec(b"CMAP", c)
+    # lay out: header 16, then sections; sheets after the last section
+    at, starts = 16, []
+    for tag, body in sections:
+        starts.append(at)
+        at += 8 + len(body)
+    sheets_at = (at + 31) & ~31
+    data = starts[0] + 8
+    fin = struct.pack(">BBHbBBBIII", 1, 10, 3, 0, 5, 6, 1, starts[1] + 8, starts[2] + 8, starts[3] + 8)
+    sections[0][1] = fin + struct.pack(">BBBB", 9, 8, 7, 0) + bytes(24 - len(fin) - 4)
+    sections[1][1] = tglp_fixed + struct.pack(">I", sheets_at)
+    for k in range(3):
+        nxt = starts[4 + k] + 8 if k < 2 else 0
+        body = bytearray(sections[3 + k][1])
+        body[8:12] = struct.pack(">I", nxt)
+        sections[3 + k][1] = bytes(body)
+    del data
+    out = bytearray((b"RFNA" if packed else b"RFNT") + struct.pack(">HHIHH", 0xFEFF, 0x0104, 0, 16, len(sections)))
+    for tag, body in sections:
+        out += tag + struct.pack(">I", 8 + len(body)) + body
+    out += bytes(sheets_at - len(out))
+    for s in sheet_data:
+        if packed:
+            p = huff8(s)
+            out += struct.pack(">I", len(p)) + p
+        else:
+            out += s
+    out[8:12] = struct.pack(">I", len(out))
+    return bytes(out), sheet_data
+
+
+def pane(tag, name, extra=b"", flags=1, alpha=255, at=(0.0, 0.0), size=(10.0, 10.0)):
+    body = struct.pack(">BBBB", flags, 4, alpha, 0) + name.encode().ljust(16, b"\0") + bytes(8)
+    body += struct.pack(">10f", at[0], at[1], 0, 0, 0, 0, 1, 1, size[0], size[1]) + extra
+    return tag + struct.pack(">I", 8 + len(body)) + body
+
+
+def brlyt():
+    secs = [b"lyt1" + struct.pack(">IB3xff", 20, 1, 608.0, 456.0)]
+    names = [b"a.tpl\0", b"bee.tpl\0"]
+    tab, strs = bytearray(), bytearray()
+    for n in names:
+        tab += struct.pack(">II", 8 * len(names) + len(strs), 0)
+        strs += n
+    body = struct.pack(">HH", len(names), 0) + tab + strs
+    body += bytes(-len(body) % 4)
+    secs.append(b"txl1" + struct.pack(">I", 8 + len(body)) + body)
+    mat = b"mat_one".ljust(20, b"\0") + struct.pack(">4h4h4h", 0, 0, 0, 0, 300, 255, 128, -5, 1, 2, 3, 4)
+    mat += bytes(16) + struct.pack(">I", 1) + struct.pack(">HBB", 1, 1, 2)
+    body = struct.pack(">HH", 1, 0) + struct.pack(">I", 16) + mat
+    secs.append(b"mat1" + struct.pack(">I", 8 + len(body)) + body)
+    pic = struct.pack(">4IHBB", 0xFF0000FF, 0x00FF00FF, 0x0000FFFF, 0xFFFFFFFF, 0, 1, 0) + struct.pack(">8f", 0, 0, 1, 0, 0, 1, 1, 1)
+    text = "Hié".encode("utf-16-be") + b"\0\0"
+    txt = struct.pack(">HHHHBBxxI", len(text), len(text), 0, 0, 4, 1, 116) + struct.pack(">IIffff", 0x11223344, 0x55667788, 16.0, 18.0, 1.0, 2.0) + text
+    secs += [pane(b"pan1", "RootPane"), b"pas1" + struct.pack(">I", 8),
+             pane(b"pic1", "P_pic", pic, at=(5.0, -6.0)),
+             pane(b"pan1", "N_group"), b"pas1" + struct.pack(">I", 8),
+             pane(b"txt1", "T_text", txt), b"pae1" + struct.pack(">I", 8),
+             pane(b"bnd1", "B_bound", flags=0), b"pae1" + struct.pack(">I", 8)]
+    out = b"RLYT" + struct.pack(">HHIHH", 0xFEFF, 8, 0, 16, len(secs)) + b"".join(secs)
+    return out[:8] + struct.pack(">I", len(out)) + out[12:]
+
+
+def brres(tex_name, w, h, fmt, data):
+    tex = bytearray(b"TEX0" + bytes(0x3C))
+    tex += data
+    tex[4:8] = struct.pack(">I", len(tex))
+    tex[8:12] = struct.pack(">I", 1)
+    tex[0x10:0x14] = struct.pack(">I", 0x40)
+    tex[0x1C:0x28] = struct.pack(">HHII", w, h, fmt, 1)
+
+    def group(entries):          # [(name, data offset relative to the group)] -> bytes (names appended by caller)
+        return struct.pack(">II", 8 + 16 * (len(entries) + 1), len(entries)) + bytes(16)
+    # layout: header 16 | root tag 8 | root group (1 entry) | folder group (1 entry) | names | tex
+    root_g = 16 + 8
+    fold_g = root_g + 8 + 32
+    names_at = fold_g + 8 + 32
+    names = b"Textures(NW4R)\0" + tex_name.encode() + b"\0"
+    tex_at = (names_at + len(names) + 31) & ~31
+    out = bytearray(b"bres" + struct.pack(">HHIHH", 0xFEFF, 0, 0, 16, 1))
+    out += b"root" + struct.pack(">I", tex_at - 16)
+    out += struct.pack(">II", 40, 1) + bytes(16) + struct.pack(">HHHHII", 0, 0, 0, 0, names_at - root_g, fold_g - root_g)
+    out += struct.pack(">II", 40, 1) + bytes(16) + struct.pack(">HHHHII", 0, 0, 0, 0, names_at + 15 - fold_g, tex_at - fold_g)
+    out += names + bytes(tex_at - names_at - len(names))
+    out += tex
+    out[8:12] = struct.pack(">I", len(out))
+    return bytes(out)
+
+
+SAMPLE = (b"The Wii's own formats, read in place. " * 40 + bytes(range(256)) * 3 + b"abcabcabcabcabcabc" * 30
+          + bytes(300) + os.urandom(0) + b"end")
+
+
+@unittest.skipUnless(CC, "no C compiler")
+class WiifmtTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.dir = pathlib.Path(cls.tmp.name)
+        cls.exe = cls.dir / "wiifmt_host"
+        base = [CC, "-std=c99", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-D_CRT_SECURE_NO_WARNINGS",
+                "-I", str(SDK), str(root / "tests/host/wiifmt_host/main.c"), *map(str, sorted(SDK.glob("*.c"))),
+                "-o", str(cls.exe)]
+        # AddressSanitizer catches any read outside a buffer. Not every compiler
+        # has it, and on Windows the build can link yet not start (its runtime
+        # DLL is not on PATH): use it only when the program it makes runs.
+        asan = subprocess.run(base[:1] + ["-fsanitize=address"] + base[1:], capture_output=True).returncode == 0
+        if not asan or subprocess.run([str(cls.exe)], capture_output=True).returncode != 2:
+            subprocess.run(base, check=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def put(self, name, data):
+        p = self.dir / name
+        p.write_bytes(data)
+        return p
+
+    def run_host(self, *args, ok=True):
+        r = subprocess.run([str(self.exe), *map(str, args)], capture_output=True, text=True, timeout=60)
+        self.assertNotIn("AddressSanitizer", r.stderr)
+        if ok:
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return r.stdout
+
+    def test_compressions(self):
+        for name, enc, kind in (("lz10", lz10, 1), ("lz11", lz11, 2), ("yaz0", yaz0, 3), ("huff8", huff8, 4),
+                                ("ash0", ash0, 5), ("lz77magic", lambda d: b"LZ77" + lz10(d), 1)):
+            with self.subTest(name):
+                packed = self.put(name, enc(SAMPLE))
+                out = self.dir / (name + ".out")
+                self.assertEqual(self.run_host("unpack", packed, out).split(), [str(kind), str(len(SAMPLE))])
+                self.assertEqual(out.read_bytes(), SAMPLE)
+
+    def test_raw_is_copied(self):
+        raw = self.put("raw", b"\x55\xaa\x38\x2d plain")
+        out = self.dir / "raw.out"
+        self.assertEqual(self.run_host("unpack", raw, out).split()[0], "0")
+        self.assertEqual(out.read_bytes(), raw.read_bytes())
+
+    def test_u8(self):
+        files = {"arc/blyt/a.brlyt": b"RLYT one", "arc/timg/b.tpl": b"x" * 100, "top.txt": b"hi",
+                 "arc/timg/c.tpl": b"", "arc/anim/d.brlan": b"RLAN"}
+        arc = self.put("a.arc", u8(files))
+        listing = self.run_host("u8", arc).splitlines()
+        self.assertEqual(listing, ["arc/", "arc/anim/", "4 arc/anim/d.brlan", "arc/blyt/", "8 arc/blyt/a.brlyt",
+                                   "arc/timg/", "100 arc/timg/b.tpl", "0 arc/timg/c.tpl", "2 top.txt"])
+        out = self.dir / "got"
+        self.run_host("u8get", arc, "/ARC/timg/B.tpl", out)
+        self.assertEqual(out.read_bytes(), b"x" * 100)
+        self.assertIn("error u8get -4", self.run_host("u8get", arc, "arc/none", out, ok=False))
+        # an archive packed with LZ77 is opened through it
+        packed = self.put("a.lz", lz11(arc.read_bytes()))
+        self.assertEqual(self.run_host("u8", packed).splitlines(), listing)
+
+    def check_tex(self, name, w, h, fmt, data, want):
+        path = self.put(name, tpl([(w, h, fmt, data)]))
+        out = self.dir / (name + ".rgba")
+        self.assertEqual(self.run_host("tpl", path, 0, out).split(), [str(w), str(h), str(fmt)])
+        got = out.read_bytes()
+        for y in range(h):
+            for x in range(w):
+                self.assertEqual(tuple(got[(y * w + x) * 4:(y * w + x) * 4 + 4]), want(x, y), (name, x, y))
+
+    def test_textures(self):
+        w, h = 16, 12   # not whole blocks for every format: edges are cut
+        self.check_tex("i4", w, h, 0, tile(w, h, 0, lambda x, y: (x + y) & 15),
+                       lambda x, y: ((x + y) % 16 * 17,) * 4)
+        self.check_tex("i8", w, h, 1, tile(w, h, 1, lambda x, y: x * 16 + y), lambda x, y: (x * 16 + y,) * 4)
+
+        def c5a3(x, y):
+            return struct.pack(">H", 0x8000 | x << 10 | y << 5 | 31) if x % 2 else struct.pack(">H", 3 << 12 | x << 8 | y << 4 | 15)
+
+        def w5a3(x, y):
+            if x % 2:
+                return ((x << 3 | x >> 2), (y << 3 | y >> 2), 255, 255)
+            return (x * 17, y * 17, 255, 3 << 5 | 3 << 2 | 3 >> 1)
+        self.check_tex("rgb5a3", w, h, 5, tile(w, h, 5, c5a3), w5a3)
+        self.check_tex("rgba8", w, h, 6, tile(w, h, 6, lambda x, y: (x, y, x + y, 200)), lambda x, y: (x, y, x + y, 200))
+
+    def test_font(self):
+        for packed in (False, True):
+            with self.subTest(packed=packed):
+                data, sheets = font(packed)
+                path = self.put("f.brfn", data)
+                lines = self.run_host("font", path, "41", "44", "45", "61", "62", "63", "E042", "3042").splitlines()
+                self.assertIn("cell 8 8 sheet 24 24 fmt 0 sheets 2 grid 2 2 baseline 6 line 10 default 3", lines[0])
+                got = [ln.split()[:3] for ln in lines[1:]]
+                self.assertEqual(got, [["0041", "0", "1"], ["0044", "3", "1"], ["0045", "3", "0"], ["0061", "5", "1"],
+                                       ["0062", "3", "0"], ["0063", "6", "1"], ["E042", "4", "1"], ["3042", "7", "1"]])
+                # glyph 7: sheet 1, cell (1, 1): pixels (9, 9); widths from CWDH
+                self.assertEqual(lines[-1].split()[3:], ["0", "6", "14", "1", "9", "9"])
+                for i in range(2):
+                    out = self.dir / f"sheet{i}"
+                    self.run_host("fontsheet", path, i, out)
+                    self.assertEqual(out.read_bytes(), sheets[i])
+                self.assertIn("error sheet -4", self.run_host("fontsheet", path, 2, out, ok=False))
+
+    def test_layout(self):
+        out = self.run_host("lyt", self.put("l.brlyt", brlyt())).splitlines()
+        self.assertEqual(out[0], "layout 8 608 456 textures 2 fonts 0 materials 1")
+        self.assertEqual(out[1:3], ["texture 0 a.tpl", "texture 1 bee.tpl"])
+        self.assertEqual(out[3], "material 0 mat_one 00000000 ffff8000 01020304 maps 1/1/2")
+        panes = [ln.split() for ln in out[4:]]
+        self.assertEqual([(p[1], p[2], p[3], p[4]) for p in panes],
+                         [("0", "0", "-1", "RootPane"), ("1", "1", "0", "P_pic"), ("2", "0", "0", "N_group"),
+                          ("3", "2", "2", "T_text"), ("4", "4", "0", "B_bound")])
+        self.assertIn("at 5 -6", out[5])
+        self.assertTrue(out[7].endswith('font 0 size 18 text "Hi\\u00E9"'), out[7])
+        self.assertIn("vis 0", out[8])
+
+    def test_brres_tex0(self):
+        data = tile(8, 4, 1, lambda x, y: x * 30 + y)
+        b = self.put("t.brres", brres("tex_a", 8, 4, 1, data))
+        self.assertEqual(self.run_host("brres", b, "Textures(NW4R)").split(), [str(0x40 + len(data)), "tex_a"])
+        out = self.dir / "t.rgba"
+        self.assertEqual(self.run_host("tex0", b, "tex_a", out).split(), ["8", "4", "1"])
+        self.assertEqual(out.read_bytes()[4 * 9:4 * 9 + 4], bytes([31] * 4))   # (1, 1)
+        self.assertIn("error tex0 -4", self.run_host("tex0", b, "nope", out, ok=False))
+
+    def test_damaged_files(self):
+        """Every reader on cut and scrambled copies: no crash, no read outside."""
+        rnd = random.Random(1)
+        fnt, _ = font(True)
+        cases = [("unpack", lz10(SAMPLE)), ("unpack", lz11(SAMPLE)), ("unpack", yaz0(SAMPLE)),
+                 ("unpack", huff8(SAMPLE[:200])), ("unpack", ash0(SAMPLE[:300])),
+                 ("u8", u8({"a/b": b"12345", "c": b"x"})), ("tpl", tpl([(16, 12, 5, tile(16, 12, 5, lambda x, y: b"\x80\x00"))])),
+                 ("font", fnt), ("fontsheet", fnt), ("lyt", brlyt()),
+                 ("tex0", brres("t", 8, 4, 1, tile(8, 4, 1, lambda x, y: 1)))]
+        for cmd, good in cases:
+            for k in range(60):
+                bad = bytearray(good)
+                if k % 3 == 0:
+                    bad = bad[:rnd.randrange(len(bad))]
+                for _ in range(1 + k % 5):
+                    if bad:
+                        bad[rnd.randrange(len(bad))] = rnd.randrange(256)
+                path = self.put("bad", bytes(bad))
+                out = self.dir / "bad.out"
+                args = {"unpack": [path, out], "u8": [path], "tpl": [path, 0, out], "font": [path, "41", "E042"],
+                        "fontsheet": [path, 1, out], "lyt": [path], "tex0": [path, "t", out]}[cmd]
+                r = subprocess.run([str(self.exe), cmd, *map(str, args)], capture_output=True, text=True, timeout=60)
+                self.assertNotIn("AddressSanitizer", r.stderr, (cmd, k))
+                self.assertIn(r.returncode, (0, 1), (cmd, k, r.stderr[-500:]))
+
+
+    @unittest.skipUnless(os.environ.get("WIIFMT_SHARED1"), "set WIIFMT_SHARED1 to a /shared1 dump")
+    def test_real_files(self):
+        s1 = pathlib.Path(os.environ["WIIFMT_SHARED1"])
+        self.assertIn("HomeButton3/LZ77_homeBtn.arc", self.run_host("u8", s1 / "00000006.app"))
+        wbf1 = self.dir / "wbf1.brfna"
+        self.run_host("u8get", s1 / "00000003.app", "wbf1.brfna", wbf1)
+        self.assertEqual(self.run_host("font", wbf1, "E042").splitlines()[1].split()[:3], ["E042", "3824", "1"])
+        earth = self.dir / "earth.brres"
+        self.run_host("u8get", s1 / "00000007.app", "earth.brres.LZ", earth)
+        model = self.run_host("mdl0", earth, "earth")
+        self.assertEqual(model.count("\nshape "), 29)
+        self.assertIn("material 0 earth_mat_a1 xlu 0 cull 2 textures earth_a1", model)
+
+
+if __name__ == "__main__":
+    unittest.main()
