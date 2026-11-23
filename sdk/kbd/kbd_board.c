@@ -87,6 +87,8 @@ static void refresh(kbd *k) {
 	k->cands = 0;
 	if (!k->lex)
 		return;
+	if (!k->predict && k->lex->dict)
+		return;                          /* prediction switched off (the Wii's button) */
 	if (k->composing == KBD_PHONE_T9) {
 		k->cands = kbd_predict(k->lex, &k->typed, k->cand, KBD_CANDIDATES);
 		return;

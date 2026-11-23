@@ -203,7 +203,7 @@ typedef enum {
 	KBD_CAPS,
 	KBD_TO_QWERTY, KBD_TO_SYMBOLS, KBD_TO_PHONE,
 	KBD_NEXT_PAGE,    /* symbols: the other page */
-	KBD_PREDICT,      /* phone pad: T9 on or off */
+	KBD_PREDICT,      /* prediction on or off: T9 on the phone pad, completions on QWERTY */
 	KBD_CASE,         /* phone pad: abc, Abc, ABC in turn */
 	KBD_NEXT_WORD,    /* T9: the next candidate */
 	KBD_ACCEPT,       /* OK: the text is done */

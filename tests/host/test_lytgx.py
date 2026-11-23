@@ -40,7 +40,8 @@ class LytgxTest(unittest.TestCase):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.dir = pathlib.Path(cls.tmp.name)
         cls.exe = cls.dir / "lytgx_host"
-        srcs = [str(root / "tests/host/lytgx_host/main.c"), str(SDK / "lg_tree.c"), str(SDK / "lg_anim.c")] + \
+        srcs = [str(root / "tests/host/lytgx_host/main.c"), str(SDK / "lg_tree.c"), str(SDK / "lg_anim.c"),
+                str(root / "channel/channelapp/source/kbdtest_layout.c")] + \
             [str(p) for p in sorted(WIIFMT.glob("*.c"))]
         base = [CC, "-std=c99", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-D_CRT_SECURE_NO_WARNINGS",
                 "-I", str(SDK), "-I", str(WIIFMT), *srcs, "-o", str(cls.exe)]

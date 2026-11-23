@@ -100,7 +100,7 @@ int lg_open(lg_layout *l, const wf_u8 *arc, const char *name, int opaque) {
 	return WF_OK;
 }
 
-int lg_place(lg_layout *l, const char *name, float x, float y, float w) {
+int lg_place_box(lg_layout *l, const char *name, float x, float y, float w, float h) {
 	lg_pane *q = lg_find(l, name);
 	int i;
 
@@ -110,9 +110,25 @@ int lg_place(lg_layout *l, const char *name, float x, float y, float w) {
 	q->p.trans[1] = y;
 	if (w > 0)
 		q->p.size[0] = w;
+	if (h > 0)
+		q->p.size[1] = h;
 	l->dirty = 1;
 	for (i = (int) (q - l->pane); i < l->count; ++i)
 		place(l, &l->pane[i]);
+	return 0;
+}
+
+int lg_place(lg_layout *l, const char *name, float x, float y, float w) {
+	return lg_place_box(l, name, x, y, w, 0);
+}
+
+int lg_text_center(lg_layout *l, const char *name) {
+	lg_pane *q = lg_find(l, name);
+
+	if (!q)
+		return -1;
+	q->p.text_origin = (uint8_t) (q->p.text_origin / 3 * 3 + 1);
+	q->p.text_align = 1;
 	return 0;
 }
 

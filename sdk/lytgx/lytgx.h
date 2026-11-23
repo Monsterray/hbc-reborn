@@ -126,6 +126,11 @@ void lg_reset(lg_layout *l);   /* every override cleared */
  * the right, y UP), and its width when w > 0; its children follow. Not an
  * override: lg_reset does not undo it, so move the pane back or reopen. */
 int lg_place(lg_layout *l, const char *name, float x, float y, float w);
+/* The same, and its height when h > 0. */
+int lg_place_box(lg_layout *l, const char *name, float x, float y, float w, float h);
+/* A text pane's lines centred in its box, across (the file's tab labels are
+ * right aligned). Like lg_place, not an override. */
+int lg_text_center(lg_layout *l, const char *name);
 
 /* The pane's text as UTF-32, its own or the override: the count (at most
  * max), the end of the string not stored. */

@@ -13,6 +13,7 @@
 #include <string.h>
 
 #include "lytgx.h"
+#include "../../../channel/channelapp/source/kbdtest_layout.h"
 
 static uint8_t *slurp(const char *path, size_t *n) {
 	FILE *f = fopen(path, "rb");
@@ -56,7 +57,11 @@ int main(int argc, char **argv) {
 			printf("%d %d %s %.2f %.2f %.2f %.2f %.3f\n", i, l.pane[i].p.kind, l.pane[i].p.name, rc.x, rc.y,
 			       rc.w, rc.h, l.pane[i].alpha);
 		}
-	} else if (!strcmp(argv[1], "rect")) {
+	} else if (!strcmp(argv[1], "rect") || !strcmp(argv[1], "krect")) {
+		if (argv[1][0] == 'k') {   // with the placements kbdtest.c makes
+			kbdl_phone(&l);
+			kbdl_strip(&l);
+		}
 		for (i = 4; i < argc; ++i) {
 			lg_pane *p = lg_find(&l, argv[i]);
 

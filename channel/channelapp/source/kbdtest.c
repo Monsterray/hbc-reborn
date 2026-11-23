@@ -9,7 +9,8 @@
 // else it is HBC's own buttons (the "widgets" look). The status says which.
 //
 // The pointer and A press a key; the D-pad moves between keys. B is
-// backspace, + shift, - the next candidate (T9), 1 goes back. The words
+// backspace, + shift (abc, Abc, ABC on the phone pad), - the next candidate
+// (T9), 2 prediction on or off, 1 goes back. The words
 // typed are learned in sd:/wiimenu/keyboard/learned.txt.
 
 #include <stdio.h>
@@ -33,6 +34,7 @@
 #include "loader.h"
 #include "panic.h"
 #include "kbdtest.h"
+#include "kbdtest_layout.h"
 
 #define DICT_DIR "sd:/wiimenu/keyboard/dict"
 #define LEARNED_PATH "sd:/wiimenu/keyboard/learned.txt"
@@ -401,7 +403,7 @@ static int press(int at) {
 
 #define WA_MAX 24
 
-enum { WB_KEY, WB_ACT, WB_CAND, WB_CASE };
+enum { WB_KEY, WB_ACT, WB_CAND, WB_CASE, WB_CPAGE };
 
 typedef struct {
 	lg_pane *p;
@@ -432,7 +434,8 @@ static struct {
 		int frames;
 		char only[28];
 	} an[WA_MAX];
-	int an_n, an_done, last_board;
+	int an_n, an_done, last_board, last_predict, cand_first, cand_n;
+	char cand_w0[KBD_WORD_BYTES];   // the first candidate: a new list starts at page 1
 	char an_focus[28];      // the pane whose Focus-IN ran last
 	lg_layout *an_focus_l;
 	bool an_focus_ok;       // ... and that animation exists (else the tint)
@@ -498,8 +501,6 @@ static bool wl_anim_start(lg_layout *l, const char *file, const char *only, cons
 	wl->an[i].l = l;
 	wl->an[i].t0 = now_ms();
 	wl->an[i].frames = lg_anim_frames(a);
-	if (!only)
-		lg_anim_skip(a, 3u << 6);   // the symbols window's fade-in only fades: its art is laid out at the size the Wii shows
 	snprintf(wl->an[i].only, sizeof(wl->an[i].only), "%s", only ? only : "");
 	lg_anim_frame(a, 0);
 	return true;
@@ -608,52 +609,35 @@ static bool wl_load(void) {
 		}
 		wl->open[i] = true;
 	}
-	// The candidate strip sits in the gap between the text box and the top
-	// row of keys: the window centred, six slots of 80 units side by side.
-	lg_place(&wl->prd, "W_predictWindow", 242, -13.4f, 0);
-	for (i = 0; i < WB_CANDS; ++i) {
-		char nm[24];
-
-		snprintf(nm, sizeof(nm), "T_prdc_Text_%02d", i);
-		lg_place(&wl->prd, nm, -442.0f + 80 * i, 0, 76);
-	}
-	// The phone pad's tabs inside the picture (the file has them off its left
-	// edge), left of the first key.
-	for (i = 0; i < 4; ++i) {
-		char nm[24];
-
-		snprintf(nm, sizeof(nm), "W_ChngTag_%02d", i);
-		lg_place(&wl->cp, nm, 0, 38 - 53 * i, 128);
-		// The file's labels sit at x -1 (tab 0) or -4.5 (tabs 1-3), right
-		// aligned: one spot for all, clear of the tab's slanted right end.
-		snprintf(nm, sizeof(nm), "T_ChngTag_%02d", i);
-		lg_place(&wl->cp, nm, -12, 0, 0);
-	}
+	// The phone pad's tabs inside the picture, the candidates in their slots;
+	// the strip and its on/off button stand where the file's animations put them.
+	kbdl_phone(&wl->cp);
+	kbdl_strip(&wl->prd);
 	wl->focus = -1;
 	wl->last_board = -1;
 	wl->sgn_all = lg_find(&wl->sgn, "N_SGNkeytop_all");
 	return true;
 }
 
-static const char *lang_label(void) {
+// The language the Wii writes on the prediction button: its two letters (EN, DE;
+// the German Wii's QWERTY board shows DE), or three on the phone pad (Eng, as the
+// file has it).
+static const char *lang_code(bool three) {
+	static const struct { const char *dict, *two, *three; } names[] = {
+		{ "EN", "EN", "Eng" }, { "DE", "DE", "Deu" }, { "FR", "FR", "Fra" }, { "ES", "ES", "Esp" },
+		{ "IT", "IT", "Ita" }, { "NL", "NL", "Nld" },
+	};
 	const char *d = kt->dict_name;
+	size_t i;
 
-	if (!d[0])
-		return "No dictionary";
-	if (!strncmp(d, "EN", 2))
-		return "English";
-	if (!strncmp(d, "DE", 2))
-		return "Deutsch";
-	if (!strncmp(d, "FR", 2))
-		return "Fran\xC3\xA7" "ais";
-	if (!strncmp(d, "ES", 2))
-		return "Espa\xC3\xB1ol";
-	if (!strncmp(d, "IT", 2))
-		return "Italiano";
-	if (!strncmp(d, "NL", 2))
-		return "Nederlands";
-	return d;
+	for (i = 0; i < sizeof(names) / sizeof(names[0]); ++i)
+		if (!strncmp(d, names[i].dict, 2))
+			return three ? names[i].three : names[i].two;
+	return three ? "---" : "--";
 }
+
+// What the Wii writes on the button for the symbols board: the euro, e acute, alpha.
+#define LABEL_OTHERS "\xE2\x82\xAC\xC3\xA9\xCE\xB1"
 
 static void wl_add(lg_layout *l, const char *name, int kind, int arg) {
 	wbtn *b;
@@ -712,6 +696,18 @@ static void wl_text(char *s, size_t size) {
 	s[at] = 0;
 }
 
+// The strip as the file's animations show it: at rest (prediction on), appearing
+// or going away when the button is pressed. `rest`: no motion, as after a new board.
+static void wl_prd_anim(bool rest) {
+	const char *f = !kt->k.predict ? "fs_VK_predictInput_a_Predict_OFF"
+		: rest ? "fs_VK_predictInput_a_normal" : "fs_VK_predictInput_a_predict_ON";
+
+	if (wl_anim_start(&wl->prd, f, NULL, NULL) && rest && !kt->k.predict) {
+		wl->an[wl->an_n - 1].t0 -= 1000;   // already played out: hidden
+	}
+	wl->last_predict = kt->k.predict;
+}
+
 // Every layout's overrides and the button table, for the board shown.
 static void wl_sync(void) {
 	const kbd_key *keys;
@@ -736,6 +732,9 @@ static void wl_sync(void) {
 		wl->last_board = board;
 		if (board == KBD_SYMBOLS)
 			wl_anim_start(&wl->sgn, "fs_signWindow_a_SGN_FADE-IN", NULL, NULL);
+		wl_prd_anim(true);
+	} else if (kt->k.predict != wl->last_predict) {
+		wl_prd_anim(false);
 	}
 
 	// Text box.
@@ -747,15 +746,20 @@ static void wl_sync(void) {
 	n = kbd_board_keys((kbd_board) shown, kt->k.shift != KBD_CASE_LOWER, kt->k.page, &keys);
 
 	if (shown == KBD_PHONE) {
-		static const char *const hides[] = { "P_CPkey_dakuten", "N_CP_onlyJP", "W_prdcModeBT_EU",
-			"N_CP_Bound_ALL" };
-		// The Wii's tabs: abc and ABC set the case, 123 opens the symbols (and
-		// digits), Aa goes round abc, Abc, ABC. T9 is on 2 / Y.
+		// The US/EU group of the Wii's pad: N_CP_onlyEU (the prediction button at
+		// the bottom left, the symbols button at the bottom right) over keys 9 and
+		// 11; the Japanese group (N_CP_onlyJP, the dakuten mark) is off.
+		static const char *const hides[] = { "P_CPkey_dakuten", "N_CP_onlyJP", "N_CP_Bound_ALL",
+			"W_CPkey_09", "W_CPkey_11" };
+		// Our addition: tabs down the left. abc and ABC set the case, 123 opens the
+		// symbols, Aa goes round abc, Abc, ABC. T9 is the prediction button.
 		static const char *const tabs[4] = { "abc", "ABC", "123", "Aa" };
 
 		for (i = 0; i < (int) (sizeof(hides) / sizeof(hides[0])); ++i)
 			lg_hide(&wl->cp, hides[i], 1);
 		for (i = 0; i < 12; ++i) {
+			if (i == 9 || i == 11)
+				continue;   // the Wii's own buttons stand there
 			if (keys[i].phone >= 0 && keys[i].phone != 0) {
 				uint16_t t[64];
 				int c = kbd_taps(&kt->lex, keys[i].phone, kt->k.shift != KBD_CASE_LOWER, t, 64), j, at;
@@ -768,8 +772,6 @@ static void wl_sync(void) {
 				tmp[at] = 0;
 			} else if (keys[i].phone == 0) {
 				snprintf(tmp, sizeof(tmp), "0\nspace");
-			} else if (keys[i].act == KBD_CASE) {
-				snprintf(tmp, sizeof(tmp), "a\xe2\x87\x94" "A");   // a⇔A: the font has no ⇄
 			} else {
 				tmp[0] = 0;
 			}
@@ -782,7 +784,11 @@ static void wl_sync(void) {
 			}
 			wl_addf(&wl->cp, "W_CPkey_%02d", i, WB_KEY, i);
 		}
-		lg_text(&wl->cp, "T_othersBT_EU", "Symbols");
+		lg_text(&wl->cp, "T_othersBT_EU", LABEL_OTHERS);
+		lg_text(&wl->cp, "N_prdc_EU_lang", lang_code(true));
+		lg_hide(&wl->cp, kt->k.predict ? "N_prdc_EU_OFF" : "N_prdc_EU_ON", 1);
+		wl_add(&wl->cp, "W_prdcModeBT_EU", WB_ACT, KBD_PREDICT);
+		wl_add(&wl->cp, "W_othersBT_EU", WB_ACT, KBD_TO_SYMBOLS);
 		wl_add(&wl->cp, "W_CPkey_DELETE", WB_ACT, KBD_BACKSPACE);
 		wl_add(&wl->cp, "W_CPkey_LF", WB_ACT, KBD_ENTER);
 		for (i = 0; i < 4; ++i) {
@@ -797,7 +803,7 @@ static void wl_sync(void) {
 		}
 	} else {
 		static const char *const hides[] = { "N_KeyChange_JP", "N_VK_grid", "N_Gkey_kanaBtn",
-			"N_modeSelect_all", "N_modeSelect_kr", "P_key_HENKAN", "P_prdc_ON", "N_Bound_ALL",
+			"N_modeSelect_all", "N_modeSelect_kr", "P_key_HENKAN", "N_Bound_ALL",
 			"T_key_SHIFT", "T_key_CAPS" };
 
 		for (i = 0; i < (int) (sizeof(hides) / sizeof(hides[0])); ++i)
@@ -807,8 +813,9 @@ static void wl_sync(void) {
 			text_name(&wl->asc, "T_key_%02d", i, tmp);
 		}
 		lg_text(&wl->asc, "T_key_SPACE", "space");
-		lg_text(&wl->asc, "T_USEU_Chng_sign", "Symbols");
-		lg_text(&wl->asc, "T_USEU_prdc_lang", lang_label());
+		lg_text(&wl->asc, "T_USEU_Chng_sign", LABEL_OTHERS);
+		lg_text(&wl->asc, "T_USEU_prdc_lang", lang_code(false));
+		lg_hide(&wl->asc, kt->k.predict ? "P_prdc_OFF" : "P_prdc_ON", 1);
 		if (kt->k.shift == KBD_CASE_INITIAL)
 			lg_tint(&wl->asc, "P_key_SHIFT", WL_ON);
 		if (kt->k.shift == KBD_CASE_UPPER)
@@ -822,6 +829,7 @@ static void wl_sync(void) {
 			wl_add(&wl->asc, "P_key_CAPS", WB_ACT, KBD_CAPS);
 			wl_add(&wl->asc, "P_key_SPACE", WB_ACT, KBD_SPACE);
 			wl_add(&wl->asc, "W_USEU_Chng_sign", WB_ACT, KBD_TO_SYMBOLS);
+			wl_add(&wl->asc, "W_USEU_prdc_lang", WB_ACT, KBD_PREDICT);
 		}
 	}
 
@@ -845,23 +853,44 @@ static void wl_sync(void) {
 		wl_add(&wl->sgn, "P_SGNkey_next", WB_ACT, KBD_NEXT_PAGE);
 	}
 
-	// The candidates.
-	lg_hide(&wl->prd, "W_OnOff_Area", 1);
-	lg_hide(&wl->prd, "P_scrollBtn_back", 1);
-	lg_hide(&wl->prd, "P_prdc_scrl_Left", 1);
-	lg_hide(&wl->prd, "P_prdc_scrl_Rght", 1);
+	// The Wii's strip (fs_VK_predictInput_a), where its own animations put it: the
+	// words four to a page in its text area, the scroll arrows turning pages, and
+	// its on/off button beside it. The words are our addition (sdk/kbd).
+	if (kt->k.cands != wl->cand_n || (kt->k.cands && strcmp(kt->k.cand[0].word, wl->cand_w0))) {
+		wl->cand_first = 0;
+		wl->cand_n = kt->k.cands;
+		snprintf(wl->cand_w0, sizeof(wl->cand_w0), "%s", kt->k.cands ? kt->k.cand[0].word : "");
+	}
 	for (i = 0; i < 20; ++i) {
-		if (i < kt->k.cands && i < WB_CANDS) {
-			text_name(&wl->prd, "T_prdc_Text_%02d", i, kt->k.cand[i].word);
+		int c = wl->cand_first + i;
+
+		if (i < KBDL_SLOTS && c < kt->k.cands) {
+			text_name(&wl->prd, "T_prdc_Text_%02d", i, kt->k.cand[c].word);
 			tint_name(&wl->prd, "T_prdc_Text_%02d", i, WL_WORD);
 			if (board != KBD_SYMBOLS)
-				wl_addf(&wl->prd, "T_prdc_Text_%02d", i, WB_CAND, i);
+				wl_addf(&wl->prd, "T_prdc_Text_%02d", i, WB_CAND, c);
 		} else {
 			text_name(&wl->prd, "T_prdc_Text_%02d", i, "");
 		}
 	}
+	if (kt->k.cands > KBDL_SLOTS) {
+		if (board != KBD_SYMBOLS) {
+			wl_add(&wl->prd, "B_prdc_scrl_Left", WB_CPAGE, -1);
+			wl_add(&wl->prd, "B_prdc_scrl_Rght", WB_CPAGE, 1);
+		}
+	} else {
+		lg_hide(&wl->prd, "P_scrollBtn_back", 1);
+		lg_hide(&wl->prd, "P_prdc_scrl_Left", 1);
+		lg_hide(&wl->prd, "P_prdc_scrl_Rght", 1);
+	}
+	lg_hide(&wl->prd, kt->k.predict ? "P_OnBtn" : "P_OffBtn", 1);
+	lg_hide(&wl->prd, "P_JPOffBtn", 1);
+	lg_hide(&wl->prd, "P_CNOffBtn", 1);
+	lg_hide(&wl->prd, "P_CNOnBtn", 1);
+	if (board != KBD_SYMBOLS)
+		wl_add(&wl->prd, "W_OnOff_Area", WB_ACT, KBD_PREDICT);
 
-	// The toolbar.
+	// The toolbar (the symbols window stands over it).
 	lg_text(&wl->bar, "T_BT_cancel", "Cancel");
 	lg_text(&wl->bar, "T_BT_confirm", "OK");
 	if (shown == KBD_PHONE && qp && cpp) {
@@ -869,10 +898,12 @@ static void wl_sync(void) {
 		lg_material(&wl->bar, "P_kyChng_QWERTY", cpp->p.material);
 		lg_material(&wl->bar, "P_kyChng_CP", qp->p.material);
 	}
-	wl_add(&wl->bar, "P_BT_cancel", WB_ACT, KBD_DISMISS);
-	wl_add(&wl->bar, "P_BT_confirm", WB_ACT, KBD_ACCEPT);
-	wl_add(&wl->bar, "P_kyChng_QWERTY", WB_ACT, KBD_TO_QWERTY);
-	wl_add(&wl->bar, "P_kyChng_CP", WB_ACT, KBD_TO_PHONE);
+	if (board != KBD_SYMBOLS) {
+		wl_add(&wl->bar, "P_BT_cancel", WB_ACT, KBD_DISMISS);
+		wl_add(&wl->bar, "P_BT_confirm", WB_ACT, KBD_ACCEPT);
+		wl_add(&wl->bar, "P_kyChng_QWERTY", WB_ACT, KBD_TO_QWERTY);
+		wl_add(&wl->bar, "P_kyChng_CP", WB_ACT, KBD_TO_PHONE);
+	}
 
 	// Focus: the same button as before, else the first letter key.
 	wl->focus = -1;
@@ -966,6 +997,13 @@ static int wl_press(int i) {
 		return kbd_press(&kt->k, b->arg, t);
 	case WB_CAND:
 		return kbd_pick(&kt->k, b->arg);
+	case WB_CPAGE:
+		wl->cand_first += b->arg * KBDL_SLOTS;
+		if (wl->cand_first >= kt->k.cands)
+			wl->cand_first = 0;
+		else if (wl->cand_first < 0)
+			wl->cand_first = (kt->k.cands - 1) / KBDL_SLOTS * KBDL_SLOTS;
+		return KBD_EV_CHANGED;
 	case WB_CASE:
 		// abc, Abc, ABC: the case key until it is the one asked for.
 		for (g = 0; g < 3 && kt->k.shift != b->arg; ++g)
@@ -994,11 +1032,13 @@ static void wl_draw(void *ctx, const gfx_rect *r) {
 	lg_draw_fill(&wl->bg, "BC_white");
 	lg_draw(&wl->box, wl->font);
 	lg_draw(wl->under == KBD_PHONE ? &wl->cp : &wl->asc, wl->font);
-	if (kt->k.cands || wl->hl)
-		lg_draw(&wl->prd, wl->font);
+	lg_draw(&wl->prd, wl->font);
 	if (wl->hl)
 		lg_fill(wl->hl_rect, 0x40A0FF50u);
+	lg_draw(&wl->bar, wl->font);
 	if (kt->k.board == KBD_SYMBOLS) {
+		// The window stands over the dimmed board, strip and toolbar: its Close row
+		// (y 142..194) is over the toolbar's OK button, so it is drawn last.
 		float a;
 
 		lg_relayout(&wl->sgn);
@@ -1006,7 +1046,6 @@ static void wl_draw(void *ctx, const gfx_rect *r) {
 		lg_fill((lg_rect) { -304, -228, 608, 456 }, (u32) (0x6E * a));
 		lg_draw(&wl->sgn, wl->font);
 	}
-	lg_draw(&wl->bar, wl->font);
 	gfx_depth_fill(r);
 }
 
@@ -1058,7 +1097,7 @@ static void run_loop(view *v, bool wii) {
 		if (bd & PADS_B)
 			ev = kbd_do(&kt->k, KBD_BACKSPACE, now_ms());
 		if (bd & PADS_PLUS)
-			ev = kbd_do(&kt->k, KBD_SHIFT, now_ms());
+			ev = kbd_do(&kt->k, kt->k.board == KBD_PHONE ? KBD_CASE : KBD_SHIFT, now_ms());   // our addition: abc, Abc, ABC on the pad
 		if (wii && (bd & PADS_2))
 			ev = kbd_do(&kt->k, KBD_PREDICT, now_ms());
 		if (bd & PADS_MINUS)
