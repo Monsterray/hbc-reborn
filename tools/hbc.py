@@ -1588,7 +1588,7 @@ Commands
     hw                  the Wii's hardware and settings, as DEV > Info shows them
     transfer-style [S]  how HBC shows a long name it is moving (for testing)
     net-hang [MODE]     wait, or reload HBC, when the network hangs (developers)
-    mii-faces           copy the Wii Menu's art (Mii faces, pointers, keyboard) to sd:/wiimenu
+    mii-faces           copy the Wii Menu's art (Mii faces, pointers, keyboard, globe) to sd:/wiimenu
     version             just the version (ends in " agent" for an app, below)
     wait [SECONDS]      wait until HBC answers, after a reboot (default 90)
   Running apps
@@ -1884,7 +1884,10 @@ skeleton, meshes, animations; HBC 1.10.26 on), to sd:/wiimenu/mii, for apps that
 draw Miis. HBC 1.16.2 on also copies the Wii Menu's pointer hands
 (layout/common/cursor.ash), its software keyboard
 (layout/common/sofkeybd.ash, for sdk/kbd) and the system font its labels
-use (wbf1.brfna), each as it is, to sd:/wiimenu/pointer, keyboard and font.
+use (wbf1.brfna), each as it is, to sd:/wiimenu/pointer, keyboard and font,
+and from the titles' shared contents the keyboard's dictionaries (both
+regions', to keyboard/dict), the HOME Menu library's art (home/HomeButton.arc)
+and the News and Forecast Channels' globe (globe/earth.brres.LZ).
 Before 1.16.2 everything went to sd:/mii; a save removes those old copies.
 The files are Nintendo's and come from your own Wii: keep them
 on your SD card, and never ship them with an app. An app cannot read

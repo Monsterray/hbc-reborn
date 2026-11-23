@@ -3,7 +3,9 @@
 (channel DOL, through the installed HBC) copies the Wii Menu's RFL_Res.dat
 to sd:/wiimenu/mii/RFL_Res.dat, the Mii Channel's maleBody.brres and
 femaleBody.brres beside it, and the Wii Menu's cursor.ash (1.16.2),
-sofkeybd.ash and the system font wbf1.brfna (1.16.2) to sd:/wiimenu/pointer, keyboard and font
+sofkeybd.ash and the system font wbf1.brfna (1.16.2) to sd:/wiimenu/pointer, keyboard and font,
+and from the shared contents the keyboard's dictionaries, the HOME Menu's art
+and the globe (1.16.2) to sd:/wiimenu/keyboard/dict, home and globe
 (`hbc.py mii-faces`, the button's request), twice; an old sd:/mii/cursor.ash
 is removed, another file in sd:/mii kept;
 the copy is fetched to the job's run folder, checked with tools/mii_res.py
@@ -78,24 +80,32 @@ def main():
                 print(f"{name}: {len(body)} bytes, sha1 {hashlib.sha1(body).hexdigest()}", flush=True)
                 if body[:4] != b"bres" or len(body) < 100000:
                     failed.append(f"{name} is not a body model")
-            # The Wii Menu's pointer hands, keyboard and font (1.16.2 on), as
-            # they are.
-            saved = text.split(";")[0]
-            for word, remote, low, high in (("pointers", "pointer/cursor.ash", 1024, 256 * 1024),
-                                            ("keyboard", "keyboard/sofkeybd.ash", 16 * 1024, 2 * 1024 * 1024),
-                                            ("font", "font/wbf1.brfna", 256 * 1024, 4 * 1024 * 1024)):
-                name = remote.split("/")[1]
-                if word not in saved:
-                    failed.append(f"the message does not list the {word}: {text}")
+            # The Wii Menu's pointer hands, keyboard and font (1.16.2 on), and
+            # from the shared contents the dictionaries, the HOME Menu's art
+            # and the globe, as they are. The message names only what is
+            # missing ("sd:/wiimenu: saved; no globe").
+            missing = text.split("; no ", 1)[1] if "; no " in text else ""
+            u8, lz = (b"\x55\xaa\x38\x2d",), (b"\x10", b"\x11")
+            for word, remote, magic, low, high in (
+                    ("pointers", "pointer/cursor.ash", (b"ASH0",) + u8, 1024, 256 * 1024),
+                    ("keyboard", "keyboard/sofkeybd.ash", (b"ASH0",) + u8, 16 * 1024, 2 * 1024 * 1024),
+                    ("font", "font/wbf1.brfna", (b"RFNA",), 256 * 1024, 4 * 1024 * 1024),
+                    ("dictionaries", "keyboard/dict/eZTSystemNA.arc", u8, 64 * 1024, 2 * 1024 * 1024),
+                    ("dictionaries", "keyboard/dict/eZTNintendoNA.arc", u8, 4 * 1024, 2 * 1024 * 1024),
+                    ("HOME Menu", "home/HomeButton.arc", u8, 512 * 1024, 8 * 1024 * 1024),
+                    ("globe", "globe/earth.brres.LZ", lz, 1024 * 1024, 16 * 1024 * 1024)):
+                name = remote.split("/")[-1]
+                if word in missing:
+                    failed.append(f"the message says no {word}: {text}")
                 try:
-                    ash = hbc.get_file(wii, f"sd:/wiimenu/{remote}")
+                    data = hbc.get_file(wii, f"sd:/wiimenu/{remote}")
                 except hbc.HBCError as exc:
                     failed.append(f"{name}: {exc}")
                     continue
-                (out / name).write_bytes(ash)
-                print(f"{name}: {len(ash)} bytes, sha1 {hashlib.sha1(ash).hexdigest()}", flush=True)
-                if ash[:4] not in (b"ASH0", b"\x55\xaa\x38\x2d", b"RFNA") or not low < len(ash) <= high:
-                    failed.append(f"{name} is not an ASH0/U8 archive or RFNA font: {ash[:4]!r}, {len(ash)} bytes")
+                (out / name).write_bytes(data)
+                print(f"{name}: {len(data)} bytes, sha1 {hashlib.sha1(data).hexdigest()}", flush=True)
+                if not data.startswith(magic) or not low < len(data) <= high:
+                    failed.append(f"{name}: not the expected file: {data[:4]!r}, {len(data)} bytes")
             # The old copy is gone, the other file stays.
             try:
                 hbc.get_file(wii, "sd:/mii/cursor.ash")
