@@ -53,6 +53,9 @@ void view_show_throbber(bool show);
 // The HBC logo along the bottom; the Mii playground hides it (its buttons
 // are there).
 void view_show_logo(bool show);
+// The avatar's Mii beside the app list; hidden, it is not posed or drawn
+// (a screen of its own over it: the keyboard test).
+void view_show_avatar(bool show);
 // How this start shows a file name too wide for the transfer line:
 // "scroll", "bounce" or "truncate" (picked at random), or "none" yet.
 const char *view_transfer_style(void);

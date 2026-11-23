@@ -33,6 +33,11 @@ MBOARD = ../../sdk/mboard
 MII = ../../sdk/mii
 # The stuck-USB guard (usbstart.c's start-up check, unplug and replug check).
 USBGUARD = ../../sdk/usbguard
+# The keyboard SDK's core and the Wii's file formats (kbdtest.c).
+KBD = ../../sdk/kbd
+WIIFMT = ../../sdk/wiifmt
+KBD_OBJ = $(patsubst $(KBD)/%.c,$(DIR_BUILD)/%.o,$(wildcard $(KBD)/*.c))
+WIIFMT_OBJ = $(patsubst $(WIIFMT)/%.c,$(DIR_BUILD)/%.o,$(wildcard $(WIIFMT)/*.c))
 
 DIR_INCLUDES = $(DIR_BUILD) \
 		$(MBOARD) \
@@ -98,7 +103,7 @@ FILES_PO_MRG = $(FILES_PO:$(DIR_I18N)/%.po=$(DIR_I18N)/merge/%.po)
 FILES_SRC = $(wildcard $(DIR_SRC)/*.c)
 FILES_SRC_OBJ = $(FILES_SRC:$(DIR_SRC)/%.c=$(DIR_BUILD)/%.o) $(DIR_BUILD)/mboard.o \
 		$(DIR_BUILD)/mii.o $(DIR_BUILD)/miidraw.o $(DIR_BUILD)/miibody.o $(DIR_BUILD)/miifx.o \
-		$(DIR_BUILD)/usbguard.o $(DIR_BUILD)/$(TARGET_STUB)_bin.o $(BANNER_OBJ) \
+		$(DIR_BUILD)/usbguard.o $(KBD_OBJ) $(WIIFMT_OBJ) $(DIR_BUILD)/$(TARGET_STUB)_bin.o $(BANNER_OBJ) \
 		$(FILES_PNG_OBJ) $(FILES_MO_OBJ) $(FILES_TTF_OBJ)
 
 FILES_CHAN = $(DIR_CHAN)/nandloader.S
@@ -266,6 +271,14 @@ $(DIR_BUILD)/miifx.o: $(MII)/miifx.c
 $(DIR_BUILD)/usbguard.o: $(USBGUARD)/usbguard.c
 	@echo $(@F)
 	@$(CC) $(CFLAGS) -MMD -MP -MF $(@:%.o=%.d) -c $< -o $@
+
+$(DIR_BUILD)/%.o: $(KBD)/%.c
+	@echo $(@F)
+	@$(CC) $(CFLAGS) -O2 -MMD -MP -MF $(@:%.o=%.d) -c $< -o $@
+
+$(DIR_BUILD)/%.o: $(WIIFMT)/%.c
+	@echo $(@F)
+	@$(CC) $(CFLAGS) -O2 -MMD -MP -MF $(@:%.o=%.d) -c $< -o $@
 
 -include $(FILES_SRC_OBJ:%.o=%.d) $(FILES_STUB_OBJ:%.o=%.d)
 

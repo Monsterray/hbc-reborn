@@ -36,6 +36,7 @@ u32 cursor_shade_data_size;
 static gfx_queue_entry entry_bg;
 static gfx_queue_entry entry_logo;
 static bool logo_shown = true;
+static bool avatar_shown = true;
 static gfx_queue_entry entry_throbber;
 
 static gfx_entity gradient_subview;
@@ -467,7 +468,7 @@ void view_plot (view *v, u32 alpha, u32 *down, u32 *held, u32 *up) {
 #ifdef HBC_HANG_DIAG
 	hbc_agent_alive ();
 #endif
-	av = avatar_frame (wm, x, y, bd, bh);
+	av = avatar_shown ? avatar_frame (wm, x, y, bd, bh) : NULL;
 
 	gfx_frame_start ();
 
@@ -651,6 +652,10 @@ s8 view_widget_at_ir (const view *v) {
 
 void view_show_logo(bool show) {
 	logo_shown = show;
+}
+
+void view_show_avatar(bool show) {
+	avatar_shown = show;
 }
 
 void view_show_throbber(bool show) {

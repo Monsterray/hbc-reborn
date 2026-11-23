@@ -12,7 +12,8 @@ typedef enum {
 	HOME_SYSTEM_MENU,
 	HOME_RESTART,
 	HOME_SHUTDOWN,
-	HOME_PLAYGROUND     // the Mii playground (miiplay.c)
+	HOME_PLAYGROUND,    // the Mii playground (miiplay.c)
+	HOME_KEYBOARD       // the keyboard test (kbdtest.c)
 } home_action;
 
 // Sets up the agent's overlay for HBC; call once, after the video is up.

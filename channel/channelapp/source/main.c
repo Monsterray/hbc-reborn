@@ -29,6 +29,7 @@
 #include "avatar.h"
 #include "miipick.h"
 #include "miiplay.h"
+#include "kbdtest.h"
 #include "view.h"
 #include "bubbles.h"
 #include "dialogs.h"
@@ -635,6 +636,10 @@ void main_real(void) {
 				show_mii_playground ();
 				break;
 
+			case HOME_KEYBOARD:
+				show_keyboard_test ();
+				break;
+
 			case HOME_NONE:
 				break;
 			}
@@ -683,6 +688,11 @@ void main_real(void) {
 			// HOME menu above.
 			if (miiplay_asked()) {
 				show_mii_playground();
+				continue;
+			}
+			// The keyboard test, asked for by the PC (HBCB k).
+			if (kbdtest_asked()) {
+				show_keyboard_test();
 				continue;
 			}
 

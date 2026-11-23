@@ -30,6 +30,7 @@
 #include "avatar.h"
 #include "miipick.h"
 #include "miiplay.h"
+#include "kbdtest.h"
 #include "dialogs.h"
 #include "controls.h"
 #include "tcp.h"
@@ -303,6 +304,7 @@ static s32 status_json(char *buf, size_t size) {
 	}
 	n = grow(n, size, miipick_status_json(buf + n, size - n));
 	n = grow(n, size, miiplay_status_json(buf + n, size - n));
+	n = grow(n, size, kbdtest_status_json(buf + n, size - n));
 	n = grow(n, size, dialogs_options_json(buf + n, size - n));
 	_CPU_ISR_Disable(level);
 	n = grow(n, size, snprintf(buf + n, size - n, ",\"app_list\":{%s,\"slides\":%u,\"reloads\":%u}",
@@ -454,8 +456,8 @@ bool devnet_handle(s32 s, const u8 *hdr, u32 client_ip) {
 	// HBCT: header bytes 4-15, a transfer line style name, for tests.
 	// HBCB: header bytes 4-5, a count of keys that follow: HBC's own menu
 	// pressed from the PC (`hbc.py buttons`), one a frame: u d l r (the
-	// D-pad), a b 1 2 + -, m for A on the avatar (the Mii picker), and p
-	// for the Mii playground.
+	// D-pad), a b 1 2 + -, m for A on the avatar (the Mii picker), p
+	// for the Mii playground, and k for the keyboard test.
 	if (!memcmp(hdr, "HBCB", 4)) {
 		static const char keys[] = "udlrab12+-";
 		static const u32 pads[] = { PADS_UP, PADS_DOWN, PADS_LEFT, PADS_RIGHT, PADS_A,
@@ -475,6 +477,8 @@ bool devnet_handle(s32 s, const u8 *hdr, u32 client_ip) {
 				avatar_ask_picker();
 			else if (buf[i] == 'p')
 				miiplay_ask();
+			else if (buf[i] == 'k')
+				kbdtest_ask();
 			else if (!k)
 				res = -EINVAL;
 			else if (!controls_queue_press(pads[k - keys]))
