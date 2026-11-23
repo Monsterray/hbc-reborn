@@ -19,7 +19,7 @@ AR = $(PREFIX)ar
 CFLAGS = -DGEKKO -mrvl -mcpu=750 -meabi -mhard-float -O2 -std=gnu99 -Wall -Wextra \
          -I$(DEVKITPRO)/libogc/include $(EXTRA_CFLAGS)
 
-SOURCES = lg_tree.c lg_gx.c
+SOURCES = lg_tree.c lg_anim.c lg_gx.c
 OBJECTS = $(SOURCES:%.c=build/%.o)
 
 liblytgx.a: $(OBJECTS)

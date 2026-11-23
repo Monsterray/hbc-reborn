@@ -154,7 +154,7 @@ static void quad(const lg_pane *p, float x0, float y0, float x1, float y1, const
 }
 
 /* The material's two TEV stages. Returns its first texture, or NULL. */
-static const tex_slot *use_material(lg_layout *l, int mat) {
+static const tex_slot *use_material(lg_layout *l, const lg_pane *p, int mat) {
 	wf_material m;
 	const tex_slot *t = NULL;
 	GXColorS10 c0, c1;
@@ -165,6 +165,17 @@ static const tex_slot *use_material(lg_layout *l, int mat) {
 		load_tex(t, m.wrap_s[0], m.wrap_t[0]);
 	c0 = (GXColorS10) { m.color[0] >> 24, m.color[0] >> 16 & 255, m.color[0] >> 8 & 255, m.color[0] & 255 };
 	c1 = (GXColorS10) { m.color[1] >> 24, m.color[1] >> 16 & 255, m.color[1] >> 8 & 255, m.color[1] & 255 };
+	if (p && p->an && p->an->set >> 27) {   /* an animation sets some of the material's colours */
+		s16 *ch[8] = { &c0.r, &c0.g, &c0.b, &c0.a, &c1.r, &c1.g, &c1.b, &c1.a };
+		int i;
+
+		for (i = 0; i < 8; ++i)
+			if (p->an->set >> (27 + i) & 1) {
+				float v = p->an->v[27 + i];
+
+				*ch[i] = (s16) (v < 0 ? 0 : v > 255 ? 255 : v + 0.5f);
+			}
+	}
 	GX_SetTevColorS10(GX_TEVREG0, c0);
 	GX_SetTevColorS10(GX_TEVREG1, c1);
 	GX_SetNumTevStages(2);
@@ -186,7 +197,7 @@ static const tex_slot *use_material(lg_layout *l, int mat) {
 }
 
 static void rect_of(const lg_pane *p, float *x0, float *y0, float *x1, float *y1) {
-	float w = p->p.size[0], h = p->p.size[1];
+	float w = p->size[0], h = p->size[1];
 
 	*x0 = -w * (p->p.origin % 3) / 2;
 	*y0 = -h * (p->p.origin / 3) / 2;
@@ -205,8 +216,8 @@ static void draw_pic(lg_layout *l, lg_pane *p) {
 	uint32_t col[4];
 	float x0, y0, x1, y1;
 
-	use_material(l, p->material >= 0 ? p->material : p->p.material);
-	four(p, p->p.vtx_color, l->opaque, col);
+	use_material(l, p, p->material >= 0 ? p->material : p->p.material);
+	four(p, p->vtx, l->opaque, col);
 	rect_of(p, &x0, &y0, &x1, &y1);
 	quad(p, x0, y0, x1, y1, col, p->p.uv_sets ? p->p.uv : uv_full);
 }
@@ -254,8 +265,8 @@ static void draw_wnd(lg_layout *l, lg_pane *p) {
 	frames = s[92];
 	foff = be32(s + 100);
 	/* the content, grown by l, r, t, b */
-	use_material(l, p->material >= 0 ? p->material : p->p.material);
-	four(p, p->p.vtx_color, l->opaque, col);
+	use_material(l, p, p->material >= 0 ? p->material : p->p.material);
+	four(p, p->vtx, l->opaque, col);
 	quad(p, x0 - ov[0], y0 - ov[2], x1 + ov[1], y1 + ov[3], col, p->p.uv_sets ? p->p.uv : uv_full);
 	if (frames != 1 && frames != 4)
 		return;
@@ -278,7 +289,7 @@ static void draw_wnd(lg_layout *l, lg_pane *p) {
 
 		if (wf_lyt_material(&l->lyt, mats[k], &m) != WF_OK || !m.textures)
 			continue;
-		t = use_material(l, mats[k]);
+		t = use_material(l, NULL, mats[k]);
 		if (!t)
 			continue;
 		fw = t->t.w < w / 2 ? t->t.w : w / 2;
@@ -495,27 +506,40 @@ static void draw_text(lg_layout *l, lg_pane *p, lg_font *f) {
 
 /* ---- Layouts ---- */
 
+/* The panes in file order; pass 1 draws only what an animation raised (a
+ * focused key grows over its neighbours), after the rest. */
 void lg_draw(lg_layout *l, lg_font *font) {
-	int i, skip = -1;
+	int i, skip = -1, pass, any = 0;
 
-	for (i = 0; i < l->count; ++i) {
-		lg_pane *p = &l->pane[i];
+	if (l->dirty)
+		lg_relayout(l);
+	for (pass = 0; pass < 2; ++pass) {
+		skip = -1;
+		for (i = 0; i < l->count; ++i) {
+			lg_pane *p = &l->pane[i];
 
-		if (skip >= 0) {
-			if (p->p.depth > skip)
+			if (skip >= 0) {
+				if (p->p.depth > skip)
+					continue;
+				skip = -1;
+			}
+			if (!(p->p.flags & 1) || p->hide || (p->an && p->an->vis == 0) || p->alpha <= 0) {
+				skip = p->p.depth;
 				continue;
-			skip = -1;
+			}
+			if (pass == 0 && p->raised)
+				any = 1;
+			if (p->raised != pass)
+				continue;
+			if (p->p.kind == WF_PIC)
+				draw_pic(l, p);
+			else if (p->p.kind == WF_WND)
+				draw_wnd(l, p);
+			else if (p->p.kind == WF_TXT && font)
+				draw_text(l, p, font);
 		}
-		if (!(p->p.flags & 1) || p->hide || p->alpha <= 0) {
-			skip = p->p.depth;
-			continue;
-		}
-		if (p->p.kind == WF_PIC)
-			draw_pic(l, p);
-		else if (p->p.kind == WF_WND)
-			draw_wnd(l, p);
-		else if (p->p.kind == WF_TXT && font)
-			draw_text(l, p, font);
+		if (!any)
+			break;
 	}
 }
 
@@ -526,13 +550,13 @@ void lg_draw_fill(lg_layout *l, const char *name) {
 
 	if (!p || p->p.kind != WF_PIC)
 		return;
-	use_material(l, p->material >= 0 ? p->material : p->p.material);
+	use_material(l, p, p->material >= 0 ? p->material : p->p.material);
 	/* a pane whose rectangle is the whole window, on the identity */
 	memset(&flat, 0, sizeof(flat));
 	flat.m[0] = flat.m[4] = 1;
 	flat.alpha = p->alpha;
 	flat.tint = p->tint;
-	four(&flat, p->p.vtx_color, l->opaque, col);
+	four(&flat, p->vtx, l->opaque, col);
 	quad(&flat, -view.win_w / 2, -view.win_h / 2, view.win_w / 2, view.win_h / 2, col,
 	     p->p.uv_sets ? p->p.uv : uv_full);
 }

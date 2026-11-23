@@ -40,7 +40,7 @@ class LytgxTest(unittest.TestCase):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.dir = pathlib.Path(cls.tmp.name)
         cls.exe = cls.dir / "lytgx_host"
-        srcs = [str(root / "tests/host/lytgx_host/main.c"), str(SDK / "lg_tree.c")] + \
+        srcs = [str(root / "tests/host/lytgx_host/main.c"), str(SDK / "lg_tree.c"), str(SDK / "lg_anim.c")] + \
             [str(p) for p in sorted(WIIFMT.glob("*.c"))]
         base = [CC, "-std=c99", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-D_CRT_SECURE_NO_WARNINGS",
                 "-I", str(SDK), "-I", str(WIIFMT), *srcs, "-o", str(cls.exe)]
@@ -49,7 +49,7 @@ class LytgxTest(unittest.TestCase):
         if not asan or subprocess.run([str(cls.exe)], capture_output=True).returncode != 2:
             subprocess.run(base, check=True)
         cls.arc = cls.dir / "t.u8"
-        cls.arc.write_bytes(test_wiifmt.u8({"arc/blyt/t.brlyt": test_wiifmt.brlyt()}))
+        cls.arc.write_bytes(test_wiifmt.u8({"arc/blyt/t.brlyt": test_wiifmt.brlyt(), "arc/anim/a.brlan": test_wiifmt.brlan()}))
 
     @classmethod
     def tearDownClass(cls):
@@ -94,6 +94,29 @@ class LytgxTest(unittest.TestCase):
         # a pane that is not text has none
         self.assertEqual(self.run_host("text", self.arc, "t", "P_pic").strip(), "")
 
+    def test_animation_frames(self):
+        def at(frame, only="-"):
+            out = self.run_host("anim", self.arc, "t", "a", only, frame, "P_pic", "T_text").splitlines()
+            self.assertEqual(out[0], "frames 10")
+            return out[1].split(), out[2].split()
+
+        pic, text = at(0)
+        # translate X 0 -> 10 and Y 0 -> 0 (a start slope of 2) replace the file's (5, -6); size stays 10x10
+        self.assertEqual(pic[1:5], ["-5.00", "-5.00", "10.00", "10.00"])
+        self.assertEqual(pic[5:], ["alpha", "0.302", "vis", "1", "raised", "0", "vtx", "ff0000ff"])
+        pic, _ = at(5)
+        self.assertEqual(pic[1:5], ["0.00", "-7.50", "10.00", "10.00"])   # x 5, y up 2.5
+        self.assertEqual(pic[8], "0")                                       # the step key: hidden from frame 5
+        pic, _ = at(10)
+        self.assertEqual(pic[1:3], ["5.00", "-5.00"])
+        self.assertEqual(pic[8], "1")
+        pic, _ = at(99)                                                     # past the end holds the last values
+        self.assertEqual(pic[1:3], ["5.00", "-5.00"])
+        # a pane that is not animated is where the file has it; only= keeps the matching entries
+        self.assertEqual(at(5, "P_pic")[0][1:3], ["0.00", "-7.50"])
+        self.assertIn("error bind", self.run_host("anim", self.arc, "t", "a", "N_group", 0, "P_pic", ok=False))
+        self.assertIn("error bind", self.run_host("anim", self.arc, "t", "nope", "-", 0, "P_pic", ok=False))
+
     def test_damaged_layouts(self):
         rnd = random.Random(7)
         good = test_wiifmt.brlyt()
@@ -127,6 +150,26 @@ class LytgxTest(unittest.TestCase):
                 rows.append([y + h / 2, 0])
             rows[-1][1] += 1
         self.assertEqual([c for _, c in rows], [11, 10, 10, 10, 9])
+
+    @unittest.skipUnless(MENU_U8 and os.path.exists(MENU_U8), "LYTGX_MENU_U8 not set")
+    def test_real_animations(self):
+        def key(frame):
+            out = self.run_host("anim", MENU_U8, "fs_VK_ascii_keytop_a", "fs_VK_ascii_keytop_a_Focus-IN", "P_key_00",
+                                frame, "P_key_00", "P_key_01").splitlines()
+            return out[1].split(), out[2].split()
+
+        a, b = key(0)
+        c, d = key(5)
+        self.assertEqual(float(a[3]), 43.0)
+        self.assertAlmostEqual(float(c[3]), 64.5, 1)          # the focused key grows to 1.5 times
+        self.assertEqual((a[-3], c[-3]), ("0", "1"))          # and is lifted: drawn over its neighbours
+        self.assertEqual(b[1:5], d[1:5])                      # the key next to it is not touched
+        # the symbols window opens: from 0.75 times its size and no alpha to full
+        for frame, alpha, w in ((0, 0.0, 414.0), (18, 1.0, 552.0)):
+            out = self.run_host("anim", MENU_U8, "fs_signWindow_a", "fs_signWindow_a_SGN_FADE-IN", "-", frame,
+                                "N_SGNkeytop_all", "W_SGNkeytop_all").splitlines()
+            self.assertEqual(float(out[1].split()[6]), alpha)
+            self.assertEqual(float(out[2].split()[3]), w)
 
     @unittest.skipUnless(MENU_U8 and os.path.exists(MENU_U8), "LYTGX_MENU_U8 not set")
     def test_real_rects_on_screen(self):

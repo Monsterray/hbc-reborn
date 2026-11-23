@@ -20,9 +20,10 @@
  *
  * The caller owns the buffers: the archive (wf_u8 over a memalign(32)'d,
  * DCFlushRange'd copy of the unpacked .ash) and the font file stay in place
- * as long as the layout and font are used. Nothing here animates: the
- * animations (BRLAN) are not read; what a key does when pressed or focused
- * is a tint (lg_tint) or a swap of material (lg_material) from the caller.
+ * as long as the layout and font are used. Animations (BRLAN, lg_anim.c)
+ * are played by the caller's clock: lg_anim_bind, then lg_anim_frame with the
+ * frame to show (60 a second); a tint (lg_tint) or a swap of material
+ * (lg_material) from the caller is the fallback for a pane with none.
  *
  * Per-layout overrides (lg_hide, lg_text, lg_tint, lg_material) stay until
  * lg_reset. README.md has the whole picture; the files belong to Nintendo,
@@ -48,8 +49,23 @@ typedef struct {
 	float x, y, w, h;
 } lg_rect;
 
+/* What animations set on a pane (lg_anim_frame): slots 0-9 translate xyz,
+ * rotate xyz, scale xy, size wh; 10 alpha (0-255); 11-26 vertex colours
+ * (top-left RGBA, top-right, bottom-left, bottom-right); 27-38 material
+ * colours (black, white, third; RGBA). Bit n of `set` says slot n holds a
+ * value; vis is -1 (not animated), 0 or 1. */
+typedef struct {
+	uint64_t set;
+	float v[39];
+	int8_t vis;
+} lg_pane_anim;
+
 typedef struct {
 	wf_pane p;               /* as read (name, kind, material, text, ...) */
+	lg_pane_anim *an;        /* NULL until an animation touches the pane */
+	float size[2];           /* p.size, or the animation's */
+	uint32_t vtx[4];         /* p.vtx_color with the animation's */
+	uint8_t raised;          /* an animation lifts it (translate Z > 0): drawn last */
 	float m[6];              /* local -> world: X = m0*x + m1*y + m2, Y = m3*x + m4*y + m5 */
 	float alpha;             /* 0..1 with every parent's */
 	uint8_t hide;            /* lg_hide */
@@ -65,6 +81,7 @@ typedef struct {
 	lg_pane *pane;           /* in file order: a parent before its children */
 	int count;
 	int opaque;              /* see lg_open */
+	int dirty;               /* animations changed the tree: lg_draw lays it out again */
 	void *gx;                /* lg_gx.c's texture cache */
 } lg_layout;
 
@@ -76,6 +93,10 @@ typedef struct {
  * WF_OK or a WF_E_* code; the layout is empty then. */
 int lg_open(lg_layout *l, const wf_u8 *arc, const char *name, int opaque);
 void lg_close(lg_layout *l);
+
+/* Lays the tree out again after animations changed it (lg_draw does it when
+ * needed; call it before reading lg_pane_rect or lg_hit of an animated pane). */
+void lg_relayout(lg_layout *l);
 
 /* The pane called name (the first, if the file reuses one), or NULL. */
 lg_pane *lg_find(const lg_layout *l, const char *name);
@@ -114,6 +135,34 @@ int lg_text_codes(const lg_pane *p, uint32_t *out, int max);
  * (decode) or written, without a terminator (encode). */
 int lg_utf8_get(const char *s, uint32_t *code);
 int lg_utf8_put(uint32_t code, char *out);
+
+/* ---- Animations (lg_anim.c) --------------------------------------------- */
+
+/* An animation (arc/anim/NAME.brlan) bound to a layout: each of its entries
+ * is matched to the pane of that name (a material entry: to the pane whose
+ * material has the name), and `only`, if given, keeps just the entries of
+ * that one pane and its material. The Wii Menu's files keep one animation for
+ * every key of a board; a key's own focus animation is the same file bound
+ * with only = the key. Returns NULL if the file is missing or damaged, or
+ * nothing matched. */
+typedef struct lg_anim lg_anim;
+
+lg_anim *lg_anim_bind(lg_layout *l, const wf_u8 *arc, const char *name, const char *only);
+void lg_anim_free(lg_anim *a);
+
+/* The animation's length in frames (60 a second). */
+int lg_anim_frames(const lg_anim *a);
+
+/* Shows frame `frame` (past the end holds the last values): sets what its
+ * curves animate on the panes, over the file's values and under the
+ * overrides below. Several animations can be at different frames at once; the
+ * latest call wins on a pane they share. Visibility (RLVI), alpha, vertex and
+ * material colours, translate, rotate, scale and size are applied; texture
+ * SRT and pattern curves are read but not played. */
+void lg_anim_frame(lg_anim *a, float frame);
+
+/* Every animated value back to the file's. */
+void lg_anim_clear(lg_layout *l);
 
 /* ---- Drawing (lg_gx.c) ------------------------------------------------- */
 

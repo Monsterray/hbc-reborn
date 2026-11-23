@@ -15,6 +15,7 @@ Nintendo: read the user's own copies (HBC's "Save Wii Menu art" puts them in
 |---|---|
 | `lytgx.h` | the whole API |
 | `lg_tree.c` | pane tree, world positions, rectangles, overrides. Pure C99, host-tested |
+| `lg_anim.c` | animations (BRLAN) played on a layout. Pure C99, host-tested |
 | `lg_gx.c` | drawing, libogc. Textures from the archive, glyph sheets from the font |
 
 ## Use
@@ -41,6 +42,38 @@ Hit rectangles are the `bnd1` panes (`B_key_00`...): they are never drawn;
 `lg_find` then `lg_hit(pane, x, y)` with a point in layout units (origin in
 the middle, y down).
 
+## Animations
+
+The layouts' own BRLAN files (`arc/anim/*.brlan`, read by `sdk/wiifmt`) make
+the keys pop when focused, sink when pressed, and open the symbols window.
+You keep the clock; lytgx evaluates a frame (the Wii plays 60 a second):
+
+```c
+lg_anim *a = lg_anim_bind(&board, &arc, "fs_VK_ascii_keytop_a_Focus-IN", "P_key_00");
+float frame = (now_ms - start_ms) * 60.0f / 1000.0f;
+lg_anim_frame(a, frame < lg_anim_frames(a) ? frame : lg_anim_frames(a));   // past the end holds
+// ... lg_draw lays the tree out again by itself
+lg_anim_free(a);          // the pane keeps the last values until another animation or lg_anim_clear
+```
+
+- The Wii Menu's keyboard files keep one animation for all the keys of a
+  board (the Focus-IN of the QWERTY board has an entry for each of its 44
+  keys, the Pushed of the whole board for each key too). The Menu runs it on
+  the key's own group of panes. Here `only` is the pane (and its material)
+  to keep: a key's own animation is the same file bound once per key. With
+  `only` NULL every entry plays (the symbols window opening).
+- What is applied, on top of the file's values: translate, rotate, scale and
+  size (`RLPA`), vertex colours and alpha (`RLVC`), the black and white
+  material colours (`RLMC`) and visibility (`RLVI`). Texture SRT and pattern
+  curves (`RLTS`, `RLTP`) are read by wiifmt but not played. The overrides
+  (`lg_tint`, `lg_hide`, `lg_material`) stay on top of an animation.
+- A pane an animation lifts (translate Z above 0, as a focused key is) is
+  drawn after the rest of its layout, so it grows over its neighbours.
+- Layouts opened `opaque` ignore the file's alpha, except what an animation
+  sets: the symbols window's alpha comes from its opening animation.
+- Cost: only the entries bound are evaluated, and only when you call
+  `lg_anim_frame`. `lg_anim_clear` drops every animated value of a layout.
+
 ## What it does and does not do
 
 - Shading, the same two TEV stages the Wii uses: `lerp(c0, c1, texture)`
@@ -50,5 +83,5 @@ the middle, y down).
 - Text: a gradient from the pane's top and bottom colours, the text origin
   and line alignment, `\n`, character and line spacing. Glyph sheets are
   unpacked as they are needed, 16 at a time.
-- Not done: animations (BRLAN), the window's 6 and 8 frame modes, masks,
+- Not done: texture animations, the window's 6 and 8 frame modes, masks,
   palette textures, clipping of text to its pane, kerning, wrapping.

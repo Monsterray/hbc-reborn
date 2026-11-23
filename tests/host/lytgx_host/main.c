@@ -3,6 +3,7 @@
 //   lytgx_host rect ARC LAYOUT PANE...      "name x y w h" or "name missing"
 //   lytgx_host hit  ARC LAYOUT PANE X Y     1 or 0
 //   lytgx_host text ARC LAYOUT PANE [FILE]  the pane's text (after lg_text with FILE's UTF-8 if given)
+//   lytgx_host anim ARC LAYOUT ANIM ONLY|- FRAME PANE...   the panes with that frame of the animation shown
 //   lytgx_host tex  ARC LAYOUT              each texture: "name ok|missing|misaligned"
 // ARC is an unpacked U8 archive. Exit 2 with no arguments.
 
@@ -98,6 +99,31 @@ int main(int argc, char **argv) {
 			fputs(out, stdout);
 		}
 		printf("\n");
+	} else if (!strcmp(argv[1], "anim") && argc >= 7) {
+		// anim ARC LAYOUT ANIM ONLY|- FRAME PANE...: the panes after bind + frame
+		lg_anim *a = lg_anim_bind(&l, &arc, argv[4], strcmp(argv[5], "-") ? argv[5] : NULL);
+
+		if (!a) {
+			printf("error bind\n");
+			return 1;
+		}
+		printf("frames %d\n", lg_anim_frames(a));
+		lg_anim_frame(a, (float) atof(argv[6]));
+		lg_relayout(&l);
+		for (i = 7; i < argc; ++i) {
+			lg_pane *p = lg_find(&l, argv[i]);
+
+			if (p) {
+				lg_rect rc = lg_pane_rect(p);
+
+				printf("%s %.2f %.2f %.2f %.2f alpha %.3f vis %d raised %d vtx %08x\n", argv[i], rc.x, rc.y, rc.w,
+				       rc.h, p->alpha, p->an ? p->an->vis : -1, p->raised, (unsigned) p->vtx[0]);
+			} else {
+				printf("%s missing\n", argv[i]);
+			}
+		}
+		lg_anim_free(a);
+		lg_anim_clear(&l);
 	} else if (!strcmp(argv[1], "tex")) {
 		for (i = 0; i < l.lyt.textures; ++i) {
 			char path[96];

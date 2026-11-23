@@ -28,14 +28,42 @@ static void concat(const float *p, const float *l, float *w) {
 	w[5] = p[3] * l[2] + p[4] * l[5] + p[5];
 }
 
+/* An animated value of a pane, or the file's. */
+static float pv(const lg_pane *q, int slot, float base) {
+	return q->an && (q->an->set >> slot & 1) ? q->an->v[slot] : base;
+}
+
 static void place(lg_layout *l, lg_pane *q) {
 	const lg_pane *parent = q->p.parent >= 0 && q->p.parent < (int) (q - l->pane) ? &l->pane[q->p.parent] : NULL;
-	float rad = q->p.rot[2] * 3.14159265f / 180.0f, c = cosf(rad), s = sinf(rad);
-	float loc[6] = { c * q->p.scale[0], s * q->p.scale[1], q->p.trans[0],
-	                 -s * q->p.scale[0], c * q->p.scale[1], -q->p.trans[1] };
+	float tx = pv(q, 0, q->p.trans[0]), ty = pv(q, 1, q->p.trans[1]);
+	float rad = pv(q, 5, q->p.rot[2]) * 3.14159265f / 180.0f, c = cosf(rad), s = sinf(rad);
+	float sx = pv(q, 6, q->p.scale[0]), sy = pv(q, 7, q->p.scale[1]);
+	float loc[6] = { c * sx, s * sy, tx, -s * sx, c * sy, -ty };
+	float alpha = q->p.alpha / 255.0f;
+	int k, ch;
 
 	concat(parent ? parent->m : identity, loc, q->m);
-	q->alpha = (parent ? parent->alpha : 1.0f) * (l->opaque ? 1.0f : q->p.alpha / 255.0f);
+	q->size[0] = pv(q, 8, q->p.size[0]);
+	q->size[1] = pv(q, 9, q->p.size[1]);
+	for (k = 0; k < 4; ++k) {
+		uint32_t col = q->p.vtx_color[k];
+
+		for (ch = 0; ch < 4 && q->an; ++ch)
+			if (q->an->set >> (11 + 4 * k + ch) & 1) {
+				float v = q->an->v[11 + 4 * k + ch];
+				uint32_t b = (uint32_t) (v < 0 ? 0 : v > 255 ? 255 : v + 0.5f);
+
+				col = (col & ~(0xFFu << (24 - 8 * ch))) | b << (24 - 8 * ch);
+			}
+		q->vtx[k] = col;
+	}
+	if (q->an && (q->an->set >> 10 & 1))
+		alpha = q->an->v[10] / 255.0f;
+	else if (l->opaque)
+		alpha = 1.0f;
+	alpha = alpha < 0 ? 0 : alpha > 1 ? 1 : alpha;
+	q->alpha = (parent ? parent->alpha : 1.0f) * alpha;
+	q->raised = (parent && parent->raised) || (q->an && (q->an->set >> 2 & 1) && q->an->v[2] > 0);
 }
 
 int lg_open(lg_layout *l, const wf_u8 *arc, const char *name, int opaque) {
@@ -82,13 +110,27 @@ int lg_place(lg_layout *l, const char *name, float x, float y, float w) {
 	q->p.trans[1] = y;
 	if (w > 0)
 		q->p.size[0] = w;
+	l->dirty = 1;
 	for (i = (int) (q - l->pane); i < l->count; ++i)
 		place(l, &l->pane[i]);
 	return 0;
 }
 
+/* Lays every pane out again (after animations changed them). */
+void lg_relayout(lg_layout *l) {
+	int i;
+
+	for (i = 0; i < l->count; ++i)
+		place(l, &l->pane[i]);
+	l->dirty = 0;
+}
+
 void lg_close(lg_layout *l) {
+	int i;
+
 	lg_reset(l);
+	for (i = 0; i < l->count; ++i)
+		free(l->pane[i].an);
 	free(l->gx);
 	free(l->pane);
 	memset(l, 0, sizeof(*l));
@@ -104,7 +146,7 @@ lg_pane *lg_find(const lg_layout *l, const char *name) {
 }
 
 lg_rect lg_pane_rect(const lg_pane *p) {
-	float w = p->p.size[0], h = p->p.size[1];
+	float w = p->size[0], h = p->size[1];
 	float x0 = -w * (p->p.origin % 3) / 2, y0 = -h * (p->p.origin / 3) / 2;
 	float lx[4] = { x0, x0 + w, x0, x0 + w }, ly[4] = { y0, y0, y0 + h, y0 + h };
 	float minx = 1e30f, miny = 1e30f, maxx = -1e30f, maxy = -1e30f;
