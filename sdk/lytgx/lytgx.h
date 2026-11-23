@@ -126,7 +126,10 @@ void lg_reset(lg_layout *l);   /* every override cleared */
  * the right, y UP), and its width when w > 0; its children follow. Not an
  * override: lg_reset does not undo it, so move the pane back or reopen. */
 int lg_place(lg_layout *l, const char *name, float x, float y, float w);
-/* The same, and its height when h > 0. */
+/* A pane's scale as the file stores it (the Wii Menu keeps some panes in a
+ * focus pose; its *_normal animation holds the rest value). Like lg_place. */
+int lg_scale(lg_layout *l, const char *name, float sx, float sy);
+/* The same as lg_place, and its height when h > 0. */
 int lg_place_box(lg_layout *l, const char *name, float x, float y, float w, float h);
 /* A text pane's lines centred in its box, across (the file's tab labels are
  * right aligned). Like lg_place, not an override. */
@@ -210,6 +213,11 @@ void lg_draw(lg_layout *l, lg_font *font);
 
 /* The picture pane `name` stretched over the whole window (a background). */
 void lg_draw_fill(lg_layout *l, const char *name);
+
+/* Where a caret before code point `pos` of text pane `name` stands (its own
+ * text or the override): out->x, out->y the top of the glyph cells, out->h
+ * their height, w 0; in the world. 0, or -1 if there is no such pane. */
+int lg_text_caret(lg_layout *l, lg_font *f, const char *name, int pos, lg_rect *out);
 
 /* A flat rectangle in layout units, RGBA. */
 void lg_fill(lg_rect r, uint32_t rgba);

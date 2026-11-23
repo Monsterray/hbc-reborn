@@ -11,6 +11,7 @@
  */
 
 #include <malloc.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -216,10 +217,27 @@ static void draw_pic(lg_layout *l, lg_pane *p) {
 	uint32_t col[4];
 	float x0, y0, x1, y1;
 
-	use_material(l, p, p->material >= 0 ? p->material : p->p.material);
+	wf_material m;
+	float uv[8];
+	const float *src = p->p.uv_sets ? p->p.uv : uv_full;
+	int mat = p->material >= 0 ? p->material : p->p.material, i;
+
+	use_material(l, p, mat);
 	four(p, p->vtx, l->opaque, col);
 	rect_of(p, &x0, &y0, &x1, &y1);
-	quad(p, x0, y0, x1, y1, col, p->p.uv_sets ? p->p.uv : uv_full);
+	/* The material's texture SRT for the first map: rotated about the middle of the texture. */
+	if (mat >= 0 && wf_lyt_material(&l->lyt, mat, &m) == WF_OK && m.textures && m.srt_n && m.srt[0][2] != 0) {
+		float rad = m.srt[0][2] * 3.14159265f / 180.0f, c = cosf(rad), s = sinf(rad);
+
+		for (i = 0; i < 4; ++i) {
+			float u = src[2 * i] - 0.5f, v = src[2 * i + 1] - 0.5f;
+
+			uv[2 * i] = c * u - s * v + 0.5f + m.srt[0][0];
+			uv[2 * i + 1] = s * u + c * v + 0.5f + m.srt[0][1];
+		}
+		src = uv;
+	}
+	quad(p, x0, y0, x1, y1, col, src);
 }
 
 /* ---- Windows ---- */
@@ -502,6 +520,67 @@ static void draw_text(lg_layout *l, lg_pane *p, lg_font *f) {
 			pen += adv;
 		}
 	}
+}
+
+int lg_text_caret(lg_layout *l, lg_font *f, const char *name, int pos, lg_rect *out) {
+	uint32_t codes[MAX_TEXT];
+	lg_pane *p = lg_find(l, name);
+	int n, i, lines = 1, line = 0;
+	float ts, sx, sy, lf, bw = 0, bh, x0, y0, x1, y1, bx, by, lw[32], pen;
+	float cy[2];
+
+	if (!p || !f)
+		return -1;
+	if (l->dirty)
+		lg_relayout(l);
+	n = lg_text_codes(p, codes, MAX_TEXT);
+	ts = p->tscale > 0 ? p->tscale : 1.0f;
+	sx = ts * p->p.font_size[0] / f->f.width;
+	sy = ts * p->p.font_size[1] / f->f.height;
+	lf = f->f.line_feed * sy + p->p.line_space;
+	if (sx <= 0 || sy <= 0)
+		return -1;
+	memset(lw, 0, sizeof(lw));
+	for (i = 0; i < n; ++i) {
+		wf_glyph_width gw;
+		int g;
+
+		if (codes[i] == '\n') {
+			if (lines < 32)
+				++lines;
+			continue;
+		}
+		lw[lines - 1] += advance(f, codes[i], sx, p->p.char_space, &gw, &g);
+	}
+	for (i = 0; i < lines; ++i)
+		if (lw[i] > bw)
+			bw = lw[i];
+	bh = (lines - 1) * lf + f->f.height * sy;
+	rect_of(p, &x0, &y0, &x1, &y1);
+	bx = x0 + (x1 - x0 - bw) * (p->p.text_origin % 3) / 2;
+	by = y0 + (y1 - y0 - bh) * (p->p.text_origin / 3) / 2;
+	pen = bx + (bw - lw[0]) * p->p.text_align / 2;
+	for (i = 0; i < n && i < pos; ++i) {
+		wf_glyph_width gw;
+		int g;
+
+		if (codes[i] == '\n') {
+			++line;
+			pen = bx + (line < 32 ? bw - lw[line] : 0) * p->p.text_align / 2;
+			continue;
+		}
+		pen += advance(f, codes[i], sx, p->p.char_space, &gw, &g);
+	}
+	if (line > 31)
+		return -1;
+	/* the glyph cells' top to bottom, in the pane's frame, then through its matrix */
+	cy[0] = by + line * lf + (f->f.ascent - f->f.baseline) * sy;
+	cy[1] = cy[0] + f->f.cell_h * sy;
+	out->x = p->m[0] * pen + p->m[1] * cy[0] + p->m[2];
+	out->y = p->m[3] * pen + p->m[4] * cy[0] + p->m[5];
+	out->w = 0;
+	out->h = p->m[4] * (cy[1] - cy[0]);
+	return 0;
 }
 
 /* ---- Layouts ---- */

@@ -19,6 +19,10 @@ void kbdl_phone(lg_layout *cp) {
 	}
 }
 
+void kbdl_toolbar(lg_layout *bar) {
+	lg_scale(bar, "P_BT_cancel", 1.0f, 1.0f);
+}
+
 void kbdl_strip(lg_layout *prd) {
 	int i;
 

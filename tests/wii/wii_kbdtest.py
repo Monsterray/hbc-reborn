@@ -200,12 +200,66 @@ def main():
         k = press(wii, "a", 2, want="P_kyChng_CP")
         check(k.get("board") == 2, f"the phone pad opens ({k.get('board')})")
         snap(wii, out, "keyboard_phone.png")
-        ok = steer(wii, "W_ChngTag_01", (-234, 20), None)
+        # The tabs' centres are at x -235, y -41, 12, 65, 118 (layout units, y down).
+        ok = steer(wii, "W_ChngTag_01", (-235, 12), None)
         check(ok, "steered to the ABC tab")
-        if ok:
-            k = press(wii, "a", 1.5, want="W_ChngTag_01")
-            check(k.get("shift") == 2, f"the ABC tab sets upper case ({k.get('shift')})")
-            snap(wii, out, "keyboard_phone_tabs.png")
+        if not ok:
+            break
+        k = press(wii, "a", 1.5, want="W_ChngTag_01")
+        check(k.get("shift") == 2, f"the ABC tab sets upper case ({k.get('shift')})")
+        snap(wii, out, "keyboard_phone_tabs.png")
+        # The prediction button (bottom left of the phone pad): its state flips and back.
+        was = k.get("predict")
+        ok = steer(wii, "W_prdcModeBT_EU", (-109, 118), None)
+        check(ok, "steered to the phone pad's prediction button")
+        if not ok:
+            break
+        k = press(wii, "a", 2, want="W_prdcModeBT_EU")
+        check(k.get("predict") == (0 if was else 1), f"the prediction button flips predict ({was} -> {k.get('predict')})")
+        snap(wii, out, "keyboard_phone_predict_off.png" if was else "keyboard_phone_predict_on.png")
+        k = press(wii, "a", 2, want="W_prdcModeBT_EU")
+        check(k.get("predict") == was, f"and flips it back ({k.get('predict')})")
+        # The symbols button (bottom right): board 1, Close returns to the phone pad.
+        ok = steer(wii, "W_othersBT_EU", (123, 118), None)
+        check(ok, "steered to the phone pad's symbols button")
+        if not ok:
+            break
+        k = press(wii, "a", 2, want="W_othersBT_EU")
+        check(k.get("board") == 1, f"the symbols button opens the symbols board ({k.get('board')})")
+        snap(wii, out, "keyboard_phone_symbols.png")
+        ok = steer(wii, "P_SGNkey_close", (160, 105), None)
+        check(ok, "steered to Close")
+        if not ok:
+            break
+        k = press(wii, "a", 2, want="P_SGNkey_close")
+        check(k.get("board") == 2, f"Close goes back to the phone pad ({k.get('board')})")
+        # + on the phone pad is the case key: it moves round abc, Abc, ABC.
+        seen = {k.get("shift")}
+        for _ in range(3):
+            k = press(wii, "+", 1.2)
+            seen.add(k.get("shift"))
+        check(seen == {0, 1, 2}, f"+ cycles the phone pad's case through 0, 1, 2 ({sorted(seen)})")
+        for _ in range(3):
+            if k.get("shift") == 0:
+                break
+            k = press(wii, "+", 1)
+        # QWERTY: the prediction button (bottom left) toggles predict; restore it.
+        ok = steer(wii, "P_kyChng_QWERTY", (-32, 184), None)
+        check(ok, "steered to the QWERTY button")
+        if not ok:
+            break
+        k = press(wii, "a", 2, want="P_kyChng_QWERTY")
+        check(k.get("board") == 0, f"the QWERTY button goes back to QWERTY ({k.get('board')})")
+        was = k.get("predict")
+        ok = steer(wii, "W_USEU_prdc_lang", (-187, 130), None)
+        check(ok, "steered to the QWERTY prediction button")
+        if not ok:
+            break
+        k = press(wii, "a", 2, want="W_USEU_prdc_lang")
+        check(k.get("predict") == (0 if was else 1), f"W_USEU_prdc_lang flips predict ({was} -> {k.get('predict')})")
+        snap(wii, out, "keyboard_qwerty_predict_off.png" if was else "keyboard_qwerty_predict_on.png")
+        k = press(wii, "a", 2, want="W_USEU_prdc_lang")
+        check(k.get("predict") == was, f"and flips it back ({k.get('predict')})")
         break
     # Last: 1 goes back (only while the keyboard is open); then nothing more is pressed.
     k = press(wii, "1", 2)

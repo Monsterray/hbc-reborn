@@ -440,6 +440,7 @@ static struct {
 	lg_layout *an_focus_l;
 	bool an_focus_ok;       // ... and that animation exists (else the tint)
 	const lg_pane *sgn_all;   // N_SGNkeytop_all: its alpha fades the dim
+	int caret;                // the text box's cursor: code points into what it shows
 } *wl;
 
 static lg_layout *const_layouts(int i) {
@@ -613,6 +614,7 @@ static bool wl_load(void) {
 	// the strip and its on/off button stand where the file's animations put them.
 	kbdl_phone(&wl->cp);
 	kbdl_strip(&wl->prd);
+	kbdl_toolbar(&wl->bar);
 	wl->focus = -1;
 	wl->last_board = -1;
 	wl->sgn_all = lg_find(&wl->sgn, "N_SGNkeytop_all");
@@ -674,24 +676,29 @@ static void text_name(lg_layout *l, const char *fmt, int i, const char *s) {
 	lg_text(l, nm, s);
 }
 
-#define WL_ON 0xB4D2FFFFu
-#define WL_TAB 0x0F64E6FFu    // the phone tabs' blue labels
+#define WL_ON 0x9CE0B8FFu     // the lit shift, caps and tab: green, as the Wii's
+#define WL_CURSOR 0xC8203CFFu // the text cursor: the Wii draws a red bar
 #define WL_FOCUS 0x8CC0FFFFu
 #define WL_WORD 0x2A4A5CFFu   // the candidates (the file's text is white: the Wii colours it in code)
 
-// What the text box shows: the end of the text with | at the cursor.
+// What the text box shows: the end of the text; wl->caret is the cursor's place in it.
 static void wl_text(char *s, size_t size) {
 	const kbd_text *t = &kt->k.text;
 	size_t from = t->len > 70 ? t->len - 70 : 0, i;
 	size_t at = 0;
+	int points = 0;
 
+	wl->caret = -1;
 	while (from && ((u8) t->buf[from] & 0xC0) == 0x80)
 		++from;
 	for (i = from; i <= t->len && at + 4 < size; ++i) {
 		if (i == t->cursor)
-			s[at++] = '|';
-		if (i < t->len)
+			wl->caret = points;
+		if (i < t->len) {
 			s[at++] = t->buf[i];
+			if (((u8) t->buf[i] & 0xC0) != 0x80)
+				++points;
+		}
 	}
 	s[at] = 0;
 }
@@ -793,7 +800,6 @@ static void wl_sync(void) {
 		wl_add(&wl->cp, "W_CPkey_LF", WB_ACT, KBD_ENTER);
 		for (i = 0; i < 4; ++i) {
 			text_name(&wl->cp, "T_ChngTag_%02d", i, tabs[i]);
-			tint_name(&wl->cp, "T_ChngTag_%02d", i, WL_TAB);
 			if (i == 0 || i == 1)
 				wl_addf(&wl->cp, "W_ChngTag_%02d", i, WB_CASE, i == 0 ? KBD_CASE_LOWER : KBD_CASE_UPPER);
 			else
@@ -1031,6 +1037,12 @@ static void wl_draw(void *ctx, const gfx_rect *r) {
 	lg_begin(&v);
 	lg_draw_fill(&wl->bg, "BC_white");
 	lg_draw(&wl->box, wl->font);
+	if (wl->caret >= 0) {
+		lg_rect c;
+
+		if (!lg_text_caret(&wl->box, wl->font, "T_2l_TextBox", wl->caret, &c))
+			lg_fill((lg_rect) { c.x - 1, c.y, 2.5f, c.h }, WL_CURSOR);
+	}
 	lg_draw(wl->under == KBD_PHONE ? &wl->cp : &wl->asc, wl->font);
 	lg_draw(&wl->prd, wl->font);
 	if (wl->hl)

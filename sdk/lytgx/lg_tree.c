@@ -118,6 +118,20 @@ int lg_place_box(lg_layout *l, const char *name, float x, float y, float w, floa
 	return 0;
 }
 
+int lg_scale(lg_layout *l, const char *name, float sx, float sy) {
+	lg_pane *q = lg_find(l, name);
+	int i;
+
+	if (!q)
+		return -1;
+	q->p.scale[0] = sx;
+	q->p.scale[1] = sy;
+	l->dirty = 1;
+	for (i = (int) (q - l->pane); i < l->count; ++i)
+		place(l, &l->pane[i]);
+	return 0;
+}
+
 int lg_place(lg_layout *l, const char *name, float x, float y, float w) {
 	return lg_place_box(l, name, x, y, w, 0);
 }

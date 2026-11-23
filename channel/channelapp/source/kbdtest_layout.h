@@ -20,4 +20,8 @@ void kbdl_phone(lg_layout *cp);
 // The candidate words in their slots.
 void kbdl_strip(lg_layout *prd);
 
+// The toolbar's Cancel plate: the file stores its focus pose (scale 1.12);
+// fs_VK_toolbar_a_normal holds the rest value, 1.
+void kbdl_toolbar(lg_layout *bar);
+
 #endif

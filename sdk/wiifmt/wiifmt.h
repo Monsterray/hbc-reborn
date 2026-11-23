@@ -217,6 +217,8 @@ typedef struct {
 	int textures;              /* texture maps used */
 	int tex[8];                /* their indices into the layout's texture names */
 	uint8_t wrap_s[8], wrap_t[8];
+	int srt_n;                 /* texture SRTs stored: (x, y, rotation in degrees, scale x, scale y) each, */
+	float srt[4][5];           /* for the texture maps in order (the Wii Menu turns one arrow into two) */
 	const uint8_t *section;    /* the whole material, for what is not read here */
 	uint32_t section_size;
 } wf_material;

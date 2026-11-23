@@ -107,6 +107,7 @@ static uint8_t clamp8(int v) {
 
 int wf_lyt_material(const wf_lyt *l, int i, wf_material *m) {
 	uint32_t len, at, end, k;
+	int j;
 	const uint8_t *s;
 
 	memset(m, 0, sizeof(*m));
@@ -134,6 +135,14 @@ int wf_lyt_material(const wf_lyt *l, int i, wf_material *m) {
 		m->wrap_s[k] = s[66 + 4 * k];
 		m->wrap_t[k] = s[67 + 4 * k];
 	}
+	m->srt_n = (int) (be32(s + 60) >> 4 & 0xF);
+	if (m->srt_n > 4)
+		m->srt_n = 4;
+	if (at + 64 + 4u * (uint32_t) m->textures + 20u * (uint32_t) m->srt_n > end)
+		m->srt_n = 0;
+	for (k = 0; k < (uint32_t) m->srt_n; ++k)
+		for (j = 0; j < 5; ++j)
+			m->srt[k][j] = bef(s + 64 + 4 * m->textures + 20 * k + 4 * j);
 	m->section = s;
 	m->section_size = end - at;
 	return WF_OK;

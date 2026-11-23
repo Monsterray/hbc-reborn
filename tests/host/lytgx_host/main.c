@@ -61,6 +61,7 @@ int main(int argc, char **argv) {
 		if (argv[1][0] == 'k') {   // with the placements kbdtest.c makes
 			kbdl_phone(&l);
 			kbdl_strip(&l);
+			kbdl_toolbar(&l);
 		}
 		for (i = 4; i < argc; ++i) {
 			lg_pane *p = lg_find(&l, argv[i]);
