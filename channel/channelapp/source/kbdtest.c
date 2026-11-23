@@ -624,6 +624,10 @@ static bool wl_load(void) {
 
 		snprintf(nm, sizeof(nm), "W_ChngTag_%02d", i);
 		lg_place(&wl->cp, nm, 0, 38 - 53 * i, 128);
+		// The file's labels sit at x -1 (tab 0) or -4.5 (tabs 1-3), right
+		// aligned: one spot for all, clear of the tab's slanted right end.
+		snprintf(nm, sizeof(nm), "T_ChngTag_%02d", i);
+		lg_place(&wl->cp, nm, -12, 0, 0);
 	}
 	wl->focus = -1;
 	wl->last_board = -1;
@@ -784,12 +788,6 @@ static void wl_sync(void) {
 		for (i = 0; i < 4; ++i) {
 			text_name(&wl->cp, "T_ChngTag_%02d", i, tabs[i]);
 			tint_name(&wl->cp, "T_ChngTag_%02d", i, WL_TAB);
-			{
-				char nm[28];
-
-				snprintf(nm, sizeof(nm), "T_ChngTag_%02d", i);
-				lg_text_scale(&wl->cp, nm, 1.1f);
-			}
 			if (i == 0 || i == 1)
 				wl_addf(&wl->cp, "W_ChngTag_%02d", i, WB_CASE, i == 0 ? KBD_CASE_LOWER : KBD_CASE_UPPER);
 			else
