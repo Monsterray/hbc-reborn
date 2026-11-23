@@ -21,6 +21,7 @@ struct lg_anim {
 	int n;
 	int *entry;              /* the bound entries' numbers in the file */
 	int *pane;               /* and their panes */
+	uint64_t skip;           /* lg_anim_skip */
 };
 
 /* The pane whose material is called name (the pane called so first). */
@@ -46,7 +47,7 @@ static int material_pane(const lg_layout *l, const char *name) {
 	return same;
 }
 
-lg_anim *lg_anim_bind(lg_layout *l, const wf_u8 *arc, const char *name, const char *only) {
+static lg_anim *bind(lg_layout *l, const wf_u8 *arc, const char *name, const char *only, int as) {
 	char path[128];
 	const uint8_t *d;
 	uint32_t n;
@@ -70,7 +71,9 @@ lg_anim *lg_anim_bind(lg_layout *l, const wf_u8 *arc, const char *name, const ch
 
 		if (wf_anim_entry(&a->a, i, &e) != WF_OK || (only && strcmp(e.name, only)))
 			continue;
-		if (e.material) {
+		if (as >= 0) {
+			pane = as;   /* a template's entry, played on another pane */
+		} else if (e.material) {
 			pane = material_pane(l, e.name);
 		} else {
 			const lg_pane *p = lg_find(l, e.name);
@@ -89,12 +92,27 @@ lg_anim *lg_anim_bind(lg_layout *l, const wf_u8 *arc, const char *name, const ch
 	return a;
 }
 
+lg_anim *lg_anim_bind(lg_layout *l, const wf_u8 *arc, const char *name, const char *only) {
+	return bind(l, arc, name, only, -1);
+}
+
+lg_anim *lg_anim_bind_as(lg_layout *l, const wf_u8 *arc, const char *name, const char *entry, const char *pane) {
+	const lg_pane *p = lg_find(l, pane);
+
+	return p && entry ? bind(l, arc, name, entry, (int) (p - l->pane)) : NULL;
+}
+
 void lg_anim_free(lg_anim *a) {
 	if (!a)
 		return;
 	free(a->entry);
 	free(a->pane);
 	free(a);
+}
+
+void lg_anim_skip(lg_anim *a, uint64_t slots) {
+	if (a)
+		a->skip = slots;
 }
 
 int lg_anim_frames(const lg_anim *a) {
@@ -137,7 +155,7 @@ void lg_anim_frame(lg_anim *a, float frame) {
 				p->an->vis = v >= 0.5f;
 				continue;
 			}
-			if ((s = slot(&c, e.material)) < 0)
+			if ((s = slot(&c, e.material)) < 0 || (a->skip >> s & 1))
 				continue;
 			if (!p->an) {
 				if (!(p->an = calloc(1, sizeof(*p->an))))

@@ -125,6 +125,7 @@ Through the bench queue (see [CONTRIBUTING.md](../CONTRIBUTING.md#testing)). Tes
 | [`wii_info.py`](wii/wii_info.py) | DEV > Info's pages and `hbc.py hw` on a real Wii (sdk/hbc_agent/info.c). |
 | [`wii_install.py`](wii/wii_install.py) | Install this tree's HBC WADs on a bench Wii, then check what runs. |
 | [`wii_kbdtest.py`](wii/wii_kbdtest.py) | HOME > HBC > Keyboard test on a Wii, as a queue job: this tree's HBC (channel DOL) opens the keyboard test (`hbc.py buttons k`), types "the" on the QWERTY board with the D-pad and A, and checks through HBC's status that the text is "the" with the Wii's English dictionary loaded and "the" among the candidates; B deletes the e; 1 goes back. |
+| [`wii_kbdtest_fallback.py`](wii/wii_kbdtest_fallback.py) | The keyboard test without the Wii Menu's art, as a queue job: sofkeybd.ash is renamed on the card (`hbc.py mv`), the keyboard test is opened (`hbc.py buttons k`), the status must say "look": "widgets", and 1 closes it. |
 | [`wii_launch_stress.py`](wii/wii_launch_stress.py) | Launch an app and come back to HBC, over and over, on a Wii: a queue job for the random crashes (HBC's Guru Meditation, the network going quiet, the SD card gone) seen with HBC built on libogc 3.2.1. |
 | [`wii_mboard.py`](wii/wii_mboard.py) | The Message Board library (sdk/mboard) on the bench Wii, as queue jobs. |
 | [`wii_mii.py`](wii/wii_mii.py) | The Mii library (sdk/mii) on the bench Wii, as queue jobs. |

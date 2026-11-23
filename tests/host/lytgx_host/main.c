@@ -101,7 +101,16 @@ int main(int argc, char **argv) {
 		printf("\n");
 	} else if (!strcmp(argv[1], "anim") && argc >= 7) {
 		// anim ARC LAYOUT ANIM ONLY|- FRAME PANE...: the panes after bind + frame
-		lg_anim *a = lg_anim_bind(&l, &arc, argv[4], strcmp(argv[5], "-") ? argv[5] : NULL);
+		// ONLY may be ENTRY=PANE: the entries of a template played on another pane
+		char *eq = strchr(argv[5], '=');
+		lg_anim *a;
+
+		if (eq) {
+			*eq = 0;
+			a = lg_anim_bind_as(&l, &arc, argv[4], argv[5], eq + 1);
+		} else {
+			a = lg_anim_bind(&l, &arc, argv[4], strcmp(argv[5], "-") ? argv[5] : NULL);
+		}
 
 		if (!a) {
 			printf("error bind\n");

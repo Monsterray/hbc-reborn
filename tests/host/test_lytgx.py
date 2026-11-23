@@ -164,6 +164,14 @@ class LytgxTest(unittest.TestCase):
         self.assertAlmostEqual(float(c[3]), 64.5, 1)          # the focused key grows to 1.5 times
         self.assertEqual((a[-3], c[-3]), ("0", "1"))          # and is lifted: drawn over its neighbours
         self.assertEqual(b[1:5], d[1:5])                      # the key next to it is not touched
+        # P_key_00's entries are the template of every letter key
+        out = self.run_host("anim", MENU_U8, "fs_VK_ascii_keytop_a", "fs_VK_ascii_keytop_a_Focus-IN",
+                            "P_key_00=P_key_11", 5, "P_key_11", "P_key_12").splitlines()
+        self.assertAlmostEqual(float(out[1].split()[3]), 64.5, 1)
+        self.assertEqual(out[2].split()[3], "43.00")
+        # ...and a pane with no entry of its own binds nothing
+        self.assertIn("error bind", self.run_host("anim", MENU_U8, "fs_VK_ascii_keytop_a",
+                                                       "fs_VK_ascii_keytop_a_Focus-IN", "P_key_11", 5, "P_key_11", ok=False))
         # the symbols window opens: from 0.75 times its size and no alpha to full
         for frame, alpha, w in ((0, 0.0, 414.0), (18, 1.0, 552.0)):
             out = self.run_host("anim", MENU_U8, "fs_signWindow_a", "fs_signWindow_a_SGN_FADE-IN", "-", frame,

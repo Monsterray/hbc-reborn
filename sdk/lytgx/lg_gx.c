@@ -447,7 +447,7 @@ static void draw_text(lg_layout *l, lg_pane *p, lg_font *f) {
 	for (i = 0; i < lines; ++i)
 		if (lw[i] > bw)
 			bw = lw[i];
-	bh = lines * lf;
+	bh = (lines - 1) * lf + f->f.height * sy;   /* the block ends with the last line's glyph cells */
 	rect_of(p, &x0, &y0, &x1, &y1);
 	w = x1 - x0;
 	h = y1 - y0;

@@ -52,8 +52,28 @@ def keyboard(wii):
     return hbc.status(wii).get("keyboard", {})
 
 
-def press(wii, keys, settle=1.0):
+class Closed(SystemExit):
+    """The keyboard is not open: nothing more is pressed."""
+
+
+def send(wii, keys, want=None):
+    """Buttons to the Wii, only while the keyboard test is open (and, with
+    want, its focus is on that pane). Closed, a D-pad or A press would act on
+    HBC's app list and launch an app (devwii sat in USB Loader GX for 70
+    minutes that way): the test stops with a FAIL instead. "k" opens it."""
+    if keys != "k":
+        k = keyboard(wii)
+        if k.get("open") is not True:
+            print(f"FAIL the keyboard is not open, nothing pressed ({keys!r})", flush=True)
+            raise Closed(1)
+        if want and k.get("focus", {}).get("name") != want:
+            print(f"FAIL the focus is on {k.get('focus', {}).get('name')!r}, not {want!r}: nothing pressed", flush=True)
+            raise Closed(1)
     hbc.send_buttons(wii, keys)
+
+
+def press(wii, keys, settle=1.0, want=None):
+    send(wii, keys, want)
     time.sleep(settle + 0.05 * len(keys))
     return keyboard(wii)
 
@@ -80,7 +100,7 @@ def steer(wii, want, xy, check, steps=40):
         dirs += [d for d in "udlr" if d not in dirs]
         visits[f["name"]] = visits.get(f["name"], 0) + 1
         key = dirs[(skip + visits[f["name"]] - 1) % 4]
-        hbc.send_buttons(wii, key)
+        send(wii, key)
         time.sleep(0.5)
         g = keyboard(wii).get("focus", {})
         skip = skip + 1 if g.get("name") == f.get("name") else 0
@@ -101,7 +121,7 @@ def type_wii(wii, text):
         name = "P_key_%02d" % ({"qwertyuiop": 11, "asdfghjkl'": 21, "zxcvbnm,./": 31}[f[0][2]] + f[0][2].index(ch))
         if not steer(wii, name, (x, y), None):
             return False
-        hbc.send_buttons(wii, "a")
+        send(wii, "a", want=name)
         time.sleep(0.6)
     return True
 
@@ -131,6 +151,10 @@ def main():
     else:
         k = press(wii, TYPE_THE, 2)
     print(f"typed: {k}", flush=True)
+    if wii_look:
+        # Every focus move and key press ran the file's animations to the end.
+        check(k.get("anims_done", 0) >= 3, f"the keys' animations ran ({k.get('anims_done')})")
+        check(k.get("anims") == 0, f"none is left running ({k.get('anims')})")
     check(k.get("text") == "the", f"the text is 'the' ({k.get('text')!r})")
     check("the" in k.get("candidates", []), f"'the' is a candidate ({k.get('candidates')})")
     width, height, data = hbc.screen(wii)
@@ -141,6 +165,13 @@ def main():
     check(len(k.get("candidates", [])) > 1 and all(c.startswith("th") for c in k["candidates"]),
           f"completions of 'th' ({k.get('candidates')})")
     while wii_look:
+        done = k.get("anims_done", 0)
+        send(wii, "r")   # a focus move starts Focus-OUT and Focus-IN: picture in the middle
+        snap(wii, out, "keyboard_anim.png")
+        time.sleep(1.5)
+        k = keyboard(wii)
+        check(k.get("anims_done", 0) > done and k.get("anims") == 0,
+              f"a focus move ran its animations ({done} -> {k.get('anims_done')}, {k.get('anims')} running)")
         k = press(wii, "+", 1.5)
         check(k.get("shift") == 1, f"+ is shift ({k.get('shift')})")
         snap(wii, out, "keyboard_shift.png")
@@ -153,23 +184,30 @@ def main():
         check(ok, "steered to the Symbols button")
         if not ok:
             break
-        k = press(wii, "a", 2)
+        k = press(wii, "a", 2, want="W_USEU_Chng_sign")
         check(k.get("board") == 1, f"Symbols opens the symbols board ({k.get('board')})")
         snap(wii, out, "keyboard_symbols.png")
         ok = steer(wii, "P_SGNkey_close", (160, 105), None)
         check(ok, "steered to Close")
         if not ok:
             break
-        k = press(wii, "a", 2)
+        k = press(wii, "a", 2, want="P_SGNkey_close")
         check(k.get("board") == 0, f"Close goes back to QWERTY ({k.get('board')})")
         ok = steer(wii, "P_kyChng_CP", (32, 184), None)
         check(ok, "steered to the phone pad button")
         if not ok:
             break
-        k = press(wii, "a", 2)
+        k = press(wii, "a", 2, want="P_kyChng_CP")
         check(k.get("board") == 2, f"the phone pad opens ({k.get('board')})")
         snap(wii, out, "keyboard_phone.png")
+        ok = steer(wii, "W_ChngTag_01", (-234, 20), None)
+        check(ok, "steered to the ABC tab")
+        if ok:
+            k = press(wii, "a", 1.5, want="W_ChngTag_01")
+            check(k.get("shift") == 2, f"the ABC tab sets upper case ({k.get('shift')})")
+            snap(wii, out, "keyboard_phone_tabs.png")
         break
+    # Last: 1 goes back (only while the keyboard is open); then nothing more is pressed.
     k = press(wii, "1", 2)
     check(k.get("open") is False, "1 goes back to the app list")
     for f in failed:

@@ -148,7 +148,16 @@ int lg_utf8_put(uint32_t code, char *out);
 typedef struct lg_anim lg_anim;
 
 lg_anim *lg_anim_bind(lg_layout *l, const wf_u8 *arc, const char *name, const char *only);
+/* The Wii Menu animates a family of panes with the entries of one template
+ * (fs_VK_ascii_keytop_a_Focus-IN has P_key_00 for every letter key): the
+ * entries called `entry`, played on the pane called `pane`. NULL if either
+ * is missing. */
+lg_anim *lg_anim_bind_as(lg_layout *l, const wf_u8 *arc, const char *name, const char *entry, const char *pane);
 void lg_anim_free(lg_anim *a);
+
+/* Leaves out the curves for the slots of lg_pane_anim whose bits are set
+ * (bits 6 and 7: scale), from the next lg_anim_frame on. */
+void lg_anim_skip(lg_anim *a, uint64_t slots);
 
 /* The animation's length in frames (60 a second). */
 int lg_anim_frames(const lg_anim *a);

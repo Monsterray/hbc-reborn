@@ -399,6 +399,8 @@ static int press(int at) {
 #define WL_W 608.0f
 #define WL_H 456.0f
 
+#define WA_MAX 24
+
 enum { WB_KEY, WB_ACT, WB_CAND, WB_CASE };
 
 typedef struct {
@@ -422,6 +424,19 @@ static struct {
 	bool hl;
 	lg_rect hl_rect;
 	s32 last_px, last_py;
+	// Running animations (the Wii Menu's BRLANs, played by the clock).
+	struct {
+		lg_anim *a;
+		lg_layout *l;
+		u32 t0;
+		int frames;
+		char only[28];
+	} an[WA_MAX];
+	int an_n, an_done, last_board;
+	char an_focus[28];      // the pane whose Focus-IN ran last
+	lg_layout *an_focus_l;
+	bool an_focus_ok;       // ... and that animation exists (else the tint)
+	const lg_pane *sgn_all;   // N_SGNkeytop_all: its alpha fades the dim
 } *wl;
 
 static lg_layout *const_layouts(int i) {
@@ -437,11 +452,110 @@ static lg_layout *const_layouts(int i) {
 	return all[i];
 }
 
+static const char *const wl_names[7] = { "fs_VK_bg_a", "fs_VK_textBox_a", "fs_VK_ascii_keytop_a",
+	"fs_VK_cellPhone_a", "fs_signWindow_a", "fs_VK_toolbar_a", "fs_VK_predictInput_a" };
+
+enum { AN_IN, AN_OUT, AN_PUSHED };
+
+// The animation's file for a layout: NAME_Focus-IN (the symbols window's have SGN_).
+static bool wl_anim_file(const lg_layout *l, int kind, char *out, size_t size) {
+	static const char *const plain[3] = { "Focus-IN", "Focus-OUT", "Pushed" };
+	static const char *const sgn[3] = { "SGN_Focus-IN", "SGN_Focus-OUT", "SGN_Pushed" };
+	int i;
+
+	for (i = 2; i < 6; ++i)
+		if (const_layouts(i) == l)
+			break;
+	if (i >= 6)
+		return false;
+	snprintf(out, size, "%s_%s", wl_names[i], (i == 4 ? sgn : plain)[kind]);
+	return true;
+}
+
+static void wl_anim_drop(int i) {
+	lg_anim_free(wl->an[i].a);
+	wl->an[i] = wl->an[--wl->an_n];
+}
+
+// Starts file `file` on layout l, for the one pane `only` (NULL: every entry),
+// replacing a running one on the same pane; frame 0 shows at once. `entry`
+// plays another pane's entries on it (the Wii Menu's templates). False if the
+// file has nothing for the pane.
+static bool wl_anim_start(lg_layout *l, const char *file, const char *only, const char *entry) {
+	lg_anim *a;
+	int i;
+
+	for (i = 0; i < wl->an_n; ++i)
+		if (wl->an[i].l == l && !strcmp(wl->an[i].only, only ? only : ""))
+			wl_anim_drop(i--);
+	if (wl->an_n >= WA_MAX)
+		return false;
+	a = entry ? lg_anim_bind_as(l, &wl->arc, file, entry, only) : lg_anim_bind(l, &wl->arc, file, only);
+	if (!a)
+		return false;
+	i = wl->an_n++;
+	wl->an[i].a = a;
+	wl->an[i].l = l;
+	wl->an[i].t0 = now_ms();
+	wl->an[i].frames = lg_anim_frames(a);
+	if (!only)
+		lg_anim_skip(a, 3u << 6);   // the symbols window's fade-in only fades: its art is laid out at the size the Wii shows
+	snprintf(wl->an[i].only, sizeof(wl->an[i].only), "%s", only ? only : "");
+	lg_anim_frame(a, 0);
+	return true;
+}
+
+// The pane's own entries, else its family's template: the files animate
+// P_key_00, W_CPkey_00, W_ChngTag_00 and P_SGNkey_00 for every pane of the family.
+static bool wl_pane_anim(lg_layout *l, int kind, const char *pane) {
+	char file[48], tmpl[28];
+	size_t n = strlen(pane);
+
+	if (!wl_anim_file(l, kind, file, sizeof(file)))
+		return false;
+	if (wl_anim_start(l, file, pane, NULL))
+		return true;
+	snprintf(tmpl, sizeof(tmpl), "%s", pane);
+	if (n >= 2 && pane[n - 1] >= '0' && pane[n - 1] <= '9' && pane[n - 2] >= '0' && pane[n - 2] <= '9') {
+		tmpl[n - 2] = tmpl[n - 1] = '0';
+	} else if (!strncmp(pane, "W_CPkey_", 8)) {
+		snprintf(tmpl, sizeof(tmpl), "W_CPkey_00");
+	} else if (!strncmp(pane, "P_SGNkey_", 9)) {
+		snprintf(tmpl, sizeof(tmpl), "P_SGNkey_00");
+	} else if (!strncmp(pane, "P_BT_", 5)) {
+		snprintf(tmpl, sizeof(tmpl), "P_BT_cancel");
+	} else if (!strncmp(pane, "P_kyChng_", 9)) {
+		snprintf(tmpl, sizeof(tmpl), "P_kyChng_QWERTY");
+	} else {
+		return false;
+	}
+	return strcmp(tmpl, pane) && wl_anim_start(l, file, pane, tmpl);
+}
+
+// Every running animation to the frame the clock says; a finished one keeps its last values.
+static void wl_anim_tick(u32 now) {
+	int i;
+
+	for (i = 0; i < wl->an_n; ++i) {
+		float f = (now - wl->an[i].t0) * 0.06f;
+
+		if (f >= wl->an[i].frames) {
+			lg_anim_frame(wl->an[i].a, (float) wl->an[i].frames);
+			++wl->an_done;
+			wl_anim_drop(i--);
+		} else {
+			lg_anim_frame(wl->an[i].a, f);
+		}
+	}
+}
+
 static void wl_free(void) {
 	int i;
 
 	if (!wl)
 		return;
+	while (wl->an_n)
+		wl_anim_drop(wl->an_n - 1);
 	for (i = 0; i < 7; ++i)
 		if (wl->open[i])
 			lg_close(const_layouts(i));
@@ -455,8 +569,6 @@ static void wl_free(void) {
 
 // sofkeybd.ash unpacked into aligned memory, the font, and the layouts.
 static bool wl_load(void) {
-	static const char *const names[7] = { "fs_VK_bg_a", "fs_VK_textBox_a", "fs_VK_ascii_keytop_a",
-		"fs_VK_cellPhone_a", "fs_signWindow_a", "fs_VK_toolbar_a", "fs_VK_predictInput_a" };
 	size_t n, fn;
 	uint32_t un = 0;
 	u8 *raw = load(ASH_PATH, MAX_ASH, &n), *font;
@@ -490,7 +602,7 @@ static bool wl_load(void) {
 		return false;
 	}
 	for (i = 0; i < 7; ++i) {
-		if (lg_open(const_layouts(i), &wl->arc, names[i], i == 4 || i == 6) != WF_OK) {
+		if (lg_open(const_layouts(i), &wl->arc, wl_names[i], i == 4 || i == 6) != WF_OK) {
 			wl_free();
 			return false;
 		}
@@ -505,7 +617,17 @@ static bool wl_load(void) {
 		snprintf(nm, sizeof(nm), "T_prdc_Text_%02d", i);
 		lg_place(&wl->prd, nm, -442.0f + 80 * i, 0, 76);
 	}
+	// The phone pad's tabs inside the picture (the file has them off its left
+	// edge), left of the first key.
+	for (i = 0; i < 4; ++i) {
+		char nm[24];
+
+		snprintf(nm, sizeof(nm), "W_ChngTag_%02d", i);
+		lg_place(&wl->cp, nm, 0, 38 - 53 * i, 128);
+	}
 	wl->focus = -1;
+	wl->last_board = -1;
+	wl->sgn_all = lg_find(&wl->sgn, "N_SGNkeytop_all");
 	return true;
 }
 
@@ -565,6 +687,7 @@ static void text_name(lg_layout *l, const char *fmt, int i, const char *s) {
 }
 
 #define WL_ON 0xB4D2FFFFu
+#define WL_TAB 0x0F64E6FFu    // the phone tabs' blue labels
 #define WL_FOCUS 0x8CC0FFFFu
 #define WL_WORD 0x2A4A5CFFu   // the candidates (the file's text is white: the Wii colours it in code)
 
@@ -599,6 +722,17 @@ static void wl_sync(void) {
 		lg_reset(const_layouts(i));
 	wl->n = 0;
 	wl->hl = false;
+	if (board != wl->last_board) {
+		// A new board: its keys start from rest, the symbols window fades in.
+		while (wl->an_n)
+			wl_anim_drop(wl->an_n - 1);
+		for (i = 0; i < 7; ++i)
+			lg_anim_clear(const_layouts(i));
+		wl->an_focus[0] = 0;
+		wl->last_board = board;
+		if (board == KBD_SYMBOLS)
+			wl_anim_start(&wl->sgn, "fs_signWindow_a_SGN_FADE-IN", NULL, NULL);
+	}
 
 	// Text box.
 	lg_hide(&wl->box, "N_txt_scrl", 1);
@@ -611,7 +745,9 @@ static void wl_sync(void) {
 	if (shown == KBD_PHONE) {
 		static const char *const hides[] = { "P_CPkey_dakuten", "N_CP_onlyJP", "W_prdcModeBT_EU",
 			"N_CP_Bound_ALL" };
-		static const char *const tabs[4] = { "abc", "Abc", "ABC", "T9" };
+		// The Wii's tabs: abc and ABC set the case, 123 opens the symbols (and
+		// digits), Aa goes round abc, Abc, ABC. T9 is on 2 / Y.
+		static const char *const tabs[4] = { "abc", "ABC", "123", "Aa" };
 		static const char *const cases[3] = { "abc", "Abc", "ABC" };
 
 		for (i = 0; i < (int) (sizeof(hides) / sizeof(hides[0])); ++i)
@@ -648,8 +784,18 @@ static void wl_sync(void) {
 		wl_add(&wl->cp, "W_CPkey_LF", WB_ACT, KBD_ENTER);
 		for (i = 0; i < 4; ++i) {
 			text_name(&wl->cp, "T_ChngTag_%02d", i, tabs[i]);
-			wl_addf(&wl->cp, "W_ChngTag_%02d", i, i < 3 ? WB_CASE : WB_ACT, i < 3 ? i : KBD_PREDICT);
-			if (i < 3 ? kt->k.shift == i : kt->k.predict)
+			tint_name(&wl->cp, "T_ChngTag_%02d", i, WL_TAB);
+			{
+				char nm[28];
+
+				snprintf(nm, sizeof(nm), "T_ChngTag_%02d", i);
+				lg_text_scale(&wl->cp, nm, 1.1f);
+			}
+			if (i == 0 || i == 1)
+				wl_addf(&wl->cp, "W_ChngTag_%02d", i, WB_CASE, i == 0 ? KBD_CASE_LOWER : KBD_CASE_UPPER);
+			else
+				wl_addf(&wl->cp, "W_ChngTag_%02d", i, WB_ACT, i == 2 ? KBD_TO_SYMBOLS : KBD_CASE);
+			if (i == 0 ? kt->k.shift == KBD_CASE_LOWER : i == 1 && kt->k.shift == KBD_CASE_UPPER)
 				tint_name(&wl->cp, "W_ChngTag_%02d", i, WL_ON);
 		}
 	} else {
@@ -746,15 +892,28 @@ static void wl_sync(void) {
 		snprintf(wl->focus_name, sizeof(wl->focus_name), "%s", f->name);
 		if (f->kind == WB_CAND) {
 			wl->hl = true;
+			lg_relayout(f->l);
 			wl->hl_rect = lg_pane_rect(f->p);
 		} else {
-			lg_tint(f->l, f->name, WL_FOCUS);
+			// The file's focus animation; a pane without one gets the tint.
+			if (strcmp(f->name, wl->an_focus)) {
+				if (wl->an_focus[0])
+					wl_pane_anim(wl->an_focus_l, AN_OUT, wl->an_focus);
+				wl->an_focus_ok = wl_pane_anim(f->l, AN_IN, f->name);
+				snprintf(wl->an_focus, sizeof(wl->an_focus), "%s", f->name);
+				wl->an_focus_l = f->l;
+			}
+			if (!wl->an_focus_ok)
+				lg_tint(f->l, f->name, WL_FOCUS);
 		}
 	}
 }
 
 static void wl_center(const wbtn *b, float *x, float *y) {
-	lg_rect r = lg_pane_rect(b->p);
+	lg_rect r;
+
+	lg_relayout(b->l);
+	r = lg_pane_rect(b->p);
 
 	*x = r.x + r.w / 2;
 	*y = r.y + r.h / 2;
@@ -802,6 +961,8 @@ static int wl_press(int i) {
 	if (i < 0 || i >= wl->n)
 		return KBD_EV_NONE;
 	b = &wl->b[i];
+	if (b->kind != WB_CAND)
+		wl_pane_anim(b->l, AN_PUSHED, b->name);
 	switch (b->kind) {
 	case WB_KEY:
 		return kbd_press(&kt->k, b->arg, t);
@@ -840,7 +1001,11 @@ static void wl_draw(void *ctx, const gfx_rect *r) {
 	if (wl->hl)
 		lg_fill(wl->hl_rect, 0x40A0FF50u);
 	if (kt->k.board == KBD_SYMBOLS) {
-		lg_fill((lg_rect) { -304, -228, 608, 456 }, 0x0000006Eu);
+		float a;
+
+		lg_relayout(&wl->sgn);
+		a = wl->sgn_all ? wl->sgn_all->alpha : 1.0f;
+		lg_fill((lg_rect) { -304, -228, 608, 456 }, (u32) (0x6E * a));
 		lg_draw(&wl->sgn, wl->font);
 	}
 	lg_draw(&wl->bar, wl->font);
@@ -861,6 +1026,8 @@ static void run_loop(view *v, bool wii) {
 		if ((bd & PADS_1) || main_exit_asked() || loader_handshaked())
 			break;
 		ev = kbd_tick(&kt->k, now_ms());
+		if (wii)
+			wl_anim_tick(now_ms());
 		if (wii) {
 			s32 px, py;
 			f32 roll;
@@ -873,6 +1040,8 @@ static void run_loop(view *v, bool wii) {
 
 				wl->last_px = px;
 				wl->last_py = py;
+				for (i = 0; i < 7; ++i)
+					lg_relayout(const_layouts(i));
 				for (i = wl->n - 1; i >= 0; --i)
 					if (lg_hit(wl->b[i].p, lx, ly)) {
 						wl_set_focus(i);
@@ -892,6 +1061,8 @@ static void run_loop(view *v, bool wii) {
 			ev = kbd_do(&kt->k, KBD_BACKSPACE, now_ms());
 		if (bd & PADS_PLUS)
 			ev = kbd_do(&kt->k, KBD_SHIFT, now_ms());
+		if (wii && (bd & PADS_2))
+			ev = kbd_do(&kt->k, KBD_PREDICT, now_ms());
 		if (bd & PADS_MINUS)
 			ev = kbd_do(&kt->k, KBD_NEXT_WORD, now_ms());
 		if (bd & PADS_A) {
@@ -1022,7 +1193,8 @@ int kbdtest_status_json(char *buf, int size) {
 			n += snprintf(buf + n, size - n, "\"");
 	}
 	if (n < size)
-		n += snprintf(buf + n, size - n, "],\"look\":\"%s\"", wl ? "wii" : "widgets");
+		n += snprintf(buf + n, size - n, "],\"look\":\"%s\",\"anims\":%d,\"anims_done\":%d", wl ? "wii" : "widgets",
+					  wl ? wl->an_n : 0, wl ? wl->an_done : 0);
 	if (wl && n < size && wl->focus >= 0 && wl->focus < wl->n) {
 		const wbtn *b = &wl->b[wl->focus];
 		const kbd_key *keys;
