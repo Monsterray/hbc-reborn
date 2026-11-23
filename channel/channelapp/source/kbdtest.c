@@ -748,7 +748,6 @@ static void wl_sync(void) {
 		// The Wii's tabs: abc and ABC set the case, 123 opens the symbols (and
 		// digits), Aa goes round abc, Abc, ABC. T9 is on 2 / Y.
 		static const char *const tabs[4] = { "abc", "ABC", "123", "Aa" };
-		static const char *const cases[3] = { "abc", "Abc", "ABC" };
 
 		for (i = 0; i < (int) (sizeof(hides) / sizeof(hides[0])); ++i)
 			lg_hide(&wl->cp, hides[i], 1);
@@ -766,7 +765,7 @@ static void wl_sync(void) {
 			} else if (keys[i].phone == 0) {
 				snprintf(tmp, sizeof(tmp), "0\nspace");
 			} else if (keys[i].act == KBD_CASE) {
-				snprintf(tmp, sizeof(tmp), "%s", cases[kt->k.shift]);
+				snprintf(tmp, sizeof(tmp), "a\xe2\x87\x94" "A");   // a⇔A: the font has no ⇄
 			} else {
 				tmp[0] = 0;
 			}
@@ -839,8 +838,9 @@ static void wl_sync(void) {
 			wl_addf(&wl->sgn, "P_SGNkey_%02d", i, WB_KEY, i);
 		}
 		lg_text(&wl->sgn, "T_SGNkey_close", "Close");
-		lg_text(&wl->sgn, "T_SGNkey_prev", "<");
-		lg_text(&wl->sgn, "T_SGNkey_next", ">");
+		// The Wii's own thick arrows (U+E01A, U+E019); the font has no ◀ ▶.
+		lg_text(&wl->sgn, "T_SGNkey_prev", "\xee\x80\x9a");
+		lg_text(&wl->sgn, "T_SGNkey_next", "\xee\x80\x99");
 		lg_text(&wl->sgn, "T_SGN_pageNumber", kt->k.page ? "2/2" : "1/2");
 		wl_add(&wl->sgn, "P_SGNkey_close", WB_ACT, wl->under == KBD_PHONE ? KBD_TO_PHONE : KBD_TO_QWERTY);
 		wl_add(&wl->sgn, "P_SGNkey_prev", WB_ACT, KBD_NEXT_PAGE);
