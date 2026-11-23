@@ -1,0 +1,355 @@
+"""The keyboard SDK's core (sdk/kbd) on a PC: dictionaries, prediction,
+learned words, text editing and the keyboard's state.
+
+The dictionaries are built here by a small encoder of the Wii's eZiText
+format (no Nintendo files in the repository), with explicit pointers, an
+escaped letter index, suffixes, prefixes, a blocklist and multi-tap cycles.
+They are then cut short and have bytes flipped: the reader must return an
+error or candidates, never read outside the buffer (AddressSanitizer where
+the compiler has it) and never run long.
+Set KBD_EZT to a folder of the Wii's .zsd files with words/<NAME>.txt beside
+them (the word lists our Python reader made) to check every word of each."""
+import os
+import pathlib
+import random
+import subprocess
+import sys
+import tempfile
+import unittest
+
+root = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root / "tests" / "lib"))
+import testenv  # noqa: E402,F401
+import test_cdblog  # noqa: E402
+
+CC = test_cdblog.CC
+SDK = root / "sdk" / "kbd"
+EV_NONE, EV_CHANGED, EV_OK, EV_CANCEL = 0, 1, 2, 3
+
+# ---- an eZiText encoder ----
+
+FLAGS = [0x10, 0x01, 0x03, 0x14, 0x05, 0x07, 0x1C, 0x0D, 0x0F, 0x11, 0x13, 0x15, 0x17, 0x1D, 0x1F]
+CLASS = {f: c for c, f in enumerate(FLAGS)}
+HAS_CHILD, CHILD_PTR, HAS_SIB, SIB_PTR, TERMINAL = 1, 2, 4, 8, 0x10
+
+
+def trie(words):
+    """Nested dicts in insertion order: the walk meets words in this order."""
+    t = {}
+    for w in words:
+        n = t
+        for ch in w:
+            n = n.setdefault(ch, {})
+        n[None] = True
+    return t
+
+
+def dawg(words, alphabet, explicit=()):
+    """A DAWG section. The cells of words in `explicit` (prefixes, too) use
+    explicit pointers: their child list and their later siblings are put at
+    the end of the graph."""
+    graph, todo = bytearray(), []
+
+    def put(items, prefix):
+        for i, (ch, node) in enumerate(items):
+            word, rest = prefix + ch, items[i + 1:]
+            kids = [(k, v) for k, v in node.items() if k is not None]
+            ex = word in explicit
+            child = (HAS_CHILD | CHILD_PTR if ex else HAS_CHILD) if kids else 0
+            sib = (HAS_SIB | SIB_PTR if ex else HAS_SIB) if rest else 0
+            at, idx = len(graph), alphabet.index(ch)
+            graph.append(CLASS[child | sib | (TERMINAL if None in node else 0)] << 4 | min(idx, 15))
+            if idx >= 15:
+                graph.append(idx - 15)
+            if child & CHILD_PTR:
+                todo.append((len(graph), at, kids, word))
+                graph.extend(b"\0\0")
+            if sib & SIB_PTR:
+                todo.append((len(graph), at, rest, prefix))
+                graph.extend(b"\0\0")
+            if child and not child & CHILD_PTR:
+                put(kids, word)
+            if sib & SIB_PTR:
+                return
+
+    put(list(trie(words).items()), "")
+    while todo:
+        patch, at, items, prefix = todo.pop(0)
+        graph[patch:patch + 2] = (len(graph) - at).to_bytes(2, "big")
+        put(items, prefix)
+    head = bytes([0, 1]) + (3 * len(alphabet)).to_bytes(2, "big")
+    head += b"".join(ord(c).to_bytes(2, "big") for c in alphabet) + bytes(ord(c) & 0xFF for c in alphabet)
+    return head + bytes(graph)
+
+
+US_KEYS = {**{c: k for k, cs in enumerate([" 0", ".,'-?!1", "abc2", "def3", "ghi4", "jkl5", "mno6",
+                                            "pqrs7", "tuv8", "wxyz9"]) for c in cs},
+           "é": 3, "è": 3, "à": 2}
+
+
+def zsd(words, suffixes=(), prefixes=(), blocked=(), explicit=(), taps=None):
+    letters = sorted({c for w in [*words, *suffixes, *prefixes] for c in w}, key=lambda c: (c not in "eaot", c))
+    # Pad the alphabet past 15 letters so that escaped indices are used.
+    alphabet = "".join(letters) + "".join(c for c in "zyxwvutsrqponmlkjihgfdcb" if c not in letters)
+    records = {0: dawg(words, alphabet, explicit)}
+    records[1] = len(alphabet).to_bytes(2, "big") + b"".join(
+        (0xEFF0 + (US_KEYS.get(c, 1) or 10)).to_bytes(2, "big") for c in alphabet)
+    if suffixes:
+        records[12] = dawg(suffixes, alphabet)
+    if prefixes:
+        records[14] = dawg(prefixes, alphabet)
+    entries = [*blocked, "zicorp20051208000112128"]
+    records[4] = (len(entries), b"".join(bytes([len(w)]) + w.encode("latin-1") for w in entries))
+    if taps:
+        lower = [taps[k] for k in range(10)]
+        records[30] = (bytes(len(t) for t in lower) + b"\0\0" + "".join(lower).encode("utf-16-le")
+                       + "".join(lower).upper().encode("utf-16-le"))
+    table, body, at = bytearray(b"\x01\0\0\0"), bytearray(), 4 + 6 * 32
+    for i in range(32):
+        data = records.get(i)
+        size, data = data if isinstance(data, tuple) else (len(data) if data else 0, data or b"")
+        table += size.to_bytes(3, "big") + ((at + len(body)) if data else 0).to_bytes(3, "big")
+        body += data
+    return bytes(table + body)
+
+
+def znd(words):
+    count, table, body = len(words), bytearray(), bytearray()
+    start = 4 + 4 * count
+    for w in words:
+        table += (start + len(body)).to_bytes(4, "big")
+        body += w.encode("utf-16-be") + b"\0\0"
+    return count.to_bytes(4, "big") + bytes(table) + bytes(body)
+
+
+# A trie keeps the words in this order within a first letter, so "4663" gives
+# good, gone (under g), then home, hood. (The Wii's own files repeat first
+# letters to interleave them: good, home, gone, hood.)
+WORDS = ["good", "home", "gone", "hood", "the", "tie", "they", "them", "then", "theory", "john",
+         "a", "an", "and", "resume", "résumé", "homme", "il", "ils", "ass", "cool", "cook", "book"]
+DICT = zsd(WORDS, suffixes=["'s", "'ll", ".com"], prefixes=["l'", "qu'"], blocked=["ass", "darn"],
+           explicit={"go", "th", "the", "re", "c"},
+           taps={0: " 0", 1: ".,?!1", 2: "abc2àç", 3: "def3é", 4: "ghi4", 5: "jkl5", 6: "mno6",
+                 7: "pqrs7", 8: "tuv8", 9: "wxyz9"})
+
+
+@unittest.skipUnless(CC, "no C compiler")
+class KbdTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.dir = pathlib.Path(cls.tmp.name)
+        cls.exe = cls.dir / "kbd_host"
+        base = [CC, "-std=c99", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-D_CRT_SECURE_NO_WARNINGS",
+                "-I", str(SDK), str(root / "tests/host/kbd_host/main.c"), *map(str, sorted(SDK.glob("*.c"))),
+                "-o", str(cls.exe)]
+        # As in test_wiifmt: AddressSanitizer only where the program it makes runs.
+        asan = subprocess.run(base[:1] + ["-fsanitize=address"] + base[1:], capture_output=True).returncode == 0
+        if not asan or subprocess.run([str(cls.exe)], capture_output=True).returncode != 2:
+            subprocess.run(base, check=True)
+        cls.zsd = cls.dir / "test.zsd"
+        cls.zsd.write_bytes(DICT)
+        cls.znd = cls.dir / "test.znd"
+        cls.znd.write_bytes(znd(["wii", "wiiconnect24", "Zelda", "good"]))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def host(self, *args, stdin="", ok=True, timeout=60):
+        r = subprocess.run([str(self.exe), *map(str, args)], input=stdin.encode("utf-8"),
+                           capture_output=True, timeout=timeout)
+        out = r.stdout.decode("utf-8").replace("\r\n", "\n")
+        err = r.stderr.decode("utf-8", "replace")
+        self.assertNotIn("AddressSanitizer", err)
+        if ok:
+            self.assertEqual(r.returncode, 0, out + err)
+        return out
+
+    def predict(self, *queries, keys=False, extra=True, blocked=False, learned=None, max=8):
+        args = ["predict", "--dict", self.zsd, "--max", max]
+        if extra:
+            args += ["--extra", self.znd]
+        if keys:
+            args.append("--keys")
+        if blocked:
+            args.append("--blocked")
+        if learned:
+            args += ["--learned", learned]
+        out = self.host(*args, stdin="".join(q + "\n" for q in queries))
+        lines = [x for x in out.split("\n")[:-1] if not x.startswith(("dict", "learned"))]
+        self.assertEqual(len(lines), len(queries))
+        return [[c.rsplit("/", 3) for c in line.split("\t") if c] for line in lines]
+
+    def words(self, *queries, **kw):
+        return [[c[0] for c in line] for line in self.predict(*queries, **kw)]
+
+    # ---- prediction ----
+
+    def test_t9_ranks_in_dictionary_order(self):
+        self.assertEqual(self.words("=4663", keys=True), [["good", "gone", "home", "hood"]])
+        self.assertEqual(self.words("=2665", keys=True), [["cool", "cook", "book"]])
+        self.assertEqual(self.words("=843", keys=True), [["the", "tie"]])
+
+    def test_exact_before_completions_shortest_first(self):
+        self.assertEqual(self.words("the"), [["the", "they", "them", "then", "theory"]])
+        got = self.predict("th")[0]
+        self.assertEqual([c[0] for c in got], ["the", "they", "them", "then", "theory"])
+        self.assertEqual({c[1] for c in got}, {"0"})
+
+    def test_no_word_shorter_than_typed(self):
+        self.assertEqual(self.words("goo"), [["good"]])
+        self.assertEqual(self.words("=an"), [["an"]])
+
+    def test_accents_fold_and_both_spellings(self):
+        self.assertEqual(self.words("=resume"), [["resume", "résumé"]])
+        self.assertEqual(self.words("=résumé"), [["resume", "résumé"]])
+
+    def test_suffixes_and_prefixes(self):
+        self.assertEqual(self.words("=john's", "=john.com"), [["john's"], ["john.com"]])
+        self.assertEqual(self.words("john'"), [["john's", "john'll"]])
+        self.assertEqual(self.words("=l'homme", "=qu'il", "l'ho"), [["l'homme"], ["qu'il"], ["l'home", "l'hood", "l'homme"]])
+
+    def test_extra_words_and_duplicates(self):
+        self.assertEqual(self.words("wi"), [["wii", "wiiconnect24"]])
+        self.assertEqual(self.words("=good"), [["good"]])   # in both lists, once
+        self.assertEqual(self.words("zel"), [["Zelda"]])
+        self.assertEqual(self.words("wi", extra=False), [[]])
+
+    def test_profanity_filter(self):
+        self.assertEqual(self.words("=ass", "=darn"), [[], []])   # in the graph (ass) or not (darn)
+        on = self.predict("=ass", "=darn", blocked=True)
+        self.assertEqual([[c[0] for c in line] for line in on], [["ass"], ["darn"]])
+        self.assertEqual(on[1][0][2], "3")   # KBD_FROM_BLOCKED
+
+    def test_learned_words_rank_first(self):
+        path = self.dir / "learned.txt"
+        path.write_text("5 9 gone\n2 8 goodness\n1 7 Gonzo\nbad line\n0 1 zero\n9 9 two words\n", "utf-8")
+        got = self.predict("=4663", "go", keys=False, learned=path)
+        self.assertEqual(got[0], [])                       # "=4663" is letters here, not keys
+        self.assertEqual([c[0] for c in got[1]][:3], ["gone", "goodness", "Gonzo"])
+        self.assertEqual(got[1][0][3], "5")
+        t9 = self.predict("=4663", keys=True, learned=path)[0]
+        self.assertEqual([c[0] for c in t9], ["gone", "good", "home", "hood"])
+
+    def test_taps(self):
+        self.assertEqual(self.host("taps", "--dict", self.zsd, 2, 0).split()[2:], ["%04x" % ord(c) for c in "abc2àç"])
+        self.assertEqual(self.host("taps", "--dict", self.zsd, 3, 1).split()[2:], ["%04x" % ord(c) for c in "DEF3É"])
+        self.assertEqual(self.host("taps", 7, 0).split(), ["%04x" % ord(c) for c in "pqrs7"])   # built-in US
+
+    # ---- the keyboard ----
+
+    def script(self, *lines, args=()):
+        out = self.host("script", "--dict", self.zsd, *args, stdin="".join(x + "\n" for x in lines))
+        states = []
+        for line in out.split("\n"):
+            if not line or line.startswith(("dict", "learned", "save")):
+                continue
+            ev, rest = line.split(" ", 1)
+            text, cands = rest[1:].split("\" ", 1)
+            states.append((int(ev), text, [c for c in cands.split("\t") if c]))
+        return states
+
+    def test_qwerty_typing_shift_and_candidates(self):
+        s = self.script("do shift", "press 15", "press 26", "press 13", "do space", "do caps", "press 21",
+                        "press 36", "do caps", "press 23")
+        self.assertEqual(s[4][1], "The |")
+        self.assertEqual(s[3][2][0], "The/1/0/0")     # the case of what was typed
+        self.assertEqual(s[-1][1], "The ANd|")
+        self.assertEqual(s[-1][2][0], "And/1/0/0")
+
+    def test_pick_replaces_the_word(self):
+        s = self.script("type 74", "type 68", "pick 2")
+        self.assertEqual(s[1][2][:3], ["the/0/0/0", "they/0/0/0", "them/0/0/0"])
+        self.assertEqual(s[-1][1], "them |")
+
+    def test_multitap(self):
+        s = self.script("do phone", "do predict", "press 1 0", "press 1 100", "press 1 200", "tick 900",
+                        "tick 1300", "press 1 1400", "press 1 2600", "do backspace")
+        self.assertEqual(s[2][1], "[a|")
+        self.assertEqual(s[4][1], "[c|")
+        self.assertEqual(s[5][0], EV_NONE)
+        self.assertEqual(s[6][1], "c|")
+        self.assertEqual(s[7][1], "c[a|")
+        self.assertEqual(s[8][1], "ca[a|")              # a pause, then the same key: a new letter
+        self.assertEqual(s[9][1], "ca|")
+
+    def test_t9_word_next_and_space(self):
+        s = self.script("do phone", "press 3 0", "press 5 0", "press 5 0", "press 2 0", "do next", "do next",
+                        "press 10 0", "do backspace")
+        self.assertEqual(s[4][1], "[good|")
+        self.assertEqual(s[5][1], "[gone|")
+        self.assertEqual(s[6][1], "[home|")
+        self.assertEqual(s[7][1], "home |")
+        self.assertEqual(s[8][1], "home|")
+
+    def test_t9_partial_and_unknown(self):
+        s = self.script("do phone", "press 3 0", "press 5 0", "do backspace", "do backspace", "press 7 0",
+                        "press 7 0", "press 7 0")
+        self.assertEqual(s[2][1], "[go|")               # what the best longer word starts with
+        self.assertEqual(s[3][1], "[i|")                # (il, the shortest word on key 4)
+        self.assertEqual(s[4][1], "|")
+        self.assertEqual(s[7][1], "[ttt|")              # no word: each key's first letter
+
+    def test_learning_and_its_file(self):
+        path = self.dir / "saved.txt"
+        self.script("type 7a", "type 6f", "type 72", "type 6b", "do space", "type 7a", "do ok",
+                    args=("--save", path))
+        self.assertEqual(path.read_text("utf-8"), "1 1 zork\n")
+        s = self.script("type 7a", args=("--learned", path))
+        self.assertEqual(s[0][2], ["zork/0/2/1"])
+        self.script("type 70", "type 77", "do ok", args=("--no-learn", "--save", path))
+        self.assertEqual(path.read_text("utf-8"), "")
+
+    def test_enter_and_limits(self):
+        self.assertEqual(self.script("type 61", "do enter")[-1][0], EV_OK)
+        self.assertEqual(self.script("type 61", "do enter", args=("--multiline",))[-1][1], "a\\n|")
+        s = self.script("type 61", "type e9", "type 62", args=("--max-chars", 2))
+        self.assertEqual([x[1] for x in s], ["a|", "aé|", "aé|"])
+        s = self.script("type 61", "type e9", "type 62", args=("--cap", 4))
+        self.assertEqual([x[1] for x in s], ["a|", "aé|", "aé|"])
+
+    def test_cursor_moves_by_character(self):
+        s = self.script("type e9", "type 2192", "do left", "do left", "do left", "do right", "do delete",
+                        "do end", "type 21", "do home", "do backspace")
+        self.assertEqual([x[1] for x in s], ["é|", "é→|", "é|→", "|é→", "|é→", "é|→", "é|", "é|", "é!|",
+                                             "|é!", "|é!"])
+
+    # ---- damage ----
+
+    def test_damaged_dictionaries(self):
+        rng = random.Random(7)
+        queries = "".join(q + "\n" for q in ["the", "=4663", "go", "l'ho", "john'", "a", "zz"])
+        for i in range(300):
+            data = bytearray(DICT)
+            if i % 3 == 0:
+                data = data[:rng.randrange(len(data))]
+            else:
+                for _ in range(rng.randrange(1, 8)):
+                    data[rng.randrange(len(data))] = rng.randrange(256)
+            p = self.dir / "bad.zsd"
+            p.write_bytes(bytes(data))
+            for keys in ((), ("--keys",)):
+                self.host("predict", "--dict", p, "--blocked", *keys, stdin=queries, timeout=20)
+            self.host("taps", "--dict", p, 2, 1, ok=False)
+        for cut in range(0, len(znd(["wii", "zelda"])), 3):
+            p = self.dir / "bad.znd"
+            p.write_bytes(znd(["wii", "zelda"])[:cut])
+            self.host("predict", "--extra", p, stdin="w\nz\n")
+
+    @unittest.skipUnless(os.environ.get("KBD_EZT"), "set KBD_EZT to a folder of .zsd files and words/")
+    def test_real_dictionaries(self):
+        ezt = pathlib.Path(os.environ["KBD_EZT"])
+        for zsd_path in sorted(ezt.glob("*eZTSystem*.zsd")):
+            name = zsd_path.stem.split("eZTSystem")[1]
+            words = [w for w in (ezt / "words" / (name + ".txt")).read_text("utf-8").split("\n") if w]
+            with self.subTest(name):
+                out = self.host("predict", "--dict", zsd_path, "--max", 40, "--blocked",
+                                stdin="".join("=" + w + "\n" for w in words), timeout=600).split("\n")[1:]
+                missing = [w for w, line in zip(words, out) if not any(
+                    c.rsplit("/", 3)[:2] == [w, "1"] for c in line.split("\t"))]
+                self.assertEqual(missing, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

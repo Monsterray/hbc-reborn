@@ -1,0 +1,100 @@
+# kbd: the keyboard SDK's core
+
+Text entry for Wii homebrew: the US boards, the phone pad (multi-tap and T9)
+and word prediction from the Wii's own dictionaries. Public domain.
+Version 0.1.0.
+
+This is the core: plain C99 with no libogc, tested on a PC
+(`tests/host/test_kbd.py`). The on-screen keyboard that draws it with the Wii
+Menu's own art (read with [sdk/wiifmt](../wiifmt/README.md)) and the USB
+keyboard backend build on it.
+
+| Part | Functions | What it does |
+|---|---|---|
+| Keyboard | `kbd_init`, `kbd_press`, `kbd_type`, `kbd_do`, `kbd_tick`, `kbd_pick` | boards, shift and caps lock, the phone pad, the candidate bar |
+| Text | `kbd_text_*` | a UTF-8 buffer with a cursor; a size limit in bytes or characters |
+| Dictionaries | `kbd_dict_open`, `kbd_words_open` | the Wii's eZiText files, read in place |
+| Prediction | `kbd_predict`, `kbd_key_of`, `kbd_taps` | completions (QWERTY) and T9 words, best first |
+| Learned words | `kbd_learn`, `kbd_learned_load_file`, `kbd_learned_save_file` | the words this user types, ranked first |
+
+## A keyboard in a few lines
+
+```c
+#include "kbd.h"
+
+static kbd_dict dict;          /* sd:/wiimenu/keyboard/dict/..., loaded by you */
+static kbd_learned learned;
+static kbd_lexicon lex;
+static char text[256];
+static kbd k;
+
+kbd_dict_open(&dict, zsd, zsd_size);
+kbd_learned_load_file(&learned, "sd:/wiimenu/keyboard/learned-1.txt");
+lex.dict = &dict;
+lex.learned = &learned;
+kbd_init(&k, text, sizeof(text), "", &lex);
+k.learned = &learned;
+
+/* Each frame: */
+kbd_tick(&k, now_ms);
+if (pointer_pressed_key >= 0)
+	kbd_press(&k, pointer_pressed_key, now_ms);   /* key i of k.board */
+/* draw k.text.buf with the cursor at k.text.cursor, the span
+   [k.compose, k.text.cursor) underlined while k.composing,
+   and k.cand[0 .. k.cands) in the candidate bar (kbd_pick to take one) */
+if (kbd_do(&k, KBD_ACCEPT, now_ms) == KBD_EV_OK)
+	kbd_learned_save_file(&learned, "sd:/wiimenu/keyboard/learned-1.txt");
+```
+
+`kbd_board_keys` gives each board's keys in the order of the Wii's panes
+(`T_key_00`..., `T_SGNkey_00`...), so a renderer can label Nintendo's layout.
+
+## Prediction
+
+The Wii's dictionaries (eZiText by Zi Corporation, `eZTSystem*.zsd` and
+Nintendo's extra words in `eZTNintendo*.znd`) are read where they lie in
+memory. They come from the user's own console: HBC's "Save Wii Menu art"
+copies them to `sd:/wiimenu/keyboard/dict/`. Never ship them with an app.
+
+- **Ranking.** The files store no frequencies, but the graph lists the words
+  of one key sequence most common first: 4663 gives good, home, gone, hood.
+  Candidates come in that order, after the words as long as what was typed,
+  and after the user's learned words (most used first).
+- **Accents.** Typed letters match without accents: "resume" finds resume
+  and résumé.
+- **Suffixes and prefixes.** "john's", "wii.com", French "l'homme" and
+  Italian "dell'acqua" are found as a word plus an ending or an elision.
+- **The profanity filter.** The dictionaries leave their blocked words out
+  (Italian keeps two, which the filter also drops). Set
+  `lexicon.blocked_words = 1` to suggest them.
+- **Phone keys and multi-tap** follow the dictionary's language (é is on 3,
+  ß on 7), with US tables when there is no dictionary.
+- **Cost.** A lookup reads about 4,000 graph cells: 25-40 µs on a PC, about
+  a millisecond on the Wii. Each search stops after 2 MB of reads, so a
+  damaged file cannot hang it.
+
+The file's own T9 jump table (record 1) is not used: it would save about
+3,000 cell reads a lookup, under a millisecond.
+
+## Learned words
+
+`kbd_learned` keeps up to 256 words with their use counts, in a text file of
+`uses last word` lines. A word is learned when the user ends it (space,
+punctuation, OK) or picks it. Use one file per user, and set `k.learn = 0`
+for passwords and other private fields.
+
+## Building
+
+`make -C sdk/kbd` builds `libkbd.a` with devkitPPC, for libogc and libogc2
+alike. Or copy the `.c` and `.h` files into a project.
+
+## Sources
+
+The dictionary format was learned from quatric's eZiTextTools (MIT); the
+code is written new. Our notes on the format, with what each record holds,
+are kept with the research files, outside the repository.
+
+## Licence
+
+Public domain, like the other SDKs here: use it for anything, no credit
+needed.

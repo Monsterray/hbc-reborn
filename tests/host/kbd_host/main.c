@@ -1,0 +1,255 @@
+/*
+ * kbd_host - sdk/kbd on a PC, for tests/host/test_kbd.py. Public domain.
+ *
+ *   kbd_host predict [OPTIONS]   a query per stdin line (letters, or digits
+ *                                with --keys); prints the candidates, best
+ *                                first, as word/exact/from/uses, tab-separated
+ *   kbd_host taps [OPTIONS] KEY UPPER
+ *                                the multi-tap cycle, as hex code points
+ *   kbd_host script [OPTIONS]    drives a keyboard, a command per stdin line:
+ *                                press I T, type HEX T, do NAME T, tick T,
+ *                                pick I, board NAME; after each prints the
+ *                                event, "text" with | at the cursor and [ at
+ *                                the provisional span, and the candidates
+ *
+ * OPTIONS: --dict FILE.zsd  --extra FILE.znd (up to 4)  --learned FILE
+ *          --blocked  --keys  --max N  --cap BYTES  --max-chars N
+ *          --no-learn  --multiline  --save FILE (learned words, at the end)
+ */
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "kbd.h"
+
+static void *load(const char *path, size_t *n) {
+	FILE *f = fopen(path, "rb");
+	char *d;
+	long len;
+
+	if (!f) {
+		perror(path);
+		exit(2);
+	}
+	fseek(f, 0, SEEK_END);
+	len = ftell(f);
+	fseek(f, 0, SEEK_SET);
+	d = malloc(len ? (size_t) len : 1);
+	if (!d || fread(d, 1, (size_t) len, f) != (size_t) len)
+		exit(2);
+	fclose(f);
+	*n = (size_t) len;
+	return d;
+}
+
+typedef struct {
+	kbd_dict dict;
+	kbd_words extra[KBD_EXTRA_MAX];
+	kbd_learned learned;
+	kbd_lexicon lx;
+	int keys, max, learn, multiline;
+	size_t cap, max_chars;
+	const char *save;
+} setup;
+
+static int options(setup *s, int argc, char **argv, int i) {
+	memset(s, 0, sizeof(*s));
+	s->max = KBD_CANDIDATES;
+	s->cap = 256;
+	s->learn = 1;
+	kbd_learned_init(&s->learned);
+	for (; i < argc && !strncmp(argv[i], "--", 2); ++i) {
+		const char *o = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
+		size_t n;
+		void *d;
+
+		if (!strcmp(o, "--dict") && v) {
+			d = load(v, &n);
+			printf("dict %d\n", kbd_dict_open(&s->dict, d, n));
+			if (s->dict.words.letters)
+				s->lx.dict = &s->dict;
+			++i;
+		} else if (!strcmp(o, "--extra") && v && s->lx.extras < KBD_EXTRA_MAX) {
+			d = load(v, &n);
+			if (kbd_words_open(&s->extra[s->lx.extras], d, n) == KBD_OK) {
+				s->lx.extra[s->lx.extras] = &s->extra[s->lx.extras];
+				++s->lx.extras;
+			}
+			++i;
+		} else if (!strcmp(o, "--learned") && v) {
+			printf("learned %d\n", kbd_learned_load_file(&s->learned, v));
+			++i;
+		} else if (!strcmp(o, "--save") && v) {
+			s->save = v;
+			++i;
+		} else if (!strcmp(o, "--max") && v) {
+			s->max = atoi(v);
+			++i;
+		} else if (!strcmp(o, "--cap") && v) {
+			s->cap = (size_t) atoi(v);
+			++i;
+		} else if (!strcmp(o, "--max-chars") && v) {
+			s->max_chars = (size_t) atoi(v);
+			++i;
+		} else if (!strcmp(o, "--blocked")) {
+			s->lx.blocked_words = 1;
+		} else if (!strcmp(o, "--keys")) {
+			s->keys = 1;
+		} else if (!strcmp(o, "--no-learn")) {
+			s->learn = 0;
+		} else if (!strcmp(o, "--multiline")) {
+			s->multiline = 1;
+		} else {
+			fprintf(stderr, "unknown option %s\n", o);
+			exit(2);
+		}
+	}
+	s->lx.learned = &s->learned;
+	return i;
+}
+
+static void print_cands(const kbd_candidate *c, int n) {
+	int i;
+
+	for (i = 0; i < n; ++i)
+		printf("%s%s/%d/%d/%d", i ? "\t" : "", c[i].word, c[i].exact, c[i].from, c[i].uses);
+	printf("\n");
+}
+
+static void chomp(char *line) {
+	line[strcspn(line, "\r\n")] = 0;
+}
+
+static int predict(setup *s) {
+	char line[512];
+	kbd_candidate *c = malloc(sizeof(*c) * (size_t) (s->max > 0 ? s->max : 1));
+
+	while (fgets(line, sizeof(line), stdin)) {
+		kbd_query q;
+		size_t at = 0, n;
+		uint32_t cp;
+		int k;
+
+		chomp(line);
+		n = strlen(line);
+		memset(&q, 0, sizeof(q));
+		q.by_keys = s->keys;
+		q.completions = line[0] != '=';     /* "=word": exact only */
+		if (line[0] == '=')
+			at = 1;
+		while (at < n && q.len < KBD_WORD_MAX && (k = kbd_utf8_get(line + at, n - at, &cp)) > 0) {
+			if (s->keys)
+				q.keys[q.len] = (uint8_t) (cp - '0');
+			q.text[q.len++] = (uint16_t) cp;
+			at += (size_t) k;
+		}
+		print_cands(c, kbd_predict(&s->lx, &q, c, s->max));
+	}
+	free(c);
+	return 0;
+}
+
+static const struct {
+	const char *name;
+	kbd_action act;
+} actions[] = {
+	{ "backspace", KBD_BACKSPACE }, { "delete", KBD_DELETE }, { "enter", KBD_ENTER },
+	{ "space", KBD_SPACE }, { "left", KBD_LEFT }, { "right", KBD_RIGHT }, { "home", KBD_HOME },
+	{ "end", KBD_END }, { "shift", KBD_SHIFT }, { "caps", KBD_CAPS }, { "qwerty", KBD_TO_QWERTY },
+	{ "symbols", KBD_TO_SYMBOLS }, { "phone", KBD_TO_PHONE }, { "page", KBD_NEXT_PAGE },
+	{ "predict", KBD_PREDICT }, { "case", KBD_CASE }, { "next", KBD_NEXT_WORD }, { "ok", KBD_ACCEPT },
+	{ "cancel", KBD_DISMISS },
+};
+
+static void print_state(const kbd *k, int ev) {
+	size_t i;
+
+	printf("%d \"", ev);
+	for (i = 0; i <= k->text.len; ++i) {
+		if (k->composing && i == k->compose)
+			putchar('[');
+		if (i == k->text.cursor)
+			putchar('|');
+		if (i == k->text.len)
+			break;
+		if (k->text.buf[i] == '\n')
+			printf("\\n");
+		else
+			putchar(k->text.buf[i]);
+	}
+	printf("\" ");
+	print_cands(k->cand, k->cands);
+}
+
+static int script(setup *s) {
+	char line[256], *buf = malloc(s->cap ? s->cap : 1);
+	kbd k;
+
+	kbd_init(&k, buf, s->cap, "", &s->lx);
+	k.learned = &s->learned;
+	k.learn = s->learn;
+	k.multiline = s->multiline;
+	k.text.max_chars = s->max_chars;
+	while (fgets(line, sizeof(line), stdin)) {
+		char cmd[32], arg[64];
+		unsigned long t = 0;
+		int ev = -1, n;
+		size_t a;
+
+		chomp(line);
+		n = sscanf(line, "%31s %63s %lu", cmd, arg, &t);
+		if (n < 1)
+			continue;
+		if (!strcmp(cmd, "press") && n >= 2)
+			ev = kbd_press(&k, atoi(arg), (uint32_t) t);
+		else if (!strcmp(cmd, "type") && n >= 2)
+			ev = kbd_type(&k, (uint32_t) strtoul(arg, NULL, 16), (uint32_t) t);
+		else if (!strcmp(cmd, "tick") && n >= 2)
+			ev = kbd_tick(&k, (uint32_t) strtoul(arg, NULL, 10));
+		else if (!strcmp(cmd, "pick") && n >= 2)
+			ev = kbd_pick(&k, atoi(arg));
+		else if (!strcmp(cmd, "do") && n >= 2)
+			for (a = 0; a < sizeof(actions) / sizeof(actions[0]); ++a)
+				if (!strcmp(arg, actions[a].name))
+					ev = kbd_do(&k, actions[a].act, (uint32_t) t);
+		if (ev < 0) {
+			fprintf(stderr, "bad command: %s\n", line);
+			return 2;
+		}
+		print_state(&k, ev);
+	}
+	if (s->save)
+		printf("save %d\n", kbd_learned_save_file(&s->learned, s->save));
+	free(buf);
+	return 0;
+}
+
+static int taps(setup *s, int argc, char **argv, int i) {
+	uint16_t t[64];
+	int n, k;
+
+	if (i + 2 > argc)
+		return 2;
+	n = kbd_taps(s->lx.dict ? &s->lx : NULL, atoi(argv[i]), atoi(argv[i + 1]), t, 64);
+	for (k = 0; k < n; ++k)
+		printf("%s%04x", k ? " " : "", t[k]);
+	printf("\n");
+	return n < 0;
+}
+
+int main(int argc, char **argv) {
+	setup s;
+	int i;
+
+	if (argc < 2)
+		return 2;
+	i = options(&s, argc, argv, 2);
+	if (!strcmp(argv[1], "predict"))
+		return predict(&s);
+	if (!strcmp(argv[1], "script"))
+		return script(&s);
+	if (!strcmp(argv[1], "taps"))
+		return taps(&s, argc, argv, i);
+	return 2;
+}

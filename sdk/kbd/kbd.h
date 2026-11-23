@@ -1,0 +1,267 @@
+/*
+ * kbd.h - the keyboard SDK's core: text editing, the US boards, the phone pad
+ * (multi-tap and T9) and word prediction from the Wii's own dictionaries.
+ * Public domain. Version 0.1.0.
+ *
+ * Plain C99 with no libogc: the on-screen renderer and the USB keyboard feed
+ * this core, and tests/host/test_kbd.py runs it on a PC.
+ *
+ *   kbd_dict    a Wii eZiText dictionary (.zsd, .znd), read in place
+ *   kbd_learned the words this user types, saved on the SD card
+ *   kbd_lexicon the word sources a keyboard predicts from
+ *   kbd_text    a UTF-8 text buffer with a cursor
+ *   kbd         a keyboard: boards, shift, phone pad, candidates
+ *
+ * Words are UTF-8 at the API and Unicode code points (BMP) inside.
+ */
+
+#ifndef KBD_H
+#define KBD_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+enum {
+	KBD_OK = 0,
+	KBD_E_FORMAT = -1,   /* not the expected file, or damaged */
+	KBD_E_SHORT = -2,    /* an offset or size runs past the end */
+	KBD_E_SPACE = -3,    /* the output (or the text buffer) is full */
+	KBD_E_NOTFOUND = -4,
+	KBD_E_IO = -5        /* a file could not be read or written */
+};
+
+#define KBD_WORD_MAX 32                      /* letters in a word */
+#define KBD_WORD_BYTES (3 * KBD_WORD_MAX + 1) /* as UTF-8, with the NUL */
+#define KBD_LETTERS_MAX 128                  /* a dictionary's alphabet */
+#define KBD_NO_KEY 0xFF                      /* a letter on no phone key */
+
+/* ---- Characters ---------------------------------------------------------- */
+
+/* One code point from UTF-8: the bytes used, or 0 for a bad sequence or n == 0. */
+int kbd_utf8_get(const char *s, size_t n, uint32_t *cp);
+/* Writes cp (BMP) as UTF-8: the bytes written (1-3), or 0 for an invalid cp. */
+int kbd_utf8_put(uint32_t cp, char *out);
+
+uint32_t kbd_lower(uint32_t cp);
+uint32_t kbd_upper(uint32_t cp);
+/* Lower case without accents (é -> e, Ä -> a): what typed text matches on. */
+uint32_t kbd_fold(uint32_t cp);
+/* A letter, digit, apostrophe or hyphen: the characters a word is made of. */
+int kbd_is_word_char(uint32_t cp);
+/* The US phone key (0-9) of a character, or KBD_NO_KEY. */
+int kbd_us_key(uint32_t cp);
+
+/* ---- Dictionaries ---------------------------------------------------------- */
+
+/* A DAWG of words (one section of a .zsd). Empty when letters == 0. */
+typedef struct {
+	const uint8_t *d;       /* the whole file */
+	uint32_t graph, end;    /* the first cell and the section's end */
+	int letters;
+	uint16_t alpha[KBD_LETTERS_MAX];  /* code point of each letter index */
+	uint8_t key[KBD_LETTERS_MAX];     /* its phone key 0-9, or KBD_NO_KEY */
+} kbd_dawg;
+
+/* A system dictionary, eZTSystem*.zsd (sd:/wiimenu/keyboard/dict/). */
+typedef struct {
+	kbd_dawg words;     /* every word, lower case */
+	kbd_dawg suffixes;  /* endings: 's 'll .com (English), -moi (French) */
+	kbd_dawg prefixes;  /* elisions: l' qu' dell' (French, Spanish, Italian) */
+	const uint8_t *blocked;   /* the profanity list: u8 length + Latin-1 */
+	uint32_t blocked_count, blocked_size;
+	const uint8_t *taps;      /* multi-tap cycles, 0-9 lower then upper */
+	uint32_t taps_size;
+} kbd_dict;
+
+/* Nintendo's extra words, eZTNintendo*.znd: a count, offsets, UTF-16BE words. */
+typedef struct {
+	const uint8_t *d;
+	uint32_t size, count;
+} kbd_words;
+
+int kbd_dict_open(kbd_dict *z, const void *data, size_t size);
+int kbd_words_open(kbd_words *w, const void *data, size_t size);
+/* Word i of a .znd list as code points: its length, or a KBD_E_* error. */
+int kbd_words_get(const kbd_words *w, uint32_t i, uint16_t *out, int max);
+/* Blocked word i (the watermark left out) as code points: its length, or an error. */
+int kbd_dict_blocked(const kbd_dict *z, uint32_t i, uint16_t *out, int max);
+/* The characters phone key 0-9 cycles through, lower or upper case: how many. */
+int kbd_dict_taps(const kbd_dict *z, int key, int upper, uint16_t *out, int max);
+
+/* ---- Learned words --------------------------------------------------------- */
+
+#ifndef KBD_LEARNED_MAX
+#define KBD_LEARNED_MAX 256
+#endif
+
+typedef struct {
+	char word[KBD_WORD_BYTES];  /* as the user typed it */
+	uint16_t uses;
+	uint32_t last;              /* kbd_learned.clock when last used */
+} kbd_learned_word;
+
+/* The words one user types, most used first in predictions. A word the
+ * table has no room for replaces the least used (the oldest of those). */
+typedef struct {
+	kbd_learned_word w[KBD_LEARNED_MAX];
+	int count;
+	uint32_t clock;
+} kbd_learned;
+
+void kbd_learned_init(kbd_learned *h);
+int kbd_learn(kbd_learned *h, const char *word);
+int kbd_unlearn(kbd_learned *h, const char *word);
+/* Text form, one "uses last word" line each: load replaces the table. */
+int kbd_learned_load(kbd_learned *h, const char *text, size_t n);
+long kbd_learned_save(const kbd_learned *h, char *out, size_t size);
+int kbd_learned_load_file(kbd_learned *h, const char *path);
+int kbd_learned_save_file(const kbd_learned *h, const char *path);
+
+/* ---- Prediction ------------------------------------------------------------ */
+
+#define KBD_EXTRA_MAX 4
+
+/* Where words come from. Any source may be absent (NULL). */
+typedef struct {
+	const kbd_dict *dict;
+	const kbd_words *extra[KBD_EXTRA_MAX];
+	int extras;
+	const kbd_learned *learned;
+	int blocked_words;  /* 0: never suggest the dictionary's blocked words */
+} kbd_lexicon;
+
+enum { KBD_FROM_DICT, KBD_FROM_EXTRA, KBD_FROM_LEARNED, KBD_FROM_BLOCKED };
+
+typedef struct {
+	char word[KBD_WORD_BYTES];
+	uint8_t letters;
+	uint8_t exact;     /* as long as what was typed (else a completion) */
+	uint8_t from;      /* KBD_FROM_* */
+	uint16_t uses;     /* from the learned words */
+	uint32_t order;    /* the order found in: the dictionary's own order */
+} kbd_candidate;
+
+/* What was typed: letters (QWERTY) or phone keys 0-9 (T9). */
+typedef struct {
+	uint16_t text[KBD_WORD_MAX];
+	uint8_t keys[KBD_WORD_MAX];
+	int len;
+	int by_keys;      /* match keys[] instead of text[] */
+	int completions;  /* also words longer than len */
+	int letter_case;  /* KBD_CASE_*: how to write the candidates */
+} kbd_query;
+
+enum { KBD_CASE_LOWER, KBD_CASE_INITIAL, KBD_CASE_UPPER };
+
+/* The best candidates, best first: as long as what was typed before longer,
+ * then the user's most used, then the shortest, then the dictionary's order
+ * (most common first within one key sequence). Returns how many. */
+int kbd_predict(const kbd_lexicon *lx, const kbd_query *q, kbd_candidate *out, int max);
+/* The phone key of a character for this lexicon: the dictionary's, else US. */
+int kbd_key_of(const kbd_lexicon *lx, uint32_t cp);
+/* The characters phone key 0-9 cycles through: the dictionary's, else US. */
+int kbd_taps(const kbd_lexicon *lx, int key, int upper, uint16_t *out, int max);
+
+/* ---- Text ------------------------------------------------------------------ */
+
+typedef struct {
+	char *buf;          /* the caller's buffer: UTF-8, NUL-terminated */
+	size_t cap;         /* its size in bytes */
+	size_t len;         /* bytes in use */
+	size_t cursor;      /* a byte offset on a character boundary */
+	size_t max_chars;   /* 0: only the buffer limits it */
+} kbd_text;
+
+int kbd_text_init(kbd_text *t, char *buf, size_t cap, const char *initial);
+size_t kbd_text_chars(const kbd_text *t);
+int kbd_text_insert(kbd_text *t, uint32_t cp);
+/* Replaces the bytes [from, cursor) with UTF-8 s; the cursor goes after it. */
+int kbd_text_replace(kbd_text *t, size_t from, const char *s);
+int kbd_text_backspace(kbd_text *t);
+int kbd_text_delete(kbd_text *t);
+void kbd_text_left(kbd_text *t);
+void kbd_text_right(kbd_text *t);
+void kbd_text_home(kbd_text *t);
+void kbd_text_end(kbd_text *t);
+/* Where the word that ends at the cursor starts (== cursor if none). */
+size_t kbd_text_word_start(const kbd_text *t);
+
+/* ---- The keyboard ---------------------------------------------------------- */
+
+typedef enum { KBD_QWERTY, KBD_SYMBOLS, KBD_PHONE } kbd_board;
+
+/* What a key or a USB key does besides typing a character. */
+typedef enum {
+	KBD_NONE,
+	KBD_BACKSPACE, KBD_DELETE, KBD_ENTER, KBD_SPACE,
+	KBD_LEFT, KBD_RIGHT, KBD_HOME, KBD_END,
+	KBD_SHIFT,        /* the next letter in upper case; twice: caps lock */
+	KBD_CAPS,
+	KBD_TO_QWERTY, KBD_TO_SYMBOLS, KBD_TO_PHONE,
+	KBD_NEXT_PAGE,    /* symbols: the other page */
+	KBD_PREDICT,      /* phone pad: T9 on or off */
+	KBD_CASE,         /* phone pad: abc, Abc, ABC in turn */
+	KBD_NEXT_WORD,    /* T9: the next candidate */
+	KBD_ACCEPT,       /* OK: the text is done */
+	KBD_DISMISS       /* Cancel */
+} kbd_action;
+
+/* A key on a board: a character, or an action when ch == 0. */
+typedef struct {
+	uint32_t ch;
+	kbd_action act;
+	int phone;        /* phone pad: the key's digit 0-9, else -1 */
+} kbd_key;
+
+/* Board keys, in the order of the Wii's panes (T_key_00.., T_SGNkey_00..). */
+int kbd_board_keys(kbd_board b, int shifted, int page, const kbd_key **keys);
+
+enum { KBD_EV_NONE, KBD_EV_CHANGED, KBD_EV_OK, KBD_EV_CANCEL };
+enum { KBD_PHONE_TAP = 1, KBD_PHONE_T9 };
+
+#define KBD_CANDIDATES 8
+#define KBD_TAP_MS 1000     /* multi-tap: a pause this long ends the letter */
+
+typedef struct {
+	kbd_text text;
+	const kbd_lexicon *lex;   /* NULL: no prediction */
+	kbd_learned *learned;     /* NULL: nothing is learned */
+	int learn;                /* 0 for passwords and other private fields */
+	int multiline;            /* Enter types a new line; else Enter is OK */
+
+	kbd_board board;
+	int page;                 /* symbols page */
+	int shift;                /* KBD_CASE_*: lower, the next letter upper, caps lock */
+	int predict;              /* phone pad: T9 instead of multi-tap */
+
+	/* A provisional span [compose, text.cursor): a multi-tap letter or a T9 word. */
+	int composing;            /* 0, or KBD_PHONE_TAP or KBD_PHONE_T9 */
+	size_t compose;
+	int tap_key, tap_index, tap_upper;
+	uint32_t tap_time;
+	kbd_query typed;          /* T9: the keys pressed */
+	int choice;               /* T9: which candidate is shown */
+
+	kbd_candidate cand[KBD_CANDIDATES];
+	int cands;
+} kbd;
+
+void kbd_init(kbd *k, char *buf, size_t cap, const char *initial, const kbd_lexicon *lex);
+/* Input. now_ms is any millisecond clock; it times the multi-tap. */
+int kbd_press(kbd *k, int key, uint32_t now_ms);  /* key i of the board shown */
+int kbd_type(kbd *k, uint32_t cp, uint32_t now_ms);            /* a character (USB) */
+int kbd_do(kbd *k, kbd_action a, uint32_t now_ms);
+/* Call each frame: ends a multi-tap letter after KBD_TAP_MS. */
+int kbd_tick(kbd *k, uint32_t now_ms);
+/* Takes candidate i in place of the word being typed. */
+int kbd_pick(kbd *k, int i);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif
