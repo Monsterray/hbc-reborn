@@ -240,6 +240,50 @@ typedef struct {
 int wf_lyt_next(const wf_lyt *l, wf_lyt_cursor *c, wf_pane *p);
 int wf_lyt_find(const wf_lyt *l, const char *name, wf_pane *p);
 
+/* ---- Layout animations (BRLAN) ------------------------------------------ */
+
+enum { WF_KEY_STEP = 1, WF_KEY_HERMITE = 2 };
+
+typedef struct {
+	const uint8_t *d;
+	size_t size;
+	uint16_t frames;           /* the length, in frames (60 per second) */
+	uint8_t loop;
+	uint16_t textures, entries;
+	uint32_t pai1, pai1_size, table;
+} wf_anim;
+
+/* One animated pane (or material, when `material` is set). */
+typedef struct {
+	char name[21];
+	int material;
+	int tags;
+	int curves;                /* over every tag */
+	uint32_t at;
+} wf_anim_ent;
+
+/* One curve: tag "RLPA" (target 0-2 translate, 3-5 rotate, 6-7 scale, 8-9
+ * size), "RLVC" (0-15 vertex colour: four corners of RGBA; 16 alpha),
+ * "RLMC" (material colour: 4-7 black, 8-11 white, 12-15 the third; RGBA),
+ * "RLTS" (index: texture map; 0-1 translate, 2 rotate, 3-4 scale), "RLTP"
+ * (index: texture map; the pattern) or "RLVI" (visibility). Colours are 0-255. */
+typedef struct {
+	char tag[5];
+	int index, target;
+	int type;                  /* WF_KEY_STEP or WF_KEY_HERMITE */
+	int keys;
+	const uint8_t *data;       /* the keys, as stored */
+} wf_anim_crv;
+
+int wf_anim_open(wf_anim *a, const void *d, size_t n);
+const char *wf_anim_texture(const wf_anim *a, int i);
+int wf_anim_entry(const wf_anim *a, int i, wf_anim_ent *e);        /* WF_E_NOTFOUND past the last */
+int wf_anim_curve(const wf_anim *a, const wf_anim_ent *e, int i, wf_anim_crv *c);
+
+/* The curve at `frame`: Hermite between keys, the first or last key's value
+ * outside them, a step key's value from its frame on. */
+float wf_anim_eval(const wf_anim_crv *c, float frame);
+
 /* ---- BRRES -------------------------------------------------------------- */
 
 typedef struct {

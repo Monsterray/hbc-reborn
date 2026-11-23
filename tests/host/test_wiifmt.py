@@ -3,7 +3,7 @@
 Every reader gets a small file made by this test (no Nintendo files in the
 repository): the compressions with encoders written here, a U8 archive, TPLs
 in four formats, a font with all three character-map kinds, a layout with
-nested panes, and a BRRES with a TEX0. Each is then cut short and has bytes
+nested panes, an animation, and a BRRES with a TEX0. Each is then cut short and has bytes
 flipped at random: the readers must return an error or a result, never read
 outside the buffer (built with AddressSanitizer where the compiler has it).
 
@@ -362,6 +362,56 @@ def brlyt():
     return out[:8] + struct.pack(">I", len(out)) + out[12:]
 
 
+def brlan(frames=10):
+    """pai1 with two textures, a pane entry (translate X by a Hermite curve
+    with a slope, alpha with one key, visibility by step keys) and a
+    material entry (white red 255 -> 0 as a Hermite curve)."""
+    def curve(index, target, kind, keys):
+        if kind == 2:
+            data = b"".join(struct.pack(">fff", *k) for k in keys)
+        else:
+            data = b"".join(struct.pack(">fHH", k[0], k[1], 0) for k in keys)
+        return index, target, kind, len(keys), data
+
+    def tag(name, curves):
+        head = name + bytes([len(curves), 0, 0, 0])
+        at = len(head) + 4 * len(curves)
+        offs, body = [], b""
+        for index, target, kind, n, data in curves:
+            offs.append(at + len(body))
+            body += bytes([index, target]) + struct.pack(">HHHI", kind << 8, n, 0, 12) + data
+        return head + b"".join(struct.pack(">I", o) for o in offs) + body
+
+    def entry(name, material, tags):
+        at = 24 + 4 * len(tags)
+        offs, body = [], b""
+        for t in tags:
+            offs.append(at + len(body))
+            body += t
+        return (name.encode().ljust(20, b"\0") + bytes([len(tags), material, 0, 0]) +
+                b"".join(struct.pack(">I", o) for o in offs) + body)
+
+    pane = entry("P_pic", 0, [
+        tag(b"RLPA", [curve(0, 0, 2, [(0.0, 0.0, 0.0), (10.0, 10.0, 0.0)]),
+                      curve(0, 1, 2, [(0.0, 0.0, 2.0), (10.0, 0.0, 0.0)])]),
+        tag(b"RLVC", [curve(0, 16, 2, [(4.0, 77.0, 0.0)])]),
+        tag(b"RLVI", [curve(0, 0, 1, [(0.0, 1), (5.0, 0), (8.0, 1)])])])
+    mat = entry("P_pic", 1, [tag(b"RLMC", [curve(0, 8, 2, [(0.0, 255.0, 0.0), (10.0, 0.0, 0.0)])])])
+    names = [b"one.tpl\0", b"two.tpl\0"]
+    strs = b"".join(names)
+    tex_offs = [0, len(names[0])]
+    head = struct.pack(">HBxHHI", frames, 1, len(names), 2, 20 + 4 * len(names) + len(strs)) + b"".join(
+        struct.pack(">I", o + 4 * len(names)) for o in tex_offs) + strs
+    head += bytes(-len(head) % 4)
+    tab_at = 8 + len(head)
+    first = tab_at + 8
+    pai = b"pai1" + struct.pack(">I", 0) + head + struct.pack(">II", first, first + len(pane))
+    body = pai + pane + mat
+    body = body[:4] + struct.pack(">I", len(body)) + body[8:]
+    out = b"RLAN" + struct.pack(">HHIHH", 0xFEFF, 8, 0, 16, 1) + body
+    return out[:8] + struct.pack(">I", len(out)) + out[12:]
+
+
 def brres(tex_name, w, h, fmt, data):
     tex = bytearray(b"TEX0" + bytes(0x3C))
     tex += data
@@ -511,6 +561,23 @@ class WiifmtTest(unittest.TestCase):
         self.assertTrue(out[7].endswith('font 0 size 18 text "Hi\\u00E9"'), out[7])
         self.assertIn("vis 0", out[8])
 
+    def test_animation(self):
+        out = self.run_host("anim", self.put("a.brlan", brlan()), 0, 5, 10, 20, -4).splitlines()
+        self.assertEqual(out[0], "anim frames 10 loop 1 textures 2 entries 2")
+        self.assertEqual(out[1:3], ["texture 0 one.tpl", "texture 1 two.tpl"])
+        self.assertEqual(out[3], "entry 0 P_pic material 0 tags 3 curves 4")
+        curves = [ln.split() for ln in out[4:8]]
+        # translate X: Hermite 0 -> 10 with no slopes, so the middle is 5; clamped outside
+        self.assertEqual(curves[0][:9], ["curve", "RLPA", "0", "0", "2", "keys", "2", "at", "0.000"])
+        self.assertEqual(curves[0][9:], ["5.000", "10.000", "10.000", "0.000"])
+        # translate Y: a start slope of 2 pushes the curve above the straight line
+        self.assertEqual([float(x) for x in curves[1][8:]], [0.0, 2.5, 0.0, 0.0, 0.0])
+        self.assertEqual(curves[2][8:], ["77.000"] * 5)           # one key: constant
+        self.assertEqual(curves[3][:5], ["curve", "RLVI", "0", "0", "1"])
+        self.assertEqual(curves[3][8:], ["1.000", "0.000", "1.000", "1.000", "1.000"])   # step keys
+        self.assertEqual(out[8], "entry 1 P_pic material 1 tags 1 curves 1")
+        self.assertEqual(out[9].split()[8:], ["255.000", "127.500", "0.000", "0.000", "255.000"])
+
     def test_brres_tex0(self):
         data = tile(8, 4, 1, lambda x, y: x * 30 + y)
         b = self.put("t.brres", brres("tex_a", 8, 4, 1, data))
@@ -527,7 +594,7 @@ class WiifmtTest(unittest.TestCase):
         cases = [("unpack", lz10(SAMPLE)), ("unpack", lz11(SAMPLE)), ("unpack", yaz0(SAMPLE)),
                  ("unpack", huff8(SAMPLE[:200])), ("unpack", ash0(SAMPLE[:300])),
                  ("u8", u8({"a/b": b"12345", "c": b"x"})), ("tpl", tpl([(16, 12, 5, tile(16, 12, 5, lambda x, y: b"\x80\x00"))])),
-                 ("font", fnt), ("fontsheet", fnt), ("lyt", brlyt()),
+                 ("font", fnt), ("fontsheet", fnt), ("lyt", brlyt()), ("anim", brlan()),
                  ("tex0", brres("t", 8, 4, 1, tile(8, 4, 1, lambda x, y: 1)))]
         for cmd, good in cases:
             for k in range(60):
@@ -540,11 +607,29 @@ class WiifmtTest(unittest.TestCase):
                 path = self.put("bad", bytes(bad))
                 out = self.dir / "bad.out"
                 args = {"unpack": [path, out], "u8": [path], "tpl": [path, 0, out], "font": [path, "41", "E042"],
-                        "fontsheet": [path, 1, out], "lyt": [path], "tex0": [path, "t", out]}[cmd]
+                        "fontsheet": [path, 1, out], "lyt": [path], "anim": [path, 3, 7.5], "tex0": [path, "t", out]}[cmd]
                 r = subprocess.run([str(self.exe), cmd, *map(str, args)], capture_output=True, text=True, timeout=60)
                 self.assertNotIn("AddressSanitizer", r.stderr, (cmd, k))
                 self.assertIn(r.returncode, (0, 1), (cmd, k, r.stderr[-500:]))
 
+
+    @unittest.skipUnless(os.environ.get("LYTGX_MENU_U8") and os.path.exists(os.environ.get("LYTGX_MENU_U8", "")),
+                         "set LYTGX_MENU_U8 to the unpacked sofkeybd archive")
+    def test_real_animations(self):
+        arc = os.environ["LYTGX_MENU_U8"]
+        names = [ln.split(" ", 1)[1] for ln in self.run_host("u8", arc).splitlines() if ln.endswith(".brlan")]
+        self.assertGreater(len(names), 100)
+        for n in names[::10]:   # a sample: every one is read by the Wii checks
+            f = self.dir / "real.brlan"
+            self.run_host("u8get", arc, n, f)
+            self.assertIn("entries", self.run_host("anim", f, 0, 3))
+        f = self.dir / "focus.brlan"
+        self.run_host("u8get", arc, "arc/anim/fs_VK_ascii_keytop_a_Focus-IN.brlan", f)
+        out = self.run_host("anim", f, 0, 5).splitlines()
+        self.assertEqual(out[0], "anim frames 5 loop 1 textures 0 entries 44")
+        i = out.index("entry 5 P_key_00 material 0 tags 1 curves 3")
+        self.assertEqual(out[i + 2].split()[8:], ["1.000", "1.500"])        # scale X: 1.0 -> 1.5 over 5 frames
+        self.assertTrue(any(ln.startswith("entry") and "P_key_00 material 1" in ln for ln in out))
 
     @unittest.skipUnless(os.environ.get("WIIFMT_SHARED1"), "set WIIFMT_SHARED1 to a /shared1 dump")
     def test_real_files(self):

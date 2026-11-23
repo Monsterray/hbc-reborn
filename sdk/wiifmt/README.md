@@ -11,6 +11,7 @@ Version 0.1.0.
 | TPL and every GX texture format | `wf_tpl_get`, `wf_tex_size`, `wf_tex_rgba` | textures, for GX or decoded to RGBA |
 | NW4R fonts, BRFNT and BRFNA | `wf_font_open`, `wf_font_glyph`, `wf_font_width`, `wf_font_cell`, `wf_font_sheet` | the system font ([docs/wii-system-font.md](../../docs/wii-system-font.md)) |
 | NW4R layouts, BRLYT | `wf_lyt_open`, `wf_lyt_next`, `wf_lyt_find`, `wf_lyt_material`, `wf_lyt_texture` | the HOME Menu, the keyboard, banners |
+| NW4R layout animations, BRLAN | `wf_anim_open`, `wf_anim_entry`, `wf_anim_curve`, `wf_anim_eval`, `wf_anim_texture` | what the Wii Menu plays on its panes: focus, pressed, open, close |
 | BRRES with TEX0 and MDL0 | `wf_brres_open`, `wf_brres_find`, `wf_tex0`, `wf_mdl0_*` | models: arrays, shapes, materials, draw order |
 
 ## How it works
@@ -55,6 +56,45 @@ if (wf_unpack(file, file_size, arc, size) >= 0 && wf_u8_open(&a, arc, size) == W
 		wf_tpl_get(tpl, tpl_size, 0, &t) == WF_OK) {
 	/* t.data, t.w, t.h, t.fmt: ready for GX_InitTexObj */
 }
+```
+
+## Animations (BRLAN)
+
+A BRLAN is one `pai1` section: a frame count (the Wii plays 60 frames a
+second), a list of entries (a pane, or a material when its flag is set) and
+for each entry its tags, each with its curves:
+
+| Tag | Targets |
+|---|---|
+| `RLPA` | 0-2 translate, 3-5 rotate, 6-7 scale, 8-9 size |
+| `RLVC` | 0-15 vertex colour (four corners of RGBA), 16 the pane's alpha |
+| `RLMC` | material colour: 4-7 the black, 8-11 the white, 12-15 the third (RGBA) |
+| `RLTS` | texture SRT of map `index`: 0-1 translate, 2 rotate, 3-4 scale |
+| `RLTP` | texture pattern of map `index` |
+| `RLVI` | visibility |
+
+A curve has Hermite keys (frame, value, slope: type 0x200) or step keys
+(frame, 16-bit value: 0x100). Before its first key a curve holds the first
+value and after its last the last one; one key is a constant. Colours are
+floats from 0 to 255. Every key file of the Wii Menu's keyboard uses only
+`RLPA`, `RLVC`, `RLMC` and (in the candidate bar) `RLTS`, all Hermite. The
+layouts of that archive keep one animation for every key at once (the
+Focus-IN of the QWERTY board names all 44 keys): a player picks the entries
+by pane name. `RLTS`, `RLTP` and `RLVI` records are read like the others;
+the Menu's files have no `RLTP` or `RLVI`, so those two are untested on real
+files. `wf_anim_eval` is a plain cubic Hermite spline between two keys:
+`(2t^3-3t^2+1) v0 + (t^3-2t^2+t) dt s0 + (-2t^3+3t^2) v1 + (t^3-t^2) dt s1`.
+
+```c
+wf_anim a;
+wf_anim_ent e;
+wf_anim_crv c;
+int i, k;
+
+if (wf_anim_open(&a, file, size) == WF_OK)
+	for (i = 0; wf_anim_entry(&a, i, &e) == WF_OK; ++i)          /* e.name: the pane */
+		for (k = 0; wf_anim_curve(&a, &e, k, &c) == WF_OK; ++k)  /* c.tag, c.target */
+			value = wf_anim_eval(&c, 3.0f);                      /* at frame 3 */
 ```
 
 ## Building

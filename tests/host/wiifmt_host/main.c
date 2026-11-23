@@ -190,6 +190,45 @@ static int mdl0(const uint8_t *d, size_t n, const char *name) {
 	return 0;
 }
 
+static int anim(const uint8_t *d, size_t n, int argc, char **argv) {
+	wf_anim a;
+	wf_anim_ent e;
+	wf_anim_crv c;
+	int r = wf_anim_open(&a, d, n), i, k, f;
+
+	if (r)
+		return fail("anim", r);
+	printf("anim frames %u loop %u textures %u entries %u\n", a.frames, a.loop, a.textures, a.entries);
+	for (i = 0; i < a.textures; ++i)
+		{
+			const char *t = wf_anim_texture(&a, i);
+			char s[40];
+			int q;
+
+			for (q = 0; t && t[q] && q < 39; ++q)
+				s[q] = (unsigned char) t[q] < 32 || (unsigned char) t[q] > 126 ? '?' : t[q];
+			s[t ? q : 0] = 0;
+			printf("texture %d %s\n", i, t ? s : "?");
+		}
+	for (i = 0; i < a.entries; ++i) {
+		if ((r = wf_anim_entry(&a, i, &e)))
+			return fail("entry", r);
+		for (k = 0; e.name[k]; ++k)
+			if ((unsigned char) e.name[k] < 32 || (unsigned char) e.name[k] > 126)
+				e.name[k] = '?';
+		printf("entry %d %s material %d tags %d curves %d\n", i, e.name, e.material, e.tags, e.curves);
+		for (k = 0; k < e.curves; ++k) {
+			if ((r = wf_anim_curve(&a, &e, k, &c)))
+				return fail("curve", r);
+			printf("curve %s %d %d %d keys %d at", c.tag, c.index, c.target, c.type, c.keys);
+			for (f = 3; f < argc; ++f)
+				printf(" %.3f", wf_anim_eval(&c, (float) atof(argv[f])));
+			printf("\n");
+		}
+	}
+	return 0;
+}
+
 int main(int argc, char **argv) {
 	const char *cmd = argc > 1 ? argv[1] : "";
 	uint8_t *raw, *keep;
@@ -198,7 +237,7 @@ int main(int argc, char **argv) {
 	int r = 0;
 
 	if (argc < 3) {
-		fprintf(stderr, "usage: wiifmt_host unpack|u8|u8get|tpl|font|fontsheet|lyt|brres|tex0|mdl0 ...\n");
+		fprintf(stderr, "usage: wiifmt_host unpack|u8|u8get|tpl|font|fontsheet|lyt|anim|brres|tex0|mdl0 ...\n");
 		return 2;
 	}
 	raw = load(argv[2], &n);
@@ -279,6 +318,8 @@ int main(int argc, char **argv) {
 	}
 	if (!strcmp(cmd, "lyt"))
 		return lyt(d, n);
+	if (!strcmp(cmd, "anim"))
+		return anim(d, n, argc, argv);
 	if (!strcmp(cmd, "brres") && argc == 4) {
 		wf_brres b;
 		const char *name;
