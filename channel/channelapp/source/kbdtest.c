@@ -786,8 +786,8 @@ static void wl_move(int dx, int dy) {
 		across = x * dy - y * dx;
 		if (along <= 1)
 			continue;
-		if (along + 3 * (across < 0 ? -across : across) < best) {
-			best = along + 3 * (across < 0 ? -across : across);
+		if (along + (across < 0 ? -across : across) < best) {
+			best = along + (across < 0 ? -across : across);
 			pick = i;
 		}
 	}

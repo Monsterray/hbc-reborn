@@ -59,18 +59,32 @@ def press(wii, keys, settle=1.0):
 
 
 def steer(wii, want, xy, check, steps=40):
-    """D-pad toward xy until the focused button is `want` (its name)."""
+    """D-pad toward xy until the focused button is `want` (its name).
+
+    xy only picks the direction; the loop ends on the name. When a press
+    leaves the focus where it was, the next one tries another direction."""
+    skip = 0
+    trail = []
+    visits = {}
     for _ in range(steps):
         f = keyboard(wii).get("focus", {})
         if f.get("name") == want:
             return True
+        if "x" not in f:
+            time.sleep(0.5)
+            continue
+        trail.append(f"{f['name']}({f['x']},{f['y']})")
         dx, dy = xy[0] - f["x"], xy[1] - f["y"]
-        print(f"steer {want}: at {f['name']} ({f['x']},{f['y']}) -> {xy}", flush=True)
-        if abs(dy) >= 20:
-            hbc.send_buttons(wii, "d" if dy > 0 else "u")
-        else:
-            hbc.send_buttons(wii, "r" if dx > 0 else "l")
+        vert, horiz = "d" if dy > 0 else "u", "r" if dx > 0 else "l"
+        dirs = [vert, horiz] if abs(dy) > abs(dx) else [horiz, vert]
+        dirs += [d for d in "udlr" if d not in dirs]
+        visits[f["name"]] = visits.get(f["name"], 0) + 1
+        key = dirs[(skip + visits[f["name"]] - 1) % 4]
+        hbc.send_buttons(wii, key)
         time.sleep(0.5)
+        g = keyboard(wii).get("focus", {})
+        skip = skip + 1 if g.get("name") == f.get("name") else 0
+    print(f"steer to {want} failed, trail: {' '.join(trail)}", flush=True)
     return False
 
 
@@ -126,7 +140,7 @@ def main():
     check(k.get("text") == "th", f"B deletes a letter ({k.get('text')!r})")
     check(len(k.get("candidates", [])) > 1 and all(c.startswith("th") for c in k["candidates"]),
           f"completions of 'th' ({k.get('candidates')})")
-    if wii_look:
+    while wii_look:
         k = press(wii, "+", 1.5)
         check(k.get("shift") == 1, f"+ is shift ({k.get('shift')})")
         snap(wii, out, "keyboard_shift.png")
@@ -137,18 +151,25 @@ def main():
         check(k.get("shift") == 0, f"shift goes off again ({k.get('shift')})")
         ok = steer(wii, "W_USEU_Chng_sign", (186, 129), None)
         check(ok, "steered to the Symbols button")
+        if not ok:
+            break
         k = press(wii, "a", 2)
         check(k.get("board") == 1, f"Symbols opens the symbols board ({k.get('board')})")
         snap(wii, out, "keyboard_symbols.png")
-        ok = steer(wii, "P_SGNkey_close", (120, 126), None)
+        ok = steer(wii, "P_SGNkey_close", (160, 105), None)
         check(ok, "steered to Close")
+        if not ok:
+            break
         k = press(wii, "a", 2)
         check(k.get("board") == 0, f"Close goes back to QWERTY ({k.get('board')})")
         ok = steer(wii, "P_kyChng_CP", (32, 184), None)
         check(ok, "steered to the phone pad button")
+        if not ok:
+            break
         k = press(wii, "a", 2)
         check(k.get("board") == 2, f"the phone pad opens ({k.get('board')})")
         snap(wii, out, "keyboard_phone.png")
+        break
     k = press(wii, "1", 2)
     check(k.get("open") is False, "1 goes back to the app list")
     for f in failed:
