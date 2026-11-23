@@ -76,28 +76,86 @@ static inline u32 hbc_netlog_check(const hbc_netlog_block *b) {
 #define HBC_NETLOG_CONNECT_MS 2000
 /* IOS poll event for "writable" (libogc does not export it). */
 #define HBC_NETLOG_POLLOUT 0x0008
+/* ... and for "readable" (POLLRDNORM). */
+#define HBC_NETLOG_POLLIN 0x0001
+
+/* A send that makes no progress for this long (the PC is gone, the network is down)
+ * ends the log: the rest is counted as dropped and nothing waits again. */
+#define HBC_NETLOG_STALL_MS 2000
+/* hbc_netlog_close waits at most this long, in all, for the PC to read the log
+ * and close its end, so exit time stays bounded when the PC is gone. */
+#define HBC_NETLOG_LINGER_MS 1500
 
 static s32 hbc_netlog_socket = -1;
 static mutex_t hbc_netlog_lock = LWP_MUTEX_NULL;
 static const devoptab_t *hbc_netlog_prev_out;
 static const devoptab_t *hbc_netlog_prev_err;
+static bool hbc_netlog_hooked;     /* stdout/stderr point at the log */
+static bool hbc_netlog_failed;     /* the stream broke; later output is only counted */
+static u32 hbc_netlog_sent_bytes;
+static u32 hbc_netlog_dropped_bytes;
+static u32 hbc_netlog_send_errors; /* failed sends, not counting retried ones */
+static s32 hbc_netlog_last_error;  /* the last negative result that ended the log, 0 if none */
 
-/* Called with the lock held. */
+/* What the log did so far: bytes the network accepted, bytes lost (after the stream
+ * broke), the number of send failures and the error that ended the stream (0: none).
+ * Any pointer may be NULL. Bytes the network accepted may still be lost on the way
+ * if the PC resets the connection; a clean close (hbc_netlog_close) rules that out. */
+static inline void hbc_netlog_stats(u32 *sent, u32 *dropped, u32 *errors, s32 *last_error) {
+	if (sent)
+		*sent = hbc_netlog_sent_bytes;
+	if (dropped)
+		*dropped = hbc_netlog_dropped_bytes;
+	if (errors)
+		*errors = hbc_netlog_send_errors;
+	if (last_error)
+		*last_error = hbc_netlog_last_error;
+}
+
+/* Called with the lock held. Loops over partial sends, waits (bounded) when the
+ * socket or IOS has no room, and counts what it cannot deliver. */
 static inline void hbc_netlog_send(const char *ptr, size_t len) {
-	while (hbc_netlog_socket >= 0 && len > 0) {
-		s32 res = net_write(hbc_netlog_socket, ptr, len > 1024 ? 1024 : len);
-		if (res == -EAGAIN) {
-			struct pollsd sd = { hbc_netlog_socket, HBC_NETLOG_POLLOUT, 0 };
-			net_poll(&sd, 1, 100);
+	s64 stall = 0;       /* start of the current stretch without progress, 0: none */
+	s32 res = 0;
+
+	if (hbc_netlog_socket < 0) {
+		if (hbc_netlog_failed)
+			hbc_netlog_dropped_bytes += len;
+		return;
+	}
+	while (len > 0) {
+		res = net_write(hbc_netlog_socket, ptr, len > 1024 ? 1024 : len);
+		if (res > 0) {
+			ptr += res;
+			len -= res;
+			hbc_netlog_sent_bytes += res;
+			stall = 0;
 			continue;
 		}
-		if (res <= 0) {
-			net_close(hbc_netlog_socket);
-			hbc_netlog_socket = -1;
-			return;
+		/* no room (EAGAIN), or net_sendto could not allocate its copy (IPC_ENOMEM) */
+		if (res == 0 || res == -EAGAIN || res == -ENOMEM || res == IPC_ENOMEM) {
+			if (!stall)
+				stall = gettime();
+			if (ticks_to_millisecs(diff_ticks(stall, gettime())) > HBC_NETLOG_STALL_MS) {
+				res = -ETIMEDOUT;
+			} else {
+				if (res == -EAGAIN || res == 0) {
+					struct pollsd sd = { hbc_netlog_socket, HBC_NETLOG_POLLOUT, 0 };
+					net_poll(&sd, 1, 100);
+				} else {
+					usleep(10 * 1000);
+				}
+				continue;
+			}
 		}
-		ptr += res;
-		len -= res;
+		/* a hard error, or a stall that ran out: the stream is over */
+		hbc_netlog_send_errors++;
+		hbc_netlog_last_error = res;
+		hbc_netlog_dropped_bytes += len;
+		hbc_netlog_failed = true;
+		net_close(hbc_netlog_socket);
+		hbc_netlog_socket = -1;
+		return;
 	}
 }
 
@@ -131,20 +189,45 @@ static devoptab_t hbc_netlog_dotab_out = { .name = "hbclog",
 static devoptab_t hbc_netlog_dotab_err = { .name = "hbclog",
 										   .write_r = hbc_netlog_write_err };
 
+/* Drain, then close. IOS closes a socket with a reset when data is still queued or
+ * unread, and a PC that gets a reset drops what it has not read yet: that cut the end
+ * off logs. So: send FIN (shutdown the write side only), wait until the PC has read
+ * the stream and closed its end (a read returns 0 or an error), then close.
+ * The wait is bounded by HBC_NETLOG_LINGER_MS in all. Called with the lock held. */
+static inline void hbc_netlog_drain_close(void) {
+	s64 start = gettime();
+	s32 res;
+	char junk[64];
+
+	if (net_shutdown(hbc_netlog_socket, 1 /* SHUT_WR */) >= 0) {
+		for (;;) {
+			s64 left = HBC_NETLOG_LINGER_MS - ticks_to_millisecs(diff_ticks(start, gettime()));
+			struct pollsd sd = { hbc_netlog_socket, HBC_NETLOG_POLLIN, 0 };
+			if (left <= 0)
+				break;
+			res = net_poll(&sd, 1, left > 100 ? 100 : (s32) left);
+			if (res < 0)
+				break;
+			if (res > 0 && net_recv(hbc_netlog_socket, junk, sizeof junk, 0) <= 0)
+				break;               /* EOF or reset: the PC is done */
+		}
+	}
+	net_close(hbc_netlog_socket);
+	hbc_netlog_socket = -1;
+}
+
 /* Flush and close the log so the PC sees its end. Safe to call twice. */
 static inline void hbc_netlog_close(void) {
-	if (hbc_netlog_socket < 0)
+	if (!hbc_netlog_hooked)
 		return;
 	fflush(stdout);
 	fflush(stderr);
 	LWP_MutexLock(hbc_netlog_lock);
 	devoptab_list[STD_OUT] = hbc_netlog_prev_out;
 	devoptab_list[STD_ERR] = hbc_netlog_prev_err;
-	if (hbc_netlog_socket >= 0) {
-		net_shutdown(hbc_netlog_socket, 2);
-		net_close(hbc_netlog_socket);
-		hbc_netlog_socket = -1;
-	}
+	hbc_netlog_hooked = false;
+	if (hbc_netlog_socket >= 0)
+		hbc_netlog_drain_close();
 	LWP_MutexUnlock(hbc_netlog_lock);
 }
 
@@ -233,6 +316,8 @@ static inline s32 hbc_netlog_init(void) {
 		return -ETIMEDOUT;
 	}
 	hbc_netlog_socket = res;
+	hbc_netlog_failed = false;
+	hbc_netlog_hooked = true;
 
 	hbc_netlog_prev_out = devoptab_list[STD_OUT];
 	hbc_netlog_prev_err = devoptab_list[STD_ERR];

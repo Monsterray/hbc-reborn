@@ -493,6 +493,9 @@ def check_devnet(run, log_port=0):
     text = output.decode()
     print(text, end="")
     assert "argv[1]=hello" in text and "argv[2]=world" in text and "done" in text, text
+    # the burst and the last line arrive whole: the close drains before it closes
+    assert "line 399 " in text and text.rstrip().endswith("netlog_app: done"), text[-200:]
+    assert "dropped=0 errors=0" in text, text[-200:]
     print("devnet log: PASS")
 
 

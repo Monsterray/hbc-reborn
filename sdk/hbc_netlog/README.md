@@ -65,7 +65,8 @@ Firewall.
 | Name | What it does |
 | --- | --- |
 | `s32 hbc_netlog_init(void)` | Connects to the PC HBC named and sends `stdout` and `stderr` there. Returns 0 when connected, a negative value otherwise. Waits for a network start-up another thread began (the agent's, for example). |
-| `void hbc_netlog_close(void)` | Flushes and closes the log so the PC sees its end. `exit()` does this for you; call it before leaving any other way (a loader that jumps to a game). Safe to call twice. |
+| `void hbc_netlog_close(void)` | Flushes and closes the log so the PC sees its end. It sends the end of the stream, then waits (at most 1.5 s in all) for the PC to read it and close its side before closing, because IOS resets a socket closed with data still queued and a PC drops unread data on a reset. `exit()` does this for you; call it before leaving any other way (a loader that jumps to a game). Safe to call twice. |
+| `void hbc_netlog_stats(u32 *sent, u32 *dropped, u32 *errors, s32 *last_error)` | Bytes the network accepted, bytes lost after the stream broke, the number of failed sends, and the error that ended the stream (0: none). Any pointer may be NULL. Print `dropped` before your last line so a short log is explained. |
 | `HBC_NETLOG_DEFAULT_PORT` | 4405, the PC's log port when `hbc.py` sets none. |
 | `HBC_NETLOG_LAYOUT_ONLY` | Define before the include to get only the shared block layout (`hbc_netlog_block`), as HBC itself does. |
 
@@ -89,7 +90,11 @@ It installs nothing and writes no files.
   the Wii's menu with `hbc.py log` running. Started any other way, it finds no
   PC and `hbc_netlog_init()` returns an error.
 - Output written before `hbc_netlog_init()` stays on the Wii.
-- On a slow network, a burst of output can hold up the thread that writes it.
+- On a slow network, a burst of output can hold up the thread that writes it. A send
+  that makes no progress for 2 s ends the log: later output is counted as dropped
+  (`hbc_netlog_stats`), not waited for.
+- Partial sends are looped; a full socket (`EAGAIN`) and IOS running out of memory for
+  the send copy (`IPC_ENOMEM`) are retried within that 2 s.
 
 ## Licence
 
