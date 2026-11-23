@@ -72,6 +72,21 @@ int lg_open(lg_layout *l, const wf_u8 *arc, const char *name, int opaque) {
 	return WF_OK;
 }
 
+int lg_place(lg_layout *l, const char *name, float x, float y, float w) {
+	lg_pane *q = lg_find(l, name);
+	int i;
+
+	if (!q)
+		return -1;
+	q->p.trans[0] = x;
+	q->p.trans[1] = y;
+	if (w > 0)
+		q->p.size[0] = w;
+	for (i = (int) (q - l->pane); i < l->count; ++i)
+		place(l, &l->pane[i]);
+	return 0;
+}
+
 void lg_close(lg_layout *l) {
 	lg_reset(l);
 	free(l->gx);
@@ -149,6 +164,15 @@ int lg_tint(lg_layout *l, const char *name, uint32_t rgba) {
 	return 0;
 }
 
+int lg_text_scale(lg_layout *l, const char *name, float s) {
+	lg_pane *p = lg_find(l, name);
+
+	if (!p)
+		return -1;
+	p->tscale = s;
+	return 0;
+}
+
 int lg_material(lg_layout *l, const char *name, int mat) {
 	lg_pane *p = lg_find(l, name);
 
@@ -167,6 +191,7 @@ void lg_reset(lg_layout *l) {
 		p->hide = 0;
 		p->tint = 0;
 		p->material = -1;
+		p->tscale = 0;
 		free(p->text);
 		p->text = NULL;
 	}

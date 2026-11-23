@@ -1,8 +1,12 @@
-// The keyboard test: HOME > HBC > Keyboard test. sdk/kbd's core (kbd.h) on
-// HBC's own buttons, to try what the keyboard does before its renderer with
-// the Wii Menu's art exists: the US boards, shift and caps lock, the phone
+// The keyboard test: HOME > HBC > Keyboard test. sdk/kbd's core (kbd.h) to
+// try what the keyboard does: the US boards, shift and caps lock, the phone
 // pad by multi-tap or T9, and the candidate bar, with the Wii's own
 // dictionaries when HOME > HBC > Save Wii Menu art put them on the card.
+//
+// It looks like the Wii Menu's own software keyboard (the "wii" look: its
+// layouts from sd:/wiimenu/keyboard/sofkeybd.ash, drawn by sdk/lytgx, in the
+// system font sd:/wiimenu/font/wbf1.brfna) when both files are on the card,
+// else it is HBC's own buttons (the "widgets" look). The status says which.
 //
 // The pointer and A press a key; the D-pad moves between keys. B is
 // backspace, + shift, - the next candidate (T9), 1 goes back. The words
@@ -19,6 +23,7 @@
 #include "../config.h"
 #include "../../../sdk/kbd/kbd.h"
 #include "../../../sdk/wiifmt/wiifmt.h"
+#include "../../../sdk/lytgx/lytgx.h"
 #include "controls.h"
 #include "theme.h"
 #include "font.h"
@@ -377,38 +382,476 @@ static int press(int at) {
 	return KBD_EV_NONE;
 }
 
-void show_keyboard_test(void) {
-	u16 fw = (view_width - 2 * KT_MARGIN - (KT_FNS - 1) * KT_GAP) / KT_FNS;
-	u16 cw = (view_width - 2 * KT_MARGIN - (KT_CANDS - 1) * KT_GAP) / KT_CANDS;
-	view *v;
+// ---- The Wii Menu's look ----
+//
+// The art is the Wii Menu's own software keyboard (sofkeybd.ash) drawn by
+// sdk/lytgx under HBC's frame, with the system font. Both files must be on
+// the card (HOME > HBC > Save Wii Menu art); without them the test keeps the
+// widget look above.
+
+#define ASH_PATH "sd:/wiimenu/keyboard/sofkeybd.ash"
+#define FONT_PATH "sd:/wiimenu/font/wbf1.brfna"
+#define MAX_ASH (8 * 1024 * 1024)
+#define MAX_ASH_UNPACKED (24 * 1024 * 1024)
+#define MAX_FONT (4 * 1024 * 1024)
+#define WB_MAX 96
+#define WB_CANDS 6
+#define WL_W 608.0f
+#define WL_H 456.0f
+
+enum { WB_KEY, WB_ACT, WB_CAND, WB_CASE };
+
+typedef struct {
+	lg_pane *p;
+	char name[28];
+	lg_layout *l;
+	int kind, arg;
+} wbtn;
+
+static struct {
+	u8 *arc_data, *font_data;
+	wf_u8 arc;
+	lg_font *font;
+	lg_layout bg, box, asc, cp, sgn, bar, prd;
+	bool open[7];
+	gfx_entity ent;
+	gfx_queue_entry qe;
+	wbtn b[WB_MAX];
+	int n, focus, under;
+	char focus_name[28];
+	bool hl;
+	lg_rect hl_rect;
+	s32 last_px, last_py;
+} *wl;
+
+static lg_layout *const_layouts(int i) {
+	lg_layout *all[7];
+
+	all[0] = &wl->bg;
+	all[1] = &wl->box;
+	all[2] = &wl->asc;
+	all[3] = &wl->cp;
+	all[4] = &wl->sgn;
+	all[5] = &wl->bar;
+	all[6] = &wl->prd;
+	return all[i];
+}
+
+static void wl_free(void) {
 	int i;
 
-	kt = calloc(1, sizeof(*kt));
-	if (!kt)
+	if (!wl)
 		return;
-	load_dictionaries();
-	kbd_learned_load_file(&kt->learned, LEARNED_PATH);
-	kt->lex.learned = &kt->learned;
-	kbd_init(&kt->k, kt->text, sizeof(kt->text), "", &kt->lex);
-	kt->k.learned = &kt->learned;
+	for (i = 0; i < 7; ++i)
+		if (wl->open[i])
+			lg_close(const_layouts(i));
+	if (wl->font)
+		lg_font_free(wl->font);
+	free(wl->arc_data);
+	free(wl->font_data);
+	free(wl);
+	wl = NULL;
+}
 
-	sized(&cand_e, theme_gfx[THEME_BUTTON_TINY], cw, KT_KEY_H);
-	sized(&cand_f, theme_gfx[THEME_BUTTON_TINY_FOCUS], cw, KT_KEY_H);
-	sized(&fn_e, theme_gfx[THEME_BUTTON_TINY], fw, KT_KEY_H);
-	sized(&fn_f, theme_gfx[THEME_BUTTON_TINY_FOCUS], fw, KT_KEY_H);
+// sofkeybd.ash unpacked into aligned memory, the font, and the layouts.
+static bool wl_load(void) {
+	static const char *const names[7] = { "fs_VK_bg_a", "fs_VK_textBox_a", "fs_VK_ascii_keytop_a",
+		"fs_VK_cellPhone_a", "fs_signWindow_a", "fs_VK_toolbar_a", "fs_VK_predictInput_a" };
+	size_t n, fn;
+	uint32_t un = 0;
+	u8 *raw = load(ASH_PATH, MAX_ASH, &n), *font;
+	int i;
 
-	v = view_new(KT_WIDGETS, NULL, 0, 0, TEX_LAYER_DIALOGS, 0);
-	label(v, KT_HINT, 20, "Keyboard test   A: press   B: delete   +: shift   -: next word   1: back",
-		  FONT_HINT);
-	for (i = 0; i < KT_FNS; ++i)
-		button(&v->widgets[KT_FN + i], KT_MARGIN + i * (fw + KT_GAP), KT_Y_FN, &fn_e, &fn_f, fns[i].caption);
-	show_all(v);
-	view_show_logo(false);
-	view_show_avatar(false);
-	open_now = true;
-	dialog_fade(v, true);
-	view_set_focus(v, KT_KEY);
+	if (!raw)
+		return false;
+	if (!(wl = calloc(1, sizeof(*wl)))) {
+		free(raw);
+		return false;
+	}
+	if (wf_packed(raw, n, &un) == WF_RAW) {
+		wl->arc_data = raw;
+		un = n;
+	} else if (un > 0 && un <= MAX_ASH_UNPACKED && (wl->arc_data = memalign(32, (un + 31) & ~31u)) &&
+			   wf_unpack(raw, n, wl->arc_data, un) > 0) {
+		free(raw);
+	} else {
+		free(raw);
+		wl_free();
+		return false;
+	}
+	DCFlushRange(wl->arc_data, (un + 31) & ~31u);
+	if (wf_u8_open(&wl->arc, wl->arc_data, un) != WF_OK || !(font = load(FONT_PATH, MAX_FONT, &fn))) {
+		wl_free();
+		return false;
+	}
+	wl->font_data = font;
+	if (!(wl->font = lg_font_load(font, fn))) {
+		wl_free();
+		return false;
+	}
+	for (i = 0; i < 7; ++i) {
+		if (lg_open(const_layouts(i), &wl->arc, names[i], i == 4 || i == 6) != WF_OK) {
+			wl_free();
+			return false;
+		}
+		wl->open[i] = true;
+	}
+	// The candidate strip sits in the gap between the text box and the top
+	// row of keys: the window centred, six slots of 80 units side by side.
+	lg_place(&wl->prd, "W_predictWindow", 242, -13.4f, 0);
+	for (i = 0; i < WB_CANDS; ++i) {
+		char nm[24];
 
+		snprintf(nm, sizeof(nm), "T_prdc_Text_%02d", i);
+		lg_place(&wl->prd, nm, -442.0f + 80 * i, 0, 76);
+	}
+	wl->focus = -1;
+	return true;
+}
+
+static const char *lang_label(void) {
+	const char *d = kt->dict_name;
+
+	if (!d[0])
+		return "No dictionary";
+	if (!strncmp(d, "EN", 2))
+		return "English";
+	if (!strncmp(d, "DE", 2))
+		return "Deutsch";
+	if (!strncmp(d, "FR", 2))
+		return "Fran\xC3\xA7" "ais";
+	if (!strncmp(d, "ES", 2))
+		return "Espa\xC3\xB1ol";
+	if (!strncmp(d, "IT", 2))
+		return "Italiano";
+	if (!strncmp(d, "NL", 2))
+		return "Nederlands";
+	return d;
+}
+
+static void wl_add(lg_layout *l, const char *name, int kind, int arg) {
+	wbtn *b;
+	lg_pane *p = lg_find(l, name);
+
+	if (!p || wl->n >= WB_MAX)
+		return;
+	b = &wl->b[wl->n++];
+	b->p = p;
+	b->l = l;
+	b->kind = kind;
+	b->arg = arg;
+	snprintf(b->name, sizeof(b->name), "%s", name);
+}
+
+static void wl_addf(lg_layout *l, const char *fmt, int i, int kind, int arg) {
+	char nm[28];
+
+	snprintf(nm, sizeof(nm), fmt, i);
+	wl_add(l, nm, kind, arg);
+}
+
+static void tint_name(lg_layout *l, const char *fmt, int i, u32 c) {
+	char nm[28];
+
+	snprintf(nm, sizeof(nm), fmt, i);
+	lg_tint(l, nm, c);
+}
+
+static void text_name(lg_layout *l, const char *fmt, int i, const char *s) {
+	char nm[28];
+
+	snprintf(nm, sizeof(nm), fmt, i);
+	lg_text(l, nm, s);
+}
+
+#define WL_ON 0xB4D2FFFFu
+#define WL_FOCUS 0x8CC0FFFFu
+#define WL_WORD 0x2A4A5CFFu   // the candidates (the file's text is white: the Wii colours it in code)
+
+// What the text box shows: the end of the text with | at the cursor.
+static void wl_text(char *s, size_t size) {
+	const kbd_text *t = &kt->k.text;
+	size_t from = t->len > 70 ? t->len - 70 : 0, i;
+	size_t at = 0;
+
+	while (from && ((u8) t->buf[from] & 0xC0) == 0x80)
+		++from;
+	for (i = from; i <= t->len && at + 4 < size; ++i) {
+		if (i == t->cursor)
+			s[at++] = '|';
+		if (i < t->len)
+			s[at++] = t->buf[i];
+	}
+	s[at] = 0;
+}
+
+// Every layout's overrides and the button table, for the board shown.
+static void wl_sync(void) {
+	const kbd_key *keys;
+	char s[160], tmp[64];
+	int board = kt->k.board, n, i, shown;
+	const lg_pane *qp = lg_find(&wl->bar, "P_kyChng_QWERTY"), *cpp = lg_find(&wl->bar, "P_kyChng_CP");
+
+	if (board != KBD_SYMBOLS)
+		wl->under = board;
+	shown = wl->under;
+	for (i = 0; i < 7; ++i)
+		lg_reset(const_layouts(i));
+	wl->n = 0;
+	wl->hl = false;
+
+	// Text box.
+	lg_hide(&wl->box, "N_txt_scrl", 1);
+	lg_text(&wl->box, "T_title_text", "");
+	wl_text(s, sizeof(s));
+	lg_text(&wl->box, "T_2l_TextBox", s);
+
+	n = kbd_board_keys((kbd_board) shown, kt->k.shift != KBD_CASE_LOWER, kt->k.page, &keys);
+
+	if (shown == KBD_PHONE) {
+		static const char *const hides[] = { "P_CPkey_dakuten", "N_CP_onlyJP", "W_prdcModeBT_EU",
+			"N_CP_Bound_ALL" };
+		static const char *const tabs[4] = { "abc", "Abc", "ABC", "T9" };
+		static const char *const cases[3] = { "abc", "Abc", "ABC" };
+
+		for (i = 0; i < (int) (sizeof(hides) / sizeof(hides[0])); ++i)
+			lg_hide(&wl->cp, hides[i], 1);
+		for (i = 0; i < 12; ++i) {
+			if (keys[i].phone >= 0 && keys[i].phone != 0) {
+				uint16_t t[64];
+				int c = kbd_taps(&kt->lex, keys[i].phone, kt->k.shift != KBD_CASE_LOWER, t, 64), j, at;
+
+				at = snprintf(tmp, sizeof(tmp), "%d\n", keys[i].phone);
+				// The key's own letters: the cycle up to its digit.
+				for (j = 0; j < c && j < 6 && t[j] != (uint16_t) ('0' + keys[i].phone) && at + 4 < (int) sizeof(tmp); ++j)
+					if (t[j] != ' ')
+						at += kbd_utf8_put(t[j], tmp + at);
+				tmp[at] = 0;
+			} else if (keys[i].phone == 0) {
+				snprintf(tmp, sizeof(tmp), "0\nspace");
+			} else if (keys[i].act == KBD_CASE) {
+				snprintf(tmp, sizeof(tmp), "%s", cases[kt->k.shift]);
+			} else {
+				tmp[0] = 0;
+			}
+			text_name(&wl->cp, "T_CPkey_%02d", i, tmp);
+			if (keys[i].phone >= 0) {
+				char nm[28];
+
+				snprintf(nm, sizeof(nm), "T_CPkey_%02d", i);
+				lg_text_scale(&wl->cp, nm, 0.56f);   // two lines in a key: the Wii shrinks them
+			}
+			wl_addf(&wl->cp, "W_CPkey_%02d", i, WB_KEY, i);
+		}
+		lg_text(&wl->cp, "T_othersBT_EU", "Symbols");
+		wl_add(&wl->cp, "W_CPkey_DELETE", WB_ACT, KBD_BACKSPACE);
+		wl_add(&wl->cp, "W_CPkey_LF", WB_ACT, KBD_ENTER);
+		for (i = 0; i < 4; ++i) {
+			text_name(&wl->cp, "T_ChngTag_%02d", i, tabs[i]);
+			wl_addf(&wl->cp, "W_ChngTag_%02d", i, i < 3 ? WB_CASE : WB_ACT, i < 3 ? i : KBD_PREDICT);
+			if (i < 3 ? kt->k.shift == i : kt->k.predict)
+				tint_name(&wl->cp, "W_ChngTag_%02d", i, WL_ON);
+		}
+	} else {
+		static const char *const hides[] = { "N_KeyChange_JP", "N_VK_grid", "N_Gkey_kanaBtn",
+			"N_modeSelect_all", "N_modeSelect_kr", "P_key_HENKAN", "P_prdc_ON", "N_Bound_ALL",
+			"T_key_SHIFT", "T_key_CAPS" };
+
+		for (i = 0; i < (int) (sizeof(hides) / sizeof(hides[0])); ++i)
+			lg_hide(&wl->asc, hides[i], 1);
+		for (i = 0; i < n; ++i) {
+			tmp[kbd_utf8_put(keys[i].ch, tmp)] = 0;
+			text_name(&wl->asc, "T_key_%02d", i, tmp);
+		}
+		lg_text(&wl->asc, "T_key_SPACE", "space");
+		lg_text(&wl->asc, "T_USEU_Chng_sign", "Symbols");
+		lg_text(&wl->asc, "T_USEU_prdc_lang", lang_label());
+		if (kt->k.shift == KBD_CASE_INITIAL)
+			lg_tint(&wl->asc, "P_key_SHIFT", WL_ON);
+		if (kt->k.shift == KBD_CASE_UPPER)
+			lg_tint(&wl->asc, "P_key_CAPS", WL_ON);
+		if (board != KBD_SYMBOLS) {
+			for (i = 0; i < n; ++i)
+				wl_addf(&wl->asc, "P_key_%02d", i, WB_KEY, i);
+			wl_add(&wl->asc, "P_key_DELETE", WB_ACT, KBD_BACKSPACE);
+			wl_add(&wl->asc, "P_key_LF", WB_ACT, KBD_ENTER);
+			wl_add(&wl->asc, "P_key_SHIFT", WB_ACT, KBD_SHIFT);
+			wl_add(&wl->asc, "P_key_CAPS", WB_ACT, KBD_CAPS);
+			wl_add(&wl->asc, "P_key_SPACE", WB_ACT, KBD_SPACE);
+			wl_add(&wl->asc, "W_USEU_Chng_sign", WB_ACT, KBD_TO_SYMBOLS);
+		}
+	}
+
+	// The symbols window over the board.
+	if (board == KBD_SYMBOLS) {
+		lg_hide(&wl->sgn, "N_SGNkeyall_01", 1);
+		lg_hide(&wl->sgn, "N_SGN_Bound_ALL", 1);
+		n = kbd_board_keys(KBD_SYMBOLS, 0, kt->k.page, &keys);
+		for (i = 0; i < n && i < 20; ++i) {
+			tmp[kbd_utf8_put(keys[i].ch, tmp)] = 0;
+			text_name(&wl->sgn, "T_SGNkey_%02d", i, tmp);
+			wl_addf(&wl->sgn, "P_SGNkey_%02d", i, WB_KEY, i);
+		}
+		lg_text(&wl->sgn, "T_SGNkey_close", "Close");
+		lg_text(&wl->sgn, "T_SGNkey_prev", "<");
+		lg_text(&wl->sgn, "T_SGNkey_next", ">");
+		lg_text(&wl->sgn, "T_SGN_pageNumber", kt->k.page ? "2/2" : "1/2");
+		wl_add(&wl->sgn, "P_SGNkey_close", WB_ACT, wl->under == KBD_PHONE ? KBD_TO_PHONE : KBD_TO_QWERTY);
+		wl_add(&wl->sgn, "P_SGNkey_prev", WB_ACT, KBD_NEXT_PAGE);
+		wl_add(&wl->sgn, "P_SGNkey_next", WB_ACT, KBD_NEXT_PAGE);
+	}
+
+	// The candidates.
+	lg_hide(&wl->prd, "W_OnOff_Area", 1);
+	lg_hide(&wl->prd, "P_scrollBtn_back", 1);
+	lg_hide(&wl->prd, "P_prdc_scrl_Left", 1);
+	lg_hide(&wl->prd, "P_prdc_scrl_Rght", 1);
+	for (i = 0; i < 20; ++i) {
+		if (i < kt->k.cands && i < WB_CANDS) {
+			text_name(&wl->prd, "T_prdc_Text_%02d", i, kt->k.cand[i].word);
+			tint_name(&wl->prd, "T_prdc_Text_%02d", i, WL_WORD);
+			if (board != KBD_SYMBOLS)
+				wl_addf(&wl->prd, "T_prdc_Text_%02d", i, WB_CAND, i);
+		} else {
+			text_name(&wl->prd, "T_prdc_Text_%02d", i, "");
+		}
+	}
+
+	// The toolbar.
+	lg_text(&wl->bar, "T_BT_cancel", "Cancel");
+	lg_text(&wl->bar, "T_BT_confirm", "OK");
+	if (shown == KBD_PHONE && qp && cpp) {
+		// The lit icon is the file's QWERTY one; swap the two for the phone pad.
+		lg_material(&wl->bar, "P_kyChng_QWERTY", cpp->p.material);
+		lg_material(&wl->bar, "P_kyChng_CP", qp->p.material);
+	}
+	wl_add(&wl->bar, "P_BT_cancel", WB_ACT, KBD_DISMISS);
+	wl_add(&wl->bar, "P_BT_confirm", WB_ACT, KBD_ACCEPT);
+	wl_add(&wl->bar, "P_kyChng_QWERTY", WB_ACT, KBD_TO_QWERTY);
+	wl_add(&wl->bar, "P_kyChng_CP", WB_ACT, KBD_TO_PHONE);
+
+	// Focus: the same button as before, else the first letter key.
+	wl->focus = -1;
+	for (i = 0; i < wl->n && wl->focus < 0; ++i)
+		if (!strcmp(wl->b[i].name, wl->focus_name))
+			wl->focus = i;
+	for (i = 0; i < wl->n && wl->focus < 0; ++i)
+		if (!strcmp(wl->b[i].name, board == KBD_SYMBOLS ? "P_SGNkey_00" : shown == KBD_PHONE ? "W_CPkey_01" : "P_key_11"))
+			wl->focus = i;
+	if (wl->focus < 0)
+		wl->focus = 0;
+	if (wl->n) {
+		wbtn *f = &wl->b[wl->focus];
+
+		snprintf(wl->focus_name, sizeof(wl->focus_name), "%s", f->name);
+		if (f->kind == WB_CAND) {
+			wl->hl = true;
+			wl->hl_rect = lg_pane_rect(f->p);
+		} else {
+			lg_tint(f->l, f->name, WL_FOCUS);
+		}
+	}
+}
+
+static void wl_center(const wbtn *b, float *x, float *y) {
+	lg_rect r = lg_pane_rect(b->p);
+
+	*x = r.x + r.w / 2;
+	*y = r.y + r.h / 2;
+}
+
+static void wl_set_focus(int i) {
+	if (i >= 0 && i < wl->n && i != wl->focus) {
+		snprintf(wl->focus_name, sizeof(wl->focus_name), "%s", wl->b[i].name);
+		wl_sync();
+	}
+}
+
+static void wl_move(int dx, int dy) {
+	float fx, fy, best = 1e9f;
+	int i, pick = -1;
+
+	if (wl->focus < 0)
+		return;
+	wl_center(&wl->b[wl->focus], &fx, &fy);
+	for (i = 0; i < wl->n; ++i) {
+		float x, y, along, across;
+
+		if (i == wl->focus)
+			continue;
+		wl_center(&wl->b[i], &x, &y);
+		x -= fx;
+		y -= fy;
+		along = x * dx + y * dy;
+		across = x * dy - y * dx;
+		if (along <= 1)
+			continue;
+		if (along + 3 * (across < 0 ? -across : across) < best) {
+			best = along + 3 * (across < 0 ? -across : across);
+			pick = i;
+		}
+	}
+	wl_set_focus(pick);
+}
+
+static int wl_press(int i) {
+	const wbtn *b;
+	u32 t = now_ms();
+	int g;
+
+	if (i < 0 || i >= wl->n)
+		return KBD_EV_NONE;
+	b = &wl->b[i];
+	switch (b->kind) {
+	case WB_KEY:
+		return kbd_press(&kt->k, b->arg, t);
+	case WB_CAND:
+		return kbd_pick(&kt->k, b->arg);
+	case WB_CASE:
+		// abc, Abc, ABC: the case key until it is the one asked for.
+		for (g = 0; g < 3 && kt->k.shift != b->arg; ++g)
+			kbd_do(&kt->k, KBD_CASE, t);
+		return KBD_EV_CHANGED;
+	default:
+		return kbd_do(&kt->k, (kbd_action) b->arg, t);
+	}
+}
+
+// The layouts, drawn in HBC's frame in the rectangle of the entity.
+static void wl_draw(void *ctx, const gfx_rect *r) {
+	lg_view v;
+
+	(void) ctx;
+	if (!wl || !kt)
+		return;
+	v.x = r->x;
+	v.y = r->y;
+	v.w = r->w;
+	v.h = r->h;
+	v.z = r->z_far;
+	v.win_w = WL_W;   // the layout fills the picture, as the Wii Menu stretches it
+	v.win_h = WL_H;
+	lg_begin(&v);
+	lg_draw_fill(&wl->bg, "BC_white");
+	lg_draw(&wl->box, wl->font);
+	lg_draw(wl->under == KBD_PHONE ? &wl->cp : &wl->asc, wl->font);
+	if (kt->k.cands || wl->hl)
+		lg_draw(&wl->prd, wl->font);
+	if (wl->hl)
+		lg_fill(wl->hl_rect, 0x40A0FF50u);
+	if (kt->k.board == KBD_SYMBOLS) {
+		lg_fill((lg_rect) { -304, -228, 608, 456 }, 0x0000006Eu);
+		lg_draw(&wl->sgn, wl->font);
+	}
+	lg_draw(&wl->bar, wl->font);
+	gfx_depth_fill(r);
+}
+
+// ---- The test ----
+
+static void run_loop(view *v, bool wii) {
+	if (wii)
+		wl_sync();
 	while (true) {
 		u32 bd, bh, bu;
 		int ev = KBD_EV_NONE;
@@ -418,14 +861,33 @@ void show_keyboard_test(void) {
 		if ((bd & PADS_1) || main_exit_asked() || loader_handshaked())
 			break;
 		ev = kbd_tick(&kt->k, now_ms());
+		if (wii) {
+			s32 px, py;
+			f32 roll;
+
+			// The pointer moves the focus when it moves.
+			if (controls_ir(&px, &py, &roll) && (px != wl->last_px || py != wl->last_py)) {
+				float lx = (px - view_width / 2.0f) * (WL_W / view_width);
+				float ly = (py - view_height / 2.0f) * (WL_H / 480.0f);
+				int i;
+
+				wl->last_px = px;
+				wl->last_py = py;
+				for (i = wl->n - 1; i >= 0; --i)
+					if (lg_hit(wl->b[i].p, lx, ly)) {
+						wl_set_focus(i);
+						break;
+					}
+			}
+		}
 		if (bd & PADS_UP)
-			move_focus(v, 0, -1);
+			wii ? wl_move(0, -1) : move_focus(v, 0, -1);
 		if (bd & PADS_DOWN)
-			move_focus(v, 0, 1);
+			wii ? wl_move(0, 1) : move_focus(v, 0, 1);
 		if (bd & PADS_LEFT)
-			move_focus(v, -1, 0);
+			wii ? wl_move(-1, 0) : move_focus(v, -1, 0);
 		if (bd & PADS_RIGHT)
-			move_focus(v, 1, 0);
+			wii ? wl_move(1, 0) : move_focus(v, 1, 0);
 		if (bd & PADS_B)
 			ev = kbd_do(&kt->k, KBD_BACKSPACE, now_ms());
 		if (bd & PADS_PLUS)
@@ -433,23 +895,87 @@ void show_keyboard_test(void) {
 		if (bd & PADS_MINUS)
 			ev = kbd_do(&kt->k, KBD_NEXT_WORD, now_ms());
 		if (bd & PADS_A) {
-			s8 at = v->focus >= 0 ? v->focus : view_widget_at_ir(v);
+			if (wii) {
+				ev = wl_press(wl->focus);
+			} else {
+				s8 at = v->focus >= 0 ? v->focus : view_widget_at_ir(v);
 
-			if (at >= 0)
-				ev = press(at);
+				if (at >= 0)
+					ev = press(at);
+			}
 		}
 		if (ev == KBD_EV_OK || ev == KBD_EV_CANCEL)
 			break;
-		if (ev == KBD_EV_CHANGED)
-			show_all(v);
+		if (ev == KBD_EV_CHANGED) {
+			if (wii)
+				wl_sync();
+			else
+				show_all(v);
+		}
+	}
+}
+
+void show_keyboard_test(void) {
+	u16 fw = (view_width - 2 * KT_MARGIN - (KT_FNS - 1) * KT_GAP) / KT_FNS;
+	u16 cw = (view_width - 2 * KT_MARGIN - (KT_CANDS - 1) * KT_GAP) / KT_CANDS;
+	view *v;
+	int i;
+	bool wii;
+
+	kt = calloc(1, sizeof(*kt));
+	if (!kt)
+		return;
+	load_dictionaries();
+	kbd_learned_load_file(&kt->learned, LEARNED_PATH);
+	kt->lex.learned = &kt->learned;
+	kbd_init(&kt->k, kt->text, sizeof(kt->text), "", &kt->lex);
+	kt->k.learned = &kt->learned;
+	wii = wl_load();
+
+	sized(&cand_e, theme_gfx[THEME_BUTTON_TINY], cw, KT_KEY_H);
+	sized(&cand_f, theme_gfx[THEME_BUTTON_TINY_FOCUS], cw, KT_KEY_H);
+	sized(&fn_e, theme_gfx[THEME_BUTTON_TINY], fw, KT_KEY_H);
+	sized(&fn_f, theme_gfx[THEME_BUTTON_TINY_FOCUS], fw, KT_KEY_H);
+
+	v = view_new(KT_WIDGETS, NULL, 0, 0, TEX_LAYER_DIALOGS, 0);
+	if (wii) {
+		wl->ent.type = GFXE_DRAW;
+		wl->ent.draw.fn = wl_draw;
+		wl->ent.draw.ctx = NULL;
+		wl->ent.w = view_width;
+		wl->ent.h = view_height;
+		gfx_qe_entity(&wl->qe, &wl->ent, 0, 0, -2, COL_DEFAULT);
+		view_set_under(&wl->qe);
+		wl->under = KBD_QWERTY;
+	} else {
+		label(v, KT_HINT, 20, "Keyboard test   A: press   B: delete   +: shift   -: next word   1: back",
+			  FONT_HINT);
+		for (i = 0; i < KT_FNS; ++i)
+			button(&v->widgets[KT_FN + i], KT_MARGIN + i * (fw + KT_GAP), KT_Y_FN, &fn_e, &fn_f,
+				   fns[i].caption);
+		show_all(v);
+	}
+	view_show_logo(false);
+	view_show_avatar(false);
+	open_now = true;
+	if (!wii) {
+		dialog_fade(v, true);
+		view_set_focus(v, KT_KEY);
 	}
 
+	run_loop(v, wii);
+
 	kbd_learned_save_file(&kt->learned, LEARNED_PATH);
-	dialog_fade(v, false);
+	if (wii) {
+		view_set_under(NULL);
+	} else {
+		dialog_fade(v, false);
+	}
 	open_now = false;
 	view_show_logo(true);
 	view_show_avatar(true);
 	view_free(v);
+	wl_free();
 	free(kt->words_arc);
 	free(kt->extra_arc);
 	free(kt);
@@ -496,6 +1022,25 @@ int kbdtest_status_json(char *buf, int size) {
 			n += snprintf(buf + n, size - n, "\"");
 	}
 	if (n < size)
-		n += snprintf(buf + n, size - n, "]}");
+		n += snprintf(buf + n, size - n, "],\"look\":\"%s\"", wl ? "wii" : "widgets");
+	if (wl && n < size && wl->focus >= 0 && wl->focus < wl->n) {
+		const wbtn *b = &wl->b[wl->focus];
+		const kbd_key *keys;
+		float x, y;
+		char ch[8] = "";
+		int count = kbd_board_keys(kt->k.board, kt->k.shift != KBD_CASE_LOWER, kt->k.page, &keys);
+
+		wl_center(b, &x, &y);
+		if (b->kind == WB_KEY && b->arg < count && keys[b->arg].ch)
+			ch[kbd_utf8_put(keys[b->arg].ch, ch)] = 0;
+		n += snprintf(buf + n, size - n, ",\"focus\":{\"name\":\"%s\",\"x\":%d,\"y\":%d,\"ch\":\"", b->name,
+					  (int) x, (int) y);
+		if (n < size)
+			n += json_str(buf + n, size - n, ch);
+		if (n < size)
+			n += snprintf(buf + n, size - n, "\"}");
+	}
+	if (n < size)
+		n += snprintf(buf + n, size - n, "}");
 	return n < size ? n : size - 1;
 }

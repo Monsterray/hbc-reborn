@@ -407,10 +407,13 @@ float lg_font_width(lg_font *f, const char *utf8, float sx, float char_space) {
 static void draw_text(lg_layout *l, lg_pane *p, lg_font *f) {
 	uint32_t codes[MAX_TEXT];
 	int n = lg_text_codes(p, codes, MAX_TEXT), i, lines = 1;
-	float sx = p->p.font_size[0] / f->f.width, sy = p->p.font_size[1] / f->f.height;
+	float ts = p->tscale > 0 ? p->tscale : 1.0f;
+	float sx = ts * p->p.font_size[0] / f->f.width, sy = ts * p->p.font_size[1] / f->f.height;
 	float lf = f->f.line_feed * sy + p->p.line_space, bw = 0, bh, bx, by, x0, y0, x1, y1, w, h;
 	float lw[32];
-	uint32_t top = shade(p, p->p.text_top, 0), bottom = shade(p, p->p.text_bottom, 0);
+	/* A tint replaces the colour of a text: the Wii sets some in code (the file's has no alpha). */
+	uint32_t top = shade(p, p->tint ? 0xFFFFFFFFu : p->p.text_top, 0);
+	uint32_t bottom = shade(p, p->tint ? 0xFFFFFFFFu : p->p.text_bottom, 0);
 	uint32_t col[4] = { top, top, bottom, bottom };
 	int cur = -1;
 

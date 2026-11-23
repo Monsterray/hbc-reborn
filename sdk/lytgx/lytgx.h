@@ -56,6 +56,7 @@ typedef struct {
 	uint32_t tint;           /* lg_tint (RGBA multiplier), 0 for none */
 	int material;            /* lg_material, -1 for the file's */
 	char *text;              /* lg_text (UTF-8), NULL for the file's */
+	float tscale;            /* lg_text_scale, 0 for the file's size */
 } lg_pane;
 
 typedef struct {
@@ -88,14 +89,22 @@ int lg_hit(const lg_pane *p, float x, float y);
 /* Overrides. Each returns 0, or -1 if there is no such pane. lg_hide hides
  * the pane and its children. lg_text replaces a text pane's text (UTF-8; it
  * is copied, and only when it differs). lg_tint multiplies a picture's
- * vertex colours (and a window's, a text's gradient) by an RGBA colour, 0
- * for none. lg_material draws a picture or window with material number mat
+ * vertex colours (and a window's) by an RGBA colour, 0 for none; on a text
+ * it replaces the colour (the Wii colours some texts in code). lg_material draws a picture or window with material number mat
  * (pane->p.material of another pane, for instance), -1 for its own. */
 int lg_hide(lg_layout *l, const char *name, int hidden);
 int lg_text(lg_layout *l, const char *name, const char *utf8);
 int lg_tint(lg_layout *l, const char *name, uint32_t rgba);
 int lg_material(lg_layout *l, const char *name, int mat);
+/* A text drawn at s times the file's font size (the Wii shrinks a key's two
+ * lines in code), 0 for the file's. */
+int lg_text_scale(lg_layout *l, const char *name, float s);
 void lg_reset(lg_layout *l);   /* every override cleared */
+
+/* Moves a pane: its position in its parent's frame as the file has it (x to
+ * the right, y UP), and its width when w > 0; its children follow. Not an
+ * override: lg_reset does not undo it, so move the pane back or reopen. */
+int lg_place(lg_layout *l, const char *name, float x, float y, float w);
 
 /* The pane's text as UTF-32, its own or the override: the count (at most
  * max), the end of the string not stored. */
