@@ -37,6 +37,7 @@ static gfx_queue_entry entry_bg;
 static gfx_queue_entry entry_logo;
 static bool logo_shown = true;
 static bool avatar_shown = true;
+static const gfx_queue_entry *under_entry;
 static gfx_queue_entry entry_throbber;
 
 static gfx_entity gradient_subview;
@@ -474,6 +475,9 @@ void view_plot (view *v, u32 alpha, u32 *down, u32 *held, u32 *up) {
 
 	gfx_frame_push (&entry_bg, 1);
 
+	if (under_entry)
+		gfx_frame_push (under_entry, 1);
+
 	if (view_bubbles)
 		bubble_update(wm, x, y);
 
@@ -656,6 +660,10 @@ void view_show_logo(bool show) {
 
 void view_show_avatar(bool show) {
 	avatar_shown = show;
+}
+
+void view_set_under(const gfx_queue_entry *e) {
+	under_entry = e;
 }
 
 void view_show_throbber(bool show) {

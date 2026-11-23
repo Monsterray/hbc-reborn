@@ -17,6 +17,7 @@ API, and exactly what the library changes on the Wii.
 | [mboard](mboard/README.md) | Message Board posts, mail to other Wiis, the address book, the play history | Public domain | Writes the WiiConnect24 mail boxes and address book on the NAND; the play history needs AHBPROT |
 | [mii](mii/README.md) | Miis: read, make, edit and draw them, the Mii database, a Remote's Miis | Public domain | Writes the Mii database or a Remote's Miis only when the app saves |
 | [usbguard](usbguard/README.md) | An app that survives a stuck USB drive: guarded calls, mounts and IOS reloads, a warning, the software unplug | Public domain | Nothing, except `usbguard_free`, which disables the stuck drive's USB port until it is replugged |
+| [lytgx](lytgx/README.md) | The Wii's own layouts (BRLYT) drawn with GX: pane tree, pictures, windows, text in the system font | Public domain | Nothing |
 
 Planned: [sdk/wc24](../docs/plans/wc24.md), all of WiiConnect24. Ideas for later
 are in [docs/review.md](../docs/review.md)'s open items.

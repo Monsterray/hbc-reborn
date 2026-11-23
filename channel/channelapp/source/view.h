@@ -56,6 +56,11 @@ void view_show_logo(bool show);
 // The avatar's Mii beside the app list; hidden, it is not posed or drawn
 // (a screen of its own over it: the keyboard test).
 void view_show_avatar(bool show);
+// A screen drawn over HBC's background and under everything else (the
+// keyboard test's Wii Menu look, which draws itself): this entry is pushed
+// each frame right after the background, until it is NULL again. The entry
+// must stay valid while it is set.
+void view_set_under(const gfx_queue_entry *e);
 // How this start shows a file name too wide for the transfer line:
 // "scroll", "bounce" or "truncate" (picked at random), or "none" yet.
 const char *view_transfer_style(void);

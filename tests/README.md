@@ -15,6 +15,7 @@ test's own docstring: edit the docstring, then run the script.
 | [`kbd_host/`](host/kbd_host/) | kbd_host - sdk/kbd on a PC, for tests/host/test_kbd.py. |
 | [`keyboard_host/`](host/keyboard_host/) | Host test for channel/channelapp/source/keyboard.c against a fake USB: prints one line per check, "ok NAME" or "FAIL NAME: why". |
 | [`keymap_host/`](host/keymap_host/) | Host test for channel/channelapp/source/keymap.c: prints the buttons for the keys given as USB usage codes (hex) on the command line, as hex. |
+| [`lytgx_host/`](host/lytgx_host/) | A command-line front end to sdk/lytgx's tree (lg_tree.c) for tests/host/test_lytgx.py. |
 | [`mboard_host/`](host/mboard_host/) | Host driver for sdk/mboard/mboard.c's cores (tests/host/test_mboard.py): mboard_host play IMAGE NAME ID START END NOW [WIIID-HEX] Times are local, YYYY-MM-DDTHH:MM:SS (tests/host/test_cdblog.py, and HBC's play log, which is this writer). |
 | [`mii_host/`](host/mii_host/) | Host driver for sdk/mii/mii.c's cores (tests/host/test_mii.py). |
 | [`miidraw_host/`](host/miidraw_host/) | sdk/mii's drawing (miidraw.c) on a PC, built with -DMII_NO_OGC, for tests/host/test_miidraw.py and for looking at a Mii without a Wii: |
@@ -40,6 +41,7 @@ test's own docstring: edit the docstring, then run the script.
 | [`test_keymap.py`](host/test_keymap.py) | Build channel/channelapp/source/keymap.c on the host and check how a USB keyboard's keys (by HID usage code) read as a Wii Remote's buttons: each key of the table in keymap.h gives its button alone, a chord gives the union, and every other key gives nothing. |
 | [`test_line_endings.py`](host/test_line_endings.py) | Line endings: text is LF in the repository and in the checkout, on every platform (.gitattributes, whatever core.autocrlf says). |
 | [`test_log_collector.py`](host/test_log_collector.py) | agent_checks.LogCollector.wait_for: after mark(), an earlier app's log line must not answer a wait for the app sent next (wii_agent sends one app after another, each printing the same "running" lines). |
+| [`test_lytgx.py`](host/test_lytgx.py) | sdk/lytgx's pane tree (lg_tree.c): where each pane of a layout is. |
 | [`test_mboard.py`](host/test_mboard.py) | The Message Board library (sdk/mboard) on PC images. |
 | [`test_memory_layout.py`](host/test_memory_layout.py) | Where the built channel keeps what the hardware reads (needs the ELF from `make -C channel` and devkitPPC's nm; skipped without them). |
 | [`test_mii.py`](host/test_mii.py) | The Mii library (sdk/mii) on the PC, against a model of its own. |

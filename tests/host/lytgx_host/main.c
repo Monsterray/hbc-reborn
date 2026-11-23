@@ -1,0 +1,121 @@
+// A command-line front end to sdk/lytgx's tree (lg_tree.c) for tests/host/test_lytgx.py.
+//   lytgx_host all  ARC LAYOUT              every pane: "index kind name x y w h alpha"
+//   lytgx_host rect ARC LAYOUT PANE...      "name x y w h" or "name missing"
+//   lytgx_host hit  ARC LAYOUT PANE X Y     1 or 0
+//   lytgx_host text ARC LAYOUT PANE [FILE]  the pane's text (after lg_text with FILE's UTF-8 if given)
+//   lytgx_host tex  ARC LAYOUT              each texture: "name ok|missing|misaligned"
+// ARC is an unpacked U8 archive. Exit 2 with no arguments.
+
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "lytgx.h"
+
+static uint8_t *slurp(const char *path, size_t *n) {
+	FILE *f = fopen(path, "rb");
+	uint8_t *d;
+	long len;
+
+	if (!f)
+		return NULL;
+	fseek(f, 0, SEEK_END);
+	len = ftell(f);
+	fseek(f, 0, SEEK_SET);
+	d = malloc(len + 1);
+	if (!d || fread(d, 1, len, f) != (size_t) len)
+		exit(3);
+	fclose(f);
+	*n = len;
+	return d;
+}
+
+int main(int argc, char **argv) {
+	size_t n;
+	uint8_t *d;
+	wf_u8 arc;
+	lg_layout l;
+	int i, r;
+
+	if (argc < 4)
+		return 2;
+	if (!(d = slurp(argv[2], &n)) || wf_u8_open(&arc, d, n) != WF_OK) {
+		printf("error open\n");
+		return 1;
+	}
+	if ((r = lg_open(&l, &arc, argv[3], !strcmp(argv[1], "opaque"))) != WF_OK) {
+		printf("error lg_open %d\n", r);
+		return 1;
+	}
+	if (!strcmp(argv[1], "all") || !strcmp(argv[1], "opaque")) {
+		for (i = 0; i < l.count; ++i) {
+			lg_rect rc = lg_pane_rect(&l.pane[i]);
+
+			printf("%d %d %s %.2f %.2f %.2f %.2f %.3f\n", i, l.pane[i].p.kind, l.pane[i].p.name, rc.x, rc.y,
+			       rc.w, rc.h, l.pane[i].alpha);
+		}
+	} else if (!strcmp(argv[1], "rect")) {
+		for (i = 4; i < argc; ++i) {
+			lg_pane *p = lg_find(&l, argv[i]);
+
+			if (p) {
+				lg_rect rc = lg_pane_rect(p);
+
+				printf("%s %.2f %.2f %.2f %.2f\n", argv[i], rc.x, rc.y, rc.w, rc.h);
+			} else {
+				printf("%s missing\n", argv[i]);
+			}
+		}
+	} else if (!strcmp(argv[1], "hit") && argc >= 7) {
+		lg_pane *p = lg_find(&l, argv[4]);
+
+		printf("%d\n", p ? lg_hit(p, (float) atof(argv[5]), (float) atof(argv[6])) : -1);
+	} else if (!strcmp(argv[1], "text") && argc >= 5) {
+		lg_pane *p = lg_find(&l, argv[4]);
+		uint32_t codes[600];
+		char out[8];
+		int k, c;
+
+		if (!p) {
+			printf("missing\n");
+			return 1;
+		}
+		if (argc >= 6) {   // the override is read from a file: argv is not UTF-8 on Windows
+			size_t tn;
+			uint8_t *t = slurp(argv[5], &tn);
+
+			if (!t)
+				return 1;
+			t[tn] = 0;
+			if (lg_text(&l, argv[4], (const char *) t))
+				return 1;
+			free(t);
+		}
+		c = lg_text_codes(p, codes, 600);
+		for (k = 0; k < c; ++k) {
+			out[lg_utf8_put(codes[k], out)] = 0;
+			fputs(out, stdout);
+		}
+		printf("\n");
+	} else if (!strcmp(argv[1], "tex")) {
+		for (i = 0; i < l.lyt.textures; ++i) {
+			char path[96];
+			const uint8_t *f;
+			uint32_t fn;
+			wf_tex t;
+			const char *name = wf_lyt_texture(&l.lyt, i);
+
+			snprintf(path, sizeof(path), "arc/timg/%s", name);
+			if (wf_u8_find(&arc, path, &f, &fn) != WF_OK || wf_tpl_get(f, fn, 0, &t) != WF_OK)
+				printf("%s missing\n", name);
+			else
+				printf("%s %s\n", name, ((uintptr_t) t.data - (uintptr_t) d) % 32 ? "misaligned" : "ok");
+		}
+	} else {
+		return 2;
+	}
+	lg_close(&l);
+	free(d);
+	return 0;
+}
