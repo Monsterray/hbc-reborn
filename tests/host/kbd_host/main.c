@@ -158,7 +158,8 @@ static const struct {
 	{ "space", KBD_SPACE }, { "left", KBD_LEFT }, { "right", KBD_RIGHT }, { "home", KBD_HOME },
 	{ "end", KBD_END }, { "shift", KBD_SHIFT }, { "caps", KBD_CAPS }, { "qwerty", KBD_TO_QWERTY },
 	{ "symbols", KBD_TO_SYMBOLS }, { "phone", KBD_TO_PHONE }, { "page", KBD_NEXT_PAGE },
-	{ "predict", KBD_PREDICT }, { "case", KBD_CASE }, { "next", KBD_NEXT_WORD }, { "ok", KBD_ACCEPT },
+	{ "prevpage", KBD_PREV_PAGE }, { "digits", KBD_TO_DIGITS }, { "language", KBD_LANGUAGE },
+	{ "predict", KBD_PREDICT }, { "next", KBD_NEXT_WORD }, { "ok", KBD_ACCEPT },
 	{ "cancel", KBD_DISMISS },
 };
 
@@ -209,7 +210,15 @@ static int script(setup *s) {
 			ev = kbd_tick(&k, (uint32_t) strtoul(arg, NULL, 10));
 		else if (!strcmp(cmd, "pick") && n >= 2)
 			ev = kbd_pick(&k, atoi(arg));
-		else if (!strcmp(cmd, "do") && n >= 2)
+		else if (!strcmp(cmd, "mode") && n >= 2)
+			ev = kbd_set_phone_mode(&k, atoi(arg));
+		else if (!strcmp(cmd, "label") && n >= 2) {   /* the label of key i, and the page */
+			char lab[16];
+
+			kbd_key_label(&k, atoi(arg), lab, sizeof(lab));
+			printf("label %s page %d/%d\n", lab, k.page + 1, kbd_symbol_pages());
+			continue;
+		} else if (!strcmp(cmd, "do") && n >= 2)
 			for (a = 0; a < sizeof(actions) / sizeof(actions[0]); ++a)
 				if (!strcmp(arg, actions[a].name))
 					ev = kbd_do(&k, actions[a].act, (uint32_t) t);
@@ -238,6 +247,19 @@ static int taps(setup *s, int argc, char **argv, int i) {
 	return n < 0;
 }
 
+/* board B SHIFTED PAGE: one "ch(hex) action phone" line per key. */
+static int board(int argc, char **argv, int i) {
+	const kbd_key *keys;
+	int n, k;
+
+	if (i + 3 > argc)
+		return 2;
+	n = kbd_board_keys((kbd_board) atoi(argv[i]), atoi(argv[i + 1]), atoi(argv[i + 2]), &keys);
+	for (k = 0; k < n; ++k)
+		printf("%x %d %d\n", (unsigned) keys[k].ch, (int) keys[k].act, keys[k].phone);
+	return 0;
+}
+
 int main(int argc, char **argv) {
 	setup s;
 	int i;
@@ -249,6 +271,8 @@ int main(int argc, char **argv) {
 		return predict(&s);
 	if (!strcmp(argv[1], "script"))
 		return script(&s);
+	if (!strcmp(argv[1], "board"))
+		return board(argc, argv, i);
 	if (!strcmp(argv[1], "taps"))
 		return taps(&s, argc, argv, i);
 	return 2;

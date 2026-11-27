@@ -192,7 +192,21 @@ size_t kbd_text_word_start(const kbd_text *t);
 
 /* ---- The keyboard ---------------------------------------------------------- */
 
-typedef enum { KBD_QWERTY, KBD_SYMBOLS, KBD_PHONE } kbd_board;
+typedef enum {
+	KBD_QWERTY, KBD_SYMBOLS, KBD_PHONE,
+	KBD_DIGITS        /* the number entry (Address Book): 1-9, 0, backspace */
+} kbd_board;
+
+#define KBD_SYMBOL_PAGES 10   /* the symbols window: 10 pages of 5 x 4, "n/10" */
+
+/* The phone pad's four tabs, in the Wii's order. */
+enum {
+	KBD_MODE_INITIAL,   /* Abc: a capital first letter, then lower case (again after a space) */
+	KBD_MODE_LOWER,     /* abc */
+	KBD_MODE_UPPER,     /* ABC */
+	KBD_MODE_123,       /* digits only: the keys type 1-9 and 0 */
+	KBD_MODES
+};
 
 /* What a key or a USB key does besides typing a character. */
 typedef enum {
@@ -201,10 +215,11 @@ typedef enum {
 	KBD_LEFT, KBD_RIGHT, KBD_HOME, KBD_END,
 	KBD_SHIFT,        /* the next letter in upper case; twice: caps lock */
 	KBD_CAPS,
-	KBD_TO_QWERTY, KBD_TO_SYMBOLS, KBD_TO_PHONE,
-	KBD_NEXT_PAGE,    /* symbols: the other page */
+	KBD_TO_QWERTY, KBD_TO_SYMBOLS, KBD_TO_PHONE, KBD_TO_DIGITS,
+	KBD_NEXT_PAGE,    /* symbols: the next page, 10 then 1 again */
+	KBD_PREV_PAGE,    /* symbols: the page before, 1 then 10 */
+	KBD_LANGUAGE,     /* the Eng key: does nothing here, the UI shows its dictionary dialog */
 	KBD_PREDICT,      /* prediction on or off: T9 on the phone pad, completions on QWERTY */
-	KBD_CASE,         /* phone pad: abc, Abc, ABC in turn */
 	KBD_NEXT_WORD,    /* T9: the next candidate */
 	KBD_ACCEPT,       /* OK: the text is done */
 	KBD_DISMISS       /* Cancel */
@@ -217,8 +232,16 @@ typedef struct {
 	int phone;        /* phone pad: the key's digit 0-9, else -1 */
 } kbd_key;
 
-/* Board keys, in the order of the Wii's panes (T_key_00.., T_SGNkey_00..). */
+/* Board keys, in the order of the Wii's panes (T_key_00.., T_SGNkey_00..).
+ *   QWERTY   50 keys, T_key_00-49. T_key_41-43 are empty (ch 0, act KBD_NONE): hide them.
+ *            Caps, Shift, Space, Back and Enter are not keys of the board: use kbd_do.
+ *   SYMBOLS  20 keys of page 0-9 (KBD_SYMBOL_PAGES); the page arrows are KBD_PREV_PAGE/NEXT_PAGE.
+ *   PHONE    12 keys: 0-8 are 1-9, 9 is Eng (KBD_LANGUAGE), 10 is 0, 11 is More (KBD_TO_SYMBOLS).
+ *   DIGITS   11 keys: 0-8 are 1-9 (W_CPkey_00-08), 9 is 0 (W_CPkey_10), 10 is backspace.
+ * Returns the count; an out of range page shows page 0. */
 int kbd_board_keys(kbd_board b, int shifted, int page, const kbd_key **keys);
+/* How many symbol pages there are (KBD_SYMBOL_PAGES), for the "n/10" text: page + 1. */
+int kbd_symbol_pages(void);
 
 enum { KBD_EV_NONE, KBD_EV_CHANGED, KBD_EV_OK, KBD_EV_CANCEL };
 enum { KBD_PHONE_TAP = 1, KBD_PHONE_T9 };
@@ -236,6 +259,7 @@ typedef struct {
 	kbd_board board;
 	int page;                 /* symbols page */
 	int shift;                /* KBD_CASE_*: lower, the next letter upper, caps lock */
+	int mode;                 /* phone pad: KBD_MODE_* (set with kbd_set_phone_mode) */
 	int predict;              /* phone pad: T9 instead of multi-tap */
 
 	/* A provisional span [compose, text.cursor): a multi-tap letter or a T9 word. */
@@ -257,6 +281,13 @@ int kbd_type(kbd *k, uint32_t cp, uint32_t now_ms);            /* a character (U
 int kbd_do(kbd *k, kbd_action a, uint32_t now_ms);
 /* Call each frame: ends a multi-tap letter after KBD_TAP_MS. */
 int kbd_tick(kbd *k, uint32_t now_ms);
+/* Selects a phone tab (KBD_MODE_*): the case the pad types in, or digits only. Ends
+ * the letter being formed. KBD_TO_PHONE keeps the mode (Abc at the start). */
+int kbd_set_phone_mode(kbd *k, int mode);
+/* The text of key i of the board shown, in the current phone mode, as UTF-8 (NUL-ended):
+ * its length. A phone key reads ".,?@", "ABC" .. "WXYZ", "_0" (lower case in abc) or, in
+ * 123, its digit; a character key its character; an action key (Eng, More) is empty. */
+int kbd_key_label(const kbd *k, int i, char *out, size_t size);
 /* Takes candidate i in place of the word being typed. */
 int kbd_pick(kbd *k, int i);
 

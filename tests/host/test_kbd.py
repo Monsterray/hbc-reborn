@@ -243,7 +243,7 @@ class KbdTest(unittest.TestCase):
         out = self.host("script", "--dict", self.zsd, *args, stdin="".join(x + "\n" for x in lines))
         states = []
         for line in out.split("\n"):
-            if not line or line.startswith(("dict", "learned", "save")):
+            if not line or line.startswith(("dict", "learned", "save", "label")):
                 continue
             ev, rest = line.split(" ", 1)
             text, cands = rest[1:].split("\" ", 1)
@@ -266,30 +266,30 @@ class KbdTest(unittest.TestCase):
     def test_multitap(self):
         s = self.script("do phone", "do predict", "press 1 0", "press 1 100", "press 1 200", "tick 900",
                         "tick 1300", "press 1 1400", "press 1 2600", "do backspace")
-        self.assertEqual(s[2][1], "[a|")
-        self.assertEqual(s[4][1], "[c|")
+        self.assertEqual(s[2][1], "[A|")                # the phone pad starts in Abc
+        self.assertEqual(s[4][1], "[C|")
         self.assertEqual(s[5][0], EV_NONE)
-        self.assertEqual(s[6][1], "c|")
-        self.assertEqual(s[7][1], "c[a|")
-        self.assertEqual(s[8][1], "ca[a|")              # a pause, then the same key: a new letter
-        self.assertEqual(s[9][1], "ca|")
+        self.assertEqual(s[6][1], "C|")
+        self.assertEqual(s[7][1], "C[a|")
+        self.assertEqual(s[8][1], "Ca[a|")              # a pause, then the same key: a new letter
+        self.assertEqual(s[9][1], "Ca|")
 
     def test_t9_word_next_and_space(self):
         s = self.script("do phone", "press 3 0", "press 5 0", "press 5 0", "press 2 0", "do next", "do next",
                         "press 10 0", "do backspace")
-        self.assertEqual(s[4][1], "[good|")
-        self.assertEqual(s[5][1], "[gone|")
-        self.assertEqual(s[6][1], "[home|")
-        self.assertEqual(s[7][1], "home |")
-        self.assertEqual(s[8][1], "home|")
+        self.assertEqual(s[4][1], "[Good|")             # Abc: the first letter in capitals
+        self.assertEqual(s[5][1], "[Gone|")
+        self.assertEqual(s[6][1], "[Home|")
+        self.assertEqual(s[7][1], "Home |")
+        self.assertEqual(s[8][1], "Home|")
 
     def test_t9_partial_and_unknown(self):
         s = self.script("do phone", "press 3 0", "press 5 0", "do backspace", "do backspace", "press 7 0",
                         "press 7 0", "press 7 0")
-        self.assertEqual(s[2][1], "[go|")               # what the best longer word starts with
-        self.assertEqual(s[3][1], "[i|")                # (il, the shortest word on key 4)
+        self.assertEqual(s[2][1], "[Go|")               # what the best longer word starts with
+        self.assertEqual(s[3][1], "[I|")                # (il, the shortest word on key 4)
         self.assertEqual(s[4][1], "|")
-        self.assertEqual(s[7][1], "[ttt|")              # no word: each key's first letter
+        self.assertEqual(s[7][1], "[Ttt|")              # no word: each key's first letter
 
     def test_learning_and_its_file(self):
         path = self.dir / "saved.txt"
@@ -314,6 +314,79 @@ class KbdTest(unittest.TestCase):
                         "do end", "type 21", "do home", "do backspace")
         self.assertEqual([x[1] for x in s], ["é|", "é→|", "é|→", "|é→", "|é→", "é|→", "é|", "é|", "é!|",
                                              "|é!", "|é!"])
+
+    # ---- the boards of the US Wii Menu (recorded 2026-11-27) ----
+
+    def board(self, b, shifted=0, page=0):
+        keys = []
+        for line in self.host("board", b, shifted, page).split("\n")[:-1]:
+            ch, act, phone = line.split()
+            keys.append((int(ch, 16), int(act), int(phone)))
+        return keys
+
+    def chars(self, b, shifted=0, page=0):
+        return "".join(chr(c) if c else "." for c, _, _ in self.board(b, shifted, page))
+
+    def test_us_qwerty_characters(self):
+        q = self.chars(0)
+        self.assertEqual(len(q), 50)
+        self.assertEqual(q[:41], "1234567890-qwertyuiopasdfghjkl:zxcvbnm,.=")
+        self.assertEqual(q[41:], "...[]'`/@")           # T_key_41-43 are empty; Space is not a key
+        up = self.chars(0, 1)
+        self.assertEqual(up[11:41], "QWERTYUIOPASDFGHJKL;ZXCVBNM<>+")
+        self.assertEqual(len(up), 50)
+        self.assertEqual([k[1:] for k in self.board(0)[41:44]], [(0, -1)] * 3)
+
+    def test_symbol_pages(self):
+        pages = [self.chars(1, 0, p) for p in range(10)]
+        self.assertEqual(pages[0], ".,\u2018:;\u201e\u201c\u201d'\"?!()_\u00bf\u00a1\u00ab\u00bb&")
+        self.assertEqual(pages[1][15:], "\\/\u00a6\u00a7@")
+        self.assertEqual(pages[3][:5], "\u00e0\u00e1\u00e2\u00e4\u00e5")
+        self.assertEqual(pages[9][-5:], "\u2606\u25cb\u25c7\u25a1\u25b3")
+        self.assertTrue(all(len(p) == 20 for p in pages))
+        self.assertEqual(self.chars(1, 0, 10), pages[0])     # out of range shows page 1
+
+    def labels(self, *lines):
+        out = self.host("script", "--dict", self.zsd, stdin="".join(x + "\n" for x in lines))
+        return [x[6:] for x in out.split("\n") if x.startswith("label ")]
+
+    def test_symbol_page_wraps_and_count(self):
+        got = self.labels("do symbols", "label 0", "do prevpage", "label 0", "do prevpage", "label 0",
+                          "do page", "do page", "label 0")
+        self.assertEqual(got, [". page 1/10", "\u0390 page 10/10", "\u03a0 page 9/10", ". page 1/10"])
+        self.assertEqual(self.host("board", 1, 0, 0).count("\n"), 20)
+
+    def test_digits_board(self):
+        keys = self.board(3)
+        self.assertEqual("".join(chr(c) for c, _, _ in keys[:10]), "1234567890")
+        self.assertEqual((keys[10][0], keys[10][1]), (0, 1))     # KBD_BACKSPACE
+        s = self.script("do digits", "press 0", "press 9", "press 8", "press 10", "press 2", "press 11")
+        self.assertEqual([x[1] for x in s[1:]], ["1|", "10|", "109|", "10|", "103|", "103|"])
+        self.assertEqual(s[-1][0], EV_NONE)
+
+    # ---- the phone pad's tabs ----
+
+    def test_phone_mode_abc_capitalises_each_word(self):
+        s = self.script("do phone", "do predict", "mode 0", "press 1 0", "tick 2000", "press 1 3000", "tick 5000",
+                        "do space", "press 1 6000")
+        self.assertEqual([x[1] for x in s[3:]], ["[A|", "A|", "A[a|", "Aa|", "Aa |", "Aa [A|"])
+
+    def test_phone_modes_lower_upper_digits(self):
+        s = self.script("do phone", "do predict", "mode 1", "press 1 0", "tick 2000", "mode 2", "press 1 3000",
+                        "mode 3", "press 0", "press 10", "press 8")
+        self.assertEqual([x[1] for x in s[3:]], ["[a|", "a|", "a|", "a[A|", "aA|", "aA1|", "aA10|", "aA109|"])
+        self.assertEqual(self.script("mode 4")[0][0], EV_NONE)
+
+    def test_phone_labels(self):
+        def lab(mode, *idx):
+            out = self.labels("do phone", f"mode {mode}", *[f"label {i}" for i in idx])
+            return [x.split(" page")[0] for x in out]
+
+        self.assertEqual(lab(0, *range(12)), [".,?@", "ABC", "DEF", "GHI", "JKL", "MNO", "PQRS", "TUV", "WXYZ",
+                                              "", "_0", ""])
+        self.assertEqual(lab(1, 1, 6, 8, 0, 10), ["abc", "pqrs", "wxyz", ".,?@", "_0"])
+        self.assertEqual(lab(2, 1, 7), ["ABC", "TUV"])
+        self.assertEqual(lab(3, *range(12)), ["1", "2", "3", "4", "5", "6", "7", "8", "9", "", "0", ""])
 
     # ---- damage ----
 

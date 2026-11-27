@@ -1,8 +1,8 @@
 /*
  * kbd_board.c - the US boards and the keyboard's state (kbd.h). Public domain.
  *
- * Three boards, as the Wii's own keyboard has them: QWERTY (with shift and
- * caps lock), two pages of symbols, and the phone pad. The phone pad types by
+ * The boards of the US Wii Menu: QWERTY (with shift and caps lock), ten pages of
+ * symbols, the phone pad (four modes: Abc, abc, ABC, 123) and the number entry. The phone pad types by
  * multi-tap (press 2 three times for c) or, with prediction on, by T9 (press
  * 4 6 6 3 for good, home, gone). Either way the letter or word being formed
  * is provisional: a span of the text that each press replaces.
@@ -18,37 +18,101 @@
 #define A(act) { 0, (act), -1 }
 #define P(digit) { 0, KBD_NONE, (digit) }
 
-/* T_key_00 to T_key_49: rows of 11, 10, 10, 10, then 9 around the space bar. */
+#define N A(KBD_NONE)
+
+/* T_key_00 to T_key_49: rows of 11, 10, 10, 10, then 9 panes around the space bar. The
+ * US Wii Menu (recorded 2026-11-27) uses only [ ] left of it (T_key_44, 45) and ' ` / @
+ * right (46-49); T_key_41-43 stay empty (ch 0, act KBD_NONE: the UI hides them). The
+ * shifted board was not recorded: capitals and the shifted ASCII punctuation. */
 static const kbd_key qwerty[2][50] = {
 	{
 		C('1'), C('2'), C('3'), C('4'), C('5'), C('6'), C('7'), C('8'), C('9'), C('0'), C('-'),
 		C('q'), C('w'), C('e'), C('r'), C('t'), C('y'), C('u'), C('i'), C('o'), C('p'),
-		C('a'), C('s'), C('d'), C('f'), C('g'), C('h'), C('j'), C('k'), C('l'), C('\''),
-		C('z'), C('x'), C('c'), C('v'), C('b'), C('n'), C('m'), C(','), C('.'), C('/'),
-		C(';'), C('='), C('['), C(']'), C('\\'), C('`'), C('!'), C('?'), C('@'),
+		C('a'), C('s'), C('d'), C('f'), C('g'), C('h'), C('j'), C('k'), C('l'), C(':'),
+		C('z'), C('x'), C('c'), C('v'), C('b'), C('n'), C('m'), C(','), C('.'), C('='),
+		N, N, N, C('['), C(']'), C('\''), C('`'), C('/'), C('@'),
 	}, {
 		C('!'), C('@'), C('#'), C('$'), C('%'), C('^'), C('&'), C('*'), C('('), C(')'), C('_'),
 		C('Q'), C('W'), C('E'), C('R'), C('T'), C('Y'), C('U'), C('I'), C('O'), C('P'),
-		C('A'), C('S'), C('D'), C('F'), C('G'), C('H'), C('J'), C('K'), C('L'), C('"'),
-		C('Z'), C('X'), C('C'), C('V'), C('B'), C('N'), C('M'), C('<'), C('>'), C('?'),
-		C(':'), C('+'), C('{'), C('}'), C('|'), C('~'), C('!'), C('?'), C('@'),
+		C('A'), C('S'), C('D'), C('F'), C('G'), C('H'), C('J'), C('K'), C('L'), C(';'),
+		C('Z'), C('X'), C('C'), C('V'), C('B'), C('N'), C('M'), C('<'), C('>'), C('+'),
+		N, N, N, C('{'), C('}'), C('"'), C('~'), C('?'), C('|'),
 	}
 };
 
-/* T_SGNkey_00 to T_SGNkey_19, two pages. */
-static const kbd_key symbols[2][20] = {
+/* T_SGNkey_00 to T_SGNkey_19, KBD_SYMBOL_PAGES pages (the Wii's own order). */
+static const kbd_key symbols[KBD_SYMBOL_PAGES][20] = {
 	{
-		C(0x2026), C(0x2018), C(0x2019), C(0x201C), C(0x201D), C(0xAB), C(0xBB), C(0xA1), C(0xBF), C(0x20AC),
-		C(0xA3), C(0xA5), C(0xA2), C(0xA9), C(0xAE), C(0x2122), C(0xB0), C(0xB1), C(0xD7), C(0xF7),
-	}, {
-		C(0xA7), C(0x2022), C(0xB7), C(0xBC), C(0xBD), C(0xBE), C(0xB9), C(0xB2), C(0xB3), C(0xB5),
-		C(0xAC), C(0xA6), C(0xB6), C(0x266A), C(0x2605), C(0x2606), C(0x2192), C(0x2190), C(0x2191), C(0x2193),
-	}
+		C(0x002E), C(0x002C), C(0x2018), C(0x003A), C(0x003B),
+		C(0x201E), C(0x201C), C(0x201D), C(0x0027), C(0x0022),
+		C(0x003F), C(0x0021), C(0x0028), C(0x0029), C(0x005F),
+		C(0x00BF), C(0x00A1), C(0x00AB), C(0x00BB), C(0x0026),
+	},
+	{
+		C(0x005B), C(0x005D), C(0x007B), C(0x007D), C(0x00B7),
+		C(0x003C), C(0x003E), C(0x002B), C(0x002D), C(0x00D7),
+		C(0x00F7), C(0x003D), C(0x00B1), C(0x221E), C(0x0025),
+		C(0x005C), C(0x002F), C(0x00A6), C(0x00A7), C(0x0040),
+	},
+	{
+		C(0x005E), C(0x007E), C(0x2122), C(0x00A9), C(0x00AE),
+		C(0x00B0), C(0x00AA), C(0x266D), C(0x266A), C(0x002A),
+		C(0x2190), C(0x2192), C(0x2191), C(0x2193), C(0x0023),
+		C(0x0024), C(0x00A2), C(0x20AC), C(0x00A3), C(0x00A5),
+	},
+	{
+		C(0x00E0), C(0x00E1), C(0x00E2), C(0x00E4), C(0x00E5),
+		C(0x00E6), C(0x00E3), C(0x00E7), C(0x00E8), C(0x00E9),
+		C(0x00EA), C(0x00EB), C(0x00EC), C(0x00ED), C(0x00EE),
+		C(0x00EF), C(0x00F1), C(0x00F2), C(0x00F3), C(0x00F4),
+	},
+	{
+		C(0x00F6), C(0x0153), C(0x00F8), C(0x00F5), C(0x00DF),
+		C(0x00F9), C(0x00FA), C(0x00FB), C(0x00FC), C(0x00FD),
+		C(0x00FF), C(0x00C0), C(0x00C1), C(0x00C2), C(0x00C4),
+		C(0x00C5), C(0x00C6), C(0x00C3), C(0x00C7), C(0x00C8),
+	},
+	{
+		C(0x00C9), C(0x00CA), C(0x00CB), C(0x00CC), C(0x00CD),
+		C(0x00CE), C(0x00CF), C(0x00D1), C(0x00D2), C(0x00D3),
+		C(0x00D4), C(0x00D6), C(0x0152), C(0x00D8), C(0x00D5),
+		C(0x00D9), C(0x00DA), C(0x00DB), C(0x00DC), C(0x00DD),
+	},
+	{
+		C(0x0178), C(0x03B1), C(0x03B2), C(0x03B3), C(0x03B4),
+		C(0x03B5), C(0x03B6), C(0x03B7), C(0x03B8), C(0x03B9),
+		C(0x03BA), C(0x03BB), C(0x03BC), C(0x03BD), C(0x03BE),
+		C(0x03BF), C(0x03C0), C(0x03C1), C(0x03C3), C(0x03C4),
+	},
+	{
+		C(0x03C5), C(0x03C6), C(0x03C7), C(0x03C8), C(0x03C9),
+		C(0x0391), C(0x0392), C(0x0393), C(0x0394), C(0x0395),
+		C(0x0396), C(0x0397), C(0x0398), C(0x0399), C(0x039A),
+		C(0x039B), C(0x039C), C(0x039D), C(0x039E), C(0x039F),
+	},
+	{
+		C(0x03A0), C(0x03A1), C(0x03A3), C(0x03A4), C(0x03D2),
+		C(0x03A6), C(0x03A7), C(0x03A8), C(0x03A9), C(0x037E),
+		C(0x0384), C(0x0385), C(0x0386), C(0x0387), C(0x0388),
+		C(0x0389), C(0x038A), C(0x038C), C(0x038E), C(0x038F),
+	},
+	{
+		C(0x0390), C(0x03AA), C(0x03AB), C(0x03AC), C(0x03AD),
+		C(0x03AE), C(0x03AF), C(0x03B0), C(0x03C2), C(0x03CA),
+		C(0x03CB), C(0x03CC), C(0x03CD), C(0x03CE), C(0x25CE),
+		C(0x2606), C(0x25CB), C(0x25C7), C(0x25A1), C(0x25B3),
+	},
 };
 
-/* 1-9, then a <-> A, 0 (space), symbols. */
+/* 1-9, then Eng (the dictionary), 0, More (the symbols). Digit keys (the 123 tab) type
+ * their digits; the others work by the current phone mode. */
 static const kbd_key phone[12] = {
-	P(1), P(2), P(3), P(4), P(5), P(6), P(7), P(8), P(9), A(KBD_CASE), P(0), A(KBD_TO_SYMBOLS),
+	P(1), P(2), P(3), P(4), P(5), P(6), P(7), P(8), P(9), A(KBD_LANGUAGE), P(0), A(KBD_TO_SYMBOLS),
+};
+
+/* The number entry (Address Book): W_CPkey_00-08 are 1-9, W_CPkey_10 the 0, then the delete key. */
+static const kbd_key digits[11] = {
+	C('1'), C('2'), C('3'), C('4'), C('5'), C('6'), C('7'), C('8'), C('9'), C('0'), A(KBD_BACKSPACE),
 };
 
 int kbd_board_keys(kbd_board b, int shifted, int page, const kbd_key **keys) {
@@ -57,14 +121,69 @@ int kbd_board_keys(kbd_board b, int shifted, int page, const kbd_key **keys) {
 		*keys = qwerty[shifted ? 1 : 0];
 		return 50;
 	case KBD_SYMBOLS:
-		*keys = symbols[page ? 1 : 0];
+		*keys = symbols[page >= 0 && page < KBD_SYMBOL_PAGES ? page : 0];
 		return 20;
 	case KBD_PHONE:
 		*keys = phone;
 		return 12;
+	case KBD_DIGITS:
+		*keys = digits;
+		return 11;
 	}
 	*keys = NULL;
 	return 0;
+}
+
+static void refresh(kbd *k);
+static void settle(kbd *k);
+
+/* The case a phone mode types in (KBD_CASE_*). */
+static int mode_shift(int mode) {
+	return mode == KBD_MODE_INITIAL ? KBD_CASE_INITIAL : mode == KBD_MODE_UPPER ? KBD_CASE_UPPER : KBD_CASE_LOWER;
+}
+
+int kbd_set_phone_mode(kbd *k, int mode) {
+	if (mode < 0 || mode >= KBD_MODES)
+		return KBD_EV_NONE;
+	settle(k);
+	k->mode = mode;
+	k->shift = mode_shift(mode);
+	refresh(k);
+	return KBD_EV_CHANGED;
+}
+
+int kbd_symbol_pages(void) {
+	return KBD_SYMBOL_PAGES;
+}
+
+static const char *const phone_letters[10] = {
+	"_0", ".,?@", "ABC", "DEF", "GHI", "JKL", "MNO", "PQRS", "TUV", "WXYZ"
+};
+
+int kbd_key_label(const kbd *k, int i, char *out, size_t size) {
+	const kbd_key *keys;
+	int n = kbd_board_keys(k->board, k->shift != KBD_CASE_LOWER, k->page, &keys), len = 0;
+
+	out[0] = 0;
+	if (i < 0 || i >= n || size < 8)
+		return 0;
+	if (keys[i].ch) {
+		len = kbd_utf8_put(keys[i].ch, out);
+	} else if (keys[i].phone >= 0) {
+		int d = keys[i].phone;
+
+		if (k->mode == KBD_MODE_123) {
+			out[0] = (char) ('0' + d);
+			len = 1;
+		} else {
+			const char *t = phone_letters[d];
+
+			for (; t[len] && (size_t) len + 1 < size; ++len)
+				out[len] = (char) (k->mode == KBD_MODE_LOWER && t[len] >= 'A' && t[len] <= 'Z' ? t[len] + 32 : t[len]);
+		}
+	}
+	out[len] = 0;
+	return len;
 }
 
 /* ---- Candidates ---- */
@@ -251,6 +370,11 @@ int kbd_type(kbd *k, uint32_t cp, uint32_t now_ms) {
 		learn_word(k);
 	if (kbd_text_insert(&k->text, cp) != KBD_OK)
 		return KBD_EV_NONE;
+	if (k->board == KBD_PHONE && k->mode == KBD_MODE_INITIAL && !kbd_is_word_char(cp)) {
+		k->shift = KBD_CASE_INITIAL;     /* Abc: a capital again for the next word */
+		refresh(k);
+		return KBD_EV_CHANGED;
+	}
 	if (k->shift == KBD_CASE_INITIAL && kbd_lower(cp) != cp)
 		k->shift = KBD_CASE_LOWER;
 	refresh(k);
@@ -263,6 +387,15 @@ int kbd_press(kbd *k, int i, uint32_t now_ms) {
 
 	if (i < 0 || i >= n)
 		return KBD_EV_NONE;
+	if (keys[i].phone >= 0 && k->board == KBD_PHONE && k->mode == KBD_MODE_123) {
+		int shift = k->shift;                 /* the 123 tab: digits only */
+
+		k->shift = KBD_CASE_LOWER;
+		settle(k);
+		i = kbd_type(k, (uint32_t) ('0' + keys[i].phone), now_ms);
+		k->shift = shift;
+		return i;
+	}
 	if (keys[i].phone >= 0)
 		return k->predict && k->lex ? press_t9(k, keys[i].phone) : press_tap(k, keys[i].phone, now_ms);
 	if (keys[i].ch) {
@@ -336,9 +469,8 @@ int kbd_do(kbd *k, kbd_action a, uint32_t now_ms) {
 	case KBD_CAPS:
 		k->shift = k->shift == KBD_CASE_UPPER ? KBD_CASE_LOWER : KBD_CASE_UPPER;
 		break;
-	case KBD_CASE:
-		k->shift = (k->shift + 1) % 3;
-		break;
+	case KBD_LANGUAGE:                 /* the UI's dictionary dialog */
+		return KBD_EV_NONE;
 	default:
 		/* Everything else moves away from the span: it settles first. */
 		settle(k);
@@ -348,10 +480,15 @@ int kbd_do(kbd *k, kbd_action a, uint32_t now_ms) {
 		case KBD_RIGHT: kbd_text_right(&k->text); break;
 		case KBD_HOME: kbd_text_home(&k->text); break;
 		case KBD_END: kbd_text_end(&k->text); break;
-		case KBD_TO_QWERTY: k->board = KBD_QWERTY; k->page = 0; break;
+		case KBD_TO_QWERTY:
+			if (k->board == KBD_PHONE)
+				k->shift = KBD_CASE_LOWER;
+			k->board = KBD_QWERTY; k->page = 0; break;
 		case KBD_TO_SYMBOLS: k->board = KBD_SYMBOLS; k->page = 0; break;
-		case KBD_TO_PHONE: k->board = KBD_PHONE; k->page = 0; break;
-		case KBD_NEXT_PAGE: k->page ^= 1; break;
+		case KBD_TO_PHONE: k->board = KBD_PHONE; k->page = 0; k->shift = mode_shift(k->mode); break;
+		case KBD_TO_DIGITS: k->board = KBD_DIGITS; k->page = 0; break;
+		case KBD_NEXT_PAGE: k->page = (k->page + 1) % KBD_SYMBOL_PAGES; break;
+		case KBD_PREV_PAGE: k->page = (k->page + KBD_SYMBOL_PAGES - 1) % KBD_SYMBOL_PAGES; break;
 		case KBD_PREDICT: k->predict = !k->predict && k->lex; break;
 		default: return KBD_EV_NONE;
 		}
