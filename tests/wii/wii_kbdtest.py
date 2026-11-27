@@ -201,23 +201,34 @@ def main():
         check(k.get("board") == 2, f"the phone pad opens ({k.get('board')})")
         snap(wii, out, "keyboard_phone.png")
         # The tabs' centres are at x -235, y -41, 12, 65, 118 (layout units, y down).
-        ok = steer(wii, "W_ChngTag_01", (-235, 12), None)
+        # The tabs are Abc, abc, ABC, 123 (modes 0..3).
+        ok = steer(wii, "W_ChngTag_02", (-235, 65), None)
         check(ok, "steered to the ABC tab")
         if not ok:
             break
-        k = press(wii, "a", 1.5, want="W_ChngTag_01")
-        check(k.get("shift") == 2, f"the ABC tab sets upper case ({k.get('shift')})")
+        k = press(wii, "a", 1.5, want="W_ChngTag_02")
+        check(k.get("mode") == 2, f"the ABC tab is mode 2 ({k.get('mode')})")
         snap(wii, out, "keyboard_phone_tabs.png")
-        # The prediction button (bottom left of the phone pad): its state flips and back.
-        was = k.get("predict")
-        ok = steer(wii, "W_prdcModeBT_EU", (-109, 118), None)
-        check(ok, "steered to the phone pad's prediction button")
+        ok = steer(wii, "W_ChngTag_03", (-235, 118), None)
+        check(ok, "steered to the 123 tab")
         if not ok:
             break
-        k = press(wii, "a", 2, want="W_prdcModeBT_EU")
-        check(k.get("predict") == (0 if was else 1), f"the prediction button flips predict ({was} -> {k.get('predict')})")
+        k = press(wii, "a", 1.5, want="W_ChngTag_03")
+        check(k.get("mode") == 3, f"the 123 tab is mode 3 ({k.get('mode')})")
+        snap(wii, out, "keyboard_phone_123.png")
+        ok = steer(wii, "W_ChngTag_00", (-235, -41), None)
+        check(ok, "steered to the Abc tab")
+        if not ok:
+            break
+        k = press(wii, "a", 1.5, want="W_ChngTag_00")
+        check(k.get("mode") == 0, f"the Abc tab is mode 0 ({k.get('mode')})")
+        # Button 2 is the strip's toggle: predict flips and back (the pad's Eng
+        # key is the dictionary dialog's and changes nothing yet).
+        was = k.get("predict")
+        k = press(wii, "2", 2)
+        check(k.get("predict") == (0 if was else 1), f"2 flips predict ({was} -> {k.get('predict')})")
         snap(wii, out, "keyboard_phone_predict_off.png" if was else "keyboard_phone_predict_on.png")
-        k = press(wii, "a", 2, want="W_prdcModeBT_EU")
+        k = press(wii, "2", 2)
         check(k.get("predict") == was, f"and flips it back ({k.get('predict')})")
         # The symbols button (bottom right): board 1, Close returns to the phone pad.
         ok = steer(wii, "W_othersBT_EU", (123, 118), None)
@@ -227,20 +238,27 @@ def main():
         k = press(wii, "a", 2, want="W_othersBT_EU")
         check(k.get("board") == 1, f"the symbols button opens the symbols board ({k.get('board')})")
         snap(wii, out, "keyboard_phone_symbols.png")
+        ok = steer(wii, "P_SGNkey_next", (118, 105), None)
+        check(ok, "steered to the symbols window's next arrow")
+        if not ok:
+            break
+        k = press(wii, "a", 1.5, want="P_SGNkey_next")
+        check(k.get("page") == 1, f"the arrow shows page 2 of 10 ({k.get('page')})")
+        snap(wii, out, "keyboard_symbols_page2.png")
         ok = steer(wii, "P_SGNkey_close", (160, 105), None)
         check(ok, "steered to Close")
         if not ok:
             break
         k = press(wii, "a", 2, want="P_SGNkey_close")
         check(k.get("board") == 2, f"Close goes back to the phone pad ({k.get('board')})")
-        # + on the phone pad is the case key: it moves round abc, Abc, ABC.
-        seen = {k.get("shift")}
+        # + on the phone pad goes round Abc, abc, ABC (modes 0, 1, 2).
+        seen = {k.get("mode")}
         for _ in range(3):
             k = press(wii, "+", 1.2)
-            seen.add(k.get("shift"))
-        check(seen == {0, 1, 2}, f"+ cycles the phone pad's case through 0, 1, 2 ({sorted(seen)})")
+            seen.add(k.get("mode"))
+        check(seen == {0, 1, 2}, f"+ cycles the phone pad's modes through 0, 1, 2 ({sorted(seen)})")
         for _ in range(3):
-            if k.get("shift") == 0:
+            if k.get("mode") == 0:
                 break
             k = press(wii, "+", 1)
         # QWERTY: the prediction button (bottom left) toggles predict; restore it.

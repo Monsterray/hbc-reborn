@@ -11,6 +11,7 @@
 #define KBDL_SLOTS 4
 #define KBDL_AREA_LEFT -477.0f    // the area's left edge in W_predictWindow's frame
 #define KBDL_AREA_W 390.0f
+#define KBDL_GAP 14.0f            // between two words: a space
 
 // The phone pad's tabs (abc, ABC, 123, Aa): the Wii draws them for Japanese
 // off the left edge, so they are brought inside the picture, left of the keys,

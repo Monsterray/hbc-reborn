@@ -222,24 +222,10 @@ static void label(view *v, int i, s16 y, const char *text, font_id font) {
 	widget_label(&v->widgets[i], KT_MARGIN, y, 1, text, view_width - 2 * KT_MARGIN, FA_LEFT, FA_ASCENDER, font);
 }
 
-// The caption of key i of the board shown.
-static void key_caption(const kbd_key *key, char *s, size_t size) {
-	uint16_t t[64];
-	int n, j, at;
-
-	if (key->phone >= 0) {
-		// "2 abc": the digit, then the first letters it cycles through.
-		at = snprintf(s, size, "%d ", key->phone);
-		n = kbd_taps(&kt->lex, key->phone, kt->k.shift != KBD_CASE_LOWER, t, 64);
-		for (j = 0; j < n && j < 4 && at + 4 < (int) size; ++j)
-			if (t[j] != '0' + key->phone && t[j] != ' ')
-				at += kbd_utf8_put(t[j], s + at);
-		s[at] = 0;
-	} else if (key->ch) {
-		s[kbd_utf8_put(key->ch, s)] = 0;
-	} else {
-		snprintf(s, size, "%s", key->act == KBD_CASE ? "a/A" : key->act == KBD_TO_SYMBOLS ? "#+=" : "?");
-	}
+// The caption of key i of the board shown (the label the keyboard gives it).
+static void key_caption(int i, char *s, size_t size) {
+	if (kbd_key_label(&kt->k, i, s, size) <= 0)
+		snprintf(s, size, "?");
 }
 
 // The keys of the board shown, in rows: QWERTY 11, 10, 10, 10, 9;
@@ -247,11 +233,11 @@ static void key_caption(const kbd_key *key, char *s, size_t size) {
 static void show_keys(view *v) {
 	const kbd_key *keys;
 	int n = kbd_board_keys(kt->k.board, kt->k.shift != KBD_CASE_LOWER, kt->k.page, &keys), i;
-	int per_row = kt->k.board == KBD_PHONE ? 3 : kt->k.board == KBD_SYMBOLS ? 10 : 11;
+	int per_row = kt->k.board == KBD_PHONE || kt->k.board == KBD_DIGITS ? 3 : kt->k.board == KBD_SYMBOLS ? 10 : 11;
 	u16 kw = (view_width - 2 * KT_MARGIN - (per_row - 1) * KT_GAP) / per_row;
 	static const int qwerty_rows[] = { 11, 10, 10, 10, 9 };
 
-	if (kt->k.board == KBD_PHONE)
+	if (kt->k.board == KBD_PHONE || kt->k.board == KBD_DIGITS)
 		kw = 140;
 	sized(&key_e, theme_gfx[THEME_BUTTON_TINY], kw, KT_KEY_H);
 	sized(&key_f, theme_gfx[THEME_BUTTON_TINY_FOCUS], kw, KT_KEY_H);
@@ -270,7 +256,9 @@ static void show_keys(view *v) {
 		if (kt->k.board == KBD_QWERTY)
 			in_row = qwerty_rows[row];
 		x0 = (view_width - in_row * kw - (in_row - 1) * KT_GAP) / 2;
-		key_caption(&keys[i], cap, sizeof(cap));
+		if (!keys[i].ch && keys[i].act == KBD_NONE && keys[i].phone < 0)
+				continue;   // an empty place of the QWERTY grid
+			key_caption(i, cap, sizeof(cap));
 		button(&v->widgets[KT_KEY + i], x0 + col * (kw + KT_GAP), KT_Y_KEYS + row * (KT_KEY_H + KT_GAP),
 			   &key_e, &key_f, cap);
 	}
@@ -304,7 +292,7 @@ static void show_status(view *v) {
 	char s[128];
 
 	snprintf(s, sizeof(s), "%s%s%s | dictionary: %s | learned words: %d",
-			 kt->k.board == KBD_QWERTY ? "QWERTY" : kt->k.board == KBD_SYMBOLS ? "Symbols" : "Phone pad",
+			 kt->k.board == KBD_QWERTY ? "QWERTY" : kt->k.board == KBD_SYMBOLS ? "Symbols" : kt->k.board == KBD_DIGITS ? "Digits" : "Phone pad",
 			 kt->k.board == KBD_PHONE ? (kt->k.predict ? " (T9)" : " (multi-tap)") : "",
 			 kt->k.shift == KBD_CASE_UPPER ? ", caps" : kt->k.shift ? ", shift" : "",
 			 kt->dict_name[0] ? kt->dict_name : "none (HOME > HBC > Save Wii Menu art)", kt->learned.count);
@@ -423,8 +411,6 @@ static struct {
 	wbtn b[WB_MAX];
 	int n, focus, under;
 	char focus_name[28];
-	bool hl;
-	lg_rect hl_rect;
 	s32 last_px, last_py;
 	// Running animations (the Wii Menu's BRLANs, played by the clock).
 	struct {
@@ -439,7 +425,8 @@ static struct {
 	char an_focus[28];      // the pane whose Focus-IN ran last
 	lg_layout *an_focus_l;
 	bool an_focus_ok;       // ... and that animation exists (else the tint)
-	const lg_pane *sgn_all;   // N_SGNkeytop_all: its alpha fades the dim
+	int cand_shown;           // the candidates on the line now
+	int tab_last;             // the lit tab whose rest pose was applied
 	int caret;                // the text box's cursor: code points into what it shows
 } *wl;
 
@@ -465,14 +452,15 @@ enum { AN_IN, AN_OUT, AN_PUSHED };
 static bool wl_anim_file(const lg_layout *l, int kind, char *out, size_t size) {
 	static const char *const plain[3] = { "Focus-IN", "Focus-OUT", "Pushed" };
 	static const char *const sgn[3] = { "SGN_Focus-IN", "SGN_Focus-OUT", "SGN_Pushed" };
+	static const char *const prd[3] = { "Foucus_IN", "Focus_OUT", "Pushed" };   // the file's spelling
 	int i;
 
-	for (i = 2; i < 6; ++i)
+	for (i = 2; i < 7; ++i)
 		if (const_layouts(i) == l)
 			break;
-	if (i >= 6)
+	if (i >= 7)
 		return false;
-	snprintf(out, size, "%s_%s", wl_names[i], (i == 4 ? sgn : plain)[kind]);
+	snprintf(out, size, "%s_%s", wl_names[i], (i == 4 ? sgn : i == 6 ? prd : plain)[kind]);
 	return true;
 }
 
@@ -507,31 +495,51 @@ static bool wl_anim_start(lg_layout *l, const char *file, const char *only, cons
 	return true;
 }
 
-// The pane's own entries, else its family's template: the files animate
-// P_key_00, W_CPkey_00, W_ChngTag_00 and P_SGNkey_00 for every pane of the family.
+// The template a pane's family is animated by: the files animate P_key_00,
+// W_CPkey_00, W_ChngTag_00 and P_SGNkey_00 for every pane of the family.
+static bool wl_template(const char *pane, char *tmpl, size_t size) {
+	size_t n = strlen(pane);
+
+	snprintf(tmpl, size, "%s", pane);
+	if (n >= 2 && pane[n - 1] >= '0' && pane[n - 1] <= '9' && pane[n - 2] >= '0' && pane[n - 2] <= '9') {
+		tmpl[n - 2] = tmpl[n - 1] = '0';
+	} else if (!strncmp(pane, "W_CPkey_", 8)) {
+		snprintf(tmpl, size, "W_CPkey_00");
+	} else if (!strncmp(pane, "P_SGNkey_", 9)) {
+		snprintf(tmpl, size, "P_SGNkey_00");
+	} else if (!strncmp(pane, "P_BT_", 5)) {
+		snprintf(tmpl, size, "P_BT_cancel");
+	} else if (!strncmp(pane, "P_kyChng_", 9)) {
+		snprintf(tmpl, size, "P_kyChng_QWERTY");
+	} else {
+		return false;
+	}
+	return strcmp(tmpl, pane) != 0;
+}
+
+// The pane's own entries, else its family's template.
 static bool wl_pane_anim(lg_layout *l, int kind, const char *pane) {
 	char file[48], tmpl[28];
-	size_t n = strlen(pane);
 
 	if (!wl_anim_file(l, kind, file, sizeof(file)))
 		return false;
 	if (wl_anim_start(l, file, pane, NULL))
 		return true;
-	snprintf(tmpl, sizeof(tmpl), "%s", pane);
-	if (n >= 2 && pane[n - 1] >= '0' && pane[n - 1] <= '9' && pane[n - 2] >= '0' && pane[n - 2] <= '9') {
-		tmpl[n - 2] = tmpl[n - 1] = '0';
-	} else if (!strncmp(pane, "W_CPkey_", 8)) {
-		snprintf(tmpl, sizeof(tmpl), "W_CPkey_00");
-	} else if (!strncmp(pane, "P_SGNkey_", 9)) {
-		snprintf(tmpl, sizeof(tmpl), "P_SGNkey_00");
-	} else if (!strncmp(pane, "P_BT_", 5)) {
-		snprintf(tmpl, sizeof(tmpl), "P_BT_cancel");
-	} else if (!strncmp(pane, "P_kyChng_", 9)) {
-		snprintf(tmpl, sizeof(tmpl), "P_kyChng_QWERTY");
-	} else {
-		return false;
+	return wl_template(pane, tmpl, sizeof(tmpl)) && wl_anim_start(l, file, pane, tmpl);
+}
+
+// A rest animation's end values put on one pane for good (nothing runs; the
+// values stay until lg_anim_clear): the pane's own entries, else its template's.
+static void wl_rest(lg_layout *l, const char *file, const char *pane) {
+	char tmpl[28];
+	lg_anim *a = lg_anim_bind(l, &wl->arc, file, pane);
+
+	if (!a && wl_template(pane, tmpl, sizeof(tmpl)))
+		a = lg_anim_bind_as(l, &wl->arc, file, tmpl, pane);
+	if (a) {
+		lg_anim_frame(a, (float) lg_anim_frames(a));
+		lg_anim_free(a);
 	}
-	return strcmp(tmpl, pane) && wl_anim_start(l, file, pane, tmpl);
 }
 
 // Every running animation to the frame the clock says; a finished one keeps its last values.
@@ -617,7 +625,6 @@ static bool wl_load(void) {
 	kbdl_toolbar(&wl->bar);
 	wl->focus = -1;
 	wl->last_board = -1;
-	wl->sgn_all = lg_find(&wl->sgn, "N_SGNkeytop_all");
 	return true;
 }
 
@@ -638,8 +645,8 @@ static const char *lang_code(bool three) {
 	return three ? "---" : "--";
 }
 
-// What the Wii writes on the button for the symbols board: the euro, e acute, alpha.
-#define LABEL_OTHERS "\xE2\x82\xAC\xC3\xA9\xCE\xB1"
+// What the US Wii writes on the symbols button.
+#define LABEL_OTHERS "More"
 
 static void wl_add(lg_layout *l, const char *name, int kind, int arg) {
 	wbtn *b;
@@ -662,13 +669,6 @@ static void wl_addf(lg_layout *l, const char *fmt, int i, int kind, int arg) {
 	wl_add(l, nm, kind, arg);
 }
 
-static void tint_name(lg_layout *l, const char *fmt, int i, u32 c) {
-	char nm[28];
-
-	snprintf(nm, sizeof(nm), fmt, i);
-	lg_tint(l, nm, c);
-}
-
 static void text_name(lg_layout *l, const char *fmt, int i, const char *s) {
 	char nm[28];
 
@@ -679,6 +679,7 @@ static void text_name(lg_layout *l, const char *fmt, int i, const char *s) {
 #define WL_ON 0x9CE0B8FFu     // the lit shift, caps and tab: green, as the Wii's
 #define WL_CURSOR 0xC8203CFFu // the text cursor: the Wii draws a red bar
 #define WL_FOCUS 0x8CC0FFFFu
+#define WL_RED 0xE01820FFu    // the chosen candidate when none has the focus (the file reddens a focused one)
 #define WL_WORD 0x2A4A5CFFu   // the candidates (the file's text is white: the Wii colours it in code)
 
 // What the text box shows: the end of the text; wl->caret is the cursor's place in it.
@@ -709,10 +710,107 @@ static void wl_prd_anim(bool rest) {
 	const char *f = !kt->k.predict ? "fs_VK_predictInput_a_Predict_OFF"
 		: rest ? "fs_VK_predictInput_a_normal" : "fs_VK_predictInput_a_predict_ON";
 
+	if (!rest) {
+		// The strip's panes start again from the file: the button's red goes.
+		lg_anim_clear(&wl->prd);
+		wl->an_focus[0] = 0;
+	}
 	if (wl_anim_start(&wl->prd, f, NULL, NULL) && rest && !kt->k.predict) {
 		wl->an[wl->an_n - 1].t0 -= 1000;   // already played out: hidden
 	}
+	if (!kt->k.predict) {
+		// The strip is off: the button stays red, as its Pushed animation ends.
+		wl_rest(&wl->prd, "fs_VK_predictInput_a_OnOffButton_Pushed", "P_OnBtn");
+		wl_rest(&wl->prd, "fs_VK_predictInput_a_OnOffButton_Pushed", "P_OffBtn");
+	}
 	wl->last_predict = kt->k.predict;
+}
+
+// The Wii's rest colours and poses: the files' *_normal animations, which the
+// Wii plays when a board appears (a plate's colour is not in its layout).
+// The candidates on one line, a space between them, as many as the Wii's text
+// area holds from cand_first; the chosen one red (the focused one by the file's
+// own Focus-IN, else the first). Each word's width is measured by the text's
+// own caret, so the line is laid out as the font draws it.
+static void wl_strip_words(int board) {
+	float x = KBDL_AREA_LEFT;
+	int i, shown = 0;
+
+	for (i = 0; i < 20; ++i) {
+		char nm[28];
+		int c = wl->cand_first + i;
+		lg_rect r0, r1;
+		float w;
+
+		snprintf(nm, sizeof(nm), "T_prdc_Text_%02d", i);
+		if (c >= kt->k.cands || (i && x > KBDL_AREA_LEFT + KBDL_AREA_W)) {
+			lg_text(&wl->prd, nm, "");
+			continue;
+		}
+		lg_text(&wl->prd, nm, kt->k.cand[c].word);
+		lg_relayout(&wl->prd);
+		w = 40;
+		if (!lg_text_caret(&wl->prd, wl->font, nm, 0, &r0) &&
+				!lg_text_caret(&wl->prd, wl->font, nm, 1000, &r1) && r1.x - r0.x > 8)
+			w = r1.x - r0.x;
+		if (i && x + w > KBDL_AREA_LEFT + KBDL_AREA_W) {
+			lg_text(&wl->prd, nm, "");
+			x = KBDL_AREA_LEFT + KBDL_AREA_W + 1;
+			continue;
+		}
+		lg_place(&wl->prd, nm, x + w / 2, 0, w + 4);
+		x += w + KBDL_GAP;
+		++shown;
+		if (board == KBD_SYMBOLS || strcmp(wl->focus_name, nm))
+			lg_tint(&wl->prd, nm, i == 0 ? WL_RED : WL_WORD);
+		if (board != KBD_SYMBOLS)
+			wl_add(&wl->prd, nm, WB_CAND, c);
+	}
+	wl->cand_shown = shown ? shown : 1;
+}
+
+static int wl_tab(void) {
+	return kt->k.mode;
+}
+
+// The phone pad's tabs: the lit one slid out (its toggle-ON pose), the rest in.
+static void wl_rest_tabs(void) {
+	char nm[28];
+	int i;
+
+	for (i = 0; i < 4; ++i) {
+		snprintf(nm, sizeof(nm), "W_ChngTag_%02d", i);
+		wl_rest(&wl->cp, i == wl_tab() ? "fs_VK_cellPhone_a_normal_toggle-ON" : "fs_VK_cellPhone_a_normal", nm);
+	}
+	wl->tab_last = wl_tab();
+}
+
+static void wl_rest_board(int shown, int keys) {
+	char nm[28];
+	int i;
+
+	if (shown == KBD_PHONE) {
+		static const char *const own[] = { "W_prdcModeBT_EU", "W_othersBT_EU" };
+
+		for (i = 0; i < 12; ++i) {
+			snprintf(nm, sizeof(nm), "W_CPkey_%02d", i);
+			wl_rest(&wl->cp, "fs_VK_cellPhone_a_normal", nm);
+		}
+		wl_rest(&wl->cp, "fs_VK_cellPhone_a_normal", "W_CPkey_DELETE");
+		wl_rest(&wl->cp, "fs_VK_cellPhone_a_normal", "W_CPkey_LF");
+		for (i = 0; i < 2; ++i)
+			wl_rest(&wl->cp, "fs_VK_cellPhone_a_normal", own[i]);
+	} else {
+		static const char *const own[] = { "P_key_DELETE", "P_key_LF", "P_key_SHIFT", "P_key_CAPS",
+			"P_key_SPACE", "W_USEU_prdc_lang", "W_USEU_Chng_sign" };
+
+		for (i = 0; i < keys; ++i) {
+			snprintf(nm, sizeof(nm), "P_key_%02d", i);
+			wl_rest(&wl->asc, "fs_VK_ascii_keytop_a_normal", nm);
+		}
+		for (i = 0; i < 7; ++i)
+			wl_rest(&wl->asc, "fs_VK_ascii_keytop_a_normal", own[i]);
+	}
 }
 
 // Every layout's overrides and the button table, for the board shown.
@@ -720,6 +818,7 @@ static void wl_sync(void) {
 	const kbd_key *keys;
 	char s[160], tmp[64];
 	int board = kt->k.board, n, i, shown;
+	bool fresh;
 	const lg_pane *qp = lg_find(&wl->bar, "P_kyChng_QWERTY"), *cpp = lg_find(&wl->bar, "P_kyChng_CP");
 
 	if (board != KBD_SYMBOLS)
@@ -728,8 +827,8 @@ static void wl_sync(void) {
 	for (i = 0; i < 7; ++i)
 		lg_reset(const_layouts(i));
 	wl->n = 0;
-	wl->hl = false;
-	if (board != wl->last_board) {
+	fresh = board != wl->last_board;
+	if (fresh) {
 		// A new board: its keys start from rest, the symbols window fades in.
 		while (wl->an_n)
 			wl_anim_drop(wl->an_n - 1);
@@ -751,6 +850,10 @@ static void wl_sync(void) {
 	lg_text(&wl->box, "T_2l_TextBox", s);
 
 	n = kbd_board_keys((kbd_board) shown, kt->k.shift != KBD_CASE_LOWER, kt->k.page, &keys);
+	if (fresh)
+		wl_rest_board(shown, n);
+	if (shown == KBD_PHONE && (fresh || wl_tab() != wl->tab_last))
+		wl_rest_tabs();
 
 	if (shown == KBD_PHONE) {
 		// The US/EU group of the Wii's pad: N_CP_onlyEU (the prediction button at
@@ -758,69 +861,58 @@ static void wl_sync(void) {
 		// 11; the Japanese group (N_CP_onlyJP, the dakuten mark) is off.
 		static const char *const hides[] = { "P_CPkey_dakuten", "N_CP_onlyJP", "N_CP_Bound_ALL",
 			"W_CPkey_09", "W_CPkey_11" };
-		// Our addition: tabs down the left. abc and ABC set the case, 123 opens the
-		// symbols, Aa goes round abc, Abc, ABC. T9 is the prediction button.
-		static const char *const tabs[4] = { "abc", "ABC", "123", "Aa" };
+		// Our addition: the tabs down the left, the pad's four modes.
+		static const char *const tabs[KBD_MODES] = { "Abc", "abc", "ABC", "123" };
 
 		for (i = 0; i < (int) (sizeof(hides) / sizeof(hides[0])); ++i)
 			lg_hide(&wl->cp, hides[i], 1);
 		for (i = 0; i < 12; ++i) {
 			if (i == 9 || i == 11)
 				continue;   // the Wii's own buttons stand there
-			if (keys[i].phone >= 0 && keys[i].phone != 0) {
-				uint16_t t[64];
-				int c = kbd_taps(&kt->lex, keys[i].phone, kt->k.shift != KBD_CASE_LOWER, t, 64), j, at;
-
-				at = snprintf(tmp, sizeof(tmp), "%d\n", keys[i].phone);
-				// The key's own letters: the cycle up to its digit.
-				for (j = 0; j < c && j < 6 && t[j] != (uint16_t) ('0' + keys[i].phone) && at + 4 < (int) sizeof(tmp); ++j)
-					if (t[j] != ' ')
-						at += kbd_utf8_put(t[j], tmp + at);
-				tmp[at] = 0;
-			} else if (keys[i].phone == 0) {
-				snprintf(tmp, sizeof(tmp), "0\nspace");
-			} else {
-				tmp[0] = 0;
-			}
+			// One line a key, as the Wii writes them: ".,?@", "ABC", ... "_0".
+			kbd_key_label(&kt->k, i, tmp, sizeof(tmp));
 			text_name(&wl->cp, "T_CPkey_%02d", i, tmp);
 			if (keys[i].phone >= 0) {
 				char nm[28];
 
 				snprintf(nm, sizeof(nm), "T_CPkey_%02d", i);
-				lg_text_scale(&wl->cp, nm, 0.56f);   // two lines in a key: the Wii shrinks them
+				lg_text_scale(&wl->cp, nm, kt->k.mode == KBD_MODE_123 ? 1.0f : 0.8f);
 			}
 			wl_addf(&wl->cp, "W_CPkey_%02d", i, WB_KEY, i);
 		}
 		lg_text(&wl->cp, "T_othersBT_EU", LABEL_OTHERS);
 		lg_text(&wl->cp, "N_prdc_EU_lang", lang_code(true));
 		lg_hide(&wl->cp, kt->k.predict ? "N_prdc_EU_OFF" : "N_prdc_EU_ON", 1);
-		wl_add(&wl->cp, "W_prdcModeBT_EU", WB_ACT, KBD_PREDICT);
+		wl_add(&wl->cp, "W_prdcModeBT_EU", WB_ACT, KBD_LANGUAGE);   // Eng: the dictionary dialog comes later
 		wl_add(&wl->cp, "W_othersBT_EU", WB_ACT, KBD_TO_SYMBOLS);
 		wl_add(&wl->cp, "W_CPkey_DELETE", WB_ACT, KBD_BACKSPACE);
 		wl_add(&wl->cp, "W_CPkey_LF", WB_ACT, KBD_ENTER);
 		for (i = 0; i < 4; ++i) {
 			text_name(&wl->cp, "T_ChngTag_%02d", i, tabs[i]);
-			if (i == 0 || i == 1)
-				wl_addf(&wl->cp, "W_ChngTag_%02d", i, WB_CASE, i == 0 ? KBD_CASE_LOWER : KBD_CASE_UPPER);
-			else
-				wl_addf(&wl->cp, "W_ChngTag_%02d", i, WB_ACT, i == 2 ? KBD_TO_SYMBOLS : KBD_CASE);
-			if (i == 0 ? kt->k.shift == KBD_CASE_LOWER : i == 1 && kt->k.shift == KBD_CASE_UPPER)
-				tint_name(&wl->cp, "W_ChngTag_%02d", i, WL_ON);
+			wl_addf(&wl->cp, "W_ChngTag_%02d", i, WB_CASE, i);
 		}
 	} else {
 		static const char *const hides[] = { "N_KeyChange_JP", "N_VK_grid", "N_Gkey_kanaBtn",
 			"N_modeSelect_all", "N_modeSelect_kr", "P_key_HENKAN", "N_Bound_ALL",
-			"T_key_SHIFT", "T_key_CAPS" };
+			"P_SHIFTMark", "P_CAPSMark" };
 
 		for (i = 0; i < (int) (sizeof(hides) / sizeof(hides[0])); ++i)
 			lg_hide(&wl->asc, hides[i], 1);
 		for (i = 0; i < n; ++i) {
 			tmp[kbd_utf8_put(keys[i].ch, tmp)] = 0;
 			text_name(&wl->asc, "T_key_%02d", i, tmp);
+			if (!keys[i].ch && keys[i].act == KBD_NONE) {
+				char nm[28];
+
+				snprintf(nm, sizeof(nm), "P_key_%02d", i);   // an empty place of the grid
+				lg_hide(&wl->asc, nm, 1);
+			}
 		}
 		lg_text(&wl->asc, "T_key_SPACE", "space");
+		lg_text(&wl->asc, "T_key_SHIFT", "Shift");
+		lg_text(&wl->asc, "T_key_CAPS", "Caps");
 		lg_text(&wl->asc, "T_USEU_Chng_sign", LABEL_OTHERS);
-		lg_text(&wl->asc, "T_USEU_prdc_lang", lang_code(false));
+		lg_text(&wl->asc, "T_USEU_prdc_lang", lang_code(true));
 		lg_hide(&wl->asc, kt->k.predict ? "P_prdc_OFF" : "P_prdc_ON", 1);
 		if (kt->k.shift == KBD_CASE_INITIAL)
 			lg_tint(&wl->asc, "P_key_SHIFT", WL_ON);
@@ -828,7 +920,8 @@ static void wl_sync(void) {
 			lg_tint(&wl->asc, "P_key_CAPS", WL_ON);
 		if (board != KBD_SYMBOLS) {
 			for (i = 0; i < n; ++i)
-				wl_addf(&wl->asc, "P_key_%02d", i, WB_KEY, i);
+				if (keys[i].ch || keys[i].act != KBD_NONE)
+						wl_addf(&wl->asc, "P_key_%02d", i, WB_KEY, i);
 			wl_add(&wl->asc, "P_key_DELETE", WB_ACT, KBD_BACKSPACE);
 			wl_add(&wl->asc, "P_key_LF", WB_ACT, KBD_ENTER);
 			wl_add(&wl->asc, "P_key_SHIFT", WB_ACT, KBD_SHIFT);
@@ -845,7 +938,8 @@ static void wl_sync(void) {
 		lg_hide(&wl->sgn, "N_SGN_Bound_ALL", 1);
 		n = kbd_board_keys(KBD_SYMBOLS, 0, kt->k.page, &keys);
 		for (i = 0; i < n && i < 20; ++i) {
-			tmp[kbd_utf8_put(keys[i].ch, tmp)] = 0;
+			// The font has no U+03D2: its look-alike stands in.
+			tmp[kbd_utf8_put(keys[i].ch == 0x3D2 ? 'Y' : keys[i].ch, tmp)] = 0;
 			text_name(&wl->sgn, "T_SGNkey_%02d", i, tmp);
 			wl_addf(&wl->sgn, "P_SGNkey_%02d", i, WB_KEY, i);
 		}
@@ -853,9 +947,10 @@ static void wl_sync(void) {
 		// The Wii's own thick arrows (U+E01A, U+E019); the font has no ◀ ▶.
 		lg_text(&wl->sgn, "T_SGNkey_prev", "\xee\x80\x9a");
 		lg_text(&wl->sgn, "T_SGNkey_next", "\xee\x80\x99");
-		lg_text(&wl->sgn, "T_SGN_pageNumber", kt->k.page ? "2/2" : "1/2");
+		snprintf(tmp, sizeof(tmp), "%d/%d", kt->k.page + 1, KBD_SYMBOL_PAGES);
+		lg_text(&wl->sgn, "T_SGN_pageNumber", tmp);
 		wl_add(&wl->sgn, "P_SGNkey_close", WB_ACT, wl->under == KBD_PHONE ? KBD_TO_PHONE : KBD_TO_QWERTY);
-		wl_add(&wl->sgn, "P_SGNkey_prev", WB_ACT, KBD_NEXT_PAGE);
+		wl_add(&wl->sgn, "P_SGNkey_prev", WB_ACT, KBD_PREV_PAGE);
 		wl_add(&wl->sgn, "P_SGNkey_next", WB_ACT, KBD_NEXT_PAGE);
 	}
 
@@ -867,28 +962,17 @@ static void wl_sync(void) {
 		wl->cand_n = kt->k.cands;
 		snprintf(wl->cand_w0, sizeof(wl->cand_w0), "%s", kt->k.cands ? kt->k.cand[0].word : "");
 	}
-	for (i = 0; i < 20; ++i) {
-		int c = wl->cand_first + i;
-
-		if (i < KBDL_SLOTS && c < kt->k.cands) {
-			text_name(&wl->prd, "T_prdc_Text_%02d", i, kt->k.cand[c].word);
-			tint_name(&wl->prd, "T_prdc_Text_%02d", i, WL_WORD);
-			if (board != KBD_SYMBOLS)
-				wl_addf(&wl->prd, "T_prdc_Text_%02d", i, WB_CAND, c);
-		} else {
-			text_name(&wl->prd, "T_prdc_Text_%02d", i, "");
-		}
-	}
-	if (kt->k.cands > KBDL_SLOTS) {
-		if (board != KBD_SYMBOLS) {
+	wl_strip_words(board);
+	if (kt->k.cands && board != KBD_SYMBOLS) {
+		wl_add(&wl->prd, "B_prdc_scrl_Rght", WB_CPAGE, 1);   // the arrow at the right
+		if (wl->cand_first)
 			wl_add(&wl->prd, "B_prdc_scrl_Left", WB_CPAGE, -1);
-			wl_add(&wl->prd, "B_prdc_scrl_Rght", WB_CPAGE, 1);
-		}
-	} else {
-		lg_hide(&wl->prd, "P_scrollBtn_back", 1);
-		lg_hide(&wl->prd, "P_prdc_scrl_Left", 1);
-		lg_hide(&wl->prd, "P_prdc_scrl_Rght", 1);
 	}
+	if (!kt->k.cands)
+		lg_hide(&wl->prd, "P_prdc_scrl_Rght", 1);
+	if (!wl->cand_first)
+		lg_hide(&wl->prd, "P_prdc_scrl_Left", 1);
+	lg_hide(&wl->prd, "P_scrollBtn_back", 1);
 	lg_hide(&wl->prd, kt->k.predict ? "P_OnBtn" : "P_OffBtn", 1);
 	lg_hide(&wl->prd, "P_JPOffBtn", 1);
 	lg_hide(&wl->prd, "P_CNOffBtn", 1);
@@ -897,7 +981,7 @@ static void wl_sync(void) {
 		wl_add(&wl->prd, "W_OnOff_Area", WB_ACT, KBD_PREDICT);
 
 	// The toolbar (the symbols window stands over it).
-	lg_text(&wl->bar, "T_BT_cancel", "Cancel");
+	lg_text(&wl->bar, "T_BT_cancel", "Back");
 	lg_text(&wl->bar, "T_BT_confirm", "OK");
 	if (shown == KBD_PHONE && qp && cpp) {
 		// The lit icon is the file's QWERTY one; swap the two for the phone pad.
@@ -925,22 +1009,17 @@ static void wl_sync(void) {
 		wbtn *f = &wl->b[wl->focus];
 
 		snprintf(wl->focus_name, sizeof(wl->focus_name), "%s", f->name);
-		if (f->kind == WB_CAND) {
-			wl->hl = true;
-			lg_relayout(f->l);
-			wl->hl_rect = lg_pane_rect(f->p);
-		} else {
-			// The file's focus animation; a pane without one gets the tint.
-			if (strcmp(f->name, wl->an_focus)) {
-				if (wl->an_focus[0])
-					wl_pane_anim(wl->an_focus_l, AN_OUT, wl->an_focus);
-				wl->an_focus_ok = wl_pane_anim(f->l, AN_IN, f->name);
-				snprintf(wl->an_focus, sizeof(wl->an_focus), "%s", f->name);
-				wl->an_focus_l = f->l;
-			}
-			if (!wl->an_focus_ok)
-				lg_tint(f->l, f->name, WL_FOCUS);
+		// The file's focus animation (a candidate's reddens its word); a pane
+		// without one gets the tint.
+		if (strcmp(f->name, wl->an_focus)) {
+			if (wl->an_focus[0])
+				wl_pane_anim(wl->an_focus_l, AN_OUT, wl->an_focus);
+			wl->an_focus_ok = wl_pane_anim(f->l, AN_IN, f->name);
+			snprintf(wl->an_focus, sizeof(wl->an_focus), "%s", f->name);
+			wl->an_focus_l = f->l;
 		}
+		if (!wl->an_focus_ok)
+			lg_tint(f->l, f->name, WL_FOCUS);
 	}
 }
 
@@ -991,7 +1070,6 @@ static void wl_move(int dx, int dy) {
 static int wl_press(int i) {
 	const wbtn *b;
 	u32 t = now_ms();
-	int g;
 
 	if (i < 0 || i >= wl->n)
 		return KBD_EV_NONE;
@@ -1011,10 +1089,8 @@ static int wl_press(int i) {
 			wl->cand_first = (kt->k.cands - 1) / KBDL_SLOTS * KBDL_SLOTS;
 		return KBD_EV_CHANGED;
 	case WB_CASE:
-		// abc, Abc, ABC: the case key until it is the one asked for.
-		for (g = 0; g < 3 && kt->k.shift != b->arg; ++g)
-			kbd_do(&kt->k, KBD_CASE, t);
-		return KBD_EV_CHANGED;
+		// A tab of the phone pad: Abc, abc, ABC, 123.
+		return kbd_set_phone_mode(&kt->k, b->arg);
 	default:
 		return kbd_do(&kt->k, (kbd_action) b->arg, t);
 	}
@@ -1045,17 +1121,11 @@ static void wl_draw(void *ctx, const gfx_rect *r) {
 	}
 	lg_draw(wl->under == KBD_PHONE ? &wl->cp : &wl->asc, wl->font);
 	lg_draw(&wl->prd, wl->font);
-	if (wl->hl)
-		lg_fill(wl->hl_rect, 0x40A0FF50u);
 	lg_draw(&wl->bar, wl->font);
 	if (kt->k.board == KBD_SYMBOLS) {
 		// The window stands over the dimmed board, strip and toolbar: its Close row
 		// (y 142..194) is over the toolbar's OK button, so it is drawn last.
-		float a;
-
 		lg_relayout(&wl->sgn);
-		a = wl->sgn_all ? wl->sgn_all->alpha : 1.0f;
-		lg_fill((lg_rect) { -304, -228, 608, 456 }, (u32) (0x6E * a));
 		lg_draw(&wl->sgn, wl->font);
 	}
 	gfx_depth_fill(r);
@@ -1109,7 +1179,8 @@ static void run_loop(view *v, bool wii) {
 		if (bd & PADS_B)
 			ev = kbd_do(&kt->k, KBD_BACKSPACE, now_ms());
 		if (bd & PADS_PLUS)
-			ev = kbd_do(&kt->k, kt->k.board == KBD_PHONE ? KBD_CASE : KBD_SHIFT, now_ms());   // our addition: abc, Abc, ABC on the pad
+			ev = kt->k.board == KBD_PHONE ? kbd_set_phone_mode(&kt->k, kt->k.mode < KBD_MODE_UPPER ? kt->k.mode + 1 : KBD_MODE_INITIAL)
+				: kbd_do(&kt->k, KBD_SHIFT, now_ms());   // our addition: Abc, abc, ABC round on the pad
 		if (wii && (bd & PADS_2))
 			ev = kbd_do(&kt->k, KBD_PREDICT, now_ms());
 		if (bd & PADS_MINUS)
@@ -1227,8 +1298,8 @@ int kbdtest_status_json(char *buf, int size) {
 
 	if (!open_now || !kt)
 		return snprintf(buf, size, ",\"keyboard\":{\"open\":false}");
-	n = snprintf(buf, size, ",\"keyboard\":{\"open\":true,\"board\":%d,\"shift\":%d,\"predict\":%d,"
-				 "\"dictionary\":\"%s\",\"learned\":%d,\"cursor\":%u,\"text\":\"", kt->k.board, kt->k.shift,
+	n = snprintf(buf, size, ",\"keyboard\":{\"open\":true,\"board\":%d,\"shift\":%d,\"mode\":%d,\"page\":%d,\"predict\":%d,"
+				 "\"dictionary\":\"%s\",\"learned\":%d,\"cursor\":%u,\"text\":\"", kt->k.board, kt->k.shift, kt->k.mode, kt->k.page,
 				 kt->k.predict, kt->dict_name, kt->learned.count, (unsigned) kt->k.text.cursor);
 	if (n < size)
 		n += json_str(buf + n, size - n, kt->k.text.buf);
