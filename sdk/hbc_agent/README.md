@@ -171,7 +171,7 @@ Leave any field 0 (or NULL, false) for its default.
 | `HBC_AGENT_NO_THREADS` | 16. No thread list in the kept log. |
 | `HBC_AGENT_NO_IOS_CHECK` | 32. Leave through the reload stub unchecked, as agents before 1.10.18 did: no descriptor closes, no ES launch, no reset. |
 | `HBC_AGENT_EXIT_HBC` | Exit's choice: `exit(0)`, back through the reload stub. |
-| `HBC_AGENT_EXIT_SYSTEM_MENU` | Exit's choice: the System Menu. |
+| `HBC_AGENT_EXIT_SYSTEM_MENU` | Exit's choice: the System Menu, with Priiloader's "boot the System Menu" word set (below). |
 | `HBC_AGENT_EXIT_RESTART` | Exit's choice: restart the Wii. |
 | `HBC_AGENT_EXIT_POWER_OFF` | Exit's choice: power off. |
 | `HBC_AGENT_ITEM_CLOSE` | 1. Slot menu item: close the overlay first, then run `press`. |
@@ -337,7 +337,7 @@ batteries, over five buttons:
 | --- | --- |
 | DEV | Actions: Restart app, Pause, Save, Log (the app's recent output), Reset remotes, Sync clock (sets the Wii's clock from an NTP server, keeping its time zone), Log to PC, the crash screen's time, and the `hbc.py` connection. Info: time, play time, network, SD space, the app, and MEM1 and MEM2 free, used and total in KB, then five pages read when one opens: System (console and model, region, serial, console ID, Wii Menu, IOS and AHBPROT, boot2, CPU, Hollywood revision, language), Video (mode, cable, TV type, 16:9, 480p, PAL 60, sound, sensor bar, paired remotes), Storage (SD and USB size and free space, NAND free, GameCube memory cards), USB (each device on the ports, by vendor and product ID) and Network (IP and netmask, gateway, DNS, MAC, the Wii Menu connection in use). |
 | (app slot) | Whatever the app puts there with `hbc_agent_set_slot(0, ...)`; blank otherwise. |
-| Exit | The Homebrew Channel, System Menu, Restart Wii, Power off. |
+| Exit | The Homebrew Channel, System Menu, Restart Wii, Power off. System Menu goes through `hbc_leave()`, so Priiloader's autoboot cannot bring the app back. |
 | Shot | Saves the game's frame to `sd:/screenshots/<app>-NNN.bmp`. An app can replace it with `hbc_agent_set_slot(1, ...)`. |
 | WiiMote | A card per remote (Find: a chime that gets louder; More: battery, extension, MotionPlus, rumble on or off, speaker volume with a chirp, Test with an ADPCM and a PCM tune and a WAV player for `speaker.wav` on SD or USB, Calibrate, Disconnect; Test and Calibrate switch a MotionPlus on to show and measure its gyro, and switch it back off as they close, so the app gets the remote back as it left it), and Settings: connect a remote, disconnect all, sensor bar, IR sensitivity, auto power-off, rumble for all. |
 
@@ -351,7 +351,7 @@ menu is this overlay, set up in
 commented example of every step, from the config to lending the overlay its
 framebuffers and handling Exit through HBC's own shutdown. Its HBC slot holds
 what the old HOME menu had: HBC's and IOS's versions, the Wii's IP, About,
-Launch BootMii, Exit to System Menu, and Shutdown, plus Restart network, which
+Launch BootMii, Exit to System Menu, Priiloader menu, and Shutdown, plus Restart network, which
 shuts the network down and joins it again (for a Wi-Fi connection that went
 stale), and Save Wii Menu art, which copies the Wii Menu's Mii face models
 (`RFL_Res.dat`) and the Mii Channel's male and female bodies with their
@@ -474,3 +474,7 @@ The agent is built from HBC's own sources, so it is **GPL v2 or later**, like
 HBC. An app that ships with it linked in must be GPL-compatible. Otherwise
 keep the agent in development builds only, for example behind an `#ifdef`.
 `hbc_netlog.h` is public domain and can go into any app.
+
+## Leaving for the System Menu with Priiloader
+
+`#include "sysmenu.h"` (in `libhbcagent.a`). `SYS_ResetSystem(SYS_RETURNTOMENU)` launches the System Menu, which on a Wii with Priiloader is Priiloader, and Priiloader applies its own "Return to" setting: with Autoboot it starts the autoboot app again, so an app's "System Menu" button seems to do nothing. `hbc_leave(HBC_LEAVE_SYSTEM_MENU)` first stores Priiloader's `Pune` word ("boot the System Menu", whatever the settings say) at `0x8132fffb` and `0x817feff0`, as USB Loader GX does; `HBC_LEAVE_PRIILOADER_MENU` stores `Daco` (Priiloader's own menu); `HBC_LEAVE_RESTART` and `HBC_LEAVE_POWER_OFF` clear the words. Where Priiloader is not installed the words do nothing. `sysmenu.h` has the details and the sources; `tests/host/test_sysmenu.py` checks the word and its place.

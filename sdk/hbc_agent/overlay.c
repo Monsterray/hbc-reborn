@@ -28,6 +28,7 @@
 #include "hbc_agent.h"
 #include "agent_int.h"
 #include "sideways.h"
+#include "sysmenu.h"
 #include "ogc_flavor.h"
 #include "ov_ui.h"
 #include "../wiispk/wiispk.h"
@@ -1367,8 +1368,10 @@ static void do_exit(int choice) {
 	VIDEO_WaitVSync();
 	if (choice == HBC_AGENT_EXIT_HBC)
 		exit(0);
-	SYS_ResetSystem(choice == HBC_AGENT_EXIT_SYSTEM_MENU ? SYS_RETURNTOMENU :
-					choice == HBC_AGENT_EXIT_RESTART ? SYS_RESTART : SYS_POWEROFF, 0, 0);
+	// The System Menu gets Priiloader's "boot the System Menu" word, so its
+	// autoboot or "Return to" setting cannot bring the app back (sysmenu.h).
+	hbc_leave(choice == HBC_AGENT_EXIT_SYSTEM_MENU ? HBC_LEAVE_SYSTEM_MENU :
+			  choice == HBC_AGENT_EXIT_RESTART ? HBC_LEAVE_RESTART : HBC_LEAVE_POWER_OFF);
 }
 
 static void act(int action, int arg, void *user) {

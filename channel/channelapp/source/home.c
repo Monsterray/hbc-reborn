@@ -10,7 +10,7 @@
 //   4. Act on whatever the user chose once the overlay has closed.
 //
 // The old HOME menu's buttons and information (Back, About, Launch BootMii,
-// Exit to System Menu, Shutdown, the Wii's IP, HBC's and IOS's versions)
+// Exit to System Menu, Priiloader menu, Shutdown, the Wii's IP, HBC's and IOS's versions)
 // live in the "HBC" slot's menu; B takes the place of Back.
 
 #include <stdio.h>
@@ -78,6 +78,10 @@ static hbc_agent_item hbc_items[] = {
 	{ "About", NULL, pick, (void *) HOME_ABOUT, HBC_AGENT_ITEM_CLOSE },
 	{ "Launch BootMii", NULL, pick, (void *) HOME_BOOTMII, HBC_AGENT_ITEM_CLOSE },
 	{ "Exit to System Menu", NULL, pick, (void *) HOME_SYSTEM_MENU, HBC_AGENT_ITEM_CLOSE },
+	// Priiloader's menu. Offered always: a reliable "is Priiloader installed"
+	// check needs NAND rights HBC does not have, and on a Wii without it this
+	// goes to the System Menu.
+	{ "Priiloader menu", NULL, pick, (void *) HOME_PRIILOADER, HBC_AGENT_ITEM_CLOSE },
 	{ "Shutdown", NULL, pick, (void *) HOME_SHUTDOWN, HBC_AGENT_ITEM_CLOSE },
 	{ "Restart network", NULL, pick, (void *) HOME_NETWORK, HBC_AGENT_ITEM_CLOSE },
 	{ "Save Wii Menu art", NULL, save_mii_faces, NULL, 0 },

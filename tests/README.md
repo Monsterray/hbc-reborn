@@ -26,6 +26,7 @@ test's own docstring: edit the docstring, then run the script.
 | [`run_parallel.py`](host/run_parallel.py) | Run every tests/host/test_*.py at once, one process per file: the same tests as `python -m unittest discover -s tests/host`, in about the time of the slowest file (about 25 s against 2 minutes one after another). |
 | [`slotled_host/`](host/slotled_host/) | sdk/slotled's pure parts on a PC, for tests/host/test_slotled.py. |
 | [`stub_layout.sh`](host/stub_layout.sh) | The reload stub is linked at 0x80001800, its BSS stays clear of the low-memory state and its image ends before the return-title words at 0x80002f00. |
+| [`sysmenu_host/`](host/sysmenu_host/) | sdk/hbc_agent/sysmenu.c's pure parts on a PC, for tests/host/test_sysmenu.py. |
 | [`test_apprun.py`](host/test_apprun.py) | New/updated app badges: the per-device apps_seen.txt (apprun.c) on the host. |
 | [`test_bootlog.py`](host/test_bootlog.py) | Build HBC's start-up call log (channel/channelapp/source/bootlog.c) on the host and run tests/host/bootlog_host/test.c against it: a poll repeated before the first frame takes one row with a repeat count, the calls kept from before the first frame leave room for later ones, a thread id reused by a new thread names each call by the thread that made it, and the status JSON ends whole. |
 | [`test_browser_nav.py`](host/test_browser_nav.py) | Page boundaries and held-key timing for the app picker. |
@@ -58,6 +59,7 @@ test's own docstring: edit the docstring, then run the script.
 | [`test_sideways_remote.py`](host/test_sideways_remote.py) | The agent's Sideways remote (sdk/hbc_agent/sideways.h) on synthetic accelerometer reports: when a remote counts as sideways, and its D-pad turned. |
 | [`test_slotled.py`](host/test_slotled.py) | The slot light library (sdk/slotled) on a PC: brightness, the effect builders and the step engine, and the SYSCONF patcher. |
 | [`test_stationery.py`](host/test_stationery.py) | tools/msgboard/stationery.py: the board data that gives a Message Board letter its own stationery, icon and sound (docs/mboard/storage.md). |
+| [`test_sysmenu.py`](host/test_sysmenu.py) | Leaving for the System Menu with Priiloader on the Wii (sdk/hbc_agent/ sysmenu.c) on a PC: which magic word each exit leaves, and that the word lands where Priiloader's CheckMagicWords() reads it, unaligned and big endian. |
 | [`test_tests_index.py`](host/test_tests_index.py) | tests/README.md lists every test as its docstring says (tests/lib/make_index.py). |
 | [`test_theme_pack.py`](host/test_theme_pack.py) | tools/make_theme_pack.py and docs/themes.md: the default theme as a pack has every picture theme.c can load, at the size it wants; its theme.xml parses and sets the same defaults as theme.c's theme_init; and docs/themes.md lists every picture with its size. |
 | [`test_transfer_arc.py`](host/test_transfer_arc.py) | Exercise the transfer line's progress circle renderer with the host C compiler. |

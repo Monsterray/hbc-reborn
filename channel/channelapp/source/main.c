@@ -52,6 +52,7 @@
 #include "panic.h"
 #include "manage.h"
 #include "../../../sdk/hbc_agent/hbc_agent.h"
+#include "../../../sdk/hbc_agent/sysmenu.h"
 #include "xml.h"
 #include "title.h"
 
@@ -94,6 +95,8 @@ static void mark(const char *name) {
 }
 static volatile bool shutdown;
 static bool restart;
+// HOME > HBC > "Priiloader menu": leave for Priiloader's menu, not the System Menu.
+static bool priiloader_menu;
 #ifdef GDBSTUB
 static volatile bool gdb;
 #endif
@@ -450,6 +453,7 @@ void main_real(void) {
 	should_exit = false;
 	shutdown = false;
 	restart = false;
+	priiloader_menu = false;
 #ifdef GDBSTUB
 	gdb = false;
 #endif
@@ -616,6 +620,11 @@ void main_real(void) {
 
 			case HOME_SYSTEM_MENU:
 				should_exit = true;
+				break;
+
+			case HOME_PRIILOADER:
+				should_exit = true;
+				priiloader_menu = true;
 				break;
 
 			case HOME_RESTART:
@@ -1063,16 +1072,18 @@ void main_real(void) {
 
 	if (shutdown) {
 		gprintf ("shutting down\n");
-		SYS_ResetSystem(SYS_POWEROFF, 0, 0);
+		hbc_leave(HBC_LEAVE_POWER_OFF);
 	}
 
 	if (restart) {
 		gprintf ("restarting\n");
-		SYS_ResetSystem(SYS_RESTART, 0, 0);
+		hbc_leave(HBC_LEAVE_RESTART);
 	}
 
-	gprintf ("returning to sysmenu\n");
-	SYS_ResetSystem (SYS_RETURNTOMENU, 0, 0);
+	// Through Priiloader's "magic word", or its autoboot and "Return to"
+	// settings could bring HBC straight back (sdk/hbc_agent/sysmenu.h).
+	gprintf ("returning to %s\n", priiloader_menu ? "Priiloader" : "sysmenu");
+	hbc_leave(priiloader_menu ? HBC_LEAVE_PRIILOADER_MENU : HBC_LEAVE_SYSTEM_MENU);
 }
 
 int main(int argc, char *argv[]) {
