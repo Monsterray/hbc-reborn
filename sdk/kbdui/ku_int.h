@@ -283,7 +283,7 @@ struct kbdui {
 	uint32_t now;                /* the clock of this update */
 
 	/* The refresh pass. */
-	int under;                   /* the board the symbols window opens over */
+	kbd_board under;             /* the board the symbols window opens over */
 	int last_board;              /* -1 until the first refresh */
 	int modal;                   /* the modal part shown, -1 for none */
 	ku_button b[KU_BUTTONS];
