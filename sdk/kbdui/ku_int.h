@@ -415,6 +415,13 @@ struct kbdui {
 		int phase;               /* KU_DICT_* */
 		char back[KU_NAME];      /* the focus it gives back when it closes (the Eng button) */
 	} dict;
+
+	/* The feedback waiting for the app (kbdui_feedback_next): a ring, the
+	 * oldest at head. */
+	struct {
+		kbdui_feedback q[KBDUI_FEEDBACK_MAX];
+		int head, count;
+	} fb;
 };
 
 /* ku_config.c: the field's config, c narrowed by setting s's boards and rules:
@@ -453,8 +460,9 @@ int ku_act(kbdui *ui, kbd_action a);
 int ku_press_button(kbdui *ui, int i, int back);
 /* Part p's buttons take no press now (ku_part.busy). */
 int ku_busy(const kbdui *ui, int p);
-/* The focus to button i (a refresh): KBDUI_EV_FOCUS, or 0 when it is already there or there is none. */
-int ku_set_focus(kbdui *ui, int i);
+/* The focus to button i (a refresh) and its KBDUI_FB_FOCUS (by_pointer its arg): KBDUI_EV_FOCUS, or 0 when it is
+ * already there or there is none. */
+int ku_set_focus(kbdui *ui, int i, int by_pointer);
 /* The modal part when it is a dialog (it has a cancel), else NULL. */
 const ku_part *ku_dialog(const kbdui *ui);
 /* The config lets action a do something here: a board it allows, the
@@ -530,6 +538,37 @@ int ku_textbox_tail(const kbd_text *t, uint32_t mask, char *s, size_t size, int 
 void ku_box_sync(kbdui *ui, int part);
 /* part's layout, then the caret. */
 int ku_box_draw(kbdui *ui, int part, ku_op *ops, int max);
+
+/* ku_feedback.c: the events for the app's sounds and rumble. A command (a
+ * button's row in ku_controls.c) takes a snapshot of what the user can see
+ * changing, runs, and says what it asked for; the events come from what
+ * changed, read in the light of what was asked. */
+typedef enum {
+	KU_ASK_NONE,       /* nothing to be refused: the changes alone speak (Shift, a board, a tab, a page) */
+	KU_ASK_INPUT,      /* a character, a space or a line feed: TYPE, or REFUSED when the text took none */
+	KU_ASK_DELETE,     /* a backspace: DELETE, or REFUSED */
+	KU_ASK_CARET,      /* a caret move: CARET, or CARET_EDGE */
+	KU_ASK_WORD,       /* a candidate (a pick, T9's next): WORD */
+	KU_ASK_DICT        /* a dictionary's toggle: DICT */
+} ku_ask;
+
+typedef struct {
+	uint32_t text;     /* a hash of the text (a phone key's next letter changes no length) */
+	size_t len, cursor;
+	int board, layer, mode, page, predict, scrolling, dict_phase;
+} ku_snap;
+
+void ku_snap_take(const kbdui *ui, ku_snap *s);
+/* What pressing button b asks for. */
+ku_ask ku_ask_button(const kbdui *ui, const ku_button *b);
+/* What action a asks for. */
+ku_ask ku_ask_action(const kbdui *ui, kbd_action a);
+/* The events of a command that asked for `ask`, from what changed since `before`. */
+void ku_feedback_after(kbdui *ui, const ku_snap *before, ku_ask ask);
+/* One event at the queue's end; the oldest goes when it is full. */
+void ku_feedback_push(kbdui *ui, kbdui_fb_kind kind, int arg);
+/* The queue emptied (a start). */
+void ku_feedback_clear(kbdui *ui);
 
 /* ku_strip.c: the strip's arrows. A press scrolls a page that way when there
  * is more to see (LayoutByNW4R::onRight/LeftPageScroll): KBD_EV_CHANGED, or

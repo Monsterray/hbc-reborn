@@ -15,6 +15,7 @@
  *   kbdui_state                           HIDDEN .. HIDDEN_AFTER_DISAPPEAR
  *   kbdui_pressed_ok, kbdui_text          the result
  *   kbdui_memo_get                        the user's keyboard settings, for the app to save
+ *   kbdui_feedback_next                   what happened (a key typed, the focus moved), for the app's sounds and rumble
  *   kbdui_stop                            back to HIDDEN, for the next start
  *
  * Everything except kbdui_draw and the file loaders is plain C on lytgx's
@@ -35,7 +36,7 @@
 extern "C" {
 #endif
 
-#define KBDUI_VERSION "0.6.0"
+#define KBDUI_VERSION "0.7.0"
 
 /* The layouts' plane (fs_VK_*.brlyt's lyt1 size): 608 x 456 units, origin in
  * the middle, y down. The Wii Menu stretches it over the whole picture, 4:3
@@ -323,11 +324,12 @@ typedef struct {
 	uint32_t held;
 } kbdui_input;
 
-/* What an update did (kbdui_update's result, bits). */
+/* What an update did (kbdui_update's result, bits). For sounds and rumble,
+ * the feedback below says what happened, one event at a time. */
 enum {
 	KBDUI_EV_CHANGED = 1 << 0,   /* the text, the board or the candidates */
 	KBDUI_EV_FOCUS = 1 << 1,     /* the focus moved */
-	KBDUI_EV_PRESSED = 1 << 2,   /* a button was pressed (a click sound) */
+	KBDUI_EV_PRESSED = 1 << 2,   /* a button was pressed */
 	KBDUI_EV_STATE = 1 << 3      /* the state changed */
 };
 
@@ -370,6 +372,61 @@ int kbdui_dictionary(const kbdui *ui);
 void kbdui_memo_get(const kbdui *ui, kbdui_memo *out);
 /* The hint the box shows now: the setting's while the text is empty, else "". */
 const char *kbdui_hint(const kbdui *ui);
+
+/* ---- Feedback: what happened, for the app's sounds and rumble ---------------- */
+
+/* The Wii Menu's keyboard reports each thing the user does to one observer
+ * (textinput::EventObserver::onSE), and the Menu's own observer picks the
+ * sound and rumbles the Wii Remote (ipl::keyboard::EventObserver::onSE).
+ * kbdui plays nothing: it queues the same events, and the app drains them
+ * after each kbdui_start, kbdui_update and kbdui_close and plays what it
+ * likes. README.md's Feedback has the Menu's sound for each. */
+typedef enum {
+	KBDUI_FB_OPEN,           /* kbdui_start */
+	KBDUI_FB_FOCUS,          /* the focus moved to a button; arg 1 by the pointer, 0 by the D-pad */
+	KBDUI_FB_TYPE,           /* the text took a character, a line feed or a phone key's next letter */
+	KBDUI_FB_DELETE,         /* a backspace deleted */
+	KBDUI_FB_REFUSED,        /* nothing happened; arg KBDUI_REFUSED_* */
+	KBDUI_FB_CARET,          /* the caret moved */
+	KBDUI_FB_CARET_EDGE,     /* the caret was asked to move and could not */
+	KBDUI_FB_SHIFT,          /* Shift or Caps on or off; arg the QWERTY layer now (KBD_LAYER_*, 0 off) */
+	KBDUI_FB_MODE,           /* the phone pad's tab; arg KBD_MODE_* */
+	KBDUI_FB_BOARD,          /* QWERTY and the phone pad switched; arg the kbd_board now */
+	KBDUI_FB_WINDOW_OPEN,    /* the symbols window or the dictionary dialog opens; arg its KBDUI_PART_* */
+	KBDUI_FB_WINDOW_CLOSE,   /* it closes with nothing picked; arg its KBDUI_PART_* */
+	KBDUI_FB_PAGE,           /* the symbols window's page; arg the page now */
+	KBDUI_FB_SCROLL,         /* the candidate strip scrolls a page; arg -1 left, 1 right */
+	KBDUI_FB_WORD,           /* a candidate taken (picked, or T9's next) */
+	KBDUI_FB_PREDICT,        /* prediction on or off; arg 1 on */
+	KBDUI_FB_DICT,           /* a dictionary picked in its dialog, which closes; arg KBDUI_DICT_* in use */
+	KBDUI_FB_OK,             /* closing as OK (kbdui_close too) */
+	KBDUI_FB_CANCEL,         /* closing as Cancel (kbdui_close too) */
+	KBDUI_FB_KINDS
+} kbdui_fb_kind;
+
+/* KBDUI_FB_REFUSED's arg: what was refused. */
+enum {
+	KBDUI_REFUSED_DELETE,    /* a backspace with nothing before the caret */
+	KBDUI_REFUSED_INPUT      /* a key the text did not take: the limit, the row limit, a non-digit in a number */
+};
+
+typedef struct {
+	kbdui_fb_kind kind;
+	int arg;                 /* per kind, above; 0 where it says nothing */
+} kbdui_feedback;
+
+/* The events wait in a queue this long; when it is full the oldest go. One
+ * update makes a few at most, so an app that drains it each frame loses none. */
+#define KBDUI_FEEDBACK_MAX 16
+
+/* The oldest event waiting, taken out: 1, or 0 when none waits. A start
+ * empties the queue before its OPEN. */
+int kbdui_feedback_next(kbdui *ui, kbdui_feedback *out);
+/* The kind's name for status reports and logs ("type"), "" for an unknown one. */
+const char *kbdui_feedback_name(kbdui_fb_kind k);
+/* 1 when the Wii Menu rumbles the Wii Remote for this event: the focus
+ * coming to a button (Manager::doRumble, on SE_SELECT), and nothing else. */
+int kbdui_feedback_rumbles(const kbdui_feedback *fb);
 
 /* Draws the keyboard (ku_gx.c, libogc): lg_begin(v), then its layouts. v's
  * window is in layout units (KBDUI_W x KBDUI_H for the whole picture); kbdui

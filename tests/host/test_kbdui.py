@@ -13,7 +13,8 @@ lg_set_aspect, kbdui_host's aspect:16x9): at 16:9 the flagged panes (labels,
 captions, titles, the number box, the toolbar's plates) are 608 / 832 as
 wide in the plane as at 4:3 while the keys are not, the pointer and the
 focus stay in the plane at both aspects, and the strip's margin follows the
-screen's width.
+screen's width; and the events an app plays its sounds and rumble by
+(kbdui_feedback_next).
 
 Everything but the pixels runs here (tests/host/kbdui_host/main.c on the
 library's pure files, lytgx's tree and sdk/kbd). Small layouts made here
@@ -48,7 +49,7 @@ REAL = unittest.skipUnless(MENU_U8 and os.path.exists(MENU_U8), "LYTGX_MENU_U8 n
 
 # The library's pure files: everything but ku_gx.c and ku_files.c (libogc).
 PURE = ["ku_core", "ku_controls", "ku_config", "ku_memo", "ku_anim", "ku_focus", "ku_place", "ku_bg", "ku_textbox", "ku_qwerty", "ku_phone",
-        "ku_symbols", "ku_strip", "ku_toolbar", "ku_numbox", "ku_dict"]
+        "ku_symbols", "ku_strip", "ku_toolbar", "ku_numbox", "ku_dict", "ku_feedback"]
 LAYOUTS = ["fs_VK_bg_a", "fs_VK_textBox_a", "fs_VK_ascii_keytop_a", "fs_VK_cellPhone_a", "fs_signWindow_a",
            "fs_VK_predictInput_a", "fs_VK_toolbar_a", "fs_prdicSelWidw_a", "fs_VK_textBox_b"]
 PART_TEXTBOX, PART_QWERTY, PART_SYMBOLS, PART_TOOLBAR, PART_DICT, PART_NUMBOX = 1, 2, 4, 6, 7, 8   # KBDUI_PART_*
@@ -688,6 +689,104 @@ class KbduiTest(unittest.TestCase):
         self.assertEqual(s[6]["focus"], "P_SGNkey_00")
         self.assertTrue(all(x["text"] == "ab" and x["cursor"] == 2 for x in s))
         self.assertEqual(s[-1]["board"], 1)
+
+    # ---- the feedback (kbdui_feedback_next): what happened, for the app's sounds and rumble ----
+
+    def fb(self, *tokens, arc=None):
+        """The feedback queued between the "fb" tokens among `tokens` (kbdui_host drains it after every start,
+        update and close): a list for each "fb", of "name:arg" (kbdui_feedback_name, the event's arg)."""
+        return [[] if line == "-" else line.split() for line in self.lines(arc or self.small, "fb", *tokens)]
+
+    def test_feedback_open_focus_type_ok(self):
+        """kbdui_start queues OPEN; the pointer moving the focus is FOCUS 1, the D-pad's FOCUS 0 (the Wii Menu's
+        SE_SELECT and its rumble for both); a key that types is TYPE; OK is OK, kbdui_close as Cancel CANCEL; a frame
+        where nothing happens queues nothing."""
+        got = self.fb(f"start:{TYPES['normal']}", "fb", "wait:20", "fb", SMALL_W, "fb", "a", "fb", "r", "fb",
+                      SMALL_OK, "a", "fb", "wait:20", "fb")
+        self.assertEqual(got, [["open:0"], [], ["focus:1"], ["type:0"], ["focus:0"], ["focus:1", "ok:0"], []])
+        got = self.fb(f"start:{TYPES['normal']}", "wait:20", "a", "close", "fb", "wait:20", "fb")
+        self.assertEqual(got, [["open:0", "type:0", "cancel:0"], []])
+
+    def test_feedback_delete_and_refused(self):
+        """A backspace that deletes is DELETE, one with nothing before the caret REFUSED 0 (the Menu's
+        SE_CHAR_DELETE_ERROR); a key the text does not take (the limit) is REFUSED 1. B and the number entry's
+        backspace key alike."""
+        got = self.fb(f"start:{TYPES['normal']}:0:x", "wait:20", "fb", "b", "fb", "b", "fb")
+        self.assertEqual(got, [["open:0"], ["delete:0"], ["refused:0"]])
+        x, y = DIGIT_XY[4]
+        dx, dy = DELETE_XY
+        got = self.fb(f"start:{TYPES['numeric']}:4:123", "wait:20", f"p:{x}:{y}", "fb", "a", "fb", "a", "fb",
+                      f"p:{dx}:{dy}", "fb", "a", "fb", "b", "b", "b", "fb", "b", "fb")
+        self.assertEqual(got, [["open:0", "focus:1"], ["type:0"], ["refused:1"], ["focus:1"], ["delete:0"],
+                               ["delete:0"] * 3, ["refused:0"]])
+
+    def test_feedback_caret_under_the_menus_controls(self):
+        """Under the Wii Menu's controls the D-pad's caret moves are CARET, and CARET_EDGE where it cannot move (the
+        Menu's SE_CHAR_CURSOR_FIX); Right at the end of a letter types a space: TYPE."""
+        got = self.fb("controls:1", f"start:{TYPES['normal']}:0:ab", "wait:20", "fb", "r", "fb", "l", "l", "fb", "l",
+                      "fb")
+        self.assertEqual(got[1:], [["caret_edge:0"], ["caret:0", "caret:0"], ["caret_edge:0"]])
+        got = self.fb("controls:1", f"start:{TYPES['letter']}:0:ab", "wait:20", "fb", "r", "fb")
+        self.assertEqual(got[1:], [["type:0"]])
+
+    def test_feedback_shift(self):
+        """SHIFT says the QWERTY layer now: B held under the Wii Menu's controls is 2 (Shift) and its release 0, with
+        each key typed meanwhile TYPE alone; + (kbdui's Shift) is 2, and the letter that uses up a one-shot Shift is
+        TYPE alone, not a Shift of its own."""
+        got = self.fb("controls:1", f"start:{TYPES['normal']}:0:x", "wait:20", "fb", "down:b", "fb", "a", "fb",
+                      "up:b", "fb")
+        self.assertEqual(got[1:], [["shift:2"], ["type:0"], ["shift:0"]])
+        got = self.fb(f"start:{TYPES['normal']}", "wait:20", "fb", "+", "fb", "a", "fb")
+        self.assertEqual(got[1:], [["shift:2"], ["type:0"]])
+        self.assertEqual(self.run_kbd(self.small, f"start:{TYPES['normal']}", "wait:20", "+", "a")[-1]["text"], "Q")
+
+    def test_feedback_phone_key_next_letter_is_type(self):
+        """A phone pad key pressed again changes its letter (A, then B) without changing the text's length: TYPE
+        each time."""
+        tokens = ["memo:-1:1:0:2:0", f"start:{TYPES['normal']}", "wait:20", "fb", "a", "fb", "a", "fb"]
+        self.assertEqual(self.fb(*tokens)[1:], [["type:0"], ["type:0"]])
+        self.assertEqual([x["text"] for x in self.run_kbd(self.small, *tokens)[-2:]], ["A", "B"])
+
+    def test_feedback_dictionary_dialog(self):
+        """Eng opens the dictionary dialog: WINDOW_OPEN 7 (KBDUI_PART_DICT); a pick is DICT with the dictionary now
+        (1, French); B closes it with nothing picked: WINDOW_CLOSE 7."""
+        eng = f"p:{ENG_XY[0]}:{ENG_XY[1]}"
+        got = self.fb(f"dicts:0:{0b011}:-1", f"start:{TYPES['normal']}", "wait:20", eng, "fb", "a", "fb", "wait:20",
+                      "fb", "r", "fb", "a", "fb", "wait:20", "fb")
+        self.assertEqual(got, [["open:0", "focus:1"], [f"window_open:{PART_DICT}"], [], ["focus:0"], ["dict:1"], []])
+        got = self.fb(f"dicts:0:{0b011}:-1", f"start:{TYPES['normal']}", "wait:20", eng, "a", "wait:20", "fb", "b",
+                      "fb")
+        self.assertEqual(got[1:], [[f"window_close:{PART_DICT}"]])
+
+    @REAL
+    def test_real_feedback_symbols_window(self):
+        """The Wii's symbols window: More opens it (WINDOW_OPEN 4, KBDUI_PART_SYMBOLS), its next page arrow is PAGE
+        with the page now, a symbol TYPE, and its close button WINDOW_CLOSE 4."""
+        got = self.fb(f"start:{TYPES['normal']}:0:ab", "wait:20", "p:186:129", "fb", "a", "fb", "wait:1000", "a", "fb",
+                      "p:-107:168", "a", "fb", "p:160:168", "a", "fb", "wait:1000", "fb", arc=MENU_U8)
+        self.assertEqual(got, [["open:0", "focus:1"], [f"window_open:{PART_SYMBOLS}"], ["type:0"],
+                               ["focus:1", "page:1"], ["focus:1", f"window_close:{PART_SYMBOLS}"], []])
+
+    @REAL
+    def test_real_feedback_board_tab_and_prediction(self):
+        """The Wii's keyboard switch is BOARD with the board now (2, the phone pad; 0, QWERTY), the phone pad's tab
+        MODE with the tab (2), the prediction switch PREDICT 1 (on)."""
+        got = self.fb(f"start:{TYPES['normal']}", "wait:20", "fb", "p:32:184", "a", "fb", "wait:1000", "p:-235:65",
+                      "a", "fb", "p:-32:184", "a", "fb", "wait:1000", "p:239:-88", "a", "fb", arc=MENU_U8)
+        self.assertEqual(got[1:], [["focus:1", f"board:{PHONE}"], ["focus:1", "mode:2"], ["focus:1", f"board:{QWERTY}"],
+                                   ["focus:1", "predict:1"]])
+
+    @REAL
+    def test_real_feedback_strip(self):
+        """The Wii's candidate strip: 2 turns prediction on (PREDICT 1); an arrow's press is SCROLL with its way (1
+        right, -1 left); a word picked is WORD."""
+        right = self.arrow_xy(self.LONG, "P_prdc_scrl_Rght")
+        left = self.arrow_xy(self.LONG, "P_prdc_scrl_Left", right, "a", "wait:300")
+        x, y = wii_kbdtest.STRIP_WORD_XY
+        got = self.fb(f"start:{TYPES['normal']}", "wait:20", "fb", "2", "fb", "wait:1000", f"cands:{','.join(self.LONG)}",
+                      "wait:20", right, "a", "fb", "wait:300", left, "a", "fb", "wait:300", f"p:{x}:{y}", "a", "fb",
+                      arc=MENU_U8)
+        self.assertEqual(got[1:], [["predict:1"], ["focus:1", "scroll:1"], ["focus:1", "scroll:-1"], ["word:0"]])
 
     # ---- the caller's settings: the hint, suspend, presets and rules, the memo ----
 

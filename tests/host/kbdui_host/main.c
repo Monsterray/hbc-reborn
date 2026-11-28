@@ -37,6 +37,8 @@
 //     strip       the strip's line: "strip count C first F last L whole W left L right R scrolling S offset O"
 //     hold:MS     A held (not pressed) for MS, one update each 1/60 s: "hold FRAMES starts F,..." (the frames,
 //                 from the hold's first, at which a strip scroll started; - for none), then the state
+//     fb          the feedback (kbdui_feedback_next) drained after every start, update and close since the last
+//                 fb, oldest first: "fb NAME:ARG ..." (kbdui_feedback_name), or "fb -" for none
 //   kbdui_host pages AREA MARGIN W,W,...   the strip's page rule on those word widths, for each first word:
 //                 "base B next N prev P line BEGIN END WHOLE"
 //   After each token: "state S focus NAME X Y ch CH board B shift S mode M page P predict P anims R D
@@ -151,6 +153,18 @@ static void nav(kbdui *ui) {
 		printf("\n");
 	}
 	ui->focus = keep;
+}
+
+/* The feedback drained after every start, update and close, as the fb token prints it: " name:arg" each. */
+static char fb_seen[4096];
+
+static void fb_drain(kbdui *ui) {
+	kbdui_feedback fb;
+	size_t at = strlen(fb_seen);
+
+	while (kbdui_feedback_next(ui, &fb))
+		if (at < sizeof(fb_seen))
+			at += (size_t) snprintf(fb_seen + at, sizeof(fb_seen) - at, " %s:%d", kbdui_feedback_name(fb.kind), fb.arg);
 }
 
 int main(int argc, char **argv) {
@@ -355,6 +369,7 @@ int main(int argc, char **argv) {
 			if (initial)
 				s.initial = initial + 1;
 			r = kbdui_start(ui, &s, now);
+			fb_drain(ui);
 			printf("start %d\n", r);
 		} else if (!strncmp(a, "suspend:", 8)) {
 			kbdui_suspend(ui, atoi(a + 8));
@@ -414,6 +429,7 @@ int main(int argc, char **argv) {
 				now = t + (uint32_t) (f * 1000 / 60);
 				kbdui_strip(ui, &before);
 				kbdui_update(ui, &in, now);
+				fb_drain(ui);
 				kbdui_strip(ui, &after);
 				if (after.scrolling && (!before.scrolling || after.offset == 0))
 					printf("%s%d", starts++ ? "," : "", f);
@@ -424,8 +440,13 @@ int main(int argc, char **argv) {
 		} else if (!strcmp(a, "nav")) {
 			nav(ui);
 			continue;
+		} else if (!strcmp(a, "fb")) {
+			printf("fb%s\n", fb_seen[0] ? fb_seen : " -");
+			fb_seen[0] = 0;
+			continue;
 		} else if (!strcmp(a, "close")) {
 			kbdui_close(ui, 0);
+			fb_drain(ui);
 		} else if (!strcmp(a, "stop")) {
 			kbdui_stop(ui);
 		} else {
@@ -449,6 +470,7 @@ int main(int argc, char **argv) {
 			}
 			in.held |= holding;
 			r = kbdui_update(ui, &in, now);
+			fb_drain(ui);
 			now += 20;   // a frame and a bit: the next token is a later frame
 		}
 		printf("%s -> %d ", a, r);

@@ -202,11 +202,13 @@ static void refresh(kbdui *ui) {
 	ku_focus_resolve(ui, first);
 }
 
-int ku_set_focus(kbdui *ui, int i) {
+int ku_set_focus(kbdui *ui, int i, int by_pointer) {
 	if (i < 0 || i >= ui->n || i == ui->focus)
 		return 0;
 	snprintf(ui->focus_name, sizeof(ui->focus_name), "%s", ui->b[i].name);
 	refresh(ui);
+	// The Menu's point-in: SE_SELECT, the sound and the rumble (tiToolBar.cpp:393-397 and each part's onTiEvent).
+	ku_feedback_push(ui, KBDUI_FB_FOCUS, by_pointer);
 	return KBDUI_EV_FOCUS;
 }
 
@@ -376,6 +378,8 @@ int kbdui_start(kbdui *ui, const kbdui_setting *s, uint32_t now) {
 	refresh(ui);
 	ui->state = KBDUI_APPEARING;
 	transition(ui, c->appear);
+	ku_feedback_clear(ui);
+	ku_feedback_push(ui, KBDUI_FB_OPEN, 0);   // Manager::start's WIPL_SE_SK_OPEN
 	return KBDUI_OK;
 }
 
@@ -401,10 +405,11 @@ void kbdui_close(kbdui *ui, int ok) {
 	ui->ok = ok;
 	ui->state = KBDUI_DISAPPEARING;
 	ui->suspended = 0;
-	// The Menu's onOK and onCancel (tiToolBar.cpp:195-215), and ok() and cancel()'s doSave.
+	// The Menu's onOK and onCancel (tiToolBar.cpp:195-215), and ok() and cancel()'s doSave and sound.
 	release(ui);
 	ku_memo_take(ui);
 	transition(ui, ui->cfg->disappear);
+	ku_feedback_push(ui, ok ? KBDUI_FB_OK : KBDUI_FB_CANCEL, 0);
 }
 
 void kbdui_stop(kbdui *ui) {
@@ -490,7 +495,7 @@ int kbdui_update(kbdui *ui, const kbdui_input *in, uint32_t now) {
 		ui->pointer_seen = 1;
 		ui->last_x = in->x;
 		ui->last_y = in->y;
-		out |= ku_set_focus(ui, ku_focus_hit(ui, in->x, in->y));
+		out |= ku_set_focus(ui, ku_focus_hit(ui, in->x, in->y), 1);
 	}
 	// The buttons, by the setting's controls (or a dialog's).
 	out |= ku_controls_run(ui, in, &ev);

@@ -122,15 +122,19 @@ static void kbd_event(frame *f, int ev) {
 }
 
 /* Presses the focused button (back: the other way); A or B on the pointed pane
- * starts its pointed time again (GUIComponent::onTrig). */
-static void press_focus(frame *f, int back) {
+ * starts its pointed time again (GUIComponent::onTrig). What the press asked
+ * for (KU_ASK_NONE when the button takes no press now). */
+static ku_ask press_focus(frame *f, int back) {
 	kbdui *ui = f->ui;
+	ku_ask ask;
 
 	ui->pt_since = ui->now;
 	if (ku_busy(ui, ui->b[ui->focus].part))
-		return;
+		return KU_ASK_NONE;
+	ask = ku_ask_button(ui, &ui->b[ui->focus]);
 	kbd_event(f, ku_press_button(ui, ui->focus, back));
 	f->out |= KBDUI_EV_PRESSED;
+	return ask;
 }
 
 /* The Menu's Right: the caret right, or at the end of a letter (with nothing
@@ -144,39 +148,48 @@ static int caret_right(kbdui *ui) {
 	return ku_act(ui, KBD_RIGHT);
 }
 
-/* Command cmd of a row: held and down say what its button does this frame. */
+/* Command cmd of a row: held and down say what its button does this frame.
+ * Its feedback comes from what it changed and what it asked for. */
 static void run(frame *f, ku_cmd cmd, int held, int down) {
 	static const int step[4][2] = { { 0, -1 }, { 0, 1 }, { -1, 0 }, { 1, 0 } };
 	kbdui *ui = f->ui;
 	const ku_button *b = ui->focus >= 0 ? &ui->b[ui->focus] : NULL;
+	ku_ask ask = KU_ASK_NONE;
+	ku_snap before;
 
+	ku_snap_take(ui, &before);
 	switch (cmd) {
 	case KU_CMD_FOCUS_UP:
 	case KU_CMD_FOCUS_DOWN:
 	case KU_CMD_FOCUS_LEFT:
 	case KU_CMD_FOCUS_RIGHT:
-		f->out |= ku_set_focus(ui, ku_focus_step(ui, step[cmd - KU_CMD_FOCUS_UP][0], step[cmd - KU_CMD_FOCUS_UP][1]));
+		f->out |= ku_set_focus(ui, ku_focus_step(ui, step[cmd - KU_CMD_FOCUS_UP][0], step[cmd - KU_CMD_FOCUS_UP][1]),
+							   0);
 		break;
 	case KU_CMD_CARET_UP:
 	case KU_CMD_CARET_DOWN:
 		// By the text's lines; nothing while a letter or a word is being formed (the Menu's Zi composition).
-		if (!ui->k.composing)
+		if (!ui->k.composing) {
+			ask = KU_ASK_CARET;
 			kbd_event(f, ku_act(ui, cmd == KU_CMD_CARET_UP ? KBD_UP : KBD_DOWN));
+		}
 		break;
 	case KU_CMD_CARET_LEFT:
+		ask = KU_ASK_CARET;
 		kbd_event(f, ku_act(ui, KBD_LEFT));
 		break;
 	case KU_CMD_CARET_RIGHT:
+		ask = KU_ASK_CARET;   // a space typed at the end is the text's change: TYPE
 		kbd_event(f, caret_right(ui));
 		break;
 	case KU_CMD_PRESS:
 		if (b)
-			press_focus(f, 0);
+			ask = press_focus(f, 0);
 		break;
 	case KU_CMD_PRESS_BACK:
 		// Only the phone pad's typing keys (the Menu's B_CPkey_00..11); on QWERTY B is Shift, not a press.
 		if (b && b->part == KBDUI_PART_PHONE && b->press == KU_PRESS_KEY)
-			press_focus(f, 1);
+			ask = press_focus(f, 1);
 		break;
 	case KU_CMD_ARROW_REPEAT:
 		// A held on a strip arrow presses it again (UIButton::onGUIEvent, tiCandidateBox.cpp:1576-1585).
@@ -186,6 +199,7 @@ static void run(frame *f, ku_cmd cmd, int held, int down) {
 		}
 		break;
 	case KU_CMD_BACKSPACE:
+		ask = KU_ASK_DELETE;
 		kbd_event(f, ku_act(ui, KBD_BACKSPACE));
 		break;
 	case KU_CMD_SHIFT:
@@ -203,6 +217,7 @@ static void run(frame *f, ku_cmd cmd, int held, int down) {
 		kbd_event(f, ku_act(ui, KBD_PREDICT));
 		break;
 	case KU_CMD_NEXT_WORD:
+		ask = KU_ASK_WORD;
 		kbd_event(f, ku_act(ui, KBD_NEXT_WORD));
 		break;
 	case KU_CMD_CANCEL:
@@ -212,6 +227,7 @@ static void run(frame *f, ku_cmd cmd, int held, int down) {
 		}
 		break;
 	}
+	ku_feedback_after(ui, &before, ask);
 }
 
 void ku_controls_reset(kbdui *ui) {
