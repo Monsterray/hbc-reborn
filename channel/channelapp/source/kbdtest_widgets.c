@@ -108,7 +108,7 @@ static void key_caption(int i, char *s, size_t size) {
 // symbols 10, 10; the phone pad 3 a row, wider.
 static void show_keys(view *v) {
 	const kbd_key *keys;
-	int n = kbd_board_keys(k->board, k->shift != KBD_CASE_LOWER, k->page, &keys), i;
+	int n = kbd_board_keys(k->board, kbd_layer(k), k->page, &keys), i;
 	int per_row = k->board == KBD_PHONE || k->board == KBD_DIGITS ? 3 : k->board == KBD_SYMBOLS ? 10 : 11;
 	u16 kw = (view_width - 2 * KT_MARGIN - (per_row - 1) * KT_GAP) / per_row;
 	static const int qwerty_rows[] = { 11, 10, 10, 10, 9 };
@@ -167,10 +167,10 @@ static void show_text(view *v) {
 static void show_status(view *v) {
 	char s[128];
 
-	snprintf(s, sizeof(s), "%s%s%s | dictionary: %s | learned words: %d",
+	snprintf(s, sizeof(s), "%s%s%s%s | dictionary: %s | learned words: %d",
 			 k->board == KBD_QWERTY ? "QWERTY" : k->board == KBD_SYMBOLS ? "Symbols" : k->board == KBD_DIGITS ? "Digits" : "Phone pad",
 			 k->board == KBD_PHONE ? (k->predict ? " (T9)" : " (multi-tap)") : "",
-			 k->shift == KBD_CASE_UPPER ? ", caps" : k->shift ? ", shift" : "",
+			 k->shift ? ", shift" : "", k->caps ? ", caps" : "",
 			 dict_name[0] ? dict_name : "none (HOME > HBC > Save Wii Menu art)", learned->count);
 	label(v, KT_STATUS, KT_Y_STATUS, s, FONT_HINT);
 }

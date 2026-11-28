@@ -16,10 +16,6 @@
 #define ARROW_PREV "\xee\x80\x9a"
 #define ARROW_NEXT "\xee\x80\x99"
 
-/* The font has no U+03D2 (Greek upsilon with hook, page 9): its look-alike stands in. */
-#define NO_GLYPH 0x3D2
-#define NO_GLYPH_STANDIN 'Y'
-
 static int shown(const kbdui *ui) {
 	return ui->k.board == KBD_SYMBOLS;
 }
@@ -35,7 +31,7 @@ static void sync(kbdui *ui, int fresh) {
 	lg_hide(l, "N_SGNkeyall_01", 1);    // the second set of keys, for the page slide
 	lg_hide(l, "N_SGN_Bound_ALL", 1);   // the hit panes' group
 	for (i = 0; i < n && i < KEYS; ++i) {
-		s[kbd_utf8_put(keys[i].ch == NO_GLYPH ? NO_GLYPH_STANDIN : keys[i].ch, s)] = 0;
+		s[kbd_utf8_put(keys[i].ch, s)] = 0;
 		ku_textf(l, "T_SGNkey_%02d", i, s);
 		ku_button_addf(ui, P, "P_SGNkey_%02d", i, KU_K_SIGN_KEY, KU_PRESS_KEY, i);
 	}

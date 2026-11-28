@@ -48,6 +48,19 @@ if (kbd_do(&k, KBD_ACCEPT, now_ms) == KBD_EV_OK)
 
 `kbd_board_keys` gives each board's keys in the order of the Wii's panes
 (`T_key_00`..., `T_SGNkey_00`...), so a renderer can label Nintendo's layout.
+`kbd_board_keys(k.board, kbd_layer(&k), k.page, &keys)` gives the keys shown.
+
+The characters are the US Wii Menu's own tables (wii-ipl decomp:
+`tiPkData.cpp` for QWERTY, `tiSwData.cpp` for the ten symbol pages). Each
+QWERTY key has four characters, one a layer (`KBD_LAYER_*`), picked by Shift
+(one key, `KBD_SHIFT`) and Caps lock (`KBD_CAPS`, `k.caps`):
+
+| Layer | Letters | Digits, punctuation | Example: `2` `q` `` ` `` |
+|---|---|---|---|
+| plain | small | plain | `2` `q` `` ` `` |
+| Caps | capital | plain | `2` `Q` `` ` `` |
+| Shift | capital | shifted | `\` `Q` `?` |
+| Shift with Caps | small | shifted | `\` `q` `?` |
 
 ## Prediction
 

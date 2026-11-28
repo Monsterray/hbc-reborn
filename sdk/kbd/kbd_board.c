@@ -21,26 +21,46 @@
 #define N A(KBD_NONE)
 
 /* T_key_00 to T_key_49: rows of 11, 10, 10, 10, then 9 panes around the space bar. The
- * US Wii Menu (recorded 2026-11-27) uses only [ ] left of it (T_key_44, 45) and ' ` / @
- * right (46-49); T_key_41-43 stay empty (ch 0, act KBD_NONE: the UI hides them). The
- * shifted board was not recorded: capitals and the shifted ASCII punctuation. */
-static const kbd_key qwerty[2][50] = {
-	{
+ * US Wii Menu uses only [ ] left of it (T_key_44, 45) and ' ` / @ right (46-49);
+ * T_key_41-43 stay empty (ch 0, act KBD_NONE: the UI hides them).
+ *
+ * One table per layer (KBD_LAYER_*), the four columns of the Wii Menu's own table
+ * (wii-ipl src/keyboard/tiPkData.cpp csUSKeyboard, wc[0..3]): plain; Caps, which
+ * changes the letters only; Shift, capitals and the shifted punctuation; Shift with
+ * Caps, small letters and the shifted punctuation. */
+static const kbd_key qwerty[KBD_LAYERS][50] = {
+	[KBD_LAYER_PLAIN] = {
 		C('1'), C('2'), C('3'), C('4'), C('5'), C('6'), C('7'), C('8'), C('9'), C('0'), C('-'),
 		C('q'), C('w'), C('e'), C('r'), C('t'), C('y'), C('u'), C('i'), C('o'), C('p'),
 		C('a'), C('s'), C('d'), C('f'), C('g'), C('h'), C('j'), C('k'), C('l'), C(':'),
 		C('z'), C('x'), C('c'), C('v'), C('b'), C('n'), C('m'), C(','), C('.'), C('='),
 		N, N, N, C('['), C(']'), C('\''), C('`'), C('/'), C('@'),
-	}, {
-		C('!'), C('@'), C('#'), C('$'), C('%'), C('^'), C('&'), C('*'), C('('), C(')'), C('_'),
+	},
+	[KBD_LAYER_CAPS] = {
+		C('1'), C('2'), C('3'), C('4'), C('5'), C('6'), C('7'), C('8'), C('9'), C('0'), C('-'),
+		C('Q'), C('W'), C('E'), C('R'), C('T'), C('Y'), C('U'), C('I'), C('O'), C('P'),
+		C('A'), C('S'), C('D'), C('F'), C('G'), C('H'), C('J'), C('K'), C('L'), C(':'),
+		C('Z'), C('X'), C('C'), C('V'), C('B'), C('N'), C('M'), C(','), C('.'), C('='),
+		N, N, N, C('['), C(']'), C('\''), C('`'), C('/'), C('@'),
+	},
+	[KBD_LAYER_SHIFT] = {
+		C('!'), C('\\'), C('#'), C('$'), C('%'), C('^'), C('&'), C('*'), C('('), C(')'), C('_'),
 		C('Q'), C('W'), C('E'), C('R'), C('T'), C('Y'), C('U'), C('I'), C('O'), C('P'),
 		C('A'), C('S'), C('D'), C('F'), C('G'), C('H'), C('J'), C('K'), C('L'), C(';'),
 		C('Z'), C('X'), C('C'), C('V'), C('B'), C('N'), C('M'), C('<'), C('>'), C('+'),
-		N, N, N, C('{'), C('}'), C('"'), C('~'), C('?'), C('|'),
-	}
+		N, N, N, C('{'), C('}'), C('"'), C('?'), C('~'), C('|'),
+	},
+	[KBD_LAYER_SHIFT_CAPS] = {
+		C('!'), C('\\'), C('#'), C('$'), C('%'), C('^'), C('&'), C('*'), C('('), C(')'), C('_'),
+		C('q'), C('w'), C('e'), C('r'), C('t'), C('y'), C('u'), C('i'), C('o'), C('p'),
+		C('a'), C('s'), C('d'), C('f'), C('g'), C('h'), C('j'), C('k'), C('l'), C(';'),
+		C('z'), C('x'), C('c'), C('v'), C('b'), C('n'), C('m'), C('<'), C('>'), C('+'),
+		N, N, N, C('{'), C('}'), C('"'), C('?'), C('~'), C('|'),
+	},
 };
 
-/* T_SGNkey_00 to T_SGNkey_19, KBD_SYMBOL_PAGES pages (the Wii's own order). */
+/* T_SGNkey_00 to T_SGNkey_19, KBD_SYMBOL_PAGES pages in the Wii's own order: the US
+ * table of wii-ipl src/keyboard/tiSwData.cpp (csSignKeyUS). */
 static const kbd_key symbols[KBD_SYMBOL_PAGES][20] = {
 	{
 		C(0x002E), C(0x002C), C(0x2018), C(0x003A), C(0x003B),
@@ -52,11 +72,11 @@ static const kbd_key symbols[KBD_SYMBOL_PAGES][20] = {
 		C(0x005B), C(0x005D), C(0x007B), C(0x007D), C(0x00B7),
 		C(0x003C), C(0x003E), C(0x002B), C(0x002D), C(0x00D7),
 		C(0x00F7), C(0x003D), C(0x00B1), C(0x221E), C(0x0025),
-		C(0x005C), C(0x002F), C(0x00A6), C(0x00A7), C(0x0040),
+		C(0x005C), C(0x002F), C(0x007C), C(0x00A7), C(0x0040),
 	},
 	{
 		C(0x005E), C(0x007E), C(0x2122), C(0x00A9), C(0x00AE),
-		C(0x00B0), C(0x00AA), C(0x266D), C(0x266A), C(0x002A),
+		C(0x00BA), C(0x00AA), C(0x266D), C(0x266A), C(0x002A),
 		C(0x2190), C(0x2192), C(0x2191), C(0x2193), C(0x0023),
 		C(0x0024), C(0x00A2), C(0x20AC), C(0x00A3), C(0x00A5),
 	},
@@ -91,7 +111,7 @@ static const kbd_key symbols[KBD_SYMBOL_PAGES][20] = {
 		C(0x039B), C(0x039C), C(0x039D), C(0x039E), C(0x039F),
 	},
 	{
-		C(0x03A0), C(0x03A1), C(0x03A3), C(0x03A4), C(0x03D2),
+		C(0x03A0), C(0x03A1), C(0x03A3), C(0x03A4), C(0x03A5),
 		C(0x03A6), C(0x03A7), C(0x03A8), C(0x03A9), C(0x037E),
 		C(0x0384), C(0x0385), C(0x0386), C(0x0387), C(0x0388),
 		C(0x0389), C(0x038A), C(0x038C), C(0x038E), C(0x038F),
@@ -115,10 +135,10 @@ static const kbd_key digits[11] = {
 	C('1'), C('2'), C('3'), C('4'), C('5'), C('6'), C('7'), C('8'), C('9'), C('0'), A(KBD_BACKSPACE),
 };
 
-int kbd_board_keys(kbd_board b, int shifted, int page, const kbd_key **keys) {
+int kbd_board_keys(kbd_board b, int layer, int page, const kbd_key **keys) {
 	switch (b) {
 	case KBD_QWERTY:
-		*keys = qwerty[shifted ? 1 : 0];
+		*keys = qwerty[layer >= 0 && layer < KBD_LAYERS ? layer : KBD_LAYER_PLAIN];
 		return 50;
 	case KBD_SYMBOLS:
 		*keys = symbols[page >= 0 && page < KBD_SYMBOL_PAGES ? page : 0];
@@ -132,6 +152,10 @@ int kbd_board_keys(kbd_board b, int shifted, int page, const kbd_key **keys) {
 	}
 	*keys = NULL;
 	return 0;
+}
+
+int kbd_layer(const kbd *k) {
+	return (k->caps ? KBD_LAYER_CAPS : 0) | (k->shift != KBD_CASE_LOWER ? KBD_LAYER_SHIFT : 0);
 }
 
 static void refresh(kbd *k);
@@ -169,7 +193,7 @@ static const char *const phone_letters[10] = {
 
 int kbd_key_label(const kbd *k, int i, char *out, size_t size) {
 	const kbd_key *keys;
-	int n = kbd_board_keys(k->board, k->shift != KBD_CASE_LOWER, k->page, &keys), len = 0;
+	int n = kbd_board_keys(k->board, kbd_layer(k), k->page, &keys), len = 0;
 
 	out[0] = 0;
 	if (i < 0 || i >= n || size < 8)
@@ -390,7 +414,7 @@ int kbd_type(kbd *k, uint32_t cp, uint32_t now_ms) {
 
 int kbd_press(kbd *k, int i, uint32_t now_ms) {
 	const kbd_key *keys;
-	int n = kbd_board_keys(k->board, k->shift != KBD_CASE_LOWER, k->page, &keys);
+	int n = kbd_board_keys(k->board, kbd_layer(k), k->page, &keys);
 
 	if (i < 0 || i >= n)
 		return KBD_EV_NONE;
@@ -406,7 +430,8 @@ int kbd_press(kbd *k, int i, uint32_t now_ms) {
 	if (keys[i].phone >= 0)
 		return k->predict && k->lex ? press_t9(k, keys[i].phone) : press_tap(k, keys[i].phone, now_ms);
 	if (keys[i].ch) {
-		/* Shifted boards already hold the capitals. */
+		/* The layer's table already holds the case: its character goes in as it is.
+		 * A key uses up Shift (the next letter); a lock (the phone pad's ABC) stays. */
 		int r, shift = k->shift;
 
 		k->shift = KBD_CASE_LOWER;
@@ -474,7 +499,7 @@ int kbd_do(kbd *k, kbd_action a, uint32_t now_ms) {
 		k->shift = k->shift ? KBD_CASE_LOWER : KBD_CASE_INITIAL;
 		break;
 	case KBD_CAPS:
-		k->shift = k->shift == KBD_CASE_UPPER ? KBD_CASE_LOWER : KBD_CASE_UPPER;
+		k->caps = !k->caps;
 		break;
 	case KBD_LANGUAGE:                 /* the UI's dictionary dialog */
 		return KBD_EV_NONE;

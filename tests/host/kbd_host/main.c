@@ -256,7 +256,7 @@ static int taps(setup *s, int argc, char **argv, int i) {
 	return n < 0;
 }
 
-/* board B SHIFTED PAGE: one "ch(hex) action phone" line per key. */
+/* board B LAYER PAGE: one "ch(hex) action phone" line per key. */
 static int board(int argc, char **argv, int i) {
 	const kbd_key *keys;
 	int n, k;

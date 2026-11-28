@@ -57,7 +57,7 @@ int ku_part_shown(const kbdui *ui, int part) {
 }
 
 int ku_board_keys(const kbdui *ui, kbd_board b, const kbd_key **keys) {
-	return kbd_board_keys(b, ui->k.shift != KBD_CASE_LOWER, ui->k.page, keys);
+	return kbd_board_keys(b, kbd_layer(&ui->k), ui->k.page, keys);
 }
 
 const char *ku_lang_label(const kbdui *ui) {

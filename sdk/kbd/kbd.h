@@ -214,8 +214,8 @@ typedef enum {
 	KBD_NONE,
 	KBD_BACKSPACE, KBD_DELETE, KBD_ENTER, KBD_SPACE,
 	KBD_LEFT, KBD_RIGHT, KBD_HOME, KBD_END,
-	KBD_SHIFT,        /* the next letter in upper case; twice: caps lock */
-	KBD_CAPS,
+	KBD_SHIFT,        /* QWERTY: the next key from the Shift layer; again: off */
+	KBD_CAPS,         /* QWERTY: Caps lock on or off (the Caps layers) */
 	KBD_TO_QWERTY, KBD_TO_SYMBOLS, KBD_TO_PHONE, KBD_TO_DIGITS,
 	KBD_NEXT_PAGE,    /* symbols: the next page, 10 then 1 again */
 	KBD_PREV_PAGE,    /* symbols: the page before, 1 then 10 */
@@ -233,14 +233,27 @@ typedef struct {
 	int phone;        /* phone pad: the key's digit 0-9, else -1 */
 } kbd_key;
 
+/* The QWERTY board's layers: the Wii Menu's four characters a key (tiPkData). Caps
+ * changes the letters only; Shift gives capitals and the shifted punctuation; Shift
+ * with Caps gives small letters and the shifted punctuation. The bits: Caps 1, Shift 2. */
+enum {
+	KBD_LAYER_PLAIN,
+	KBD_LAYER_CAPS,
+	KBD_LAYER_SHIFT,
+	KBD_LAYER_SHIFT_CAPS,
+	KBD_LAYERS
+};
+
 /* Board keys, in the order of the Wii's panes (T_key_00.., T_SGNkey_00..).
- *   QWERTY   50 keys, T_key_00-49. T_key_41-43 are empty (ch 0, act KBD_NONE): hide them.
- *            Caps, Shift, Space, Back and Enter are not keys of the board: use kbd_do.
+ *   QWERTY   50 keys of layer KBD_LAYER_*, T_key_00-49. T_key_41-43 are empty (ch 0,
+ *            act KBD_NONE): hide them. Caps, Shift, Space, Back and Enter are not keys
+ *            of the board: use kbd_do.
  *   SYMBOLS  20 keys of page 0-9 (KBD_SYMBOL_PAGES); the page arrows are KBD_PREV_PAGE/NEXT_PAGE.
  *   PHONE    12 keys: 0-8 are 1-9, 9 is Eng (KBD_LANGUAGE), 10 is 0, 11 is More (KBD_TO_SYMBOLS).
  *   DIGITS   11 keys: 0-8 are 1-9 (W_CPkey_00-08), 9 is 0 (W_CPkey_10), 10 is backspace.
- * Returns the count; an out of range page shows page 0. */
-int kbd_board_keys(kbd_board b, int shifted, int page, const kbd_key **keys);
+ * The layer counts on QWERTY only, the page on SYMBOLS only. Returns the count; an out
+ * of range layer shows the plain one, an out of range page page 0. */
+int kbd_board_keys(kbd_board b, int layer, int page, const kbd_key **keys);
 /* How many symbol pages there are (KBD_SYMBOL_PAGES), for the "n/10" text: page + 1. */
 int kbd_symbol_pages(void);
 
@@ -259,7 +272,9 @@ typedef struct {
 
 	kbd_board board;
 	int page;                 /* symbols page */
-	int shift;                /* KBD_CASE_*: lower, the next letter upper, caps lock */
+	int shift;                /* KBD_CASE_*: lower; the next letter upper (QWERTY's Shift, the
+	                           * phone pad's Abc); all upper (the phone pad's ABC) */
+	int caps;                 /* QWERTY: Caps lock (KBD_CAPS) */
 	int mode;                 /* phone pad: KBD_MODE_* (set with kbd_set_phone_mode) */
 	int predict;              /* phone pad: T9 instead of multi-tap */
 
@@ -276,6 +291,8 @@ typedef struct {
 } kbd;
 
 void kbd_init(kbd *k, char *buf, size_t cap, const char *initial, const kbd_lexicon *lex);
+/* The QWERTY layer (KBD_LAYER_*) Shift and Caps select now: for kbd_board_keys. */
+int kbd_layer(const kbd *k);
 /* Input. now_ms is any millisecond clock; it times the multi-tap. */
 int kbd_press(kbd *k, int key, uint32_t now_ms);  /* key i of the board shown */
 int kbd_type(kbd *k, uint32_t cp, uint32_t now_ms);            /* a character (USB) */

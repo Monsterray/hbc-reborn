@@ -334,35 +334,67 @@ class KbdTest(unittest.TestCase):
         self.assertEqual([x[1] for x in s], ["é|", "é→|", "é|→", "|é→", "|é→", "é|→", "é|", "é|", "é!|",
                                              "|é!", "|é!"])
 
-    # ---- the boards of the US Wii Menu (recorded 2026-11-27) ----
+    # ---- the boards of the US Wii Menu (wii-ipl tiPkData.cpp, tiSwData.cpp) ----
 
-    def board(self, b, shifted=0, page=0):
+    def board(self, b, layer=0, page=0):
         keys = []
-        for line in self.host("board", b, shifted, page).split("\n")[:-1]:
+        for line in self.host("board", b, layer, page).split("\n")[:-1]:
             ch, act, phone = line.split()
             keys.append((int(ch, 16), int(act), int(phone)))
         return keys
 
-    def chars(self, b, shifted=0, page=0):
-        return "".join(chr(c) if c else "." for c, _, _ in self.board(b, shifted, page))
+    def chars(self, b, layer=0, page=0):
+        return "".join(chr(c) if c else "." for c, _, _ in self.board(b, layer, page))
 
-    def test_us_qwerty_characters(self):
-        q = self.chars(0)
-        self.assertEqual(len(q), 50)
-        self.assertEqual(q[:41], "1234567890-qwertyuiopasdfghjkl:zxcvbnm,.=")
-        self.assertEqual(q[41:], "...[]'`/@")           # T_key_41-43 are empty; Space is not a key
-        up = self.chars(0, 1)
-        self.assertEqual(up[11:41], "QWERTYUIOPASDFGHJKL;ZXCVBNM<>+")
-        self.assertEqual(len(up), 50)
+    # The Wii Menu's csUSKeyboard (src/keyboard/tiPkData.cpp), its four columns a key: plain, Caps, Shift,
+    # Shift with Caps (KBD_LAYER_* 0-3). "." is an empty key (T_key_41-43).
+    US_QWERTY = [
+        "1234567890-qwertyuiopasdfghjkl:zxcvbnm,.=...[]'`/@",
+        "1234567890-QWERTYUIOPASDFGHJKL:ZXCVBNM,.=...[]'`/@",
+        "!\\#$%^&*()_QWERTYUIOPASDFGHJKL;ZXCVBNM<>+...{}\"?~|",
+        "!\\#$%^&*()_qwertyuiopasdfghjkl;zxcvbnm<>+...{}\"?~|",
+    ]
+
+    # The Wii Menu's csSignKeyUS (src/keyboard/tiSwData.cpp): 10 pages of 20.
+    US_SIGNS = [
+        ".,\u2018:;\u201e\u201c\u201d'\"?!()_\u00bf\u00a1\u00ab\u00bb&",
+        "[]{}\u00b7<>+-\u00d7\u00f7=\u00b1\u221e%\\/|\u00a7@",
+        "^~\u2122\u00a9\u00ae\u00ba\u00aa\u266d\u266a*\u2190\u2192\u2191\u2193#$\u00a2\u20ac\u00a3\u00a5",
+        "\u00e0\u00e1\u00e2\u00e4\u00e5\u00e6\u00e3\u00e7\u00e8\u00e9\u00ea\u00eb\u00ec\u00ed\u00ee\u00ef\u00f1"
+        "\u00f2\u00f3\u00f4",
+        "\u00f6\u0153\u00f8\u00f5\u00df\u00f9\u00fa\u00fb\u00fc\u00fd\u00ff\u00c0\u00c1\u00c2\u00c4\u00c5\u00c6"
+        "\u00c3\u00c7\u00c8",
+        "\u00c9\u00ca\u00cb\u00cc\u00cd\u00ce\u00cf\u00d1\u00d2\u00d3\u00d4\u00d6\u0152\u00d8\u00d5\u00d9\u00da"
+        "\u00db\u00dc\u00dd",
+        "\u0178\u03b1\u03b2\u03b3\u03b4\u03b5\u03b6\u03b7\u03b8\u03b9\u03ba\u03bb\u03bc\u03bd\u03be\u03bf\u03c0"
+        "\u03c1\u03c3\u03c4",
+        "\u03c5\u03c6\u03c7\u03c8\u03c9\u0391\u0392\u0393\u0394\u0395\u0396\u0397\u0398\u0399\u039a\u039b\u039c"
+        "\u039d\u039e\u039f",
+        "\u03a0\u03a1\u03a3\u03a4\u03a5\u03a6\u03a7\u03a8\u03a9\u037e\u0384\u0385\u0386\u0387\u0388\u0389\u038a"
+        "\u038c\u038e\u038f",
+        "\u0390\u03aa\u03ab\u03ac\u03ad\u03ae\u03af\u03b0\u03c2\u03ca\u03cb\u03cc\u03cd\u03ce\u25ce\u2606\u25cb"
+        "\u25c7\u25a1\u25b3",
+    ]
+
+    def test_us_qwerty_layers(self):
+        """Every key of the four layers is the Wii Menu's: Caps changes the letters only, Shift with Caps gives
+        small letters and the shifted punctuation; an out of range layer shows the plain one."""
+        self.assertEqual([self.chars(0, layer) for layer in range(4)], self.US_QWERTY)
+        self.assertEqual(self.chars(0, 4), self.US_QWERTY[0])
         self.assertEqual([k[1:] for k in self.board(0)[41:44]], [(0, -1)] * 3)
+
+    def test_shift_and_caps_pick_the_layer(self):
+        """Shift is used up by one key, Caps stays: the keys 2, q and ` under each of the four layers."""
+        s = self.script("press 1", "press 11", "press 47",
+                        "do caps", "press 1", "press 11", "press 47",
+                        "do shift", "press 1", "do shift", "press 11", "do shift", "press 47",
+                        "do caps", "do shift", "press 1", "do shift", "press 11", "do shift", "press 47", "press 11")
+        self.assertEqual(s[-1][1], "2q`2Q`\\q?\\Q?q|")
+        self.assertEqual(self.script("do shift", "do shift", "press 11")[-1][1], "q|", "Shift again: off")
 
     def test_symbol_pages(self):
         pages = [self.chars(1, 0, p) for p in range(10)]
-        self.assertEqual(pages[0], ".,\u2018:;\u201e\u201c\u201d'\"?!()_\u00bf\u00a1\u00ab\u00bb&")
-        self.assertEqual(pages[1][15:], "\\/\u00a6\u00a7@")
-        self.assertEqual(pages[3][:5], "\u00e0\u00e1\u00e2\u00e4\u00e5")
-        self.assertEqual(pages[9][-5:], "\u2606\u25cb\u25c7\u25a1\u25b3")
-        self.assertTrue(all(len(p) == 20 for p in pages))
+        self.assertEqual(pages, self.US_SIGNS)
         self.assertEqual(self.chars(1, 0, 10), pages[0])     # out of range shows page 1
 
     def labels(self, *lines):

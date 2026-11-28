@@ -77,9 +77,9 @@ static void sync(kbdui *ui, int fresh) {
 	lg_text(l, "T_USEU_Chng_sign", KU_LABEL_OTHERS);
 	lg_text(l, "T_USEU_prdc_lang", ku_lang_label(ui));
 	lg_hide(l, ui->k.predict ? "P_prdc_OFF" : "P_prdc_ON", 1);
-	if (ui->k.shift == KBD_CASE_INITIAL)
+	if (kbd_layer(&ui->k) & KBD_LAYER_SHIFT)
 		lg_tint(l, "P_key_SHIFT", KU_LIT_TINT);
-	if (ui->k.shift == KBD_CASE_UPPER)
+	if (ui->k.caps)
 		lg_tint(l, "P_key_CAPS", KU_LIT_TINT);
 	for (i = 0; i < (int) (sizeof(own) / sizeof(own[0])); ++i)
 		ku_button_add(ui, P, own[i].pane, KU_K_QWERTY_FN, KU_PRESS_ACTION, own[i].act);

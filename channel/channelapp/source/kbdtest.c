@@ -125,8 +125,9 @@ static int status_json(char *buf, int size) {
 	const kbd *k = kt->ui ? kbdui_kbd(kt->ui) : &kt->k;
 	int n, i, run = 0, done = 0;
 
-	n = snprintf(buf, size, ",\"keyboard\":{\"open\":true,\"board\":%d,\"shift\":%d,\"mode\":%d,\"page\":%d,\"predict\":%d,"
-				 "\"dictionary\":\"%s\",\"learned\":%d,\"cursor\":%u,\"text\":\"", k->board, k->shift, k->mode, k->page,
+	n = snprintf(buf, size, ",\"keyboard\":{\"open\":true,\"board\":%d,\"shift\":%d,\"caps\":%d,\"mode\":%d,\"page\":%d,"
+				 "\"predict\":%d,\"dictionary\":\"%s\",\"learned\":%d,\"cursor\":%u,\"text\":\"", k->board, k->shift,
+				 k->caps, k->mode, k->page,
 				 k->predict, dict_name(kt->ui ? kbdui_dictionary(kt->ui) : kt->lex.set.first),
 				 kt->learned.count, (unsigned) k->text.cursor);
 	if (n < size)
