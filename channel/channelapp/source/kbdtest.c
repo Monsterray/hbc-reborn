@@ -421,43 +421,73 @@ static void drop_wii(void) {
 
 // ---- This Wii's files ----
 
+// The memo's bytes from the card (at most KBDUI_MEMO_BYTES; 0 without a
+// file). A save cut off between its two steps left only "<memo>.part": that
+// is read instead.
+static size_t memo_read(u8 *b) {
+	char part[sizeof(kt->memo_path) + 5];
+	FILE *f = fopen(kt->memo_path, "rb");
+	size_t n = 0;
+
+	snprintf(part, sizeof(part), "%s.part", kt->memo_path);
+	if (!f)
+		f = fopen(part, "rb");
+	if (f) {
+		n = fread(b, 1, KBDUI_MEMO_BYTES, f);
+		fclose(f);
+	}
+	return n;
+}
+
+// Written whole to the .part, then put in place, so a power cut leaves the
+// old memo or the new one (or, between the two steps, only the .part).
+static void memo_write(const u8 *b) {
+	char part[sizeof(kt->memo_path) + 5];
+	FILE *f;
+	bool ok;
+
+	snprintf(part, sizeof(part), "%s.part", kt->memo_path);
+	if (!(f = fopen(part, "wb")))
+		return;
+	ok = fwrite(b, 1, KBDUI_MEMO_BYTES, f) == KBDUI_MEMO_BYTES;
+	ok = !fclose(f) && ok;
+	if (!ok) {
+		remove(part);
+		return;
+	}
+	remove(kt->memo_path);   // FAT's rename does not replace a file
+	rename(part, kt->memo_path);
+}
+
 // The learned words and the memo, from this Wii's files. Without a learned
 // file of its own, the shared one older HBCs wrote: its words go to this
 // Wii's file at the close (once; the shared file stays for the other Wiis).
 static void files_load(void) {
 	unsigned long id = title_get_device_id();
 	u8 b[KBDUI_MEMO_BYTES];
-	size_t n = 0;
-	FILE *f;
+	size_t n;
 
 	snprintf(kt->learned_path, sizeof(kt->learned_path), LEARNED_FMT, id);
 	snprintf(kt->memo_path, sizeof(kt->memo_path), MEMO_FMT, id);
 	if (kbd_learned_load_file(&kt->learned, kt->learned_path) != KBD_OK)
 		kt->learned_moved = kbd_learned_load_file(&kt->learned, LEARNED_SHARED) == KBD_OK && kt->learned.count;
 	kt->learned_clock = kt->learned.clock;
-	if ((f = fopen(kt->memo_path, "rb"))) {
-		n = fread(b, 1, sizeof(b), f);
-		fclose(f);
-	}
+	n = memo_read(b);
 	kbdui_memo_unpack(&kt->memo, b, n);   // the defaults without a file, or for one it cannot read
 	memcpy(kt->memo_saved, b, n);
 }
 
 // What changed, back to the card: the learned words when a word was learned
 // (or they came from the shared file), the memo when it is not the card's.
-// The memo is 8 bytes written in place: a write cut off reads back as the
-// defaults (kbdui_memo_unpack).
+// Both are written whole beside the file, then put in its place.
 static void files_save(void) {
 	u8 b[KBDUI_MEMO_BYTES];
-	FILE *f;
 
 	if (kt->learned_moved || kt->learned.clock != kt->learned_clock)
 		kbd_learned_save_file(&kt->learned, kt->learned_path);
 	kbdui_memo_pack(&kt->memo, b);
-	if (memcmp(b, kt->memo_saved, sizeof(b)) && (f = fopen(kt->memo_path, "wb"))) {
-		fwrite(b, 1, sizeof(b), f);
-		fclose(f);
-	}
+	if (memcmp(b, kt->memo_saved, sizeof(b)))
+		memo_write(b);
 }
 
 // ---- The test ----
