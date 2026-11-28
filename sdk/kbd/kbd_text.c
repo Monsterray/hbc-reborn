@@ -56,7 +56,7 @@ size_t kbd_text_chars(const kbd_text *t) {
 int kbd_text_replace(kbd_text *t, size_t from, const char *s) {
 	size_t n = strlen(s), gone, chars;
 
-	if (from > t->cursor || valid_prefix(s, n) != n)
+	if (from > t->cursor || valid_prefix(s, n) != n || (t->digits && strspn(s, "0123456789") != n))
 		return KBD_E_FORMAT;
 	gone = t->cursor - from;
 	if (t->len - gone + n > t->cap - 1)

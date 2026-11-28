@@ -174,6 +174,7 @@ typedef struct {
 	size_t len;         /* bytes in use */
 	size_t cursor;      /* a byte offset on a character boundary */
 	size_t max_chars;   /* 0: only the buffer limits it */
+	int digits;         /* a number field: only the digits 0-9 go in */
 } kbd_text;
 
 int kbd_text_init(kbd_text *t, char *buf, size_t cap, const char *initial);

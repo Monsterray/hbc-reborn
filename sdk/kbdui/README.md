@@ -85,8 +85,14 @@ opened and drawn. A type whose parts are not built yet is refused with
 |---|---|---|---|---|
 | `KBDUI_LETTER` | bg, text box, QWERTY, phone, symbols, strip, toolbar | all three | line feed | built |
 | `KBDUI_NORMAL_WITHOUT_LINEFEED` | the same | all three | OK | built (the keyboard test) |
-| `KBDUI_NUMERIC` | bg, number box, digit keys, toolbar without the board switch | digits | OK | number box part to come (step 3) |
-| `KBDUI_PIN` | as NUMERIC, secret | digits | OK | number box part to come |
+| `KBDUI_NUMERIC` | bg, number box, digit keys, toolbar without the board switch, "Quit" | digits | OK | built (the keyboard test, after HBCB k) |
+| `KBDUI_PIN` | as NUMERIC, secret: each digit shown as `*` | digits | OK | built |
+
+A digits field takes only the digits 0-9: `kbd_text.digits` refuses
+anything else at the text itself, so the caller's initial text keeps only
+its digits, and shift and caps do nothing. The initial text is also cut to
+the setting's limit. Words are predicted and learned only by a type that
+shows the strip, and never by a secret one.
 
 ## Parts
 
@@ -101,12 +107,22 @@ but the pixels runs on a PC.
 | background | `fs_VK_bg_a` | `ku_bg.c` | always |
 | text box | `fs_VK_textBox_a` | `ku_textbox.c` | always |
 | QWERTY board | `fs_VK_ascii_keytop_a` | `ku_qwerty.c` | the board under is QWERTY |
-| phone board | `fs_VK_cellPhone_a` | `ku_phone.c` | the board under is the phone pad |
+| phone board | `fs_VK_cellPhone_a` | `ku_phone.c` | the board under is the phone pad or the digits |
 | symbols window | `fs_signWindow_a` | `ku_symbols.c` | the symbols board is open (modal) |
 | candidate strip | `fs_VK_predictInput_a` | `ku_strip.c` | always |
 | toolbar | `fs_VK_toolbar_a` | `ku_toolbar.c` | always |
 | dictionary dialog | `fs_prdicSelWidw_a` | (to come) | the Eng button; modal |
-| number box | `fs_VK_textBox_b` | (to come) | numeric types |
+| number box | `fs_VK_textBox_b` | `ku_numbox.c` | numeric types |
+
+The number entry has no layout of its own (no ten-key layout is in
+`sofkeybd.ash`; recording of 2026-11-27): it is the number box over the
+phone pad's plates. The phone part shows one *face* per board: on
+`KBD_DIGITS` the keys `W_CPkey_00-08` are 1-9, `W_CPkey_10` the 0 and
+`W_CPkey_DELETE` backspace, and Enter, the tabs, Eng and More are hidden; on
+`KBD_PHONE` the pad as before. The toolbar hides its board switch and its
+tray. The Menu draws the number box narrower than its file, about the
+middle (`KU_NUMBOX_SX`, 0.73, measured on the 16:9 recording; see
+`ku_place.h`), while the keys keep the file's width.
 
 The symbols window is modal: while it is open, only its own buttons can be
 focused or pointed at (`ku_button_add` drops the others' buttons). The
@@ -171,7 +187,7 @@ reference values without a Wii.
 | `ku_anim.c` | the animation player and the per-pane state machine with its kinds | yes |
 | `ku_focus.c` | buttons, B_ pairing, focus, the D-pad and the pointer | yes |
 | `ku_place.c`, `ku_place.h` | where the panes the files lay out for another region or off the picture go | yes |
-| `ku_bg.c`, `ku_textbox.c`, `ku_qwerty.c`, `ku_phone.c`, `ku_symbols.c`, `ku_strip.c`, `ku_toolbar.c` | the parts | yes |
+| `ku_bg.c`, `ku_textbox.c`, `ku_numbox.c`, `ku_qwerty.c`, `ku_phone.c`, `ku_symbols.c`, `ku_strip.c`, `ku_toolbar.c` | the parts | yes |
 | `ku_gx.c` | carries out the draw list with GX; the font's text metrics | no (libogc) |
 | `ku_files.c` | loads sofkeybd.ash, the font and the dictionaries from the SD card | no (libogc) |
 | `Makefile` | `libkbdui.a` (with liblytgx, libkbd and libwiifmt); HBC builds the files into its own link instead | |
@@ -184,14 +200,19 @@ checked on a Wii with `tests/wii/wii_kbdtest.py`.
 
 ## To do
 
-- [ ] Number entry (`KBDUI_NUMERIC`, `KBDUI_PIN`): a number box part on
+- [x] Number entry (`KBDUI_NUMERIC`, `KBDUI_PIN`): the number box part on
       `fs_VK_textBox_b` (`N_separateBarAll`, `P_sprtBar_00..02`), the phone
       part's keys `W_CPkey_00-08`, `10` and `DELETE` on the `KBD_DIGITS`
       board, the toolbar without the board switch, "Quit" and "OK".
+- [x] Secret text for `KBDUI_PIN`: an asterisk a digit (`KU_SECRET_CHAR`).
+- [ ] The Menu's widescreen rule as one rule: on the 16:9 recording the
+      number box (0.73) and the toolbar's Back/Quit and OK plates (about
+      0.7 of the file's width) are drawn narrower about their centres, the
+      keys are not. `KU_NUMBOX_SX` is the measured case; the toolbar is not
+      done yet, and a 4:3 picture of the Menu is not recorded.
 - [ ] Dictionary dialog (`fs_prdicSelWidw_a`): a modal part opened by the
       Eng button (`KBD_LANGUAGE`), one `P_PRDC_*` toggle per dictionary,
       `PRDC_FADE-IN`/`FADE-OUT`.
 - [ ] Appear and disappear animations (`Fade_IN`/`Fade_OUT`) in the configs.
 - [ ] Shift and Caps lit by the file's toggle animations instead of a tint.
 - [ ] Sounds through one observer (the Menu's `onSE`).
-- [ ] Secret text (dots) for `KBDUI_PIN`.

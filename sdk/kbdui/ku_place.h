@@ -48,4 +48,20 @@ void ku_place_strip(lg_layout *prd);
  * fs_VK_toolbar_a_normal holds the rest value, 1. */
 void ku_place_toolbar(lg_layout *bar);
 
+/* The number box (fs_VK_textBox_b): the Wii Menu draws it narrower than the
+ * file, about its middle, while the phone pad's keys under it stay as wide
+ * as the file has them. Measured on the recording of 2026-11-27 (16:9, the
+ * picture 1829 px wide for the plane's 608 units, 3.008 px a unit):
+ *   the frame W_TextBox_00   1104 px, the file's 504 units:    0.728
+ *   the separator bars       259 px apart, the file's 117.5:   0.733
+ *   a digit's advance        64 px, the file's 29.4 (47/32 x 20): 0.724
+ * The box's group N_TextBox (centred on x 0) gets this scale across, so the
+ * frame, the bars and the digits narrow together. It is likely the Menu's
+ * widescreen rule (the inverse of the 16:9 stretch, 0.75, on panes it
+ * adjusts), 3% narrower as measured; a 4:3 picture is not recorded. */
+#define KU_NUMBOX_GROUP "N_TextBox"
+#define KU_NUMBOX_SX 0.73f
+
+void ku_place_numbox(lg_layout *box);
+
 #endif

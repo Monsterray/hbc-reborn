@@ -1,6 +1,7 @@
 /*
  * ku_textbox.c - kbdui's text box (fs_VK_textBox_a): the text being typed,
- * its end when it is long, and the Wii's red caret. Public domain.
+ * its end when it is long, and the Wii's red caret. The number box
+ * (ku_numbox.c) shows its text the same way. Public domain.
  */
 
 #include <string.h>
@@ -18,7 +19,7 @@
 #define CARET_W 2.5f
 #define CARET_DX -1.0f
 
-int ku_textbox_tail(const kbd_text *t, char *s, size_t size, int *caret) {
+int ku_textbox_tail(const kbd_text *t, uint32_t mask, char *s, size_t size, int *caret) {
 	size_t from = t->len > TAIL_BYTES ? t->len - TAIL_BYTES : 0, i, at = 0;
 	int points = 0;
 
@@ -26,30 +27,30 @@ int ku_textbox_tail(const kbd_text *t, char *s, size_t size, int *caret) {
 	while (from && ((uint8_t) t->buf[from] & 0xC0) == 0x80)
 		++from;   // start on a character
 	for (i = from; i <= t->len && at + 4 < size; ++i) {
+		int first = i < t->len && ((uint8_t) t->buf[i] & 0xC0) != 0x80;
+
 		if (i == t->cursor)
 			*caret = points;
-		if (i < t->len) {
+		if (i == t->len)
+			break;
+		if (!mask)
 			s[at++] = t->buf[i];
-			if (((uint8_t) t->buf[i] & 0xC0) != 0x80)
-				++points;
-		}
+		else if (first)
+			at += (size_t) kbd_utf8_put(mask, s + at);   // one mask character for each of the text's
+		points += first;
 	}
 	s[at] = 0;
 	return (int) at;
 }
 
-static void sync(kbdui *ui, int fresh) {
-	lg_layout *l = ku_layout(ui, KBDUI_PART_TEXTBOX);
+void ku_box_sync(kbdui *ui, int part) {
 	char s[160];
 
-	(void) fresh;
-	lg_hide(l, "N_txt_scrl", 1);       // the scroll bar: the box does not scroll yet
-	lg_text(l, "T_title_text", "");    // a title the caller could set
-	ku_textbox_tail(&ui->k.text, s, sizeof(s), &ui->box.caret);
-	lg_text(l, "T_2l_TextBox", s);
+	ku_textbox_tail(&ui->k.text, ui->cfg->secret ? KU_SECRET_CHAR : 0, s, sizeof(s), &ui->box.caret);
+	lg_text(ku_layout(ui, part), KU_BOX_TEXT, s);
 }
 
-static int draw(kbdui *ui, ku_op *ops, int max) {
+int ku_box_draw(kbdui *ui, int part, ku_op *ops, int max) {
 	lg_rect c;
 	int n = 0;
 
@@ -57,16 +58,29 @@ static int draw(kbdui *ui, ku_op *ops, int max) {
 		return 0;
 	memset(ops, 0, (max < 2 ? 1 : 2) * sizeof(*ops));
 	ops[n].op = KU_OP_LAYOUT;
-	ops[n++].part = KBDUI_PART_TEXTBOX;
+	ops[n++].part = part;
 	if (max >= 2 && ui->box.caret >= 0 && ui->art->caret &&
-			!ui->art->caret(ui->art->caret_ctx, ku_layout(ui, KBDUI_PART_TEXTBOX), "T_2l_TextBox", ui->box.caret, &c)) {
+			!ui->art->caret(ui->art->caret_ctx, ku_layout(ui, part), KU_BOX_TEXT, ui->box.caret, &c)) {
 		ops[n].op = KU_OP_RECT;
-		ops[n].part = KBDUI_PART_TEXTBOX;
+		ops[n].part = part;
 		ops[n].pane = "(caret)";
 		ops[n].r = (lg_rect) { c.x + CARET_DX, c.y, CARET_W, c.h };
 		ops[n++].rgba = CARET_RGBA;
 	}
 	return n;
+}
+
+static void sync(kbdui *ui, int fresh) {
+	lg_layout *l = ku_layout(ui, KBDUI_PART_TEXTBOX);
+
+	(void) fresh;
+	lg_hide(l, "N_txt_scrl", 1);       // the scroll bar: the box does not scroll yet
+	lg_text(l, "T_title_text", "");    // a title the caller could set
+	ku_box_sync(ui, KBDUI_PART_TEXTBOX);
+}
+
+static int draw(kbdui *ui, ku_op *ops, int max) {
+	return ku_box_draw(ui, KBDUI_PART_TEXTBOX, ops, max);
 }
 
 const ku_part ku_part_textbox = {

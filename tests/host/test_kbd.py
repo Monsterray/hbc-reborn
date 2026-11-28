@@ -309,6 +309,14 @@ class KbdTest(unittest.TestCase):
         s = self.script("type 61", "type e9", "type 62", args=("--cap", 4))
         self.assertEqual([x[1] for x in s], ["a|", "aé|", "aé|"])
 
+    def test_number_field_takes_only_digits(self):
+        """kbd_text.digits (kbdui's NUMERIC and PIN): a letter, a space, a line feed and a full-width digit stay
+        out; the digits board's keys, the 0-9 characters and backspace work."""
+        s = self.script("type 31", "type 61", "do space", "do enter", "type ff12", "do digits", "press 9 0",
+                        "press 4 0", "do backspace", "type 37", args=("--digits", "--multiline"))
+        self.assertEqual([x[1] for x in s], ["1|", "1|", "1|", "1|", "1|", "1|", "10|", "105|", "10|", "107|"])
+        self.assertEqual([x[0] for x in s[1:5]], [EV_NONE] * 4)
+
     def test_cursor_moves_by_character(self):
         s = self.script("type e9", "type 2192", "do left", "do left", "do left", "do right", "do delete",
                         "do end", "type 21", "do home", "do backspace")

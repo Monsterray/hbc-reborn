@@ -12,7 +12,7 @@ keyboard backend build on it.
 | Part | Functions | What it does |
 |---|---|---|
 | Keyboard | `kbd_init`, `kbd_press`, `kbd_type`, `kbd_do`, `kbd_tick`, `kbd_pick` | boards, shift and caps lock, the phone pad, the candidate bar |
-| Text | `kbd_text_*` | a UTF-8 buffer with a cursor; a size limit in bytes or characters |
+| Text | `kbd_text_*` | a UTF-8 buffer with a cursor; a size limit in bytes or characters; digits only for a number field |
 | Dictionaries | `kbd_dict_open`, `kbd_words_open` | the Wii's eZiText files, read in place |
 | Prediction | `kbd_predict`, `kbd_key_of`, `kbd_taps` | completions (QWERTY) and T9 words, best first |
 | Learned words | `kbd_learn`, `kbd_learned_load_file`, `kbd_learned_save_file` | the words this user types, ranked first |

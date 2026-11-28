@@ -2,7 +2,9 @@
 keyboard types' configs, which animation each pane event plays, the five-state
 caller contract, the D-pad and the pointer (B_ hit panes paired with their
 visuals), the parts' buttons and a scene of each board (the panes a frame
-draws, in drawing order, with their colours).
+draws, in drawing order, with their colours), and the number entry (NUMERIC,
+PIN): digits only, the limit, backspace, its parts, its focus grid, Quit and
+OK, and the PIN's mask.
 
 Everything but the pixels runs here (tests/host/kbdui_host/main.c on the
 library's pure files, lytgx's tree and sdk/kbd). Small layouts made here
@@ -35,9 +37,18 @@ REAL = unittest.skipUnless(MENU_U8 and os.path.exists(MENU_U8), "LYTGX_MENU_U8 n
 
 # The library's pure files: everything but ku_gx.c and ku_files.c (libogc).
 PURE = ["ku_core", "ku_config", "ku_anim", "ku_focus", "ku_place", "ku_bg", "ku_textbox", "ku_qwerty", "ku_phone",
-        "ku_symbols", "ku_strip", "ku_toolbar"]
+        "ku_symbols", "ku_strip", "ku_toolbar", "ku_numbox"]
 LAYOUTS = ["fs_VK_bg_a", "fs_VK_textBox_a", "fs_VK_ascii_keytop_a", "fs_VK_cellPhone_a", "fs_signWindow_a",
-           "fs_VK_predictInput_a", "fs_VK_toolbar_a"]
+           "fs_VK_predictInput_a", "fs_VK_toolbar_a", "fs_VK_textBox_b"]
+PART_NUMBOX, PART_TOOLBAR = 8, 6   # KBDUI_PART_*
+
+# The phone pad's key centres in the real fs_VK_cellPhone_a (layout units, y down): the number entry's 1-9 in
+# three columns, the 0 under the 8, backspace right of the 3; the toolbar's Quit and OK.
+DIGIT_XY = {d: (-109 + 116 * ((d - 1) % 3), -41 + 53 * ((d - 1) // 3)) for d in range(1, 10)}
+DIGIT_XY[0] = (7, 118)
+DELETE_XY, QUIT_XY, OK_XY = (264, -41), (-195, 185), (198, 185)
+DIGIT_PANE = {d: f"W_CPkey_{d - 1:02d}" for d in range(1, 10)}
+DIGIT_PANE[0] = "W_CPkey_10"
 TYPES = {"letter": 0, "normal": 1, "numeric": 2, "pin": 3}
 STATES = ["hidden", "appearing", "visible", "disappearing", "hidden_after"]
 
@@ -70,6 +81,20 @@ def small_keyboard():
             keys.append((f"P_key_{first + col:02d}", (-40.0 + 40 * col, 40.0 - 40 * row), (36.0, 36.0)))
     keys.append(("B_key_13", (200.0, 0.0), (36.0, 36.0)))
     files["arc/blyt/fs_VK_ascii_keytop_a.brlyt"] = layout(keys)
+    # The number entry: the phone pad's keys where the real file has them (file units, y up), the number box's
+    # group and text, the toolbar's buttons and labels (left of the QWERTY grid's right column, so the D-pad
+    # tests above never step onto them).
+    pad = [(f"W_CPkey_{i:02d}", (x, -y), (116.0, 54.0)) for i, (x, y) in
+           enumerate(DIGIT_XY[d] for d in (1, 2, 3, 4, 5, 6, 7, 8, 9))]
+    pad += [("W_CPkey_10", (7.0, -118.0), (116.0, 54.0)), ("W_CPkey_DELETE", (264.0, 41.0), (116.0, 54.0))]
+    pad += [(f"T_CPkey_{i:02d}", (0.0, 0.0), (10.0, 10.0)) for i in range(12)]
+    files["arc/blyt/fs_VK_cellPhone_a.brlyt"] = layout(pad)
+    files["arc/blyt/fs_VK_textBox_b.brlyt"] = layout([("N_TextBox", (0.0, 180.0), (8.0, 8.0)),
+                                                      ("T_2l_TextBox", (0.0, 126.0), (472.0, 60.0))])
+    files["arc/blyt/fs_VK_toolbar_a.brlyt"] = layout([("P_BT_cancel", (-60.0, -185.0), (60.0, 52.0)),
+                                                      ("T_BT_cancel", (-60.0, -185.0), (60.0, 30.0)),
+                                                      ("P_BT_confirm", (20.0, -185.0), (60.0, 52.0)),
+                                                      ("T_BT_confirm", (20.0, -185.0), (60.0, 30.0))])
     return test_wiifmt.u8(files)
 
 
@@ -174,11 +199,9 @@ class KbduiTest(unittest.TestCase):
         self.assertEqual(s[7]["state"], "hidden")
         self.assertEqual([x["state"] for x in s[8:]], ["appearing", "visible"])
 
-    def test_types_without_their_parts_are_refused(self):
-        for t in ("numeric", "pin"):
-            s = self.run_kbd(self.small, f"start:{TYPES[t]}")
-            self.assertEqual((s[0]["ret"], s[0]["state"]), (-2, "hidden"), t)
-        self.assertEqual(self.run_kbd(self.small, "start:9")[0]["ret"], -2)
+    def test_an_unknown_type_is_refused(self):
+        s = self.run_kbd(self.small, "start:9")
+        self.assertEqual((s[0]["ret"], s[0]["state"]), (-2, "hidden"))
 
     @REAL
     def test_real_ok_and_back_close_it(self):
@@ -211,6 +234,127 @@ class KbduiTest(unittest.TestCase):
                          f"start:{TYPES['normal']}", "wait:20")
         self.assertEqual(s[3]["text"], "w")
         self.assertEqual((s[-1]["focus"], s[-1]["text"]), ("P_key_11", ""))
+
+    # ---- the number entry (NUMERIC, PIN) ----
+
+    def number(self, *tokens, kind="numeric", limit=0, initial="", arc=None):
+        """A number entry started on the small layouts (or arc) and shown: the steps after "wait:20"."""
+        start = f"start:{TYPES[kind]}:{limit}" + (f":{initial}" if initial else "")
+        return self.run_kbd(arc or self.small, start, "wait:20", *tokens)[1:]
+
+    @staticmethod
+    def digits(text):
+        """The pointer on each digit's key and A: the tokens."""
+        out = []
+        for ch in text:
+            x, y = DIGIT_XY[int(ch)]
+            out += [f"p:{x}:{y}", "a"]
+        return out
+
+    def text_of(self, part, pane, *tokens):
+        """What `pane` of `part` is set to show after the tokens, on the small layouts."""
+        out = self.host("run", self.small, *tokens, f"text:{part}:{pane}")
+        return re.search(r'^text \S+ "(.*)"$', out, re.M).group(1)
+
+    def test_number_entry_types_only_digits(self):
+        """The digits board's keys type 1-9 and 0; shift (+), prediction (2), the next word (-) change nothing; the
+        caller's initial text keeps only its digits (kbd_text.digits refuses the rest)."""
+        s = self.number(*self.digits("1"), "+", "2", "-", *self.digits("90"), initial="4a5 b6")
+        self.assertEqual(s[0]["text"], "456", "the initial text's digits")
+        self.assertEqual([x["text"] for x in s if x["token"] == "a"], ["4561", "45619", "456190"])
+        self.assertTrue(all(x["shift"] == 0 and x["predict"] == 0 and x["cands"] == [] for x in s))
+        self.assertTrue(all(x["board"] == 3 for x in s), "the digits board throughout")
+        self.assertEqual([x["ch"] for x in s if x["token"].startswith("p:")], ["1", "9", "0"],
+                         "the status gives each key's digit")
+
+    def test_number_entry_limit(self):
+        self.assertEqual(self.number(*self.digits("123456"), limit=4)[-1]["text"], "1234")
+        self.assertEqual(self.number(limit=4, initial="98765")[0]["text"], "9876", "the initial text too")
+        self.assertEqual(self.number(*self.digits("12345"), kind="pin", limit=4)[-1]["text"], "1234")
+
+    def test_number_entry_backspace(self):
+        """B and the backspace key (W_CPkey_DELETE) each delete the last digit; on nothing they do nothing."""
+        x, y = DELETE_XY
+        s = self.number("b", f"p:{x}:{y}", "a", "a", "b", initial="321")
+        self.assertEqual(s[2]["focus"], "W_CPkey_DELETE")
+        self.assertEqual([t["text"] for t in s], ["321", "32", "32", "3", "", ""])
+
+    def test_pin_shows_a_mask(self):
+        """A secret field (the parental PIN) shows an asterisk for each digit; the text is the digits."""
+        tokens = [f"start:{TYPES['pin']}:4", "wait:20", *self.digits("2468")]
+        self.assertEqual(self.text_of(PART_NUMBOX, "T_2l_TextBox", *tokens), "****")
+        self.assertEqual(self.run_kbd(self.small, *tokens)[-1]["text"], "2468")
+        tokens[0] = f"start:{TYPES['numeric']}:4"
+        self.assertEqual(self.text_of(PART_NUMBOX, "T_2l_TextBox", *tokens), "2468", "NUMERIC shows the digits")
+
+    def test_number_entry_quit_and_ok(self):
+        """The US Wii's toolbar labels: Quit and OK over the number entry, Back and OK over the letters; Quit
+        closes it as Cancel, OK with the digits."""
+        for kind, cancel in (("numeric", "Quit"), ("pin", "Quit"), ("normal", "Back")):
+            start = [f"start:{TYPES[kind]}", "wait:20"]
+            self.assertEqual(self.text_of(PART_TOOLBAR, "T_BT_cancel", *start), cancel, kind)
+            self.assertEqual(self.text_of(PART_TOOLBAR, "T_BT_confirm", *start), "OK", kind)
+        for at, ok in (("p:-60:185", 0), ("p:20:185", 1)):
+            s = self.number(*self.digits("7"), at, "a", "wait:20")
+            self.assertEqual((s[-1]["state"], s[-1]["ok"], s[-1]["text"]), ("hidden_after", ok, "7"), at)
+
+    def test_number_entry_buttons(self):
+        """Its buttons are the eleven keys and the toolbar's two (no tabs, no Eng or More, no Enter, no board
+        switch); it opens on 2 (the phone part's first focus, W_CPkey_01)."""
+        s = self.number()
+        self.assertEqual((s[0]["buttons"], s[0]["focus"], s[0]["ch"]), (13, "W_CPkey_01", "2"))
+
+    def test_number_entry_focus_grid(self):
+        """The D-pad walks the 3 x 3 grid, the 0 under the 8 and backspace right of the 3."""
+        s = self.number("l", "r", "r", "r", "l", "d", "d", "d", "u", "u", "u", "u")
+        self.assertEqual([x["focus"] for x in s[1:]],
+                         ["W_CPkey_00", "W_CPkey_01", "W_CPkey_02", "W_CPkey_DELETE", "W_CPkey_02", "W_CPkey_05",
+                          "W_CPkey_08", "W_CPkey_10", "W_CPkey_07", "W_CPkey_04", "W_CPkey_01", "W_CPkey_01"])
+
+    @REAL
+    def test_real_number_entry(self):
+        """On the Wii's files: the parts the number entry draws, in order (background, number box, toolbar, phone
+        pad); the separator bars and the box narrowed about the middle (KU_NUMBOX_SX); no tabs, Eng, More, Enter,
+        keys 9 and 11 or board switch; "Quit" and "OK"; the D-pad and the pointer on the places
+        tests/wii/wii_kbdtest.py steers to; the PIN's mask."""
+        def parts(scene):
+            out = []
+            for it in scene:
+                if not out or out[-1] != it["part"]:
+                    out.append(it["part"])
+            return out
+
+        s = self.number("scene", arc=MENU_U8)
+        scene = s[-1]["scene"]
+        self.assertEqual(parts(scene), ["bg", "numbox", "toolbar", "phone"])
+        panes = {it["pane"]: it for it in scene}
+        for name in ("P_sprtBar_00", "P_sprtBar_01", "P_sprtBar_02", "W_TextBox_00", "W_CPkey_DELETE", "W_CPkey_10",
+                     *(f"W_CPkey_{i:02d}" for i in range(9))):
+            self.assertIn(name, panes)
+        for name in ("W_ChngTag_00", "W_prdcModeBT_EU", "W_othersBT_EU", "W_CPkey_LF", "W_CPkey_09", "W_CPkey_11",
+                     "P_kyChng_QWERTY", "P_keyChange", "P_sprtBarKOR_00", "T_title_text", "P_txtScrll_UP"):
+            self.assertNotIn(name, panes)
+        self.assertEqual((panes["T_BT_cancel"]["text"], panes["T_BT_confirm"]["text"]), ("Quit", "OK"))
+        self.assertEqual([panes[f"T_CPkey_{i:02d}"]["text"] for i in (0, 1, 2, 3, 4, 5, 6, 7, 8, 10)],
+                         list("1234567890"))
+        box = panes["W_TextBox_00"]["rect"]
+        self.assertAlmostEqual(box[2], 504 * 0.73, 1)           # the file's 504, narrowed
+        self.assertAlmostEqual(box[0] + box[2] / 2, 0.0, 1)     # about the middle
+        bars = [panes[f"P_sprtBar_{i:02d}"]["rect"] for i in range(3)]
+        self.assertAlmostEqual(bars[1][0] - bars[0][0], 117.0 * 0.73, 1)
+        # the D-pad down the right column to the 0; the pointer on each key types its digit
+        s = self.number("r", "d", "d", "d", "l", "d", *self.digits("1234567890"), arc=MENU_U8)
+        self.assertEqual([x["focus"] for x in s[1:7]],
+                         ["W_CPkey_02", "W_CPkey_05", "W_CPkey_08", "W_CPkey_10", "W_CPkey_06", "W_CPkey_10"])
+        self.assertEqual(s[-1]["text"], "1234567890")
+        points = [x for x in s if x["token"].startswith("p:")]
+        self.assertEqual([x["focus"] for x in points], [DIGIT_PANE[int(d)] for d in "1234567890"])
+        for at, name in ((DELETE_XY, "W_CPkey_DELETE"), (QUIT_XY, "P_BT_cancel"), (OK_XY, "P_BT_confirm")):
+            self.assertEqual(self.number(f"p:{at[0]}:{at[1]}", arc=MENU_U8)[-1]["focus"], name)
+        s = self.number(*self.digits("12"), "scene", kind="pin", limit=4, arc=MENU_U8)
+        text = [it for it in s[-1]["scene"] if it["pane"] == "T_2l_TextBox"]
+        self.assertEqual(text[0]["text"], "**")
+        self.assertEqual(len([it for it in s[-1]["scene"] if it["pane"] == "(caret)"]), 1)
 
     # ---- the real keyboard ----
 

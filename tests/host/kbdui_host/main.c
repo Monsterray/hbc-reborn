@@ -2,10 +2,13 @@
 //   kbdui_host config                 each type's config: "type parts boards first linefeed digits secret rows switch"
 //   kbdui_host kinds                  each kind and event: "kind event file|- settle|play"
 //   kbdui_host run ARC TOKEN...       a keyboard on ARC (an unpacked U8 archive), one update per token:
-//     start:T     kbdui_start with type T (the learned words "the then there they" predict)
+//     start:T[:LIMIT[:INITIAL]]   kbdui_start with type T, a limit of LIMIT characters and the initial
+//                 text INITIAL (the learned words "the then there they" predict)
 //     u d l r a b + - 2   a button          p:X:Y   the pointer at (X, Y), layout units
 //     wait:MS     the clock MS on, one update   close   kbdui_close as Cancel   stop   kbdui_stop
 //     scene       the frame's draw steps:  "item PART PANE kind fill x y w h alpha vtx tint white text"
+//     text:P:PANE what pane PANE of part P (KBDUI_PART_*) is set to show:  "text PANE "..."" (any kind of
+//                 pane, so the small layouts' empty panes show what a part writes)
 //   After each token: "state S focus NAME X Y ch CH board B shift S mode M page P predict P anims R D
 //   modal M buttons N ok O text "..." cands W,W,..."
 // Text metrics are a stand-in: every code point is 10 units wide. Exit 2 with no arguments.
@@ -136,9 +139,20 @@ int main(int argc, char **argv) {
 
 		if (!strncmp(a, "start:", 6)) {
 			kbdui_setting s = { (kbdui_type) atoi(a + 6), "", 0, 0, &lex, NULL, "ENAM" };
+			const char *limit = strchr(a + 6, ':'), *initial = limit ? strchr(limit + 1, ':') : NULL;
 
+			if (limit)
+				s.limit = (unsigned) atoi(limit + 1);
+			if (initial)
+				s.initial = initial + 1;
 			r = kbdui_start(ui, &s, now);
 			printf("start %d\n", r);
+		} else if (!strncmp(a, "text:", 5) && strchr(a + 5, ':')) {
+			lg_layout *l = ku_layout(ui, atoi(a + 5));
+			lg_pane *p = l ? lg_find(l, strchr(a + 5, ':') + 1) : NULL;
+
+			printf("text %s \"%s\"\n", strchr(a + 5, ':') + 1, p && p->text ? p->text : "");
+			continue;
 		} else if (!strcmp(a, "scene")) {
 			printf("scene %d\n", kbdui_scene(ui, scene_item, NULL));
 			continue;

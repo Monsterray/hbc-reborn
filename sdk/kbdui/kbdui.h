@@ -101,7 +101,7 @@ enum {
 	KBDUI_PART_STRIP,      /* fs_VK_predictInput_a */
 	KBDUI_PART_TOOLBAR,    /* fs_VK_toolbar_a */
 	KBDUI_PART_DICT,       /* fs_prdicSelWidw_a: the dictionary dialog (to come) */
-	KBDUI_PART_NUMBOX,     /* fs_VK_textBox_b: the number box (to come) */
+	KBDUI_PART_NUMBOX,     /* fs_VK_textBox_b: the number box */
 	KBDUI_PARTS
 };
 
@@ -116,10 +116,11 @@ typedef struct {
 	uint32_t boards;       /* bit (1 << kbd_board) for each board that may be used */
 	kbd_board first;       /* the board it opens on */
 	uint8_t linefeed;      /* Enter types a line feed (kbd.multiline) */
-	uint8_t digits;        /* digits only */
-	uint8_t secret;        /* nothing learned; the text hidden */
+	uint8_t digits;        /* digits only (the initial text too) */
+	uint8_t secret;        /* nothing learned; the text shown masked, a '*' a character */
 	uint8_t rows;          /* the default row limit, 0 for none */
 	uint8_t board_switch;  /* the toolbar's QWERTY / phone pad buttons */
+	const char *cancel;    /* the toolbar's cancel button's label ("Back", "Quit") */
 	/* What APPEARING and DISAPPEARING play; each state ends when its
 	 * animations have. NULL: none, the state lasts one update. */
 	const kbdui_part_anim *appear, *disappear;

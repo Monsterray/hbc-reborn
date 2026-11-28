@@ -168,7 +168,7 @@ typedef struct ku_part {
 } ku_part;
 
 extern const ku_part ku_part_bg, ku_part_textbox, ku_part_qwerty, ku_part_phone, ku_part_symbols,
-	ku_part_strip, ku_part_toolbar;
+	ku_part_strip, ku_part_toolbar, ku_part_numbox;
 
 /* ---- The keyboard --------------------------------------------------------------- */
 
@@ -209,7 +209,7 @@ struct kbdui {
 
 	/* The parts' own state. */
 	struct {
-		int caret;               /* code points into what the box shows, -1 for none */
+		int caret;               /* code points into what the box shows, -1 for none (the text box or the number box) */
 	} box;
 	struct {
 		int tab_last;            /* the lit tab whose pose was settled, -1 for none */
@@ -260,8 +260,21 @@ int ku_focus_hit(kbdui *ui, float x, float y);
  * animations were cleared). part -1: always. */
 void ku_focus_forget(kbdui *ui, int part);
 
-/* ku_textbox.c: what the box shows of the text (its end), and where the caret is in it. */
-int ku_textbox_tail(const kbd_text *t, char *s, size_t size, int *caret);
+/* ku_textbox.c, for the text box and the number box. */
+/* The text pane of both boxes (fs_VK_textBox_a and fs_VK_textBox_b). */
+#define KU_BOX_TEXT "T_2l_TextBox"
+/* What a secret field (KBDUI_PIN) shows for each character: an asterisk.
+ * The recording of 2026-11-27 has no secret field; the Wii's parental PIN
+ * field is described as asterisks, and the system font (wbf1.brfna) has the
+ * glyph (advance 18 against a digit's 20). */
+#define KU_SECRET_CHAR 0x2Au
+/* What the box shows of the text (its end; each character as mask when it
+ * is not 0), and where the caret is in it: the bytes written. */
+int ku_textbox_tail(const kbd_text *t, uint32_t mask, char *s, size_t size, int *caret);
+/* The text of part's box as the config shows it, the caret noted. */
+void ku_box_sync(kbdui *ui, int part);
+/* part's layout, then the caret. */
+int ku_box_draw(kbdui *ui, int part, ku_op *ops, int max);
 
 /* ku_strip.c: the strip's arrows. */
 void ku_strip_page(kbdui *ui, int dir);

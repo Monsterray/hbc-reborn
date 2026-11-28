@@ -20,12 +20,13 @@ static const ku_part *const parts[KBDUI_PARTS] = {
 	[KBDUI_PART_SYMBOLS] = &ku_part_symbols,
 	[KBDUI_PART_STRIP] = &ku_part_strip,
 	[KBDUI_PART_TOOLBAR] = &ku_part_toolbar,
+	[KBDUI_PART_NUMBOX] = &ku_part_numbox,
 };
 
 /* The refresh order: the order of the buttons. The first is the focus when
  * nothing else is; the pointer tries the last first. */
 static const int sync_order[] = {
-	KBDUI_PART_TEXTBOX, KBDUI_PART_QWERTY, KBDUI_PART_PHONE, KBDUI_PART_SYMBOLS, KBDUI_PART_STRIP,
+	KBDUI_PART_TEXTBOX, KBDUI_PART_NUMBOX, KBDUI_PART_QWERTY, KBDUI_PART_PHONE, KBDUI_PART_SYMBOLS, KBDUI_PART_STRIP,
 	KBDUI_PART_TOOLBAR,
 };
 
@@ -35,7 +36,7 @@ static const int sync_order[] = {
  * (lrwii, 2026-11-27). The symbols window stands over everything: its Close
  * row is over the toolbar's OK button. */
 static const int draw_order[] = {
-	KBDUI_PART_BG, KBDUI_PART_TEXTBOX, KBDUI_PART_TOOLBAR, KBDUI_PART_QWERTY, KBDUI_PART_PHONE,
+	KBDUI_PART_BG, KBDUI_PART_TEXTBOX, KBDUI_PART_NUMBOX, KBDUI_PART_TOOLBAR, KBDUI_PART_QWERTY, KBDUI_PART_PHONE,
 	KBDUI_PART_STRIP, KBDUI_PART_SYMBOLS,
 };
 
@@ -208,6 +209,9 @@ static int act(kbdui *ui, kbd_action a) {
 			return KBD_EV_NONE;
 	if (a == KBD_ENTER && ui->k.multiline && ui->rows && lines(&ui->k.text) >= ui->rows)
 		return KBD_EV_NONE;
+	// Digits have no case (what they type is kbd_text.digits' to refuse).
+	if (ui->cfg->digits && (a == KBD_SHIFT || a == KBD_CAPS))
+		return KBD_EV_NONE;
 	// KBD_LANGUAGE (the Eng button) will open the dictionary dialog part; kbd does nothing with it.
 	return kbd_do(&ui->k, a, ui->now);
 }
@@ -248,11 +252,31 @@ static int transition(kbdui *ui, const kbdui_part_anim *list) {
 	return any;
 }
 
+/* The caller's initial text as the field takes it: in a digits field only its
+ * digits, and at most `limit` characters (0: as many as fit). */
+static void initial_text(const char *in, int digits, unsigned limit, char *out, size_t size) {
+	size_t at = 0, len = strlen(in), n = 0;
+	uint32_t cp;
+	int k;
+
+	while (len && (k = kbd_utf8_get(in, len, &cp)) > 0 && (!limit || n < limit) && at + (size_t) k < size) {
+		if (!digits || (cp >= '0' && cp <= '9')) {
+			memcpy(out + at, in, (size_t) k);
+			at += (size_t) k;
+			++n;
+		}
+		in += k;
+		len -= (size_t) k;
+	}
+	out[at] = 0;
+}
+
 int kbdui_start(kbdui *ui, const kbdui_setting *s, uint32_t now) {
 	static const kbd_action to[] = { [KBD_QWERTY] = KBD_TO_QWERTY, [KBD_SYMBOLS] = KBD_TO_SYMBOLS,
 		[KBD_PHONE] = KBD_TO_PHONE, [KBD_DIGITS] = KBD_TO_DIGITS };
 	const kbdui_config *c = kbdui_config_of(s->type);
-	int i;
+	char initial[KU_TEXT_BYTES];
+	int i, words;
 
 	if (ui->state != KBDUI_HIDDEN && ui->state != KBDUI_HIDDEN_AFTER_DISAPPEAR)
 		return KBDUI_E_STATE;
@@ -266,11 +290,15 @@ int kbdui_start(kbdui *ui, const kbdui_setting *s, uint32_t now) {
 	snprintf(ui->language, sizeof(ui->language), "%s", s->language ? s->language : "");
 	ui->rows = s->rows ? s->rows : c->rows;
 	ui->now = now;
-	kbd_init(&ui->k, ui->text, sizeof(ui->text), s->initial ? s->initial : "", s->lexicon);
-	ui->k.learned = c->secret ? NULL : s->learned;
-	ui->k.learn = !c->secret;
+	// Words are predicted and learned only where the strip shows them, and never in a secret field.
+	words = (c->parts & (1u << KBDUI_PART_STRIP)) && !c->secret;
+	initial_text(s->initial ? s->initial : "", c->digits, s->limit, initial, sizeof(initial));
+	kbd_init(&ui->k, ui->text, sizeof(ui->text), initial, words ? s->lexicon : NULL);
+	ui->k.learned = words ? s->learned : NULL;
+	ui->k.learn = words;
 	ui->k.multiline = c->linefeed;
 	ui->k.text.max_chars = s->limit;
+	ui->k.text.digits = c->digits;
 	if (c->first != KBD_QWERTY)
 		kbd_do(&ui->k, to[c->first], now);
 

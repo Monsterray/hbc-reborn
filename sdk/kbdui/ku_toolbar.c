@@ -1,27 +1,33 @@
 /*
- * ku_toolbar.c - kbdui's toolbar (fs_VK_toolbar_a): Back, OK, and the
- * QWERTY / phone pad switch between them. Public domain.
+ * ku_toolbar.c - kbdui's toolbar (fs_VK_toolbar_a): Back (or Quit), OK, and
+ * the QWERTY / phone pad switch between them. Public domain.
  */
 
 #include "ku_int.h"
 
 #define P KBDUI_PART_TOOLBAR
 
-/* The QWERTY / phone pad switch's panes. */
+/* The QWERTY / phone pad switch's panes, and their group with the tray
+ * behind them (N_keyboardChange: P_keyChange and both switches). */
 static const char *const switches[] = { "P_kyChng_QWERTY", "P_kyChng_CP" };
+#define SWITCH_GROUP "N_keyboardChange"
+
+/* The confirm button's label on the US Wii (recording 2026-11-27); the
+ * cancel button's is the config's. */
+#define LABEL_OK "OK"
 
 static void sync(kbdui *ui, int fresh) {
 	lg_layout *l = ku_layout(ui, P);
 	const lg_pane *qwerty = lg_find(l, switches[0]), *phone = lg_find(l, switches[1]);
 
 	(void) fresh;
-	// The US Wii's labels (recording 2026-11-27).
-	lg_text(l, "T_BT_cancel", "Back");
-	lg_text(l, "T_BT_confirm", "OK");
+	lg_text(l, "T_BT_cancel", ui->cfg->cancel);
+	lg_text(l, "T_BT_confirm", LABEL_OK);
 	ku_button_add(ui, P, "P_BT_cancel", KU_K_TOOL_BUTTON, KU_PRESS_ACTION, KBD_DISMISS);
 	ku_button_add(ui, P, "P_BT_confirm", KU_K_TOOL_BUTTON, KU_PRESS_ACTION, KBD_ACCEPT);
 	if (!ui->cfg->board_switch) {
-		ku_hide_all(l, switches, 2);
+		// The number entry shows neither the switches nor their tray (recording 2026-11-27).
+		lg_hide(l, SWITCH_GROUP, 1);
 		return;
 	}
 	if (ui->under == KBD_PHONE && qwerty && phone) {
