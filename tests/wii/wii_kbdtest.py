@@ -102,12 +102,28 @@ def press(wii, keys, settle=1.0, want=None):
     return keyboard(wii)
 
 
-def steer(wii, want, xy, check, steps=40):
+STEER_STEPS = 40
+
+
+def steer_key(focus, xy, tries):
+    """The D-pad key to press from `focus` (the status's focus: name, x, y)
+    toward xy: first the way with the larger gap, then the other, then the
+    two away. `tries` counts the times the focus has been on this button
+    (1 the first time): each new try takes the next of the four ways, so a
+    press that left the focus where it was (a row's end), or a walk back to
+    a button seen before, tries another. tests/host/test_kbdui.py runs this
+    on the D-pad's moves of the Wii's files."""
+    dx, dy = xy[0] - focus["x"], xy[1] - focus["y"]
+    vert, horiz = "d" if dy > 0 else "u", "r" if dx > 0 else "l"
+    dirs = [vert, horiz] if abs(dy) > abs(dx) else [horiz, vert]
+    dirs += [d for d in "udlr" if d not in dirs]
+    return dirs[(tries - 1) % 4]
+
+
+def steer(wii, want, xy, check, steps=STEER_STEPS):
     """D-pad toward xy until the focused button is `want` (its name).
 
-    xy only picks the direction; the loop ends on the name. When a press
-    leaves the focus where it was, the next one tries another direction."""
-    skip = 0
+    xy only picks the direction (steer_key); the loop ends on the name."""
     trail = []
     visits = {}
     for _ in range(steps):
@@ -118,16 +134,9 @@ def steer(wii, want, xy, check, steps=40):
             time.sleep(0.5)
             continue
         trail.append(f"{f['name']}({f['x']},{f['y']})")
-        dx, dy = xy[0] - f["x"], xy[1] - f["y"]
-        vert, horiz = "d" if dy > 0 else "u", "r" if dx > 0 else "l"
-        dirs = [vert, horiz] if abs(dy) > abs(dx) else [horiz, vert]
-        dirs += [d for d in "udlr" if d not in dirs]
         visits[f["name"]] = visits.get(f["name"], 0) + 1
-        key = dirs[(skip + visits[f["name"]] - 1) % 4]
-        send(wii, key)
+        send(wii, steer_key(f, xy, visits[f["name"]]))
         time.sleep(0.5)
-        g = keyboard(wii).get("focus", {})
-        skip = skip + 1 if g.get("name") == f.get("name") else 0
     print(f"steer to {want} failed, trail: {' '.join(trail)}", flush=True)
     return False
 

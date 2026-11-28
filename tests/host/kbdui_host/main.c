@@ -11,6 +11,8 @@
 //     u d l r a b + - 2   a button          p:X:Y   the pointer at (X, Y), layout units
 //     wait:MS     the clock MS on, one update   close   kbdui_close as Cancel   stop   kbdui_stop
 //     scene       the frame's draw steps:  "item PART PANE kind fill x y w h alpha vtx tint white text"
+//     nav         each button, its rectangle in the plane and where each D-pad way goes from it:
+//                 "nav PART NAME x y w h UP DOWN LEFT RIGHT" (- for nowhere)
 //     text:P:PANE what pane PANE of part P (KBDUI_PART_*) is set to show:  "text PANE "..."" (any kind of
 //                 pane, so the small layouts' empty panes show what a part writes)
 //   After each token: "state S focus NAME X Y ch CH board B shift S mode M page P predict P anims R D
@@ -85,6 +87,27 @@ static void scene_item(void *ctx, const kbdui_scene_item *it) {
 	printf("item %s %s %d %d %.2f %.2f %.2f %.2f %.3f %08x %08x %d,%d,%d,%d \"%s\"\n", it->part, it->pane, it->kind,
 		   it->fill, it->r.x, it->r.y, it->r.w, it->r.h, it->alpha, (unsigned) it->vtx, (unsigned) it->tint,
 		   it->white[0], it->white[1], it->white[2], it->white[3], it->text);
+}
+
+// Each button and where the D-pad goes from it: "nav PART NAME x y w h UP DOWN LEFT RIGHT" (the rectangle in the
+// plane; a button's name, or - for none). The focus is left as it was.
+static void nav(kbdui *ui) {
+	static const int dirs[4][2] = { { 0, -1 }, { 0, 1 }, { -1, 0 }, { 1, 0 } };
+	int keep = ui->focus, i, d;
+
+	for (i = 0; i < ui->n; ++i) {
+		lg_rect r = ku_button_rect(&ui->b[i], ku_layout(ui, ui->b[i].part));
+
+		printf("nav %d %s %.1f %.1f %.1f %.1f", ui->b[i].part, ui->b[i].name, r.x, r.y, r.w, r.h);
+		ui->focus = i;
+		for (d = 0; d < 4; ++d) {
+			int to = ku_focus_step(ui, dirs[d][0], dirs[d][1]);
+
+			printf(" %s", to >= 0 ? ui->b[to].name : "-");
+		}
+		printf("\n");
+	}
+	ui->focus = keep;
 }
 
 int main(int argc, char **argv) {
@@ -185,6 +208,9 @@ int main(int argc, char **argv) {
 			continue;
 		} else if (!strcmp(a, "scene")) {
 			printf("scene %d\n", kbdui_scene(ui, scene_item, NULL));
+			continue;
+		} else if (!strcmp(a, "nav")) {
+			nav(ui);
 			continue;
 		} else if (!strcmp(a, "close")) {
 			kbdui_close(ui, 0);

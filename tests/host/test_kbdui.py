@@ -47,7 +47,7 @@ PURE = ["ku_core", "ku_config", "ku_anim", "ku_focus", "ku_place", "ku_bg", "ku_
         "ku_symbols", "ku_strip", "ku_toolbar", "ku_numbox", "ku_dict"]
 LAYOUTS = ["fs_VK_bg_a", "fs_VK_textBox_a", "fs_VK_ascii_keytop_a", "fs_VK_cellPhone_a", "fs_signWindow_a",
            "fs_VK_predictInput_a", "fs_VK_toolbar_a", "fs_prdicSelWidw_a", "fs_VK_textBox_b"]
-PART_QWERTY, PART_TOOLBAR, PART_DICT, PART_NUMBOX = 2, 6, 7, 8   # KBDUI_PART_*
+PART_QWERTY, PART_SYMBOLS, PART_TOOLBAR, PART_DICT, PART_NUMBOX = 2, 4, 6, 7, 8   # KBDUI_PART_*
 
 # The dictionaries (KBDUI_DICT_*): the US group's three, then the EU group's six; their toggles in
 # fs_prdicSelWidw_a and what the toggles say.
@@ -248,12 +248,45 @@ class KbduiTest(unittest.TestCase):
     # ---- focus, the D-pad and the pointer ----
 
     def test_dpad_moves_to_the_nearest_key_that_way(self):
-        s = self.run_kbd(self.small, f"start:{TYPES['normal']}", "wait:20", "r", "r", "r", "d", "l", "u", "u", "a")
+        """Along the rows, past a row's end to the next row's first key and back to the row before's last, then
+        down and up the columns."""
+        s = self.run_kbd(self.small, f"start:{TYPES['normal']}", "wait:20", "r", "r", "r", "l", "d", "l", "u", "u",
+                         "a")
         self.assertEqual(s[1]["focus"], "P_key_11", "the first focus is q")
-        self.assertEqual([x["focus"] for x in s[2:9]],
-                         ["P_key_12", "P_key_13", "P_key_13", "P_key_23", "P_key_22", "P_key_12", "P_key_01"])
-        self.assertEqual(s[9]["text"], "2", "A types the focused key (P_key_01 is 2)")
+        self.assertEqual([x["focus"] for x in s[2:10]],
+                         ["P_key_12", "P_key_13", "P_key_21", "P_key_13", "P_key_23", "P_key_22", "P_key_12",
+                          "P_key_01"])
+        self.assertEqual(s[10]["text"], "2", "A types the focused key (P_key_01 is 2)")
         self.assertEqual((s[2]["x"], s[2]["y"]), (0.0, 0.0), "the status gives the key's centre, y down")
+
+    # The D-pad's moves of each button (kbdui_host's nav): {name: {"part", "rect", "u", "d", "l", "r"}}.
+    def nav(self, arc, *tokens, wide=False):
+        out = {}
+        for line in self.host("run", arc, *(["aspect:16x9"] if wide else []), *tokens, "nav").splitlines():
+            if line.startswith("nav "):
+                f = line.split()
+                out[f[2]] = {"part": int(f[1]), "rect": tuple(map(float, f[3:7])),
+                             **{d: (None if to == "-" else to) for d, to in zip("udlr", f[7:11])}}
+        return out
+
+    def assert_reaches_all(self, graph, first, msg):
+        """Every button is reached from `first` by the D-pad alone, and no move leaves the buttons there are."""
+        seen, todo = {first}, [first]
+        while todo:
+            at = todo.pop()
+            for d in "udlr":
+                to = graph[at][d]
+                self.assertTrue(to is None or to in graph, (msg, at, d, to))
+                if to and to not in seen:
+                    seen.add(to)
+                    todo.append(to)
+        self.assertEqual(sorted(set(graph) - seen), [], msg)
+
+    def test_dpad_reaches_every_button(self):
+        """On the small layouts too: the grid, Eng and the toolbar's two from the first focus."""
+        graph = self.nav(self.small, f"start:{TYPES['normal']}", "wait:20")
+        self.assertIn("W_USEU_prdc_lang", graph)
+        self.assert_reaches_all(graph, "P_key_11", "small")
 
     def test_pointer_uses_the_hit_pane(self):
         # B_key_13 stands at x 200: the pointer on it focuses its visual P_key_13; on P_key_13's own art at x 40
@@ -383,11 +416,17 @@ class KbduiTest(unittest.TestCase):
             self.assertAlmostEqual(bars[1][0] - bars[0][0], 117.0 * sx, 1, wide)
             key = boxed["W_CPkey_04"]["rect"]
             self.assertAlmostEqual(key[2], 116.0, 1, "the keys are not adjusted: as wide at 16:9")
-        # the D-pad down the right column to the 0; the pointer on each key types its digit
-        s = self.number("r", "d", "d", "d", "l", "d", *self.digits("1234567890"), arc=MENU_U8)
-        self.assertEqual([x["focus"] for x in s[1:7]],
-                         ["W_CPkey_02", "W_CPkey_05", "W_CPkey_08", "W_CPkey_10", "W_CPkey_06", "W_CPkey_10"])
-        self.assertEqual(s[-1]["text"], "1234567890")
+        # the D-pad down the right column, past the 9 to OK (under it; the 0 is under the 8), along the toolbar to
+        # Quit, up to the 7 over it, right to the 8, down to the 0; the pointer on each key types its digit; the
+        # same at 16:9 (the keys keep their width, and the toolbar's plates narrowed about their centres still
+        # stand under the same keys)
+        for wide in (False, True):
+            s = self.number("r", "d", "d", "d", "l", "u", "r", "d", *self.digits("1234567890"), arc=MENU_U8,
+                            wide=wide)
+            self.assertEqual([x["focus"] for x in s[1:9]],
+                             ["W_CPkey_02", "W_CPkey_05", "W_CPkey_08", "P_BT_confirm", "P_BT_cancel", "W_CPkey_06",
+                              "W_CPkey_07", "W_CPkey_10"], wide)
+            self.assertEqual(s[-1]["text"], "1234567890")
         points = [x for x in s if x["token"].startswith("p:")]
         self.assertEqual([x["focus"] for x in points], [DIGIT_PANE[int(d)] for d in "1234567890"])
         for at, name in ((DELETE_XY, "W_CPkey_DELETE"), (QUIT_XY, "P_BT_cancel"), (OK_XY, "P_BT_confirm")):
@@ -490,6 +529,85 @@ class KbduiTest(unittest.TestCase):
             for (name, field, value), at, pressed in zip(want, points, presses):
                 self.assertEqual(at["focus"], name, (wide, at["token"]))
                 self.assertEqual(pressed[field], value, (wide, name))
+
+    # ---- the D-pad on the real keyboard (ku_focus_step) ----
+
+    # Each board as the D-pad sees it: the tokens that show it (after the start). The phone pad's are typed with
+    # prediction on (the strip's button), so the strip's words stand over the tabs and the keys.
+    BOARDS = {
+        "qwerty": (),
+        "qwerty, words": ("p:239:-88", "a", "wait:1000", "p:-60:-15", "a", "wait:1500"),
+        "phone": ("p:32:184", "a", "wait:20"),
+        "phone, words": ("p:32:184", "a", "wait:20", "p:239:-88", "a", "wait:1000", "p:7:65", "a", "wait:1500"),
+        "symbols": ("p:186:129", "a", "wait:1000"),
+    }
+
+    def real_nav(self, board, wide):
+        """The nav graph of a board of the normal keyboard, and the focus it shows the board with."""
+        tokens = [f"start:{TYPES['normal']}", "wait:20", *self.BOARDS[board]]
+        return self.nav(MENU_U8, *tokens, wide=wide), self.real(*tokens[2:], wide=wide)[-1]["focus"]
+
+    @REAL
+    def test_real_dpad_from_the_abc_tab_goes_to_the_keys(self):
+        """The phone pad's Abc tab (W_ChngTag_00, centre -247, -41) and right: the 1 (W_CPkey_00, -109, -41) in
+        its row, not the strip's word over the tab's right end (lrwii at 16:9 went to T_prdc_Text_01, -236, -88, by
+        its centre 11 right and 47 up). Up goes to the word over it, and the word's right is the next word."""
+        for wide in (False, True):
+            graph, _ = self.real_nav("phone, words", wide)
+            tab = graph["W_ChngTag_00"]
+            self.assertEqual((tab["r"], tab["l"], tab["u"]), ("W_CPkey_00", None, "T_prdc_Text_00"), wide)
+            self.assertEqual(graph["T_prdc_Text_00"]["r"], "T_prdc_Text_01", wide)
+            self.assertEqual(graph["T_prdc_Text_01"]["d"], "W_ChngTag_00", wide)
+
+    @REAL
+    def test_real_dpad_wide_keys(self):
+        """The wide keys by their rectangles: Space under the bottom letters, between [ ] and ' (its row), over the
+        board switch; a letter beside Space goes on along its own row; Shift and Caps start their rows (the row
+        before's right wraps to them); the toolbar's Back and OK under Eng and More, and along their row."""
+        want = {
+            "P_key_SPACE": {"u": "P_key_35", "d": "P_kyChng_CP", "l": "P_key_45", "r": "P_key_46"},
+            "P_key_35": {"d": "P_key_SPACE", "r": "P_key_36"},
+            "P_key_30": {"r": "P_key_SHIFT"}, "P_key_SHIFT": {"r": "P_key_31", "d": "W_USEU_prdc_lang", "l": "P_key_30"},
+            "P_key_LF": {"r": "P_key_CAPS", "l": "P_key_20"}, "P_key_CAPS": {"r": "P_key_21", "l": "P_key_LF"},
+            "P_key_20": {"r": "P_key_LF"}, "P_key_48": {"r": "P_key_49"},
+            "W_USEU_prdc_lang": {"r": "W_USEU_Chng_sign", "d": "P_BT_cancel"},
+            "P_BT_cancel": {"u": "W_USEU_prdc_lang", "l": None, "r": "P_kyChng_QWERTY"},
+            "P_BT_confirm": {"u": "W_USEU_Chng_sign", "l": "P_kyChng_CP", "r": None},
+        }
+        for wide in (False, True):
+            graph, _ = self.real_nav("qwerty", wide)
+            for name, moves in want.items():
+                for d, to in moves.items():
+                    self.assertEqual(graph[name][d], to, (wide, name, d))
+
+    @REAL
+    def test_real_dpad_reaches_every_button(self):
+        """From the focus each board opens on, the D-pad alone reaches every button, at 4:3 and 16:9; the number
+        entry and the dictionary dialog too."""
+        for wide in (False, True):
+            for board in self.BOARDS:
+                graph, first = self.real_nav(board, wide)
+                self.assert_reaches_all(graph, first, (board, wide))
+            graph = self.nav(MENU_U8, f"start:{TYPES['numeric']}", "wait:20", wide=wide)
+            self.assertEqual(len(graph), 13)
+            self.assert_reaches_all(graph, "W_CPkey_01", ("numeric", wide))
+            for dicts, first in ((f"0:{US_ALL}:-1", "P_PRDC_US_US"), (f"1:{EU_ALL}:-1", "P_PRDC_EU_UK")):
+                graph = self.nav(MENU_U8, f"dicts:{dicts}", f"start:{TYPES['normal']}", "wait:20",
+                                 f"p:{REAL_ENG_XY[0]}:{REAL_ENG_XY[1]}", "a", "wait:1000", wide=wide)
+                self.assert_reaches_all(graph, first, (dicts, wide))
+
+    @REAL
+    def test_real_dpad_stays_in_a_modal_part(self):
+        """The symbols window and the dictionary dialog keep the focus: their buttons are the only ones, and no
+        move from any of them leaves (a step to another part would need its button)."""
+        for wide in (False, True):
+            graph, _ = self.real_nav("symbols", wide)
+            self.assertEqual(({b["part"] for b in graph.values()}, len(graph)), ({PART_SYMBOLS}, 23), wide)
+            self.assert_reaches_all(graph, "P_SGNkey_00", wide)
+            graph = self.nav(MENU_U8, f"dicts:1:{EU_ALL}:-1", f"start:{TYPES['normal']}", "wait:20",
+                             f"p:{REAL_ENG_XY[0]}:{REAL_ENG_XY[1]}", "a", "wait:1000", wide=wide)
+            self.assertEqual(({b["part"] for b in graph.values()}, len(graph)), ({PART_DICT}, 6), wide)
+            self.assert_reaches_all(graph, "P_PRDC_EU_UK", wide)
 
     # ---- the widescreen rule (lytgx's lg_set_aspect) ----
 

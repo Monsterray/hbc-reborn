@@ -263,6 +263,9 @@ checked on a Wii with `tests/wii/wii_kbdtest.py`.
 - [x] Dictionary dialog (`fs_prdicSelWidw_a`): a modal part opened by the
       Eng button (`KBD_LANGUAGE`), one `P_PRDC_*` toggle per dictionary,
       `PRDC_FADE-IN`/`FADE-OUT`.
+- [x] D-pad focus by the buttons' rectangles (`ku_focus_step`, after vbagx's
+      GuiNavigate): a button in line first, rows wrapping inside a part, the
+      same moves at 4:3 and 16:9; every board reachable, modal parts kept.
 - [ ] Appear and disappear animations (`Fade_IN`/`Fade_OUT`) in the configs.
 - [ ] Shift and Caps lit by the file's toggle animations instead of a tint.
 - [ ] Sounds through one observer (the Menu's `onSE`).

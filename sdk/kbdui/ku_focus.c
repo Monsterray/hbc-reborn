@@ -4,6 +4,7 @@
  * Public domain.
  */
 
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -46,11 +47,14 @@ void ku_button_addf(kbdui *ui, int part, const char *fmt, int i, int kind, ku_pr
 	ku_button_add(ui, part, name, kind, press, arg);
 }
 
-void ku_button_centre(const ku_button *b, lg_layout *l, float *x, float *y) {
-	lg_rect r;
-
+lg_rect ku_button_rect(const ku_button *b, lg_layout *l) {
 	lg_relayout(l);
-	r = ku_plane_rect(l, lg_pane_rect(b->vis));
+	return ku_plane_rect(l, lg_pane_rect(b->vis));
+}
+
+void ku_button_centre(const ku_button *b, lg_layout *l, float *x, float *y) {
+	lg_rect r = ku_button_rect(b, l);
+
 	*x = r.x + r.w / 2;
 	*y = r.y + r.h / 2;
 }
@@ -93,36 +97,139 @@ void ku_focus_resolve(kbdui *ui, const char *first) {
 		lg_tint(l, f->name, KU_FOCUS_TINT);
 }
 
-/* The D-pad: among the buttons that way (more than a unit along it), the
- * one with the least distance along plus distance across, in the plane, so
- * it moves the same at 4:3 and 16:9. */
-int ku_focus_step(kbdui *ui, int dx, int dy) {
-	float fx, fy, best = 1e9f;
-	int i, pick = -1;
+/* ---- The D-pad ----
+ *
+ * The Wii Menu moves the keys' focus with the pointer only (its D-pad moves
+ * the caret); the D-pad's focus is ours, scored as vbagx's GuiNavigate
+ * (libgui/GuiLayoutSolver.cpp) on the buttons' rectangles in the plane, so
+ * it moves the same at 4:3 and 16:9:
+ *
+ * - A button is that way when its centre is past the focused button's far
+ *   edge (the half-plane beyond it).
+ * - Its score is  gap along + KU_NAV_ACROSS * gap across +
+ *   KU_NAV_OFF_AXIS * offset of the centres across: the nearest wins, and
+ *   the centres only break ties (a wide key under several).
+ * - A button in line with the focused one comes first: in the same row
+ *   (column), their rectangles overlapping across the move by at least
+ *   KU_NAV_IN_LINE of the narrower one. So the strip's next word wins over
+ *   the tab just under it, a row of keys touching the next (or the phone
+ *   pad's tabs, overlapping by a unit) is not the same row, and the QWERTY
+ *   board's rows, staggered by half a key, are columns to each other.
+ * - Left or right with no button in line goes on to the next row (right) or
+ *   the row before (left) of the focused button's part: its first button
+ *   (last, going left). A row is the buttons in line with the nearest one.
+ *   Wrapping stays in the part, so the keys' rows follow each other as text
+ *   does, and left and right never leave a part but along a row.
+ * - Up or down with no button in line takes the best of any that way (the
+ *   strip's button over the top row of keys). Up and down do not wrap. */
+#define KU_NAV_ACROSS 4.0f      /* GuiNavigate's weights */
+#define KU_NAV_OFF_AXIS 0.01f
+#define KU_NAV_IN_LINE 0.25f    /* ours: a quarter key; QWERTY's staggered rows overlap by about half */
 
-	if (ui->focus < 0)
-		return -1;
-	ku_button_centre(&ui->b[ui->focus], ku_layout(ui, ui->b[ui->focus].part), &fx, &fy);
-	for (i = 0; i < ui->n; ++i) {
-		float x, y, along, across;
+/* A rectangle seen along a move: lo-hi along it, lo-hi across, and its centres. */
+typedef struct {
+	float a0, a1, c0, c1;
+} nav_box;
 
-		if (i == ui->focus)
+static nav_box nav_of(kbdui *ui, int i, int dx) {
+	lg_rect r = ku_button_rect(&ui->b[i], ku_layout(ui, ui->b[i].part));
+	nav_box n;
+
+	if (dx) {
+		n.a0 = r.x, n.a1 = r.x + r.w, n.c0 = r.y, n.c1 = r.y + r.h;
+	} else {
+		n.a0 = r.y, n.a1 = r.y + r.h, n.c0 = r.x, n.c1 = r.x + r.w;
+	}
+	return n;
+}
+
+#define MID(lo, hi) (((lo) + (hi)) / 2)
+
+/* The gap between two spans across, 0 when they overlap. */
+static float gap_across(const nav_box *p, const nav_box *q) {
+	return q->c0 > p->c1 ? q->c0 - p->c1 : p->c0 > q->c1 ? p->c0 - q->c1 : 0;
+}
+
+/* p and q are in the same row (column): they overlap across by at least
+ * KU_NAV_IN_LINE of the narrower one. */
+static int in_line(const nav_box *p, const nav_box *q) {
+	float lo = p->c0 > q->c0 ? p->c0 : q->c0, hi = p->c1 < q->c1 ? p->c1 : q->c1;
+	float wp = p->c1 - p->c0, wq = q->c1 - q->c0;
+
+	return hi - lo > 0 && hi - lo >= KU_NAV_IN_LINE * (wp < wq ? wp : wq);
+}
+
+/* Left or right past the end of a row: the first button of the next row of
+ * the focused button's part (s 1), or the last of the row before (s -1). */
+static int nav_wrap(kbdui *ui, int s) {
+	nav_box f = nav_of(ui, ui->focus, 1), row = f;
+	float first = 0;
+	int i, nearest = -1, pick = -1;
+
+	for (i = 0; i < ui->n; ++i) {   // the nearest row: the button nearest across, past the focused one's edge
+		nav_box b;
+
+		if (i == ui->focus || ui->b[i].part != ui->b[ui->focus].part)
 			continue;
-		ku_button_centre(&ui->b[i], ku_layout(ui, ui->b[i].part), &x, &y);
-		x -= fx;
-		y -= fy;
-		along = x * dx + y * dy;
-		across = x * dy - y * dx;
-		if (along <= 1)
+		b = nav_of(ui, i, 1);
+		if (s > 0 ? MID(b.c0, b.c1) <= f.c1 : MID(b.c0, b.c1) >= f.c0)
 			continue;
-		if (across < 0)
-			across = -across;
-		if (along + across < best) {
-			best = along + across;
+		if (nearest < 0 || (s > 0 ? b.c0 < row.c0 : b.c1 > row.c1)) {
+			nearest = i;
+			row = b;
+		}
+	}
+	for (i = 0; nearest >= 0 && i < ui->n; ++i) {   // its first (last) button
+		nav_box b;
+		float at;
+
+		if (i == ui->focus || ui->b[i].part != ui->b[ui->focus].part)
+			continue;
+		b = nav_of(ui, i, 1);
+		if ((s > 0 ? MID(b.c0, b.c1) <= f.c1 : MID(b.c0, b.c1) >= f.c0) || !in_line(&b, &row))
+			continue;
+		at = MID(b.a0, b.a1);
+		if (pick < 0 || (s > 0 ? at < first : at > first)) {
 			pick = i;
+			first = at;
 		}
 	}
 	return pick;
+}
+
+int ku_focus_step(kbdui *ui, int dx, int dy) {
+	float best_row = 0, best_any = 0;
+	int i, s = dx + dy, row = -1, any = -1;
+	nav_box f;
+
+	if (ui->focus < 0 || ui->focus >= ui->n || (dx && dy) || (s != 1 && s != -1))
+		return -1;
+	f = nav_of(ui, ui->focus, dx);
+	for (i = 0; i < ui->n; ++i) {
+		nav_box b;
+		float along, score;
+
+		if (i == ui->focus)
+			continue;
+		b = nav_of(ui, i, dx);
+		if (s > 0 ? MID(b.a0, b.a1) <= f.a1 : MID(b.a0, b.a1) >= f.a0)
+			continue;                                    // not past the focused button
+		along = s > 0 ? b.a0 - f.a1 : f.a0 - b.a1;
+		if (along < 0)
+			along = 0;                                   // they overlap along: no gap
+		score = along + KU_NAV_ACROSS * gap_across(&f, &b) + KU_NAV_OFF_AXIS * fabsf(MID(b.c0, b.c1) - MID(f.c0, f.c1));
+		if (in_line(&f, &b) && (row < 0 || score < best_row)) {
+			best_row = score;
+			row = i;
+		}
+		if (any < 0 || score < best_any) {
+			best_any = score;
+			any = i;
+		}
+	}
+	if (row >= 0)
+		return row;
+	return dx ? nav_wrap(ui, s) : any;
 }
 
 /* The pointer: the last button added is on top. */

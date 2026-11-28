@@ -300,7 +300,9 @@ void ku_hide_all(lg_layout *l, const char *const *names, int count);
  * the pane is missing. */
 void ku_button_add(kbdui *ui, int part, const char *name, int kind, ku_press press, int arg);
 void ku_button_addf(kbdui *ui, int part, const char *fmt, int i, int kind, ku_press press, int arg);
-/* The button's centre in the plane (the layout laid out first). */
+/* The button's visual's rectangle in the plane (the layout laid out first). */
+lg_rect ku_button_rect(const ku_button *b, lg_layout *l);
+/* Its centre. */
 void ku_button_centre(const ku_button *b, lg_layout *l, float *x, float *y);
 /* After a refresh: the focus found again by name, else `first`, else the
  * first button; Focus-OUT and Focus-IN when it changed, the tint without one. */
