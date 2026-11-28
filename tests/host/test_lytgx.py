@@ -421,19 +421,6 @@ class LytgxTest(unittest.TestCase):
             self.assertLessEqual(y + h, key[1] + key[3] + 1, name)
 
     @unittest.skipUnless(MENU_U8 and os.path.exists(MENU_U8), "LYTGX_MENU_U8 not set")
-    def test_strip_slots_share_a_line_and_are_evenly_spaced(self):
-        r = self.krect("fs_VK_predictInput_a", "N_prdcTextArea", *[f"T_prdc_Text_{i:02d}" for i in range(4)])
-        slots = [r[f"T_prdc_Text_{i:02d}"] for i in range(4)]
-        area = r["N_prdcTextArea"]
-        self.assertEqual({round(s[1], 1) for s in slots}, {round(slots[0][1], 1)})
-        xs = [self.centre(s)[0] for s in slots]
-        steps = [b - a for a, b in zip(xs, xs[1:])]
-        self.assertLessEqual(max(steps) - min(steps), 1)
-        for s in slots:
-            self.assertGreaterEqual(s[0], area[0] - 1)
-            self.assertLessEqual(s[0] + s[2], area[0] + area[2] + 1)
-
-    @unittest.skipUnless(MENU_U8 and os.path.exists(MENU_U8), "LYTGX_MENU_U8 not set")
     def test_text_box_text_is_inside_the_box(self):
         r = self.krect("fs_VK_textBox_a", "W_TextBox_01", "T_2l_TextBox")
         box, text = r["W_TextBox_01"], r["T_2l_TextBox"]

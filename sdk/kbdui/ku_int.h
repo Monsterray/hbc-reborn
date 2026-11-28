@@ -184,6 +184,11 @@ typedef struct {
 	int kind;              /* KU_K_* */
 	ku_press press;
 	int arg;
+	/* NULL, or the pane the button is cut to: the pointer takes it and the
+	 * D-pad sees it only inside this pane's rectangle (the strip's words in
+	 * the text area, N_prdcTextArea: the Wii Menu lets a word be pointed only
+	 * while the pointer is in the area, UITextArea::onGUIEvent). */
+	lg_pane *within;
 } ku_button;
 
 /* ---- Drawing steps ------------------------------------------------------------- */
@@ -229,6 +234,9 @@ typedef struct ku_part {
 	/* A dialog: while it is modal, B calls this (it closes it, a kbd event)
 	 * instead of backspace, and +, - and 2 do nothing. NULL: not a dialog. */
 	int (*cancel)(kbdui *ui);
+	/* 1 while its buttons take no press (the strip while it scrolls: the
+	 * Menu's isInScroll lets only the pointer in and out through). NULL: never. */
+	int (*busy)(const kbdui *ui);
 } ku_part;
 
 extern const ku_part ku_part_bg, ku_part_textbox, ku_part_qwerty, ku_part_phone, ku_part_symbols,
@@ -265,6 +273,46 @@ int ku_dict_open(kbdui *ui);
 /* A toggle pressed: d is the dictionary from now on, and the dialog fades out. A kbd event. */
 int ku_dict_pick(kbdui *ui, int d);
 
+/* ---- The candidate strip's line (ku_strip.c) ------------------------------------ */
+
+/* The Wii Menu's candidate box (textinput::candidatebox::UITextArea,
+ * tiCandidateBox.cpp): the words stand on one line in the text area, each as
+ * wide as its text, a margin apart, from the first at rest (the base) moved
+ * by the scroll's offset. All in the area's units: a word's width is its
+ * text's times the Menu's widthScale (608 / the screen's width). */
+
+/* A word as the strip writes it: a leading space becomes U+E057, 3 bytes. */
+#define KU_STRIP_WORD_BYTES (KBD_WORD_BYTES + 2)
+
+typedef struct {
+	int begin, end;          /* the first and last candidate on the line, in part (mnDispBeginIdx, mnDispEndIdx) */
+	int whole;               /* the last whole one (mnDispEndCompleteIdx) */
+	float x[KBD_CANDIDATES]; /* each one's left edge from the area's left, begin..end */
+} ku_strip_line;
+
+/* CalcPaneLocate_ (tiCandidateBox.cpp:983-1106): the line of n words of
+ * widths w from candidate `base` at `offset`, in an area `area` wide with
+ * `margin` between words. While a scroll to the left runs (offset > 0) the
+ * words before the base come in from the left. */
+void ku_strip_lay(const float *w, int n, int base, float offset, float area, float margin, ku_strip_line *out);
+/* GetNextPageIdx_ and GetPrevPageIdx_ (:1194-1240): the base of the page
+ * after `base` (the word the area cuts becomes the first; a word wider than
+ * the area is a page of its own), -1 for none; and of the page before it,
+ * which ends where this one starts, 0 at the start. */
+int ku_strip_next_page(const float *w, int n, int base, float area, float margin);
+int ku_strip_prev_page(const float *w, int n, int base, float area, float margin);
+
+/* A scroll between pages: the offset goes from `from` to `to` over
+ * KU_STRIP_SCROLL_FRAMES; at the end the base moves by `diff` and the offset
+ * is 0 (StartScrollToIdx, onAnmEvent). */
+#define KU_STRIP_SCROLL_FRAMES 15
+typedef struct {
+	int on;
+	uint32_t t0;
+	float from, to;
+	int diff;
+} ku_strip_scroll;
+
 /* ---- The keyboard --------------------------------------------------------------- */
 
 struct kbdui {
@@ -296,6 +344,10 @@ struct kbdui {
 	int pt_kind;
 	char pt_name[KU_NAME];
 	int pt_tint;                 /* its kind had no Focus-IN for it: it is tinted */
+	/* When it was pointed, or A last went down on it: its pointed time (the
+	 * Menu's flight duration, GUIComponent: counted from point-in, started
+	 * again by A) runs from here. Holding A on a strip arrow repeats by it. */
+	uint32_t pt_since;
 
 	int pointer_seen;
 	float last_x, last_y;        /* the pointer: the focus follows it when it moves */
@@ -310,11 +362,20 @@ struct kbdui {
 		int tab_last;            /* the lit tab whose pose was settled, -1 for none */
 	} phone;
 	struct {
-		int first;               /* the first candidate on the line */
-		int count;               /* kbd.cands when the line was laid out */
-		int shown;               /* the words on the line now (at least 1) */
+		/* The Menu's UITextArea: the first candidate at rest (mnBaseIdx), the
+		 * scroll's offset in the area's units (mfXOffset, 0 at rest), and the
+		 * line laid out from them. */
+		int base;
+		float offset;
+		ku_strip_line line;
+		int left, right;         /* the arrows shown: set at rest only (updateDisplay) */
+		ku_strip_scroll scroll;
+		/* The list laid out: each candidate as the strip writes it and its
+		 * width in the area's units. A new list starts again at its first. */
+		int count;
+		char shown[KBD_CANDIDATES][KU_STRIP_WORD_BYTES];
+		float w[KBD_CANDIDATES];
 		int last_predict;
-		char w0[KBD_WORD_BYTES]; /* the first candidate: a new list starts again at the first */
 	} strip;
 	struct {
 		int cur;                 /* KBDUI_DICT_* in use, -1 without dicts */
@@ -350,10 +411,11 @@ void ku_hide_all(lg_layout *l, const char *const *names, int count);
 
 /* ku_focus.c */
 /* Adds the button `name` of part's layout, unless another part is modal or
- * the pane is missing. */
-void ku_button_add(kbdui *ui, int part, const char *name, int kind, ku_press press, int arg);
+ * the pane is missing: the button, or NULL. */
+ku_button *ku_button_add(kbdui *ui, int part, const char *name, int kind, ku_press press, int arg);
 void ku_button_addf(kbdui *ui, int part, const char *fmt, int i, int kind, ku_press press, int arg);
-/* The button's visual's rectangle in the plane (the layout laid out first). */
+/* The button's visual's rectangle in the plane (the layout laid out first),
+ * cut to its `within` pane's. */
 lg_rect ku_button_rect(const ku_button *b, lg_layout *l);
 /* Its centre. */
 void ku_button_centre(const ku_button *b, lg_layout *l, float *x, float *y);
@@ -388,8 +450,14 @@ void ku_box_sync(kbdui *ui, int part);
 /* part's layout, then the caret. */
 int ku_box_draw(kbdui *ui, int part, ku_op *ops, int max);
 
-/* ku_strip.c: the strip's arrows. */
-void ku_strip_page(kbdui *ui, int dir);
+/* ku_strip.c: the strip's arrows. A press scrolls a page that way when there
+ * is more to see (LayoutByNW4R::onRight/LeftPageScroll): KBD_EV_CHANGED, or
+ * KBD_EV_NONE. */
+int ku_strip_page(kbdui *ui, int dir);
+/* A held on an arrow scrolls again now (UIButton::onGUIEvent's hold, as
+ * decompiled: no scroll running, and the arrow's pointed time in frames not a
+ * multiple of 20). */
+int ku_strip_repeat(const kbdui *ui);
 
 /* The Wii's colours the files do not hold (the Menu sets them in code). */
 #define KU_FOCUS_TINT 0x8CC0FFFFu   /* a focused pane with no Focus-IN animation: light blue */

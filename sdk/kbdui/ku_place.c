@@ -24,16 +24,3 @@ void ku_place_phone(lg_layout *cp) {
 void ku_place_toolbar(lg_layout *bar) {
 	lg_scale(bar, "P_BT_cancel", 1.0f, 1.0f);
 }
-
-void ku_place_strip(lg_layout *prd) {
-	int i;
-
-	for (i = 0; i < KU_STRIP_WORDS; ++i) {
-		char nm[24];
-
-		snprintf(nm, sizeof(nm), "T_prdc_Text_%02d", i);
-		lg_place(prd, nm, KU_STRIP_LEFT + KU_STRIP_W / KU_STRIP_SLOTS * (i % KU_STRIP_SLOTS + 0.5f), 0,
-				 KU_STRIP_W / KU_STRIP_SLOTS - KU_STRIP_SLOT_PAD);
-	}
-	lg_clip(prd, "N_prdc_Texts", "N_prdcTextArea", LG_CLIP_X, LG_CLIP_RIGHT);
-}

@@ -204,6 +204,11 @@ static unsigned lines(const kbd_text *t) {
 	return n;
 }
 
+/* Part p's buttons take no press now (ku_part.busy). */
+static int busy(const kbdui *ui, int p) {
+	return parts[p]->busy && ku_part_shown(ui, p) && parts[p]->busy(ui);
+}
+
 /* An action, within what the config allows: the boards it has, the rows. */
 static int act(kbdui *ui, kbd_action a) {
 	static const struct {
@@ -224,6 +229,9 @@ static int act(kbdui *ui, kbd_action a) {
 	// The Eng button: kbd does nothing with it, the dictionary dialog opens.
 	if (a == KBD_LANGUAGE)
 		return ku_dict_open(ui);
+	// The strip does not turn on or off while it scrolls (LayoutByNW4R::startTurnOn).
+	if (a == KBD_PREDICT && busy(ui, KBDUI_PART_STRIP))
+		return KBD_EV_NONE;
 	return kbd_do(&ui->k, a, ui->now);
 }
 
@@ -240,8 +248,7 @@ static int press(kbdui *ui, int i) {
 	case KU_PRESS_CANDIDATE:
 		return kbd_pick(&ui->k, b->arg);
 	case KU_PRESS_CAND_PAGE:
-		ku_strip_page(ui, b->arg);
-		return KBD_EV_CHANGED;
+		return ku_strip_page(ui, b->arg);
 	case KU_PRESS_PHONE_MODE:
 		return kbd_set_phone_mode(&ui->k, b->arg);
 	case KU_PRESS_DICT:
@@ -376,7 +383,7 @@ int kbdui_update(kbdui *ui, const kbdui_input *in, uint32_t now) {
 		int dx, dy;
 	} dpad[] = { { KBDUI_IN_UP, 0, -1 }, { KBDUI_IN_DOWN, 0, 1 }, { KBDUI_IN_LEFT, -1, 0 }, { KBDUI_IN_RIGHT, 1, 0 } };
 	const ku_part *dialog;
-	uint32_t down;
+	uint32_t down, held;
 	int out = 0, ev, i, changed = 0;
 
 	ui->now = now;
@@ -420,8 +427,9 @@ int kbdui_update(kbdui *ui, const kbdui_input *in, uint32_t now) {
 	for (i = 0; in && i < COUNT(dpad); ++i)
 		if (in->down & dpad[i].in)
 			out |= set_focus(ui, ku_focus_step(ui, dpad[i].dx, dpad[i].dy));
-	// A dialog takes the D-pad, A and B (its cancel) only.
+	// A dialog takes the D-pad, A and B (its cancel) only, and nothing of its repeats.
 	down = !in ? 0 : dialog ? in->down & (KBDUI_IN_A | KBDUI_IN_B) : in->down;
+	held = !in || dialog ? 0 : in->held;
 	if (dialog && (down & KBDUI_IN_B)) {
 		ev = merge(ev, dialog->cancel(ui));
 		down &= ~(uint32_t) KBDUI_IN_A;   // closing: nothing more to press
@@ -440,6 +448,15 @@ int kbdui_update(kbdui *ui, const kbdui_input *in, uint32_t now) {
 	if (down & KBDUI_IN_MINUS)
 		ev = merge(ev, act(ui, KBD_NEXT_WORD));
 	if ((down & KBDUI_IN_A) && ui->focus >= 0) {
+		// A on the pointed pane starts its pointed time again (GUIComponent::onTrig).
+		ui->pt_since = now;
+		if (!busy(ui, ui->b[ui->focus].part)) {
+			ev = merge(ev, press(ui, ui->focus));
+			out |= KBDUI_EV_PRESSED;
+		}
+	} else if ((held & KBDUI_IN_A) && ui->focus >= 0 && ui->b[ui->focus].press == KU_PRESS_CAND_PAGE &&
+			   ku_strip_repeat(ui)) {
+		// A held on a strip arrow presses it again (UIButton::onGUIEvent, tiCandidateBox.cpp:1576-1585).
 		ev = merge(ev, press(ui, ui->focus));
 		out |= KBDUI_EV_PRESSED;
 	}

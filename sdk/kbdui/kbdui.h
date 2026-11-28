@@ -33,7 +33,7 @@
 extern "C" {
 #endif
 
-#define KBDUI_VERSION "0.3.0"
+#define KBDUI_VERSION "0.4.0"
 
 /* The layouts' plane (fs_VK_*.brlyt's lyt1 size): 608 x 456 units, origin in
  * the middle, y down. The Wii Menu stretches it over the whole picture, 4:3
@@ -206,7 +206,8 @@ typedef enum {
 	KBDUI_HIDDEN_AFTER_DISAPPEAR
 } kbdui_state_t;
 
-/* Buttons pressed this frame (kbdui_input.down). The caller maps its pads. */
+/* Buttons pressed this frame (kbdui_input.down) or held down
+ * (kbdui_input.held). The caller maps its pads. */
 enum {
 	KBDUI_IN_A = 1 << 0,       /* press the focused button */
 	KBDUI_IN_B = 1 << 1,       /* backspace */
@@ -220,12 +221,16 @@ enum {
 };
 
 typedef struct {
-	uint32_t down;     /* KBDUI_IN_* */
+	uint32_t down;     /* KBDUI_IN_* that went down this frame */
 	int pointer;       /* x, y hold the pointer */
 	/* In layout units (KBDUI_W x KBDUI_H, origin in the middle, y down). A
 	 * point off the plane counts as no pointer (the focus stays), as the Wii
 	 * Menu drops a pointer outside its projection. */
 	float x, y;
+	/* KBDUI_IN_* held down this frame, those that went down too; 0 when the
+	 * caller does not track them. A held on a strip arrow scrolls on, as in
+	 * the Wii Menu; nothing else repeats. */
+	uint32_t held;
 } kbdui_input;
 
 /* What an update did (kbdui_update's result, bits). */
@@ -285,6 +290,20 @@ int kbdui_modal(const kbdui *ui);
 
 /* Animations running now, and finished since kbdui_new. */
 void kbdui_anims(const kbdui *ui, int *running, int *done);
+
+/* The candidate strip's line (candidate numbers, kbd.cand's). */
+typedef struct {
+	int count;         /* the candidates */
+	int first;         /* the first on the line at rest; a scroll moves it when it ends */
+	int last;          /* the last on the line, in part; -1 for none */
+	int whole;         /* the last whole one; -1 for none */
+	int left, right;   /* the arrows shown: there is more that way */
+	int scrolling;     /* a scroll between pages runs (15 frames) */
+	float offset;      /* the scroll's offset in the text area's units, 0 at rest */
+} kbdui_strip_info;
+
+/* 0, or -1 when the type shows no strip or the keyboard is hidden. */
+int kbdui_strip(const kbdui *ui, kbdui_strip_info *out);
 
 /* One step of what kbdui_draw does, as a PC can see it. */
 typedef struct {

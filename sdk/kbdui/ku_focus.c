@@ -21,13 +21,13 @@ static lg_pane *hit_pane(lg_layout *l, const char *name) {
 	return lg_find(l, b);
 }
 
-void ku_button_add(kbdui *ui, int part, const char *name, int kind, ku_press press, int arg) {
+ku_button *ku_button_add(kbdui *ui, int part, const char *name, int kind, ku_press press, int arg) {
 	lg_layout *l = ku_layout(ui, part);
 	lg_pane *p;
 	ku_button *b;
 
 	if ((ui->modal >= 0 && part != ui->modal) || !l || ui->n >= KU_BUTTONS || !(p = lg_find(l, name)))
-		return;
+		return NULL;
 	b = &ui->b[ui->n++];
 	b->part = part;
 	b->vis = p;
@@ -38,6 +38,8 @@ void ku_button_add(kbdui *ui, int part, const char *name, int kind, ku_press pre
 	b->kind = kind;
 	b->press = press;
 	b->arg = arg;
+	b->within = NULL;
+	return b;
 }
 
 void ku_button_addf(kbdui *ui, int part, const char *fmt, int i, int kind, ku_press press, int arg) {
@@ -48,8 +50,19 @@ void ku_button_addf(kbdui *ui, int part, const char *fmt, int i, int kind, ku_pr
 }
 
 lg_rect ku_button_rect(const ku_button *b, lg_layout *l) {
+	lg_rect r, w;
+	float x0, x1, y0, y1;
+
 	lg_relayout(l);
-	return ku_plane_rect(l, lg_pane_rect(b->vis));
+	r = ku_plane_rect(l, lg_pane_rect(b->vis));
+	if (!b->within)
+		return r;
+	w = ku_plane_rect(l, lg_pane_rect(b->within));
+	x0 = r.x > w.x ? r.x : w.x;
+	y0 = r.y > w.y ? r.y : w.y;
+	x1 = r.x + r.w < w.x + w.w ? r.x + r.w : w.x + w.w;
+	y1 = r.y + r.h < w.y + w.h ? r.y + r.h : w.y + w.h;
+	return (lg_rect) { x0, y0, x1 > x0 ? x1 - x0 : 0, y1 > y0 ? y1 - y0 : 0 };
 }
 
 void ku_button_centre(const ku_button *b, lg_layout *l, float *x, float *y) {
@@ -98,6 +111,7 @@ void ku_focus_resolve(kbdui *ui, const char *first) {
 		lg_draw_last(l, f->name);
 		ui->pt_part = f->part;
 		ui->pt_kind = f->kind;
+		ui->pt_since = ui->now;
 		snprintf(ui->pt_name, sizeof(ui->pt_name), "%s", f->name);
 	}
 	if (ui->pt_tint && ui->pt_part == f->part && !strcmp(f->name, ui->pt_name))
@@ -246,8 +260,11 @@ int ku_focus_hit(kbdui *ui, float x, float y) {
 	for (i = 0; i < KBDUI_PARTS; ++i)
 		if (ui->open[i])
 			lg_relayout(&ui->lay[i]);
-	for (i = ui->n - 1; i >= 0; --i)
-		if (lg_hit(ui->b[i].hit, x * ui->lay[ui->b[i].part].stretch, y))
+	for (i = ui->n - 1; i >= 0; --i) {
+		float sx = x * ui->lay[ui->b[i].part].stretch;
+
+		if (lg_hit(ui->b[i].hit, sx, y) && (!ui->b[i].within || lg_hit(ui->b[i].within, sx, y)))
 			return i;
+	}
 	return -1;
 }

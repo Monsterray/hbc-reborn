@@ -89,7 +89,6 @@ int main(int argc, char **argv) {
 	} else if (!strcmp(argv[1], "rect") || !strcmp(argv[1], "krect")) {
 		if (argv[1][0] == 'k') {   // with the placements sdk/kbdui makes
 			ku_place_phone(&l);
-			ku_place_strip(&l);
 			ku_place_toolbar(&l);
 		}
 		for (i = 4; i < argc; ++i) {

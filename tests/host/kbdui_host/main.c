@@ -18,6 +18,12 @@
 //     text:P:PANE what pane PANE of part P (KBDUI_PART_*) is set to show:  "text PANE "..."" (any kind of
 //                 pane, so the small layouts' empty panes show what a part writes)
 //     st:P:PANE   the animation state of pane PANE of part P:  "st PANE STATE"
+//     cands:W,W,...  the keyboard's candidates replaced (a test's list; the strip lays it out on the next update)
+//     strip       the strip's line: "strip count C first F last L whole W left L right R scrolling S offset O"
+//     hold:MS     A held (not pressed) for MS, one update each 1/60 s: "hold FRAMES starts F,..." (the frames,
+//                 from the hold's first, at which a strip scroll started; - for none), then the state
+//   kbdui_host pages AREA MARGIN W,W,...   the strip's page rule on those word widths, for each first word:
+//                 "base B next N prev P line BEGIN END WHOLE"
 //   After each token: "state S focus NAME X Y ch CH board B shift S mode M page P predict P anims R D
 //   modal M buttons N ok O dict D text "..." cands W,W,..."
 // Text metrics are a stand-in: every code point is 10 of the text pane's own units wide. Exit 2 with no
@@ -174,6 +180,26 @@ int main(int argc, char **argv) {
 		printf("\n");
 		return 0;
 	}
+	if (!strcmp(argv[1], "pages") && argc == 5) {
+		// pages AREA MARGIN W,W,...: the strip's line rule on those widths, for each base: "base B next N prev P
+		// line BEGIN END WHOLE" (ku_strip_next_page, ku_strip_prev_page, ku_strip_lay at rest)
+		float w[KBD_CANDIDATES], area = (float) atof(argv[2]), margin = (float) atof(argv[3]);
+		const char *at = argv[4];
+		int n = 0, b;
+
+		while (*at && n < KBD_CANDIDATES) {
+			w[n++] = (float) atof(at);
+			at = strchr(at, ',') ? strchr(at, ',') + 1 : at + strlen(at);
+		}
+		for (b = 0; b < n; ++b) {
+			ku_strip_line line;
+
+			ku_strip_lay(w, n, b, 0, area, margin, &line);
+			printf("base %d next %d prev %d line %d %d %d\n", b, ku_strip_next_page(w, n, b, area, margin),
+				   ku_strip_prev_page(w, n, b, area, margin), line.begin, line.end, line.whole);
+		}
+		return 0;
+	}
 	if (strcmp(argv[1], "run") || argc < 3)
 		return 2;
 	memset(&art, 0, sizeof(art));
@@ -205,7 +231,7 @@ int main(int argc, char **argv) {
 	}
 	for (i = first; i < argc; ++i) {
 		const char *a = argv[i];
-		kbdui_input in = { 0, 0, 0, 0 };
+		kbdui_input in = { 0 };
 		int r = 0;
 
 		if (!strncmp(a, "dicts:", 6)) {
@@ -245,6 +271,50 @@ int main(int argc, char **argv) {
 		} else if (!strcmp(a, "scene")) {
 			printf("scene %d\n", kbdui_scene(ui, scene_item, NULL));
 			continue;
+		} else if (!strcmp(a, "strip")) {
+			kbdui_strip_info s;
+
+			if (kbdui_strip(ui, &s))
+				printf("strip -\n");
+			else
+				printf("strip count %d first %d last %d whole %d left %d right %d scrolling %d offset %.2f\n", s.count,
+					   s.first, s.last, s.whole, s.left, s.right, s.scrolling, s.offset);
+			continue;
+		} else if (!strncmp(a, "cands:", 6)) {
+			// The keyboard's candidates replaced (the strip finds the new list on the next update).
+			kbd *k = &ui->k;
+			const char *at = a + 6;
+
+			for (k->cands = 0; *at && k->cands < KBD_CANDIDATES; ++k->cands) {
+				const char *end = strchr(at, ',');
+				size_t len = end ? (size_t) (end - at) : strlen(at);
+
+				snprintf(k->cand[k->cands].word, sizeof(k->cand[0].word), "%.*s", (int) len, at);
+				at += len + (end != NULL);
+			}
+			k->choice = 0;
+			continue;
+		} else if (!strncmp(a, "hold:", 5)) {
+			// A held (not pressed) for MS, one update a frame (1/60 s): "hold FRAMES starts F,F,..." where F
+			// counts the frames from the hold's first at which a strip scroll started.
+			int frames = atoi(a + 5) * 60 / 1000, f, starts = 0;
+			uint32_t t = now;
+
+			printf("hold %d starts ", frames);
+			for (f = 0; f < frames; ++f) {
+				kbdui_strip_info before, after;
+
+				in.held = KBDUI_IN_A;
+				now = t + (uint32_t) (f * 1000 / 60);
+				kbdui_strip(ui, &before);
+				kbdui_update(ui, &in, now);
+				kbdui_strip(ui, &after);
+				if (after.scrolling && (!before.scrolling || after.offset == 0))
+					printf("%s%d", starts++ ? "," : "", f);
+			}
+			printf("%s\n", starts ? "" : "-");
+			now += 20;
+			r = 0;
 		} else if (!strcmp(a, "nav")) {
 			nav(ui);
 			continue;
@@ -269,7 +339,7 @@ int main(int argc, char **argv) {
 					printf("error token %s\n", a);
 					return 2;
 				}
-				in.down = bits[at - keys];
+				in.down = in.held = bits[at - keys];   // a press: down and held this frame
 			}
 			r = kbdui_update(ui, &in, now);
 			now += 20;   // a frame and a bit: the next token is a later frame

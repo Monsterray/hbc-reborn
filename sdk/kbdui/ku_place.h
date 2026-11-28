@@ -12,17 +12,15 @@
 
 /* The candidate strip (fs_VK_predictInput_a): the Wii's text area
  * N_prdcTextArea is 390 units wide from x -477 in W_predictWindow's frame.
- * The words stand side by side in it; KU_STRIP_SLOTS is how many fit a page
- * when each is a slot (the arrows' step). Between two words the Menu leaves
- * a margin in the area's frame, 20 at 4:3 and 10 at 16:9
- * (textinput::UITextArea's margin, by the screen's width). */
-#define KU_STRIP_SLOTS 4
+ * The words stand side by side in it, each as wide as its text (ku_strip.c
+ * lays them out each refresh). Between two words the Menu leaves a margin in
+ * the area's frame, 20 at 4:3 and 10 at 16:9 (textinput::UITextArea's
+ * margin, by the screen's width). */
 #define KU_STRIP_LEFT -477.0f
 #define KU_STRIP_W 390.0f
 #define KU_STRIP_MARGIN_4X3 20.0f
 #define KU_STRIP_MARGIN_16X9 10.0f
 #define KU_STRIP_WORDS 20          /* T_prdc_Text_00..19: the file's ring of words */
-#define KU_STRIP_SLOT_PAD 6.0f     /* a slot's text box is this much narrower than its pitch */
 
 /* The phone pad's tabs (fs_VK_cellPhone_a, Abc/abc/ABC/123): the file has
  * them for Japanese off the left edge (N_KeyChange_all at x -239, the tabs at
@@ -42,13 +40,6 @@
 #define KU_TAB_H 54.0f
 
 void ku_place_phone(lg_layout *cp);
-
-/* The candidate words in their slots, clipped as the Menu draws them
- * (UITextArea::Draw, tiCandidateBox.cpp:1153-1192): N_prdc_Texts inside the
- * text area N_prdcTextArea across, and a word drawn on top (the pointed one,
- * lg_draw_last) inside only the area's right edge: it grows over the window
- * to the left, never under the arrows. */
-void ku_place_strip(lg_layout *prd);
 
 /* The toolbar's Cancel plate: the file stores its focus pose (scale 1.12);
  * fs_VK_toolbar_a_normal holds the rest value, 1. */

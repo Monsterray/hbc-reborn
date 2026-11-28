@@ -181,7 +181,7 @@ class KbduiTest(unittest.TestCase):
     def run_kbd(self, arc, *tokens, wide=False):
         """kbdui_host run: a list of steps, each a dict of the state after a token; scenes under "scene". wide: a
         16:9 console (the widescreen rule), else 4:3."""
-        steps, items = [], []
+        steps, items, hold = [], [], None
         for line in self.host("run", arc, *(["aspect:16x9"] if wide else []), *tokens).splitlines():
             m = STATE_RE.match(line)
             if m:
@@ -191,8 +191,19 @@ class KbduiTest(unittest.TestCase):
                               "mode": int(g[9]), "page": int(g[10]), "predict": int(g[11]), "running": int(g[12]),
                               "done": int(g[13]), "modal": int(g[14]), "buttons": int(g[15]), "ok": int(g[16]),
                               "dict": int(g[17]), "text": g[18], "cands": [] if g[19] == "-" else g[19].split(","),
-                              "scene": items})
-                items = []
+                              "scene": items, "hold": hold})
+                items, hold = [], None
+                continue
+            if line.startswith("strip ") and steps:
+                # "strip" adds no step: the line goes on the step before, as "strip" (None when there is none)
+                v = line.split()[1:]
+                steps[-1]["strip"] = None if v == ["-"] else \
+                    {k: (float(x) if k == "offset" else int(x)) for k, x in zip(v[::2], v[1::2])}
+                continue
+            if line.startswith("hold "):
+                # the hold's own step follows: its frames and the frames at which a scroll started
+                v = line.split()
+                hold = {"frames": int(v[1]), "starts": [] if v[3] == "-" else [int(f) for f in v[3].split(",")]}
                 continue
             m = ITEM_RE.match(line)
             if m:
@@ -870,9 +881,169 @@ class KbduiTest(unittest.TestCase):
                 self.assertAlmostEqual(w["rect"][2], (10 * len(w["text"]) + 4) * k, 1, (wide, w["text"]))
             for a, b in zip(words, words[1:]):
                 self.assertAlmostEqual(b["rect"][0] - (a["rect"][0] + a["rect"][2]), margin - 4 * k, 1, wide)
-        # the arrow (B_prdc_scrl_Rght) with the strip's Predict-ON pose, 34 up from the file's place
-        s = self.real("2", "p:-60:-15", "a", "p:48:20", "a", "wait:1000", "p:180:-88")
+        # the four fit the area: no arrow, so pointing at the right one's place (B_prdc_scrl_Rght with the strip's
+        # Predict-ON pose, 34 up from the file's place) leaves the focus where it was
+        s = self.real("2", "p:-60:-15", "a", "p:48:20", "a", "wait:1000", "p:180:-88", "strip")
+        self.assertEqual(s[-1]["focus"], "P_key_26")
+        self.assertEqual((s[-1]["strip"]["left"], s[-1]["strip"]["right"]), (0, 0))
+        # a longer list: the right arrow shows there
+        s = self.real("2", "wait:1000", f"cands:{','.join(self.LONG)}", "wait:20", "p:180:-88")
         self.assertEqual(s[-1]["focus"], "P_prdc_scrl_Rght")
+
+    # ---- the candidate strip's line, pages and scrolling (the Menu's UITextArea) ----
+
+    # Eight words of ten code points: 100 units each with kbdui_host's metrics (10 a code point), so at 4:3 (margin
+    # 20) a page shows three whole and cuts the fourth (0, 120, 240, 360 in a 390 area): pages start at 0, 3, 6.
+    LONG = [c * 10 for c in "abcdefgh"]
+    # Eight of 25: one whole word a page (the next starts at 270, cut), seven scrolls to the end.
+    LONGER = [c * 25 for c in "abcdefgh"]
+
+    def strip_run(self, words, *tokens, wide=False):
+        """Prediction on, the strip faded in, the candidates `words`; then the tokens. The steps from the one that
+        shows the list (with its "strip") on."""
+        return self.real("2", "wait:1000", f"cands:{','.join(words)}", "wait:20", "strip", *tokens, wide=wide)[4:]
+
+    def arrow_xy(self, words, name, *tokens, wide=False):
+        """The pointer token for the centre of a strip arrow (its rectangle in the plane) with these words, after
+        the tokens."""
+        graph = self.nav(MENU_U8, f"start:{TYPES['normal']}", "wait:20", "2", "wait:1000",
+                         f"cands:{','.join(words)}", "wait:20", *tokens, wide=wide)
+        x, y, w, h = graph[name]["rect"]
+        return f"p:{x + w / 2:.1f}:{y + h / 2:.1f}"
+
+    def test_strip_pages_follow_the_widths(self):
+        """GetNextPageIdx_ and GetPrevPageIdx_ on measured widths (an area 390 wide, margin 20): a page is as many
+        words as fit, the word the area cuts starts the next page, the page before ends where this one starts, a word
+        wider than the area is a page of its own, and a list that fits has no next page."""
+        def pages(widths):
+            out = {}
+            for line in self.host("pages", 390, 20, ",".join(map(str, widths))).splitlines():
+                v = line.split()
+                out[int(v[1])] = {"next": int(v[3]), "prev": int(v[5]), "line": tuple(map(int, v[7:10]))}
+            return out
+
+        p = pages([100] * 8)
+        self.assertEqual((p[0]["next"], p[0]["line"]), (3, (0, 3, 2)), "three whole, the fourth cut")
+        self.assertEqual((p[3]["next"], p[3]["prev"]), (6, 0))
+        self.assertEqual((p[6]["next"], p[6]["line"]), (-1, (6, 7, 7)), "the last page: both whole")
+        self.assertEqual(p[6]["prev"], 3)
+        # short words: all eight on one line (8 x 30 + 7 x 20 = 380), no page after it
+        p = pages([30] * 8)
+        self.assertEqual((p[0]["next"], p[0]["line"]), (-1, (0, 7, 7)))
+        # mixed widths: the pages follow them, not a count
+        p = pages([200, 30, 30, 30, 30, 200, 30, 30])
+        self.assertEqual(p[0]["line"], (0, 4, 3))
+        self.assertEqual(p[0]["next"], 4)
+        self.assertEqual(p[5]["prev"], 1, "back from 5: 30 x 4 and 200 fit, the 200 at 0 does not")
+        # a word wider than the area alone on its page
+        p = pages([500, 50, 50])
+        self.assertEqual((p[0]["next"], p[0]["line"]), (1, (0, 0, 0)))
+        self.assertEqual((p[1]["prev"], p[2]["prev"]), (0, 1), "the 500 does not fit beside the 50 before 2")
+
+    @REAL
+    def test_real_strip_arrows_show_only_when_there_is_more(self):
+        """The first page shows no left arrow; a page cut at the right shows the right one; the last page no right
+        one. The arrows change when a scroll ends, not while it runs (updateDisplay at the end)."""
+        right = self.arrow_xy(self.LONG, "P_prdc_scrl_Rght")
+        s = self.strip_run(self.LONG, right, "a", "strip", "wait:300", "strip")
+        first, during, after = s[0]["strip"], s[-2]["strip"], s[-1]["strip"]
+        self.assertEqual((first["first"], first["last"], first["whole"], first["left"], first["right"]), (0, 3, 2, 0, 1))
+        self.assertEqual((during["scrolling"], during["left"]), (1, 0), "the left arrow waits for the end")
+        self.assertEqual((after["first"], after["scrolling"], after["left"], after["right"]), (3, 0, 1, 1))
+        # the last page: no right arrow, and its focus goes to the last word, so the D-pad stays in the strip
+        s = self.strip_run(self.LONG, right, "a", "wait:300", "a", "wait:300", "strip")
+        last = s[-1]["strip"]
+        self.assertEqual((last["first"], last["last"], last["whole"], last["left"], last["right"]), (6, 7, 7, 1, 0))
+        self.assertEqual(s[-1]["focus"], "T_prdc_Text_07")
+        # every word fits: no arrow
+        s = self.strip_run(["ab", "cd", "ef"])
+        self.assertEqual((s[-1]["strip"]["left"], s[-1]["strip"]["right"]), (0, 0))
+
+    @REAL
+    def test_real_strip_scroll_takes_15_frames(self):
+        """A press on the right arrow slides the line a page (three words, 3 x 120) to the left over 15 frames, in
+        a straight line (util::Animation's value as decompiled), then the next page is at rest. The left arrow
+        goes back the same way."""
+        right = self.arrow_xy(self.LONG, "P_prdc_scrl_Rght")
+        # the press at T; then updates at T + 120 (7.2 frames), T + 240 (14.4) and T + 260 (15.6)
+        s = self.strip_run(self.LONG, right, "a", "wait:100", "strip", "wait:100", "strip", "wait:0", "strip")
+        mid, late, done = (x["strip"] for x in s[-3:])
+        self.assertEqual((mid["scrolling"], mid["first"]), (1, 0))
+        self.assertAlmostEqual(mid["offset"], -360 * 7.2 / 15, 1)
+        self.assertEqual(late["scrolling"], 1)
+        self.assertAlmostEqual(late["offset"], -360 * 14.4 / 15, 1)
+        self.assertEqual((done["scrolling"], done["first"], done["offset"]), (0, 3, 0.0))
+        # back: the left arrow's page ends at the right one's start
+        left = self.arrow_xy(self.LONG, "P_prdc_scrl_Left", right, "a", "wait:300")
+        s = self.strip_run(self.LONG, right, "a", "wait:300", left, "a", "wait:100", "strip", "wait:200", "strip")
+        self.assertEqual(s[-4]["focus"], "P_prdc_scrl_Left")
+        self.assertAlmostEqual(s[-2]["strip"]["offset"], 360 * 7.2 / 15, 1)
+        self.assertEqual((s[-1]["strip"]["first"], s[-1]["strip"]["left"]), (0, 0))
+        # the words slide in the area: mid-scroll the first word is partly out at the left, still cut to the area
+        s = self.strip_run(self.LONG, right, "a", "wait:20", "scene")   # 2.4 frames: offset -57.6
+        words = {it["pane"]: it for it in s[-1]["scene"] if it["pane"].startswith("T_prdc_Text_")}
+        area = words["T_prdc_Text_01"]["clip"]
+        self.assertLess(words["T_prdc_Text_00"]["rect"][0], area[0])
+        self.assertTrue(all(w["clip"] == area for w in words.values()), "every word in the area while it scrolls")
+
+    @REAL
+    def test_real_strip_pages_follow_the_aspect(self):
+        """At 16:9 the words keep their width on the screen (608 / 832 of it in the area's frame) and the margin is
+        10, so a page holds more of them: four whole and the fifth cut, against three and the fourth at 4:3."""
+        for wide, want in ((False, (0, 3, 2)), (True, (0, 4, 3))):
+            st = self.strip_run(self.LONG, wide=wide)[0]["strip"]
+            self.assertEqual((st["first"], st["last"], st["whole"]), want, wide)
+
+    @REAL
+    def test_real_strip_ignores_presses_while_it_scrolls(self):
+        """While the line scrolls, A on an arrow and the 2 button do nothing (the Menu's isInScroll)."""
+        right = self.arrow_xy(self.LONG, "P_prdc_scrl_Rght")
+        s = self.strip_run(self.LONG, right, "a", "a", "2", "wait:300", "strip")
+        self.assertEqual((s[-1]["strip"]["first"], s[-1]["predict"]), (3, 1))
+
+    @REAL
+    def test_real_strip_holding_a_repeats(self):
+        """A held on the right arrow scrolls on: each time a scroll has ended, on a frame whose pointed time (from
+        the press) is not a multiple of 20 (UIButton::onGUIEvent as decompiled). One word a page here: the press at
+        T scrolls; holding from T + 20, the next scrolls start at frames 14, 29 and 44 of the hold, each when the one
+        before has run its 15; at frame 59 the pointed time is 60 frames, so the fourth waits a frame, to 60. Without
+        the hold nothing repeats, and A held on a word does nothing."""
+        right = self.arrow_xy(self.LONGER, "P_prdc_scrl_Rght")
+        s = self.strip_run(self.LONGER, right, "a", "hold:1100", "wait:300", "strip")
+        self.assertEqual(s[-2]["hold"], {"frames": 66, "starts": [14, 29, 44, 60]})
+        self.assertEqual(s[-1]["strip"]["first"], 5)
+        s = self.strip_run(self.LONGER, right, "a", "wait:1100", "strip")
+        self.assertEqual(s[-1]["strip"]["first"], 1, "a press is one page")
+        x, y = wii_kbdtest.STRIP_WORD_XY
+        s = self.strip_run(self.LONGER, f"p:{x}:{y}", "hold:500", "strip")
+        self.assertEqual(s[-1]["focus"], "T_prdc_Text_00")
+        self.assertEqual((s[-1]["hold"]["starts"], s[-1]["strip"]["first"]), ([], 0))
+
+    @REAL
+    def test_real_strip_word_only_inside_the_text_area(self):
+        """A word is pointed only inside the text area (the Menu's mbOnTextArea): the fourth word, cut by the area's
+        right edge, is pointed on its part inside and not on its part past the edge; the D-pad sees it cut too."""
+        s = self.strip_run(self.LONG, "scene")
+        words = {it["pane"]: it for it in s[-1]["scene"] if it["pane"].startswith("T_prdc_Text_")}
+        area = words["T_prdc_Text_00"]["clip"]
+        x, y, w, h = words["T_prdc_Text_03"]["rect"]
+        edge = area[0] + area[2]
+        self.assertTrue(x < edge < x + w, "the fourth word crosses the area's right edge")
+        inside, outside = f"p:{(x + edge) / 2:.1f}:{y + h / 2:.1f}", f"p:{edge + 5:.1f}:{y + h / 2:.1f}"
+        s = self.strip_run(self.LONG, "p:-60:-15", outside, inside, outside)
+        self.assertEqual([t["focus"] for t in s[-4:]], ["P_key_15", "P_key_15", "T_prdc_Text_03", "T_prdc_Text_03"])
+        graph = self.nav(MENU_U8, f"start:{TYPES['normal']}", "wait:20", "2", "wait:1000",
+                         f"cands:{','.join(self.LONG)}", "wait:20")
+        gx, _, gw, _ = graph["T_prdc_Text_03"]["rect"]
+        self.assertAlmostEqual(gx + gw, edge, 1, "the D-pad's rectangle ends at the area's edge")
+        self.assertNotIn("T_prdc_Text_04", graph, "a word past the area is no button")
+
+    @REAL
+    def test_real_strip_space_mark_only_for_a_leading_space(self):
+        """A candidate's leading space is drawn as the font's space mark U+E057; a space inside a word stays."""
+        s = self.strip_run([" lead", "in side", "plain"], "scene")
+        texts = [it["text"] for it in s[-1]["scene"] if it["pane"].startswith("T_prdc_Text_")]
+        self.assertEqual(texts, ["lead", "in side", "plain"])
 
     @REAL
     def test_real_pointed_panes_drawn_last(self):
