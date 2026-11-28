@@ -202,7 +202,7 @@ static void refresh(kbdui *ui) {
 	ku_focus_resolve(ui, first);
 }
 
-static int set_focus(kbdui *ui, int i) {
+int ku_set_focus(kbdui *ui, int i) {
 	if (i < 0 || i >= ui->n || i == ui->focus)
 		return 0;
 	snprintf(ui->focus_name, sizeof(ui->focus_name), "%s", ui->b[i].name);
@@ -210,10 +210,13 @@ static int set_focus(kbdui *ui, int i) {
 	return KBDUI_EV_FOCUS;
 }
 
+const ku_part *ku_dialog(const kbdui *ui) {
+	return ui->modal >= 0 && parts[ui->modal]->cancel ? parts[ui->modal] : NULL;
+}
+
 /* ---- Presses ---- */
 
-/* kbd's events of one frame: OK or Cancel win over a change, a change over nothing. */
-static int merge(int a, int b) {
+int ku_merge(int a, int b) {
 	if (b == KBD_EV_OK || b == KBD_EV_CANCEL)
 		return b;
 	if (a == KBD_EV_OK || a == KBD_EV_CANCEL)
@@ -230,13 +233,11 @@ static unsigned lines(const kbd_text *t) {
 	return n;
 }
 
-/* Part p's buttons take no press now (ku_part.busy). */
-static int busy(const kbdui *ui, int p) {
+int ku_busy(const kbdui *ui, int p) {
 	return parts[p]->busy && ku_part_shown(ui, p) && parts[p]->busy(ui);
 }
 
-/* An action, within what the config allows (ku_action_allowed) and the rows. */
-static int act(kbdui *ui, kbd_action a) {
+int ku_act(kbdui *ui, kbd_action a) {
 	if (!ku_action_allowed(ui, a))
 		return KBD_EV_NONE;
 	if (a == KBD_ENTER && ui->k.multiline && ui->rows && lines(&ui->k.text) >= ui->rows)
@@ -245,12 +246,12 @@ static int act(kbdui *ui, kbd_action a) {
 	if (a == KBD_LANGUAGE)
 		return ku_dict_open(ui);
 	// The strip does not turn on or off while it scrolls (LayoutByNW4R::startTurnOn).
-	if (a == KBD_PREDICT && busy(ui, KBDUI_PART_STRIP))
+	if (a == KBD_PREDICT && ku_busy(ui, KBDUI_PART_STRIP))
 		return KBD_EV_NONE;
 	return kbd_do(&ui->k, a, ui->now);
 }
 
-static int press(kbdui *ui, int i) {
+int ku_press_button(kbdui *ui, int i, int back) {
 	const ku_button *b;
 
 	if (i < 0 || i >= ui->n)
@@ -259,7 +260,7 @@ static int press(kbdui *ui, int i) {
 	ku_pane_input(&ui->pl, ku_layout(ui, b->part), b->kind, b->name, KU_IN_PRESS, ui->now);
 	switch (b->press) {
 	case KU_PRESS_KEY:
-		return kbd_press(&ui->k, b->arg, ui->now);
+		return back ? kbd_press_back(&ui->k, b->arg, ui->now) : kbd_press(&ui->k, b->arg, ui->now);
 	case KU_PRESS_CANDIDATE:
 		return kbd_pick(&ui->k, b->arg);
 	case KU_PRESS_CAND_PAGE:
@@ -269,7 +270,7 @@ static int press(kbdui *ui, int i) {
 	case KU_PRESS_DICT:
 		return ku_dict_pick(ui, b->arg);
 	default:
-		return act(ui, (kbd_action) b->arg);
+		return ku_act(ui, (kbd_action) b->arg);
 	}
 }
 
@@ -362,6 +363,7 @@ int kbdui_start(kbdui *ui, const kbdui_setting *s, uint32_t now) {
 		}
 	ui->under = first;
 	ui->suspended = 0;
+	ku_controls_reset(ui);
 	ui->last_board = -1;
 	ui->focus = -1;
 	ui->focus_name[0] = 0;
@@ -414,9 +416,12 @@ void kbdui_stop(kbdui *ui) {
 void kbdui_suspend(kbdui *ui, int hidden) {
 	if (ui->state != KBDUI_APPEARING && ui->state != KBDUI_VISIBLE)
 		return;
-	// The Menu's deactivate and sendRelease ("no pointer, no buttons": hover and drag end).
-	if (!ui->suspended)
+	// The Menu's deactivate and sendRelease ("no pointer, no buttons": hover and drag end, and a button held
+	// as Shift or repeating is let go).
+	if (!ui->suspended) {
 		release(ui);
+		ku_controls_reset(ui);
+	}
 	ui->suspended = hidden ? KBDUI_SUSPENDED_HIDDEN : KBDUI_SUSPENDED;
 	refresh(ui);   // the focus's tint goes with it
 }
@@ -440,12 +445,6 @@ static int on_picture(float x, float y) {
 }
 
 int kbdui_update(kbdui *ui, const kbdui_input *in, uint32_t now) {
-	static const struct {
-		uint32_t in;
-		int dx, dy;
-	} dpad[] = { { KBDUI_IN_UP, 0, -1 }, { KBDUI_IN_DOWN, 0, 1 }, { KBDUI_IN_LEFT, -1, 0 }, { KBDUI_IN_RIGHT, 1, 0 } };
-	const ku_part *dialog;
-	uint32_t down, held;
 	int out = 0, ev, i, changed = 0;
 
 	ui->now = now;
@@ -482,7 +481,6 @@ int kbdui_update(kbdui *ui, const kbdui_input *in, uint32_t now) {
 		}
 		return out;
 	}
-	dialog = ui->modal >= 0 && parts[ui->modal]->cancel ? parts[ui->modal] : NULL;
 
 	// The pointer moves the focus when it moves. Off the picture there is none, and the focus stays (the
 	// Wii Menu drops a point outside its projection rect: ipl::keyboard::Manager's input).
@@ -492,44 +490,10 @@ int kbdui_update(kbdui *ui, const kbdui_input *in, uint32_t now) {
 		ui->pointer_seen = 1;
 		ui->last_x = in->x;
 		ui->last_y = in->y;
-		out |= set_focus(ui, ku_focus_hit(ui, in->x, in->y));
+		out |= ku_set_focus(ui, ku_focus_hit(ui, in->x, in->y));
 	}
-	for (i = 0; in && i < COUNT(dpad); ++i)
-		if (in->down & dpad[i].in)
-			out |= set_focus(ui, ku_focus_step(ui, dpad[i].dx, dpad[i].dy));
-	// A dialog takes the D-pad, A and B (its cancel) only, and nothing of its repeats.
-	down = !in ? 0 : dialog ? in->down & (KBDUI_IN_A | KBDUI_IN_B) : in->down;
-	held = !in || dialog ? 0 : in->held;
-	if (dialog && (down & KBDUI_IN_B)) {
-		ev = merge(ev, dialog->cancel(ui));
-		down &= ~(uint32_t) KBDUI_IN_A;   // closing: nothing more to press
-	} else if (down & KBDUI_IN_B) {
-		ev = merge(ev, act(ui, KBD_BACKSPACE));
-	}
-	if (down & KBDUI_IN_PLUS) {
-		// Our addition: on the phone pad + goes round Abc, abc, ABC (the tabs do it on the Wii).
-		if (ui->k.board == KBD_PHONE)
-			ev = merge(ev, kbd_set_phone_mode(&ui->k, ui->k.mode < KBD_MODE_UPPER ? ui->k.mode + 1 : KBD_MODE_INITIAL));
-		else
-			ev = merge(ev, act(ui, KBD_SHIFT));
-	}
-	if (down & KBDUI_IN_TWO)
-		ev = merge(ev, act(ui, KBD_PREDICT));
-	if (down & KBDUI_IN_MINUS)
-		ev = merge(ev, act(ui, KBD_NEXT_WORD));
-	if ((down & KBDUI_IN_A) && ui->focus >= 0) {
-		// A on the pointed pane starts its pointed time again (GUIComponent::onTrig).
-		ui->pt_since = now;
-		if (!busy(ui, ui->b[ui->focus].part)) {
-			ev = merge(ev, press(ui, ui->focus));
-			out |= KBDUI_EV_PRESSED;
-		}
-	} else if ((held & KBDUI_IN_A) && ui->focus >= 0 && ui->b[ui->focus].press == KU_PRESS_CAND_PAGE &&
-			   ku_strip_repeat(ui)) {
-		// A held on a strip arrow presses it again (UIButton::onGUIEvent, tiCandidateBox.cpp:1576-1585).
-		ev = merge(ev, press(ui, ui->focus));
-		out |= KBDUI_EV_PRESSED;
-	}
+	// The buttons, by the setting's controls (or a dialog's).
+	out |= ku_controls_run(ui, in, &ev);
 	if (ev == KBD_EV_OK || ev == KBD_EV_CANCEL) {
 		kbdui_close(ui, ev == KBD_EV_OK);
 		out |= KBDUI_EV_STATE;

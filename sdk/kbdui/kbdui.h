@@ -8,7 +8,7 @@
  *   kbdui_art_load, kbdui_lexicon_load    the files from the SD card (ku_files.c)
  *   kbdui_new                             the layouts opened on the art
  *   kbdui_preset_set                      a field's rules the Wii Menu's callers use (a Mii's name, a PIN)
- *   kbdui_start                           a setting: the type, the text, the hint, the rules, the memo
+ *   kbdui_start                           a setting: the type, the controls, the text, the hint, the rules, the memo
  *   kbdui_update                          each frame: the buttons and the pointer
  *   kbdui_draw                            each frame, in the caller's GX frame
  *   kbdui_suspend, kbdui_resume           no input (and not drawn) while the app shows a dialog
@@ -35,7 +35,7 @@
 extern "C" {
 #endif
 
-#define KBDUI_VERSION "0.5.0"
+#define KBDUI_VERSION "0.6.0"
 
 /* The layouts' plane (fs_VK_*.brlyt's lyt1 size): 608 x 456 units, origin in
  * the middle, y down. The Wii Menu stretches it over the whole picture, 4:3
@@ -180,6 +180,9 @@ typedef struct {
 	uint8_t secret;        /* nothing learned; the text shown masked, a '*' a character */
 	uint8_t rows;          /* the default row limit, 0 for none */
 	uint8_t board_switch;  /* the toolbar's QWERTY / phone pad buttons */
+	/* The Wii Menu's controls: Right at the end of the text types a space
+	 * (the Menu's mbRightWithSpace, set for its letter configs only). */
+	uint8_t space_by_right;
 	const char *cancel;    /* the toolbar's cancel button's label ("Back", "Quit") */
 	/* What APPEARING and DISAPPEARING play; each state ends when its
 	 * animations have. NULL: none, the state lasts one update. */
@@ -227,8 +230,25 @@ enum {
 	KBDUI_RULE_SECRET = 1 << 2       /* the text shown masked, and NO_PREDICT's rule (a password) */
 };
 
+/* What the Wii Remote's buttons do (kbdui_setting.controls; README.md's
+ * Controls has the whole table). A dialog (the dictionary dialog) takes the
+ * D-pad, A and B (its cancel) the same way under both. */
+typedef enum {
+	/* kbdui's own: the D-pad moves the focus, B is backspace, + shift (on the
+	 * phone pad Abc -> abc -> ABC), - the next T9 word, 2 prediction. */
+	KBDUI_CONTROLS_KBDUI,
+	/* The Wii Menu's: the D-pad moves the caret (Right at a letter's end types
+	 * a space), - is backspace, both repeating while held; B held is Shift on
+	 * QWERTY, and B on a phone key goes back through its letters. The pointer
+	 * alone moves the focus; + and 2 do nothing. While the symbols window is
+	 * open the text takes no button (the Menu feeds it only with no window
+	 * open): the D-pad moves the focus in the window, as in a dialog. */
+	KBDUI_CONTROLS_MENU
+} kbdui_controls;
+
 typedef struct {
 	kbdui_type type;
+	kbdui_controls controls;       /* 0: kbdui's own */
 	const char *initial;           /* UTF-8, NULL for none */
 	/* Shown greyed in the box while the text is empty (the Wii Menu's title
 	 * text: the parental PIN's "no PIN" line), UTF-8, NULL for none; copied
@@ -273,14 +293,15 @@ typedef enum {
 } kbdui_state_t;
 
 /* Buttons pressed this frame (kbdui_input.down) or held down
- * (kbdui_input.held). The caller maps its pads. */
+ * (kbdui_input.held). The caller maps its pads. What each does, under
+ * kbdui's controls / the Wii Menu's (kbdui_setting.controls): */
 enum {
-	KBDUI_IN_A = 1 << 0,       /* press the focused button */
-	KBDUI_IN_B = 1 << 1,       /* backspace */
-	KBDUI_IN_PLUS = 1 << 2,    /* shift; on the phone pad, Abc -> abc -> ABC */
-	KBDUI_IN_MINUS = 1 << 3,   /* T9: the next candidate */
-	KBDUI_IN_TWO = 1 << 4,     /* prediction on or off */
-	KBDUI_IN_UP = 1 << 5,
+	KBDUI_IN_A = 1 << 0,       /* press the focused button / the same */
+	KBDUI_IN_B = 1 << 1,       /* backspace / held: Shift on QWERTY; on a phone key, its letters backward */
+	KBDUI_IN_PLUS = 1 << 2,    /* shift; on the phone pad, Abc -> abc -> ABC / nothing */
+	KBDUI_IN_MINUS = 1 << 3,   /* T9: the next candidate / backspace */
+	KBDUI_IN_TWO = 1 << 4,     /* prediction on or off / nothing */
+	KBDUI_IN_UP = 1 << 5,      /* the D-pad: the focus / the caret (Up, Down: a line) */
 	KBDUI_IN_DOWN = 1 << 6,
 	KBDUI_IN_LEFT = 1 << 7,
 	KBDUI_IN_RIGHT = 1 << 8
@@ -295,7 +316,10 @@ typedef struct {
 	float x, y;
 	/* KBDUI_IN_* held down this frame, those that went down too; 0 when the
 	 * caller does not track them. A held on a strip arrow scrolls on, as in
-	 * the Wii Menu; nothing else repeats. */
+	 * the Wii Menu. Under the Menu's controls the D-pad and - repeat (after
+	 * 29 frames, then every 9) and B held is Shift. A button counts as held
+	 * only after it went down while the keyboard took input, and not across
+	 * a dialog's opening or closing. */
 	uint32_t held;
 } kbdui_input;
 

@@ -233,8 +233,9 @@ typedef struct ku_part {
 	/* Each VISIBLE update while shown, after the animations: 1 when what it
 	 * shows changed (its own fade ended), and a refresh follows. NULL: none. */
 	int (*tick)(kbdui *ui);
-	/* A dialog: while it is modal, B calls this (it closes it, a kbd event)
-	 * instead of backspace, and +, - and 2 do nothing. NULL: not a dialog. */
+	/* A dialog: while it is modal, B calls this (it closes it, a kbd event),
+	 * and besides only the D-pad (the focus) and A do anything, under either
+	 * controls (ku_controls.c's dialog table). NULL: not a dialog. */
 	int (*cancel)(kbdui *ui);
 	/* 1 while its buttons take no press (the strip while it scrolls: the
 	 * Menu's isInScroll lets only the pointer in and out through). NULL: never. */
@@ -315,6 +316,19 @@ typedef struct {
 	int diff;
 } ku_strip_scroll;
 
+/* ---- Controls (ku_controls.c) ------------------------------------------------------ */
+
+/* A row of a controls table: a button, when it acts, and the command. */
+typedef struct ku_control ku_control;
+
+/* The KBDUI_IN_* bits the controls follow (a repeat's clock each). */
+#define KU_BUTTON_BITS 16
+
+/* The Wii Menu's key repeat (inputform's updateRepeatInput): a held button
+ * acts again 29 frames after it went down, then every 9 (483 ms, 150 ms). */
+#define KU_REPEAT_FIRST 29
+#define KU_REPEAT_NEXT 9
+
 /* ---- The keyboard --------------------------------------------------------------- */
 
 struct kbdui {
@@ -359,6 +373,16 @@ struct kbdui {
 
 	int pointer_seen;
 	float last_x, last_y;        /* the pointer: the focus follows it when it moves */
+
+	/* The buttons (ku_controls.c): the table in charge, the buttons that went
+	 * down under it and are still held, and each one's repeat clock: when it
+	 * went down and the repeats since. */
+	struct {
+		const ku_control *table;
+		uint32_t armed;
+		uint32_t down_at[KU_BUTTON_BITS];
+		uint16_t repeats[KU_BUTTON_BITS];
+	} ctl;
 
 	ku_player pl;
 
@@ -409,8 +433,30 @@ void ku_memo_take(kbdui *ui);
  * user's choice is kept for a keyboard that has one). */
 int ku_memo_predicts(const kbdui *ui);
 
+/* ku_controls.c: one frame's buttons (in may be NULL) by the table of the
+ * setting's controls, or the dialog's while one is modal (under the Menu's,
+ * while any window is, the symbols window too): the KBDUI_EV_*
+ * bits of what it did (the focus moved, a button pressed), and kbd's event
+ * merged into *ev. */
+int ku_controls_run(kbdui *ui, const kbdui_input *in, int *ev);
+/* Every button counts as up again (no repeat, no held Shift): a start, a suspend. */
+void ku_controls_reset(kbdui *ui);
+
 /* ku_core.c */
 lg_layout *ku_layout(kbdui *ui, int part);
+/* kbd's events of one frame merged: OK or Cancel win over a change, a change over nothing. */
+int ku_merge(int a, int b);
+/* Action a, within what the config allows (ku_action_allowed) and the row limit: a kbd event. */
+int ku_act(kbdui *ui, kbd_action a);
+/* Presses button i (its Pushed animation, then what it does): a kbd event. back: a key pressed
+ * the other way (kbd_press_back). */
+int ku_press_button(kbdui *ui, int i, int back);
+/* Part p's buttons take no press now (ku_part.busy). */
+int ku_busy(const kbdui *ui, int p);
+/* The focus to button i (a refresh): KBDUI_EV_FOCUS, or 0 when it is already there or there is none. */
+int ku_set_focus(kbdui *ui, int i);
+/* The modal part when it is a dialog (it has a cancel), else NULL. */
+const ku_part *ku_dialog(const kbdui *ui);
 /* The config lets action a do something here: a board it allows, the
  * dictionary dialog, prediction. A part leaves out (and hides) the buttons
  * of actions it does not. */

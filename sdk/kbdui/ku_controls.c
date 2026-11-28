@@ -1,0 +1,265 @@
+/*
+ * ku_controls.c - what the Wii Remote's buttons do (kbdui_setting.controls):
+ * kbdui's own controls, the Wii Menu's, and a dialog's. Each is a table of
+ * rows {button, when, command}, run in order each frame; one switch carries
+ * the commands out. Public domain.
+ *
+ * The Wii Menu's, from the 4.3U Menu's code (README.md's Controls):
+ * inputform::LayoutByNW4R::updateInput (the D-pad moves the caret),
+ * updateInputCommon (Minus is backspace), updateRepeatInput (the D-pad and
+ * Minus repeat), pctype::LayoutByNW4R::updateInput (B held is Shift on
+ * QWERTY) and cellphonetype::EventHandler::onTiEvent (B on a phone key steps
+ * back through its letters).
+ */
+
+#include <string.h>
+
+#include "ku_int.h"
+
+/* When a row acts. */
+enum {
+	KU_ON_DOWN,      /* the frame its button goes down */
+	KU_ON_REPEAT,    /* that frame, then while held: KU_REPEAT_FIRST frames on, then every KU_REPEAT_NEXT */
+	KU_ON_HELD       /* every frame, told whether the button is held (to see its release too) */
+};
+
+typedef enum {
+	KU_CMD_FOCUS_UP, KU_CMD_FOCUS_DOWN, KU_CMD_FOCUS_LEFT, KU_CMD_FOCUS_RIGHT,
+	KU_CMD_CARET_UP, KU_CMD_CARET_DOWN, KU_CMD_CARET_LEFT, KU_CMD_CARET_RIGHT,
+	KU_CMD_PRESS,          /* the focused button */
+	KU_CMD_PRESS_BACK,     /* the focused phone key the other way (kbd_press_back) */
+	KU_CMD_ARROW_REPEAT,   /* held (not down) on a strip arrow: it scrolls on */
+	KU_CMD_BACKSPACE,
+	KU_CMD_SHIFT,          /* Shift; on the phone pad the next tab of Abc, abc, ABC */
+	KU_CMD_HOLD_SHIFT,     /* held on QWERTY: Shift while held (kbd_hold_shift) */
+	KU_CMD_PREDICT,
+	KU_CMD_NEXT_WORD,
+	KU_CMD_CANCEL          /* the dialog's cancel: the frame's buttons end there */
+} ku_cmd;
+
+struct ku_control {
+	uint32_t button;       /* one KBDUI_IN_* bit; 0 ends a table */
+	uint8_t when;          /* KU_ON_*; a button has at most one KU_ON_REPEAT row */
+	uint8_t cmd;           /* ku_cmd */
+};
+
+/* kbdui's own: the D-pad moves the focus; + is ours (the Menu's phone pad
+ * has its tabs), and so is the T9 word on -. */
+static const ku_control kbdui_table[] = {
+	{ KBDUI_IN_UP, KU_ON_DOWN, KU_CMD_FOCUS_UP },
+	{ KBDUI_IN_DOWN, KU_ON_DOWN, KU_CMD_FOCUS_DOWN },
+	{ KBDUI_IN_LEFT, KU_ON_DOWN, KU_CMD_FOCUS_LEFT },
+	{ KBDUI_IN_RIGHT, KU_ON_DOWN, KU_CMD_FOCUS_RIGHT },
+	{ KBDUI_IN_B, KU_ON_DOWN, KU_CMD_BACKSPACE },
+	{ KBDUI_IN_PLUS, KU_ON_DOWN, KU_CMD_SHIFT },
+	{ KBDUI_IN_TWO, KU_ON_DOWN, KU_CMD_PREDICT },
+	{ KBDUI_IN_MINUS, KU_ON_DOWN, KU_CMD_NEXT_WORD },
+	{ KBDUI_IN_A, KU_ON_DOWN, KU_CMD_PRESS },
+	{ KBDUI_IN_A, KU_ON_HELD, KU_CMD_ARROW_REPEAT },
+	{ 0, 0, 0 },
+};
+
+/* The Wii Menu's: the pointer alone moves the focus. B held turns Shift on
+ * before A's press, so a key pressed while B is held is a capital. */
+static const ku_control menu_table[] = {
+	{ KBDUI_IN_UP, KU_ON_REPEAT, KU_CMD_CARET_UP },
+	{ KBDUI_IN_DOWN, KU_ON_REPEAT, KU_CMD_CARET_DOWN },
+	{ KBDUI_IN_LEFT, KU_ON_REPEAT, KU_CMD_CARET_LEFT },
+	{ KBDUI_IN_RIGHT, KU_ON_REPEAT, KU_CMD_CARET_RIGHT },
+	{ KBDUI_IN_MINUS, KU_ON_REPEAT, KU_CMD_BACKSPACE },
+	{ KBDUI_IN_B, KU_ON_DOWN, KU_CMD_PRESS_BACK },
+	{ KBDUI_IN_B, KU_ON_HELD, KU_CMD_HOLD_SHIFT },
+	{ KBDUI_IN_A, KU_ON_DOWN, KU_CMD_PRESS },
+	{ KBDUI_IN_A, KU_ON_HELD, KU_CMD_ARROW_REPEAT },
+	{ 0, 0, 0 },
+};
+
+/* A dialog (the dictionary dialog) under either controls, and under the
+ * Menu's any window over the board (the symbols window): the D-pad between
+ * its buttons, B its cancel (if it has one), A a press; nothing repeats. */
+static const ku_control dialog_table[] = {
+	{ KBDUI_IN_UP, KU_ON_DOWN, KU_CMD_FOCUS_UP },
+	{ KBDUI_IN_DOWN, KU_ON_DOWN, KU_CMD_FOCUS_DOWN },
+	{ KBDUI_IN_LEFT, KU_ON_DOWN, KU_CMD_FOCUS_LEFT },
+	{ KBDUI_IN_RIGHT, KU_ON_DOWN, KU_CMD_FOCUS_RIGHT },
+	{ KBDUI_IN_B, KU_ON_DOWN, KU_CMD_CANCEL },
+	{ KBDUI_IN_A, KU_ON_DOWN, KU_CMD_PRESS },
+	{ 0, 0, 0 },
+};
+
+/* One frame's run of a table. */
+typedef struct {
+	kbdui *ui;
+	int ev;                /* kbd's event so far (ku_merge) */
+	int out;               /* KBDUI_EV_* */
+	int stop;              /* the rest of the table does not run */
+} frame;
+
+static int bit_of(uint32_t button) {
+	int i = 0;
+
+	while (button > 1) {
+		button >>= 1;
+		++i;
+	}
+	return i;
+}
+
+/* A KU_ON_REPEAT row's button acts again now: KU_REPEAT_FIRST frames after it
+ * went down, then every KU_REPEAT_NEXT. A late frame acts once, not once for
+ * each repeat it missed. */
+static int repeats_now(kbdui *ui, int bit) {
+	int frames = (int) ((ui->now - ui->ctl.down_at[bit]) * KU_FRAMES_PER_MS);
+
+	if (frames < KU_REPEAT_FIRST + KU_REPEAT_NEXT * ui->ctl.repeats[bit])
+		return 0;
+	ui->ctl.repeats[bit] = (uint16_t) ((frames - KU_REPEAT_FIRST) / KU_REPEAT_NEXT + 1);
+	return 1;
+}
+
+static void kbd_event(frame *f, int ev) {
+	f->ev = ku_merge(f->ev, ev);
+}
+
+/* Presses the focused button (back: the other way); A or B on the pointed pane
+ * starts its pointed time again (GUIComponent::onTrig). */
+static void press_focus(frame *f, int back) {
+	kbdui *ui = f->ui;
+
+	ui->pt_since = ui->now;
+	if (ku_busy(ui, ui->b[ui->focus].part))
+		return;
+	kbd_event(f, ku_press_button(ui, ui->focus, back));
+	f->out |= KBDUI_EV_PRESSED;
+}
+
+/* The Menu's Right: the caret right, or at the end of a letter (with nothing
+ * being formed) a space; inside a phone pad's letter or word it settles it
+ * (the Menu's onHKBCtrlCode(32) is not traced). */
+static int caret_right(kbdui *ui) {
+	const kbd *k = &ui->k;
+
+	if (ui->cfg->space_by_right && !k->composing && k->text.cursor == k->text.len)
+		return ku_act(ui, KBD_SPACE);
+	return ku_act(ui, KBD_RIGHT);
+}
+
+/* Command cmd of a row: held and down say what its button does this frame. */
+static void run(frame *f, ku_cmd cmd, int held, int down) {
+	static const int step[4][2] = { { 0, -1 }, { 0, 1 }, { -1, 0 }, { 1, 0 } };
+	kbdui *ui = f->ui;
+	const ku_button *b = ui->focus >= 0 ? &ui->b[ui->focus] : NULL;
+
+	switch (cmd) {
+	case KU_CMD_FOCUS_UP:
+	case KU_CMD_FOCUS_DOWN:
+	case KU_CMD_FOCUS_LEFT:
+	case KU_CMD_FOCUS_RIGHT:
+		f->out |= ku_set_focus(ui, ku_focus_step(ui, step[cmd - KU_CMD_FOCUS_UP][0], step[cmd - KU_CMD_FOCUS_UP][1]));
+		break;
+	case KU_CMD_CARET_UP:
+	case KU_CMD_CARET_DOWN:
+		// By the text's lines; nothing while a letter or a word is being formed (the Menu's Zi composition).
+		if (!ui->k.composing)
+			kbd_event(f, ku_act(ui, cmd == KU_CMD_CARET_UP ? KBD_UP : KBD_DOWN));
+		break;
+	case KU_CMD_CARET_LEFT:
+		kbd_event(f, ku_act(ui, KBD_LEFT));
+		break;
+	case KU_CMD_CARET_RIGHT:
+		kbd_event(f, caret_right(ui));
+		break;
+	case KU_CMD_PRESS:
+		if (b)
+			press_focus(f, 0);
+		break;
+	case KU_CMD_PRESS_BACK:
+		// Only the phone pad's typing keys (the Menu's B_CPkey_00..11); on QWERTY B is Shift, not a press.
+		if (b && b->part == KBDUI_PART_PHONE && b->press == KU_PRESS_KEY)
+			press_focus(f, 1);
+		break;
+	case KU_CMD_ARROW_REPEAT:
+		// A held on a strip arrow presses it again (UIButton::onGUIEvent, tiCandidateBox.cpp:1576-1585).
+		if (held && !down && b && b->press == KU_PRESS_CAND_PAGE && ku_strip_repeat(ui)) {
+			kbd_event(f, ku_press_button(ui, ui->focus, 0));
+			f->out |= KBDUI_EV_PRESSED;
+		}
+		break;
+	case KU_CMD_BACKSPACE:
+		kbd_event(f, ku_act(ui, KBD_BACKSPACE));
+		break;
+	case KU_CMD_SHIFT:
+		// Our addition: on the phone pad + goes round Abc, abc, ABC (the tabs do it on the Wii).
+		if (ui->k.board == KBD_PHONE)
+			kbd_event(f, kbd_set_phone_mode(&ui->k, ui->k.mode < KBD_MODE_UPPER ? ui->k.mode + 1 : KBD_MODE_INITIAL));
+		else
+			kbd_event(f, ku_act(ui, KBD_SHIFT));
+		break;
+	case KU_CMD_HOLD_SHIFT:
+		// Let go, or no longer on QWERTY (the symbols window, the phone pad): Shift goes off.
+		kbd_event(f, kbd_hold_shift(&ui->k, held && ui->k.board == KBD_QWERTY && ku_action_allowed(ui, KBD_SHIFT)));
+		break;
+	case KU_CMD_PREDICT:
+		kbd_event(f, ku_act(ui, KBD_PREDICT));
+		break;
+	case KU_CMD_NEXT_WORD:
+		kbd_event(f, ku_act(ui, KBD_NEXT_WORD));
+		break;
+	case KU_CMD_CANCEL:
+		if (ku_dialog(ui)) {
+			kbd_event(f, ku_dialog(ui)->cancel(ui));
+			f->stop = 1;   // closing: nothing more to press
+		}
+		break;
+	}
+}
+
+void ku_controls_reset(kbdui *ui) {
+	memset(&ui->ctl, 0, sizeof(ui->ctl));
+	kbd_hold_shift(&ui->k, 0);
+}
+
+int ku_controls_run(kbdui *ui, const kbdui_input *in, int *ev) {
+	const ku_control *table, *c;
+	uint32_t down = in ? in->down : 0, held = in ? in->held | in->down : 0;
+	frame f = { ui, *ev, 0, 0 };
+	int i;
+
+	// The Menu feeds its text only with no window open over the board (EditMemoState::updateInput): under its
+	// controls the symbols window takes the dialog's table too (its B cancels nothing).
+	if (ku_dialog(ui) || (ui->modal >= 0 && ui->set.controls == KBDUI_CONTROLS_MENU))
+		table = dialog_table;
+	else
+		table = ui->set.controls == KBDUI_CONTROLS_MENU ? menu_table : kbdui_table;
+	// Another table takes over (a dialog opens or closes): what was held under the last one is let go.
+	if (table != ui->ctl.table) {
+		ui->ctl.table = table;
+		ui->ctl.armed = 0;
+		kbd_event(&f, kbd_hold_shift(&ui->k, 0));
+	}
+	ui->ctl.armed = (ui->ctl.armed & held) | down;
+	for (i = 0; i < KU_BUTTON_BITS; ++i)
+		if (down & (1u << i)) {
+			ui->ctl.down_at[i] = ui->now;
+			ui->ctl.repeats[i] = 0;
+		}
+	for (c = table; c->button && !f.stop; ++c) {
+		int is_down = (down & c->button) != 0, is_held = (ui->ctl.armed & c->button) != 0;
+
+		switch (c->when) {
+		case KU_ON_DOWN:
+			if (is_down)
+				run(&f, (ku_cmd) c->cmd, 1, 1);
+			break;
+		case KU_ON_REPEAT:
+			if (is_down || (is_held && repeats_now(ui, bit_of(c->button))))
+				run(&f, (ku_cmd) c->cmd, 1, is_down);
+			break;
+		default:
+			run(&f, (ku_cmd) c->cmd, is_held, is_down);
+			break;
+		}
+	}
+	*ev = f.ev;
+	return f.out;
+}

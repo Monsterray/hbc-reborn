@@ -33,8 +33,10 @@
 /* No appear or disappear animations yet: the keyboard opens and closes at
  * once, as the keyboard test always has (README.md's to-do list). */
 static const kbdui_config configs[KBDUI_TYPES] = {
+	// Right types a space at the end of a letter only (Base::init and configLetter set mbRightWithSpace;
+	// configNormalWithoutLineFeed, configNumeric and the rest clear it).
 	[KBDUI_LETTER] = { .parts = LETTER_PARTS, .boards = LETTER_BOARDS, .first = KBD_QWERTY, .linefeed = 1,
-		.board_switch = 1, .cancel = CANCEL_LETTER },
+		.board_switch = 1, .space_by_right = 1, .cancel = CANCEL_LETTER },
 	[KBDUI_NORMAL_WITHOUT_LINEFEED] = { .parts = LETTER_PARTS, .boards = LETTER_BOARDS, .first = KBD_QWERTY,
 		.board_switch = 1, .cancel = CANCEL_LETTER },
 	[KBDUI_NUMERIC] = { .parts = NUMERIC_PARTS, .boards = BOARD(KBD_DIGITS), .first = KBD_DIGITS, .digits = 1,

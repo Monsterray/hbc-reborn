@@ -1,5 +1,6 @@
 // A command-line front end to sdk/kbdui's logic for tests/host/test_kbdui.py.
-//   kbdui_host config                 each type's config: "type parts boards first linefeed digits secret rows switch"
+//   kbdui_host config                 each type's config: "type parts boards first linefeed digits secret rows switch
+//                                     space_by_right"
 //   kbdui_host kinds                  each kind and state: "kind state file|- button|toggle"
 //   kbdui_host seq KIND INPUT...      the states the transition table (ku_next) takes a pane of KIND through
 //                 from rest, one an input (press in out finished close): "STATE ..." (- for no change)
@@ -21,7 +22,10 @@
 //     hint        prints what the box's hint shows (kbdui_hint): "hint "...""
 //     learned     prints how many words are learned (four at first): "learned N"
 //     suspend:H   kbdui_suspend (H 1: hidden)    resume   kbdui_resume    (each prints the state, suspended S)
-//     u d l r a b + - 2   a button          p:X:Y   the pointer at (X, Y), layout units
+//     controls:C  the next start's controls (kbdui_controls: 0 kbdui's, 1 the Wii Menu's)
+//     u d l r a b + - 2   a button: down and held for one update          p:X:Y   the pointer at (X, Y), layout units
+//     down:K      button K goes down and stays held, through every later update (wait too), until up:K
+//     up:K        button K is let go: one update without it
 //     wait:MS     the clock MS on, one update   close   kbdui_close as Cancel   stop   kbdui_stop
 //     scene       the frame's draw steps:  "item PART PANE kind fill x y w h alpha vtx tint white clip x y w h text"
 //     nav         each button, its rectangle in the plane and where each D-pad way goes from it:
@@ -36,7 +40,8 @@
 //   kbdui_host pages AREA MARGIN W,W,...   the strip's page rule on those word widths, for each first word:
 //                 "base B next N prev P line BEGIN END WHOLE"
 //   After each token: "state S focus NAME X Y ch CH board B shift S mode M page P predict P anims R D
-//   modal M buttons N ok O dict D text "..." cands W,W,..."
+//   modal M buttons N ok O dict D cursor C layer L text "..." cands W,W,..." (cursor: kbd's, a byte offset;
+//   layer: kbd_layer)
 // Text metrics are a stand-in: every code point is 10 of the text pane's own units wide. Exit 2 with no
 // arguments.
 
@@ -90,13 +95,20 @@ static void print_state(kbdui *ui) {
 	kbdui_focus_info f;
 	int run, done, i;
 
+	char text[2 * KU_TEXT_BYTES] = "";
+	const char *t;
+	size_t at = 0;
+
+	for (t = kbdui_text(ui); *t; ++t)   // a line feed as \n: one line a state
+		at += (size_t) snprintf(text + at, sizeof(text) - at, *t == '\n' ? "\\n" : "%c", *t);
 	kbdui_anims(ui, &run, &done);
 	if (kbdui_focus(ui, &f))
 		snprintf(f.name, sizeof(f.name), "-");
 	printf("state %d focus %s %.1f %.1f ch %s board %d shift %d mode %d page %d predict %d anims %d %d modal %d "
-		   "buttons %d ok %d dict %d text \"%s\" cands ",
+		   "buttons %d ok %d dict %d cursor %u layer %d text \"%s\" cands ",
 		   kbdui_state(ui), f.name, f.x, f.y, f.ch[0] ? f.ch : "-", k->board, k->shift, k->mode, k->page, k->predict,
-		   run, done, kbdui_modal(ui), ui->n, kbdui_pressed_ok(ui), kbdui_dictionary(ui), kbdui_text(ui));
+		   run, done, kbdui_modal(ui), ui->n, kbdui_pressed_ok(ui), kbdui_dictionary(ui), (unsigned) k->text.cursor,
+		   kbd_layer(k), text);
 	for (i = 0; i < k->cands; ++i)
 		printf("%s%s", i ? "," : "", k->cand[i].word);
 	printf("%s\n", k->cands ? "" : "-");
@@ -108,6 +120,16 @@ static void scene_item(void *ctx, const kbdui_scene_item *it) {
 		   it->part, it->pane, it->kind, it->fill, it->r.x, it->r.y, it->r.w, it->r.h, it->alpha, (unsigned) it->vtx,
 		   (unsigned) it->tint, it->white[0], it->white[1], it->white[2], it->white[3], it->clip.x, it->clip.y,
 		   it->clip.w, it->clip.h, it->text);
+}
+
+// The KBDUI_IN_* bit of a button token ("u", "+", ...), 0 for none.
+static uint32_t button_bit(const char *a) {
+	static const char keys[] = "udlrab+-2";
+	static const uint32_t bits[] = { KBDUI_IN_UP, KBDUI_IN_DOWN, KBDUI_IN_LEFT, KBDUI_IN_RIGHT, KBDUI_IN_A, KBDUI_IN_B,
+		KBDUI_IN_PLUS, KBDUI_IN_MINUS, KBDUI_IN_TWO };
+	const char *at = a[0] ? strchr(keys, a[0]) : NULL;
+
+	return at && !a[1] ? bits[at - keys] : 0;
 }
 
 // Each button and where the D-pad goes from it: "nav PART NAME x y w h UP DOWN LEFT RIGHT" (the rectangle in the
@@ -144,7 +166,7 @@ int main(int argc, char **argv) {
 	kbdui_memo memo;
 	kbdui_setting next = { 0 };            // the next start's hint, rules and boards
 	kbdui *ui;
-	uint32_t now = 1000;
+	uint32_t now = 1000, holding = 0;   // holding: the buttons down:K keeps held
 	size_t n;
 	int i, t, first = 3;
 
@@ -154,8 +176,8 @@ int main(int argc, char **argv) {
 		for (t = 0; t < KBDUI_TYPES; ++t) {
 			const kbdui_config *c = kbdui_config_of((kbdui_type) t);
 
-			printf("%d %x %x %d %d %d %d %d %d\n", t, (unsigned) c->parts, (unsigned) c->boards, c->first, c->linefeed,
-				   c->digits, c->secret, c->rows, c->board_switch);
+			printf("%d %x %x %d %d %d %d %d %d %d\n", t, (unsigned) c->parts, (unsigned) c->boards, c->first,
+				   c->linefeed, c->digits, c->secret, c->rows, c->board_switch, c->space_by_right);
 		}
 		return kbdui_config_of(KBDUI_TYPES) ? 1 : 0;
 	}
@@ -261,6 +283,9 @@ int main(int argc, char **argv) {
 			continue;
 		} else if (!strncmp(a, "hint:", 5)) {
 			next.hint = a + 5;
+			continue;
+		} else if (!strncmp(a, "controls:", 9)) {
+			next.controls = (kbdui_controls) atoi(a + 9);
 			continue;
 		} else if (!strncmp(a, "rules:", 6)) {
 			if (sscanf(a + 6, "%u:%u", &next.rules, &next.boards) != 2) {
@@ -385,7 +410,7 @@ int main(int argc, char **argv) {
 			for (f = 0; f < frames; ++f) {
 				kbdui_strip_info before, after;
 
-				in.held = KBDUI_IN_A;
+				in.held = KBDUI_IN_A | holding;
 				now = t + (uint32_t) (f * 1000 / 60);
 				kbdui_strip(ui, &before);
 				kbdui_update(ui, &in, now);
@@ -404,24 +429,25 @@ int main(int argc, char **argv) {
 		} else if (!strcmp(a, "stop")) {
 			kbdui_stop(ui);
 		} else {
+			uint32_t bit = button_bit(!strncmp(a, "down:", 5) || !strncmp(a, "up:", 3) ? strchr(a, ':') + 1 : a);
+
 			if (!strncmp(a, "wait:", 5)) {
 				now += (uint32_t) atoi(a + 5);
 			} else if (!strncmp(a, "p:", 2)) {
 				in.pointer = 1;
 				in.x = (float) atof(a + 2);
 				in.y = (float) atof(strchr(a + 2, ':') + 1);
+			} else if (!bit) {
+				printf("error token %s\n", a);
+				return 2;
+			} else if (a[0] == 'u' && a[1] == 'p') {
+				holding &= ~bit;
 			} else {
-				static const char keys[] = "udlrab+-2";
-				static const uint32_t bits[] = { KBDUI_IN_UP, KBDUI_IN_DOWN, KBDUI_IN_LEFT, KBDUI_IN_RIGHT, KBDUI_IN_A,
-					KBDUI_IN_B, KBDUI_IN_PLUS, KBDUI_IN_MINUS, KBDUI_IN_TWO };
-				const char *at = strchr(keys, a[0]);
-
-				if (!at || a[1]) {
-					printf("error token %s\n", a);
-					return 2;
-				}
-				in.down = in.held = bits[at - keys];   // a press: down and held this frame
+				in.down = in.held = bit;   // a press: down and held this frame
+				if (!strncmp(a, "down:", 5))
+					holding |= bit;
 			}
+			in.held |= holding;
 			r = kbdui_update(ui, &in, now);
 			now += 20;   // a frame and a bit: the next token is a later frame
 		}

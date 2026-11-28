@@ -47,7 +47,7 @@ MENU_U8 = os.environ.get("LYTGX_MENU_U8")
 REAL = unittest.skipUnless(MENU_U8 and os.path.exists(MENU_U8), "LYTGX_MENU_U8 not set")
 
 # The library's pure files: everything but ku_gx.c and ku_files.c (libogc).
-PURE = ["ku_core", "ku_config", "ku_memo", "ku_anim", "ku_focus", "ku_place", "ku_bg", "ku_textbox", "ku_qwerty", "ku_phone",
+PURE = ["ku_core", "ku_controls", "ku_config", "ku_memo", "ku_anim", "ku_focus", "ku_place", "ku_bg", "ku_textbox", "ku_qwerty", "ku_phone",
         "ku_symbols", "ku_strip", "ku_toolbar", "ku_numbox", "ku_dict"]
 LAYOUTS = ["fs_VK_bg_a", "fs_VK_textBox_a", "fs_VK_ascii_keytop_a", "fs_VK_cellPhone_a", "fs_signWindow_a",
            "fs_VK_predictInput_a", "fs_VK_toolbar_a", "fs_prdicSelWidw_a", "fs_VK_textBox_b"]
@@ -97,7 +97,7 @@ STATES = ["hidden", "appearing", "visible", "disappearing", "hidden_after"]
 
 STATE_RE = re.compile(r"^(\S+) -> (-?\d+) state (\d) focus (\S+) (\S+) (\S+) ch (\S+) board (\d) shift (\d) mode (\d) "
                       r"page (\d+) predict (\d) anims (\d+) (\d+) modal (-?\d+) buttons (\d+) ok (\d) dict (-?\d+) "
-                      r"text \"(.*)\" cands (.*)$")
+                      r"cursor (\d+) layer (\d) text \"(.*)\" cands (.*)$")
 ITEM_RE = re.compile(r"^item (\S+) (\S+) (-?\d+) (\d) (\S+) (\S+) (\S+) (\S+) (\S+) ([0-9a-f]{8}) ([0-9a-f]{8}) "
                      r"(-?\d+),(-?\d+),(-?\d+),(-?\d+) clip (\S+) (\S+) (\S+) (\S+) \"(.*)\"$")
 
@@ -195,7 +195,8 @@ class KbduiTest(unittest.TestCase):
                               "x": float(g[4]), "y": float(g[5]), "ch": g[6], "board": int(g[7]), "shift": int(g[8]),
                               "mode": int(g[9]), "page": int(g[10]), "predict": int(g[11]), "running": int(g[12]),
                               "done": int(g[13]), "modal": int(g[14]), "buttons": int(g[15]), "ok": int(g[16]),
-                              "dict": int(g[17]), "text": g[18], "cands": [] if g[19] == "-" else g[19].split(","),
+                              "dict": int(g[17]), "cursor": int(g[18]), "layer": int(g[19]), "text": g[20],
+                              "cands": [] if g[21] == "-" else g[21].split(","),
                               "scene": items, "hold": hold})
                 items, hold = [], None
                 continue
@@ -233,6 +234,8 @@ class KbduiTest(unittest.TestCase):
         self.assertEqual(int(letter[1], 16), 0b111)   # QWERTY, symbols, phone
         self.assertEqual((letter[3], normal[3]), ("1", "0"), "a letter types line feeds; a normal field's Enter is OK")
         self.assertEqual(letter[7], "1", "the board switch")
+        self.assertEqual((letter[8], normal[8], numeric[8], pin[8]), ("1", "0", "0", "0"),
+                         "the Menu's Right types a space at the end of a letter only")
         self.assertEqual(int(numeric[0], 16) & (1 << 8), 1 << 8, "the number box")
         self.assertEqual((numeric[1], numeric[2], numeric[4]), ("8", "3", "1"), "digits only, on the digits board")
         self.assertEqual((numeric[5], pin[5], pin[6], pin[7]), ("0", "1", "1", "0"), "the PIN is secret, one row")
@@ -592,6 +595,87 @@ class KbduiTest(unittest.TestCase):
                   "wait:20"]
         for d in range(3, 9):
             self.assertEqual(self.text_of(PART_DICT, f"T_PRDC_{DICTS[d]}", *tokens), CAPTIONS[d])
+
+    # ---- the controls (kbdui_setting.controls: KBDUI_CONTROLS_KBDUI 0, KBDUI_CONTROLS_MENU 1) ----
+
+    def menu(self, *tokens, arc=None):
+        """A keyboard under the Wii Menu's controls: the steps."""
+        return self.run_kbd(arc or self.small, "controls:1", *tokens)
+
+    def test_menu_minus_deletes_and_repeats(self):
+        """The Wii Menu's controls: - is backspace; held, it deletes again 29 frames after it went down, then every
+        9 (483 ms, 150 ms), and stops when let go. Under kbdui's controls - is T9's next word: the text stays."""
+        tokens = [f"start:{TYPES['normal']}:0:abcdefghij", "wait:20", "-", "down:-", "wait:400", "wait:60", "wait:100",
+                  "wait:20", "up:-", "wait:1000"]
+        s = self.menu(*tokens)
+        self.assertEqual([x["text"] for x in s[2:]], ["abcdefghi", "abcdefgh", "abcdefgh", "abcdefg", "abcdefg", "abcdef",
+                                                      "abcdef", "abcdef"])
+        self.assertTrue(all(x["text"] == "abcdefghij" for x in self.run_kbd(self.small, *tokens)))
+
+    def test_menu_dpad_moves_the_caret(self):
+        """The Wii Menu's controls: the D-pad moves the caret, not the focus (the pointer alone moves that), and
+        repeats while held; in one line Up and Down stay. Under kbdui's controls it moves the focus."""
+        s = self.menu(f"start:{TYPES['normal']}:0:abc", "wait:20", "l", "l", "r", "down:l", "wait:500", "up:l", "u",
+                      "d")
+        self.assertEqual([x["cursor"] for x in s[2:]], [2, 1, 2, 1, 0, 0, 0, 0])
+        self.assertTrue(all(x["focus"] == "P_key_11" and x["text"] == "abc" for x in s[1:]))
+        s = self.run_kbd(self.small, f"start:{TYPES['normal']}:0:abc", "wait:20", "r")
+        self.assertEqual((s[-1]["focus"], s[-1]["cursor"]), ("P_key_12", 3))
+
+    def test_menu_up_and_down_go_by_lines(self):
+        """In a letter (line feeds) Up and Down take the caret to the line before or after, in the same column or at
+        the end of a shorter line."""
+        s = self.menu(f"start:{TYPES['letter']}:0:abc\nde", "wait:20", "u", "u", "r", "d", "d")
+        self.assertEqual(s[1]["cursor"], 6)
+        self.assertEqual([x["cursor"] for x in s[2:]], [2, 2, 3, 6, 6])
+        self.assertTrue(all(x["text"] == "abc\\nde" for x in s))
+
+    def test_menu_right_at_the_end_types_a_space_in_a_letter(self):
+        """Right at the end of the text types a space in a letter (the Menu's mbRightWithSpace), not in a one-line
+        field (configNormalWithoutLineFeed clears it)."""
+        for kind, text in (("letter", "ab "), ("normal", "ab")):
+            s = self.menu(f"start:{TYPES[kind]}:0:ab", "wait:20", "r")
+            self.assertEqual((s[-1]["text"], s[-1]["cursor"]), (text, len(text)), kind)
+
+    def test_menu_b_held_is_shift(self):
+        """The Wii Menu's controls: B held on QWERTY is Shift for every key pressed meanwhile (the Shift layer), and
+        off once let go; B itself presses nothing there. Under kbdui's controls B is backspace."""
+        s = self.menu(f"start:{TYPES['normal']}:0:x", "wait:20", "down:b", "a", "a", "up:b", "a")
+        self.assertEqual([(x["layer"], x["text"]) for x in s[2:]],
+                         [(2, "x"), (2, "xQ"), (2, "xQQ"), (0, "xQQ"), (0, "xQQq")])
+        self.assertTrue(all(x["shift"] == 0 for x in s))
+        self.assertEqual(self.run_kbd(self.small, f"start:{TYPES['normal']}:0:x", "wait:20", "b")[-1]["text"], "")
+
+    def test_menu_b_on_a_phone_key_goes_back(self):
+        """The Wii Menu's controls: B on a phone pad key steps back through its characters, from its last (key 2:
+        2, C, B), and A steps forward again. Under kbdui's controls B is backspace."""
+        tokens = ["memo:-1:1:0:2:0", f"start:{TYPES['normal']}", "wait:20", "b", "b", "b", "a"]
+        s = self.menu(*tokens)
+        self.assertEqual((s[1]["board"], s[1]["focus"], s[1]["mode"]), (PHONE, "W_CPkey_01", 0))
+        self.assertEqual([x["text"] for x in s[2:]], ["2", "C", "B", "C"])
+        self.assertTrue(all(x["text"] == "" for x in self.run_kbd(self.small, *tokens)[:-1]))
+
+    def test_menu_dialog_takes_the_dpad_and_b(self):
+        """A dialog is the same under the Wii Menu's controls: the D-pad moves its focus, B closes it (no backspace,
+        no Shift), and a B still held after it has gone is not Shift on the board under it."""
+        s = self.menu(f"dicts:0:{0b011}:-1", f"start:{TYPES['normal']}:0:ab", "wait:20", f"p:{ENG_XY[0]}:{ENG_XY[1]}",
+                      "a", "wait:20", "r", "down:b", "wait:600", "up:b")
+        self.assertEqual((s[4]["modal"], s[4]["focus"]), (PART_DICT, "P_PRDC_US_US"))
+        self.assertEqual(s[5]["focus"], "P_PRDC_US_Fre")
+        self.assertEqual(s[6]["modal"], PART_DICT, "fading out")
+        self.assertEqual((s[7]["modal"], s[7]["layer"], s[7]["dict"]), (-1, 0, 0))
+        self.assertTrue(all(x["text"] == "ab" and x["cursor"] == 2 for x in s))
+
+    @REAL
+    def test_real_menu_b_held_lights_shift(self):
+        """On the Wii's QWERTY board B held lights the Shift key (KU_LIT_TINT) and its release puts it out."""
+        s = self.menu(f"start:{TYPES['normal']}", "wait:20", "down:b", "scene", "up:b", "scene", arc=MENU_U8)
+
+        def tints(step):
+            return [it["tint"] for it in step["scene"] if it["pane"] == "P_key_SHIFT"]
+
+        self.assertEqual(tints(s[2]), ["9ce0b8ff"])
+        self.assertNotIn("9ce0b8ff", tints(s[3]))
 
     # ---- the caller's settings: the hint, suspend, presets and rules, the memo ----
 

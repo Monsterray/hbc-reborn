@@ -22,7 +22,7 @@ AR = $(PREFIX)ar
 CFLAGS = -DGEKKO -mrvl -mcpu=750 -meabi -mhard-float -O2 -std=gnu99 -Wall -Wextra \
          -I$(DEVKITPRO)/libogc/include $(EXTRA_CFLAGS)
 
-SOURCES = ku_core.c ku_config.c ku_memo.c ku_anim.c ku_focus.c ku_place.c ku_bg.c ku_textbox.c ku_numbox.c ku_qwerty.c ku_phone.c \
+SOURCES = ku_core.c ku_controls.c ku_config.c ku_memo.c ku_anim.c ku_focus.c ku_place.c ku_bg.c ku_textbox.c ku_numbox.c ku_qwerty.c ku_phone.c \
           ku_symbols.c ku_strip.c ku_toolbar.c ku_dict.c ku_gx.c ku_files.c
 OBJECTS = $(SOURCES:%.c=build/%.o)
 
