@@ -49,7 +49,16 @@ def key_xy(ch):
 
 
 def keyboard(wii):
-    return hbc.status(wii).get("keyboard", {})
+    """HBC's keyboard status. One retry after a transient network error (a
+    connect timeout while HBC is busy drawing a page slide ended a run in the
+    symbols page-2 step); a second failure still raises. Every press still
+    checks keyboard.open first (send), so a retry never presses blind."""
+    try:
+        return hbc.status(wii).get("keyboard", {})
+    except (OSError, hbc.HBCError) as exc:
+        print(f"status failed ({exc!r}), retrying once", flush=True)
+        time.sleep(2)
+        return hbc.status(wii).get("keyboard", {})
 
 
 class Closed(SystemExit):
@@ -238,7 +247,9 @@ def main():
         k = press(wii, "a", 2, want="W_othersBT_EU")
         check(k.get("board") == 1, f"the symbols button opens the symbols board ({k.get('board')})")
         snap(wii, out, "keyboard_phone_symbols.png")
-        ok = steer(wii, "P_SGNkey_next", (118, 105), None)
+        # The status reports the open window at 4/3 of the file's size: the next arrow is at x -80, y 126 in
+        # the file's units, so (-107, 168) here, on the bottom row left of Close (160, 168).
+        ok = steer(wii, "P_SGNkey_next", (-107, 168), None)
         check(ok, "steered to the symbols window's next arrow")
         if not ok:
             break

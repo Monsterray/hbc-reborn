@@ -1119,9 +1119,12 @@ static void wl_draw(void *ctx, const gfx_rect *r) {
 		if (!lg_text_caret(&wl->box, wl->font, "T_2l_TextBox", wl->caret, &c))
 			lg_fill((lg_rect) { c.x - 1, c.y, 2.5f, c.h }, WL_CURSOR);
 	}
+	// The toolbar's back panes (612x342, alpha 180: a blue glow) reach up behind the
+	// keys, so the toolbar goes first, as in the Wii: drawn over the board they
+	// washed the key plates out to about 20% opaque.
+	lg_draw(&wl->bar, wl->font);
 	lg_draw(wl->under == KBD_PHONE ? &wl->cp : &wl->asc, wl->font);
 	lg_draw(&wl->prd, wl->font);
-	lg_draw(&wl->bar, wl->font);
 	if (kt->k.board == KBD_SYMBOLS) {
 		// The window stands over the dimmed board, strip and toolbar: its Close row
 		// (y 142..194) is over the toolbar's OK button, so it is drawn last.
