@@ -78,5 +78,9 @@ desktop.ini
 # Overlay preview renders (tests/host/overlay_preview/preview.py)
 /tests/host/overlay_preview/out/
 
+# Test runs' results fetched from the bench (screenshots of the Wii Menu's
+# art, Nintendo's: never committed)
+/.runs/
+
 # --- wii-bench: the lease server's history on the homeserver ------------
 /tools/wii-bench/history/
