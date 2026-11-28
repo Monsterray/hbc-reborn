@@ -52,7 +52,7 @@ extern "C" {
 
 enum {
 	KBDUI_OK = 0,
-	KBDUI_E_FILE = -1,         /* the art or the font is missing or damaged */
+	KBDUI_E_FILE = -1,         /* the art or the font is missing or damaged; a user's file not written */
 	KBDUI_E_UNSUPPORTED = -2,  /* the type needs a part that is not built yet */
 	KBDUI_E_STATE = -3         /* start while the keyboard is in use */
 };
@@ -223,6 +223,37 @@ void kbdui_memo_default(kbdui_memo *m);
 #define KBDUI_MEMO_BYTES 8
 void kbdui_memo_pack(const kbdui_memo *m, uint8_t out[KBDUI_MEMO_BYTES]);
 int kbdui_memo_unpack(kbdui_memo *m, const uint8_t *in, size_t n);
+
+/* ---- The user's files (ku_user.c, stdio; optional) ------------------------- */
+
+/* What one user keeps from one keyboard to the next, in two files the app
+ * names: the learned words (kbd_learned's text form) and the memo's bytes.
+ * Give &learned to kbdui_lexicon_load and the setting, &memo to the setting,
+ * take kbdui_memo_get into memo after each keyboard, and save when the app
+ * is done with the keyboard (or after each one). A file is written only when
+ * what it holds changed (a word learned: learned.clock moved; a memo that
+ * packs to other bytes than the one loaded), or when it was read from the
+ * .part a cut-off save left (kbd_file_read), which the save puts in place.
+ * The rest is the load's, for the save. */
+typedef struct {
+	kbd_learned learned;
+	kbdui_memo memo;
+	char learned_path[KBD_PATH_MAX], memo_path[KBD_PATH_MAX];
+	uint32_t learned_clock;                 /* learned.clock as loaded (or last saved) */
+	uint8_t memo_loaded[KBDUI_MEMO_BYTES];  /* the memo as loaded (or last saved), packed */
+	int8_t learned_save, memo_save;         /* 1: saved even unchanged; -1: never (the file is kept) */
+} kbdui_user;
+
+/* Both files; the defaults (no words, kbdui_memo_default) for what is not
+ * there. Without a learned file of the user's own, the words come from
+ * learned_from (NULL for none: say, the file an older version shared between
+ * users), and the save gives them to the user's file once, learned_from left
+ * as it is. A file that is there but cannot be read, and a NULL or too long
+ * path, is never written. */
+void kbdui_user_load(kbdui_user *u, const char *learned_path, const char *memo_path, const char *learned_from);
+/* What changed, to the files: KBDUI_OK, or KBDUI_E_FILE when a write failed
+ * (it is tried again at the next save). */
+int kbdui_user_save(kbdui_user *u);
 
 /* A field's own rules, narrowing its type's config (kbdui_setting.rules). */
 enum {

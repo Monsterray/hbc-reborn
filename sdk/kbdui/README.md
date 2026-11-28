@@ -52,9 +52,25 @@ kbdui_stop(ui);                         // back to KBDUI_HIDDEN
 kbdui_free(ui);
 ```
 
-The library reads and writes no file but the art and the dictionaries: the
-learned words (`kbd_learned_save_file`) and the memo's bytes are the app's to
-keep. HBC's keyboard test keeps both per Wii, named by the console ID
+The keyboard reads no file but the art and the dictionaries: the learned
+words and the memo's bytes are the app's to keep. `kbdui_user` (`ku_user.c`,
+plain stdio) keeps both in two files the app names, if it likes:
+
+```c
+static kbdui_user user;                 // 27,180 bytes: not on the stack
+kbdui_user_load(&user, "sd:/myapp/learned.txt", "sd:/myapp/memo.bin", NULL);
+// setting: .learned = &user.learned, .memo = &user.memo; after each keyboard:
+kbdui_memo_get(ui, &user.memo);
+kbdui_user_save(&user);                 // writes only what changed
+```
+
+A file is written only when it changed (a word learned, a memo that packs
+to other bytes than the one loaded), whole beside it and then put in its
+place (sdk/kbd's `kbd_file_write`), so a power cut leaves the old file or the
+new one; a `.part` a cut-off save left is read and put in place. The last
+argument names a file to take the words from while the user has none of
+their own: HBC's keyboard test keeps both files per Wii, named by the console
+ID, and starts from the `learned.txt` older HBCs shared between Wiis
 (`channel/channelapp/source/kbdtest.c`).
 
 The pointer is given in layout units (`KBDUI_W` x `KBDUI_H`, origin in the
@@ -526,6 +542,7 @@ reference values without a Wii.
 | `ku_focus.c` | buttons, B_ pairing, focus, the D-pad and the pointer | yes |
 | `ku_controls.c` | what the buttons do: kbdui's, the Menu's and a dialog's tables, repeat and held | yes |
 | `ku_feedback.c` | the feedback: its queue and names, what a command asked for, the events from what it changed | yes |
+| `ku_user.c` | the user's files (`kbdui_user`): the learned words and the memo, written back when they changed | yes (stdio) |
 | `ku_place.c`, `ku_place.h` | where the panes the files lay out for another region or off the picture go (the phone pad's tabs, the toolbar's Cancel plate) and the strip's text area; the widescreen rule itself is lytgx's | yes |
 | `ku_bg.c`, `ku_textbox.c`, `ku_numbox.c`, `ku_qwerty.c`, `ku_phone.c`, `ku_symbols.c`, `ku_strip.c`, `ku_toolbar.c`, `ku_dict.c` | the parts | yes |
 | `ku_gx.c` | carries out the draw list with GX; the font's text metrics | no (libogc) |
@@ -534,7 +551,8 @@ reference values without a Wii.
 
 Tests: `tests/host/test_kbdui.py` (with `tests/host/kbdui_host/main.c`):
 configs, the state machine, which animation each event plays, the focus
-moves, the parts' placement, a scene of each board and the feedback; the real layouts when
+moves, the parts' placement, a scene of each board, the feedback and the
+user's files; the real layouts when
 `LYTGX_MENU_U8` names the unpacked `sofkeybd.ash`. The look itself is
 checked on a Wii with `tests/wii/wii_kbdtest.py`.
 

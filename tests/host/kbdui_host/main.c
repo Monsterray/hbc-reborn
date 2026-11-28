@@ -39,6 +39,9 @@
 //                 from the hold's first, at which a strip scroll started; - for none), then the state
 //     fb          the feedback (kbdui_feedback_next) drained after every start, update and close since the last
 //                 fb, oldest first: "fb NAME:ARG ..." (kbdui_feedback_name), or "fb -" for none
+//   kbdui_host user LEARNED MEMO FROM|- TOKEN...   the user's files (kbdui_user): loaded, the tokens, saved:
+//     learn:WORD (kbd_learn)  memo:D:P:PG:B:M (the memo as a keyboard leaves it)  save (a save now);
+//     "load D P PG B M WORD,..." after the load, "save R" after each save
 //   kbdui_host pages AREA MARGIN W,W,...   the strip's page rule on those word widths, for each first word:
 //                 "base B next N prev P line BEGIN END WHOLE"
 //   After each token: "state S focus NAME X Y ch CH board B shift S mode M page P predict P anims R D
@@ -167,6 +170,40 @@ static void fb_drain(kbdui *ui) {
 			at += (size_t) snprintf(fb_seen + at, sizeof(fb_seen) - at, " %s:%d", kbdui_feedback_name(fb.kind), fb.arg);
 }
 
+/* user LEARNED MEMO FROM|- TOKEN...: kbdui_user_load (FROM: the learned_from file, - for none), each token, then
+ * kbdui_user_save. Prints "load D P PG B M WORD,..." after the load and "save R" after each save. */
+static int user(int argc, char **argv) {
+	static kbdui_user u;
+	int i;
+
+	kbdui_user_load(&u, argv[2], argv[3], strcmp(argv[4], "-") ? argv[4] : NULL);
+	printf("load %d %d %d %d %d ", u.memo.dictionary, u.memo.predict, u.memo.page, u.memo.board, u.memo.mode);
+	for (i = 0; i < u.learned.count; ++i)
+		printf("%s%s", i ? "," : "", u.learned.w[i].word);
+	printf("\n");
+	for (i = 5; i < argc; ++i) {
+		const char *a = argv[i];
+
+		if (!strncmp(a, "learn:", 6)) {
+			if (kbd_learn(&u.learned, a + 6) != KBD_OK)
+				return 2;
+		} else if (!strncmp(a, "memo:", 5)) {
+			kbdui_memo *m = &u.memo;
+			int board;
+
+			if (sscanf(a + 5, "%d:%d:%d:%d:%d", &m->dictionary, &m->predict, &m->page, &board, &m->mode) != 5)
+				return 2;
+			m->board = (kbd_board) board;
+		} else if (!strcmp(a, "save")) {
+			printf("save %d\n", kbdui_user_save(&u));
+		} else {
+			return 2;
+		}
+	}
+	printf("save %d\n", kbdui_user_save(&u));
+	return 0;
+}
+
 int main(int argc, char **argv) {
 	static const char *const states[KU_STATES] = { "normal", "focus_in", "focus_out", "roll_over", "pushed",
 		"toggle_on", "toggle_off" };
@@ -186,6 +223,8 @@ int main(int argc, char **argv) {
 
 	if (argc < 2)
 		return 2;
+	if (!strcmp(argv[1], "user") && argc >= 5)
+		return user(argc, argv);
 	if (!strcmp(argv[1], "config")) {
 		for (t = 0; t < KBDUI_TYPES; ++t) {
 			const kbdui_config *c = kbdui_config_of((kbdui_type) t);

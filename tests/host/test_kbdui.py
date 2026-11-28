@@ -13,8 +13,10 @@ lg_set_aspect, kbdui_host's aspect:16x9): at 16:9 the flagged panes (labels,
 captions, titles, the number box, the toolbar's plates) are 608 / 832 as
 wide in the plane as at 4:3 while the keys are not, the pointer and the
 focus stay in the plane at both aspects, and the strip's margin follows the
-screen's width; and the events an app plays its sounds and rumble by
-(kbdui_feedback_next).
+screen's width; the events an app plays its sounds and rumble by
+(kbdui_feedback_next); and the user's files (kbdui_user): the learned words
+and the memo, from an older shared file once, from a cut-off save's .part,
+and written only when they changed.
 
 Everything but the pixels runs here (tests/host/kbdui_host/main.c on the
 library's pure files, lytgx's tree and sdk/kbd). Small layouts made here
@@ -49,7 +51,7 @@ REAL = unittest.skipUnless(MENU_U8 and os.path.exists(MENU_U8), "LYTGX_MENU_U8 n
 
 # The library's pure files: everything but ku_gx.c and ku_files.c (libogc).
 PURE = ["ku_core", "ku_controls", "ku_config", "ku_memo", "ku_anim", "ku_focus", "ku_place", "ku_bg", "ku_textbox", "ku_qwerty", "ku_phone",
-        "ku_symbols", "ku_strip", "ku_toolbar", "ku_numbox", "ku_dict", "ku_feedback"]
+        "ku_symbols", "ku_strip", "ku_toolbar", "ku_numbox", "ku_dict", "ku_feedback", "ku_user"]
 LAYOUTS = ["fs_VK_bg_a", "fs_VK_textBox_a", "fs_VK_ascii_keytop_a", "fs_VK_cellPhone_a", "fs_signWindow_a",
            "fs_VK_predictInput_a", "fs_VK_toolbar_a", "fs_prdicSelWidw_a", "fs_VK_textBox_b"]
 PART_TEXTBOX, PART_QWERTY, PART_SYMBOLS, PART_TOOLBAR, PART_DICT, PART_NUMBOX = 1, 2, 4, 6, 7, 8   # KBDUI_PART_*
@@ -980,6 +982,83 @@ class KbduiTest(unittest.TestCase):
         for blob, (unpacked, packed) in cases.items():
             out = self.host("run", self.small, f"pack:{blob}").splitlines()
             self.assertEqual(out, [f"unpack {unpacked}", f"pack {packed}"], blob)
+
+    # ---- the user's files (kbdui_user) ----
+
+    MEMO = bytes.fromhex("0103010402010000")   # dictionary 3, prediction on, page 4, the phone pad, mode 1
+    MEMO_FIELDS = "3 1 4 2 1"
+    DEFAULT_FIELDS = "-1 1 0 0 0"
+
+    def user(self, d, *tokens):
+        """kbdui_user on d/learned.txt and d/memo.bin, from d/shared.txt: (the memo loaded "D P PG B M", the words
+        loaded, the saves' results)."""
+        out = self.host("user", d / "learned.txt", d / "memo.bin", d / "shared.txt", *tokens).splitlines()
+        self.assertTrue(out[0].startswith("load "), out)
+        fields = out[0][5:].split(" ", 5)
+        saves = [int(line[5:]) for line in out[1:] if line.startswith("save ")]
+        return " ".join(fields[:5]), [w for w in fields[5].split(",") if w], saves
+
+    def user_dir(self):
+        return pathlib.Path(tempfile.mkdtemp(dir=self.dir))
+
+    def files(self, d):
+        return {p.name: p.read_bytes() for p in d.iterdir()}
+
+    def test_user_files_kept_when_unchanged(self):
+        """The user's own files are read (the older shared file is not), and with nothing changed none is written:
+        a memo the keyboard left as loaded, or a keyboard that never ran, leaves the card as it was."""
+        d = self.user_dir()
+        (d / "learned.txt").write_bytes(b"3 2 own\r\n")      # CRLF: a rewrite would give LF
+        (d / "shared.txt").write_bytes(b"1 1 shared\n")
+        (d / "memo.bin").write_bytes(self.MEMO + b"x")       # a byte past the memo: a rewrite would drop it
+        before = self.files(d)
+        self.assertEqual(self.user(d), (self.MEMO_FIELDS, ["own"], [0]))
+        self.assertEqual(self.user(d, "memo:" + self.MEMO_FIELDS.replace(" ", ":")), (self.MEMO_FIELDS, ["own"], [0]))
+        self.assertEqual(self.files(d), before)
+        empty = self.user_dir()
+        self.assertEqual(self.user(empty), (self.DEFAULT_FIELDS, [], [0]))
+        self.assertEqual(self.files(empty), {}, "no files and nothing changed: none written")
+
+    def test_user_files_from_the_shared_file_once(self):
+        """Without a learned file of the user's own the words come from the shared one and go to the user's file at
+        the save, once: the next load reads the user's file and leaves it as it is. The shared file is not
+        changed; one with no words gives nothing to write."""
+        d = self.user_dir()
+        (d / "shared.txt").write_bytes(b"2 5 hello\n1 6 world\n")
+        self.assertEqual(self.user(d), (self.DEFAULT_FIELDS, ["hello", "world"], [0]))
+        self.assertEqual(self.files(d), {"shared.txt": b"2 5 hello\n1 6 world\n",
+                                         "learned.txt": b"2 5 hello\n1 6 world\n"})
+        (d / "shared.txt").write_bytes(b"1 1 other\n")
+        (d / "learned.txt").write_bytes(b"2 5 hello\r\n1 6 world\r\n")
+        before = self.files(d)
+        self.assertEqual(self.user(d)[1], ["hello", "world"])
+        self.assertEqual(self.files(d), before, "the user's own file now: nothing moved again")
+        bare = self.user_dir()
+        (bare / "shared.txt").write_bytes(b"not a word list\n")
+        self.assertEqual(self.user(bare)[1], [])
+        self.assertEqual(sorted(self.files(bare)), ["shared.txt"])
+
+    def test_user_files_saved_when_changed(self):
+        """A word learned (learned.clock moved) writes the learned file; a memo that packs to other bytes than the one
+        loaded writes the memo, each only itself."""
+        d = self.user_dir()
+        self.assertEqual(self.user(d, "learn:zork")[2], [0])
+        self.assertEqual(self.files(d), {"learned.txt": b"1 1 zork\n"})
+        self.assertEqual(self.user(d, "memo:1:0:2:0:1")[2], [0])
+        self.assertEqual(self.files(d), {"learned.txt": b"1 1 zork\n", "memo.bin": bytes.fromhex("0101000200010000")})
+        self.assertEqual(self.user(d, "memo:" + self.DEFAULT_FIELDS.replace(" ", ":"), "learn:zork")[2], [0])
+        self.assertEqual(self.files(d), {"learned.txt": b"2 2 zork\n", "memo.bin": bytes.fromhex("01ff010000000000")})
+
+    def test_user_files_part_put_in_place(self):
+        """A save cut off between its two steps left only the .part: it is read (not the shared file) and the save
+        puts it in place, unchanged or not."""
+        d = self.user_dir()
+        (d / "learned.txt.part").write_bytes(b"4 9 parted\n")
+        (d / "memo.bin.part").write_bytes(self.MEMO)
+        (d / "shared.txt").write_bytes(b"1 1 shared\n")
+        self.assertEqual(self.user(d), (self.MEMO_FIELDS, ["parted"], [0]))
+        self.assertEqual(self.files(d), {"learned.txt": b"4 9 parted\n", "memo.bin": self.MEMO,
+                                         "shared.txt": b"1 1 shared\n"})
 
     # ---- the real keyboard ----
 
