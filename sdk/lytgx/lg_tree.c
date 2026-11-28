@@ -155,6 +155,41 @@ void lg_relayout(lg_layout *l) {
 	l->dirty = 0;
 }
 
+int lg_material_colours(const lg_layout *l, const lg_pane *p, int mat, int16_t c0[4], int16_t c1[4]) {
+	wf_material m;
+	int i;
+
+	if (mat < 0 || wf_lyt_material(&l->lyt, mat, &m) != WF_OK)
+		return -1;
+	for (i = 0; i < 4; ++i) {
+		c0[i] = (int16_t) (m.color[0] >> (24 - 8 * i) & 255);
+		c1[i] = (int16_t) (m.color[1] >> (24 - 8 * i) & 255);
+	}
+	if (p && p->an && p->an->set >> 27) {   /* an animation sets some of the colours */
+		int16_t *ch[8] = { &c0[0], &c0[1], &c0[2], &c0[3], &c1[0], &c1[1], &c1[2], &c1[3] };
+
+		for (i = 0; i < 8; ++i)
+			if (p->an->set >> (27 + i) & 1) {
+				float v = p->an->v[27 + i];
+
+				*ch[i] = (int16_t) (v < 0 ? 0 : v > 255 ? 255 : v + 0.5f);
+			}
+	}
+	return 0;
+}
+
+uint32_t lg_material_shade(const int16_t c0[4], const int16_t c1[4], uint32_t texel) {
+	uint32_t out = 0;
+	int i;
+
+	for (i = 0; i < 4; ++i) {
+		int t = (int) (texel >> (24 - 8 * i) & 255), a = c0[i], b = c1[i];
+
+		out |= (uint32_t) ((a * (255 - t) + b * t + 127) / 255) << (24 - 8 * i);
+	}
+	return out;
+}
+
 void lg_close(lg_layout *l) {
 	int i;
 

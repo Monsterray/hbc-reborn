@@ -158,27 +158,14 @@ static void quad(const lg_pane *p, float x0, float y0, float x1, float y1, const
 static const tex_slot *use_material(lg_layout *l, const lg_pane *p, int mat) {
 	wf_material m;
 	const tex_slot *t = NULL;
-	GXColorS10 c0, c1;
+	int16_t k0[4], k1[4];   /* the material's colours, lg_material_colours */
 
-	if (mat < 0 || wf_lyt_material(&l->lyt, mat, &m) != WF_OK)
+	if (mat < 0 || wf_lyt_material(&l->lyt, mat, &m) != WF_OK || lg_material_colours(l, p, mat, k0, k1) < 0)
 		return NULL;
 	if (m.textures && (t = get_tex(l, m.tex[0])))
 		load_tex(t, m.wrap_s[0], m.wrap_t[0]);
-	c0 = (GXColorS10) { m.color[0] >> 24, m.color[0] >> 16 & 255, m.color[0] >> 8 & 255, m.color[0] & 255 };
-	c1 = (GXColorS10) { m.color[1] >> 24, m.color[1] >> 16 & 255, m.color[1] >> 8 & 255, m.color[1] & 255 };
-	if (p && p->an && p->an->set >> 27) {   /* an animation sets some of the material's colours */
-		s16 *ch[8] = { &c0.r, &c0.g, &c0.b, &c0.a, &c1.r, &c1.g, &c1.b, &c1.a };
-		int i;
-
-		for (i = 0; i < 8; ++i)
-			if (p->an->set >> (27 + i) & 1) {
-				float v = p->an->v[27 + i];
-
-				*ch[i] = (s16) (v < 0 ? 0 : v > 255 ? 255 : v + 0.5f);
-			}
-	}
-	GX_SetTevColorS10(GX_TEVREG0, c0);
-	GX_SetTevColorS10(GX_TEVREG1, c1);
+	GX_SetTevColorS10(GX_TEVREG0, (GXColorS10) { k0[0], k0[1], k0[2], k0[3] });
+	GX_SetTevColorS10(GX_TEVREG1, (GXColorS10) { k1[0], k1[1], k1[2], k1[3] });
 	GX_SetNumTevStages(2);
 	if (t) {
 		GX_SetTevOrder(GX_TEVSTAGE0, GX_TEXCOORD0, GX_TEXMAP0, GX_COLORNULL);

@@ -282,6 +282,82 @@ class LytgxTest(unittest.TestCase):
         r = self.krect("fs_VK_toolbar_a", "P_BT_cancel")
         self.assertAlmostEqual(r["P_BT_cancel"][2], 172.0, delta=0.1)
 
+    @staticmethod
+    def lerp_shade(c0, c1, texel):
+        """sdk/lytgx's stage 0 as tools/lytrender.py (wii_menu_keyboards) writes it:
+        lo + (hi - lo) * texel // 255 per channel, colour and alpha."""
+        return tuple(lo + (hi - lo) * t // 255 for lo, hi, t in zip(c0, c1, texel))
+
+    def shade(self, layout, pane, anim, frame, tx, ty):
+        out = self.run_host("shade", MENU_U8, layout, pane, anim, frame, tx, ty).splitlines()
+        c = out[0].split()
+        c0, c1 = tuple(map(int, c[1:5])), tuple(map(int, c[6:10]))
+        t = out[2].split()
+        texel = tuple(int(t[1][i:i + 2], 16) for i in range(0, 8, 2))
+        shaded = tuple(int(t[3][i:i + 2], 16) for i in range(0, 8, 2))
+        return out[1].split()[1], c0, c1, texel, shaded
+
+    @unittest.skipUnless(MENU_U8 and os.path.exists(MENU_U8), "LYTGX_MENU_U8 not set")
+    def test_key_plate_material_is_opaque(self):
+        """P_key_00 (a Wii Menu key): black (138, 148, 153, alpha 0), white 255; its glass plate texture
+        fs_glassPlate_d is IA8 with alpha 255 inside the rim. The plate's colour is the grey-blue lerp and
+        its alpha is the texture's: opaque inside, clear outside the rim. (A key that shows 20% opaque on a
+        Wii was covered by the toolbar's back panes, see test_toolbar_back_is_under_the_keys.)"""
+        # texels of fs_glassPlate_d (42x34): the corner, the rim, the plate's middle and its bottom
+        for tx, ty, texel, shaded in ((0, 0, (0, 0, 0, 0), (138, 148, 153, 0)),
+                                      (21, 0, (0, 0, 0, 255), (138, 148, 153, 255)),
+                                      (21, 17, (168, 168, 168, 255), (215, 218, 220, 255)),
+                                      (21, 30, (212, 212, 212, 255), (235, 237, 238, 255))):
+            tex, c0, c1, got, out = self.shade("fs_VK_ascii_keytop_a", "P_key_00", "-", 0, tx, ty)
+            self.assertEqual(tex, "fs_glassPlate_d.tpl")
+            self.assertEqual((c0, c1), ((138, 148, 153, 0), (255, 255, 255, 255)))
+            self.assertEqual(got, texel, (tx, ty))
+            self.assertEqual(out, shaded, (tx, ty))
+            for a, b in zip(out, self.lerp_shade(c0, c1, got)):   # and the offline renderer's rounding
+                self.assertLessEqual(abs(a - b), 1)
+
+    @unittest.skipUnless(MENU_U8 and os.path.exists(MENU_U8), "LYTGX_MENU_U8 not set")
+    def test_key_focus_colour_is_lavender(self):
+        # Focus-IN takes the key's white from 255 to (224, 224, 255) over 5 frames: the Wii's lavender
+        # focused key (reference frames: about (190, 185, 215)), still opaque.
+        _, c0, c1, got, out = self.shade("fs_VK_ascii_keytop_a", "P_key_00", "fs_VK_ascii_keytop_a_Focus-IN", 5, 21, 17)
+        self.assertEqual(c1, (224, 224, 255, 255))
+        self.assertEqual(out, (195, 198, 220, 255))
+        for a, b in zip(out, self.lerp_shade(c0, c1, got)):
+            self.assertLessEqual(abs(a - b), 1)
+        # frame 0 is the rest pose
+        self.assertEqual(self.shade("fs_VK_ascii_keytop_a", "P_key_00", "fs_VK_ascii_keytop_a_Focus-IN", 0, 21, 17)[2],
+                         (255, 255, 255, 255))
+
+    @unittest.skipUnless(MENU_U8 and os.path.exists(MENU_U8), "LYTGX_MENU_U8 not set")
+    def test_toolbar_back_material(self):
+        # P_toolbar_bac_00: black (255, 255, 255, alpha 0), white (0, 182, 255, 255) and an I4 square whose
+        # intensity is 255 (alpha too): the blue glow, opaque before the vertex colour and pane alpha.
+        tex, c0, c1, got, out = self.shade("fs_VK_toolbar_a", "P_toolbar_bac_00", "-", 0, 3, 3)
+        self.assertEqual(tex, "P_common_square_8x8_00.tpl")
+        self.assertEqual((c0, c1, got, out), ((255, 255, 255, 0), (0, 182, 255, 255), (255,) * 4, (0, 182, 255, 255)))
+
+    @unittest.skipUnless(MENU_U8 and os.path.exists(MENU_U8), "LYTGX_MENU_U8 not set")
+    def test_toolbar_back_is_under_the_keys(self):
+        """The toolbar's back panes (alpha 180 and 216, blue) are 612x342 and 612x78 and reach up behind the
+        key block, so kbdtest.c draws the toolbar before the board; drawn after it they cover the keys and
+        wash their plates out to about 20% (found on lrwii, 2026-11-27)."""
+        bar = {}
+        for line in self.run_host("all", MENU_U8, "fs_VK_toolbar_a").splitlines():
+            _, _kind, name, x, y, w, h, a = line.split()
+            bar[name] = (float(x), float(y), float(w), float(h), float(a))
+        key = self.krect("fs_VK_ascii_keytop_a", "P_key_11")["P_key_11"]
+        covered = 0
+        for name in ("P_toolbar_back", "P_toolbar_bac_00"):
+            x, y, w, h, a = bar[name]
+            self.assertLess(a, 1.0 + 1e-6)
+            if y <= key[1] and key[1] + key[3] <= y + h:
+                covered += 1
+        self.assertGreaterEqual(covered, 1)
+        src = (root / "channel/channelapp/source/kbdtest.c").read_text(encoding="utf-8")
+        draw = src[src.index("static void wl_draw"):]
+        self.assertLess(draw.index("lg_draw(&wl->bar"), draw.index("lg_draw(wl->under"))
+
     @unittest.skipUnless(MENU_U8 and os.path.exists(MENU_U8), "LYTGX_MENU_U8 not set")
     def test_real_toolbar_and_textures(self):
         out = self.run_host("rect", MENU_U8, "fs_VK_toolbar_a", "B_BT_cancel", "B_BT_confirm", "B_kyChng_QWERTY",

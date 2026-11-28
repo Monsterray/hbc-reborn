@@ -101,6 +101,23 @@ void lg_relayout(lg_layout *l);
 /* The pane called name (the first, if the file reuses one), or NULL. */
 lg_pane *lg_find(const lg_layout *l, const char *name);
 
+/* A picture's colour, as the Wii shades it with no TEV stages of its own in
+ * the material (what the Wii Menu's keys, plates and buttons are): stage 0 is
+ * lerp(c0, c1, texture) for colour and alpha each, c0 the material's "black"
+ * and c1 its "white" (0..255 RGBA, s16 as the TEV registers hold them), and
+ * stage 1 multiplies by the vertex colour (pane alpha included). So a plate
+ * whose black has alpha 0 and white alpha 255 takes its alpha from the
+ * texture, and a texture of alpha 255 (the keys' glass plates) gives an
+ * opaque plate: a key that looks see-through was covered by another pane
+ * (the toolbar's back panes reach behind the keys), not shaded wrongly.
+ *
+ * lg_material_colours: material `mat` of the layout's c0 and c1 with pane p's
+ * animation over them (p may be NULL). 0, or -1 if there is no such material.
+ * lg_material_shade: stage 0 for one texel (RGBA bytes, I4 and I8 have their
+ * intensity in all four, as wf_tex_rgba gives them), in 8-bit integers. */
+int lg_material_colours(const lg_layout *l, const lg_pane *p, int mat, int16_t c0[4], int16_t c1[4]);
+uint32_t lg_material_shade(const int16_t c0[4], const int16_t c1[4], uint32_t texel);
+
 /* The pane's rectangle in the world (the bounds, if it is rotated). */
 lg_rect lg_pane_rect(const lg_pane *p);
 

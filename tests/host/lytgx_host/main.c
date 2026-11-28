@@ -5,6 +5,7 @@
 //   lytgx_host text ARC LAYOUT PANE [FILE]  the pane's text (after lg_text with FILE's UTF-8 if given)
 //   lytgx_host anim ARC LAYOUT ANIM ONLY|- FRAME PANE...   the panes with that frame of the animation shown
 //   lytgx_host tex  ARC LAYOUT              each texture: "name ok|missing|misaligned"
+//   lytgx_host shade ARC LAYOUT PANE ANIM|- FRAME TX TY   the pane's material colours and one texel of its texture through stage 0
 // ARC is an unpacked U8 archive. Exit 2 with no arguments.
 
 #include <stdint.h>
@@ -137,6 +138,56 @@ int main(int argc, char **argv) {
 				printf("%s missing\n", argv[i]);
 			}
 		}
+		lg_anim_free(a);
+		lg_anim_clear(&l);
+	} else if (!strcmp(argv[1], "shade") && argc >= 9) {
+		// shade ARC LAYOUT PANE ANIM|- FRAME TX TY: the pane's material colours (with the animation's
+		// entries of that pane at FRAME) and its first texture's texel (TX, TY) through stage 0
+		lg_pane *p = lg_find(&l, argv[4]);
+		int16_t c0[4], c1[4];
+		wf_material m;
+		wf_tex t;
+		const uint8_t *f;
+		uint32_t fn, texel = 0xFFFFFFFFu;
+		uint8_t *rgba;
+		char path[96];
+		lg_anim *a = NULL;
+		int tx = atoi(argv[7]), ty = atoi(argv[8]), mat;
+
+		if (!p || p->p.material < 0) {
+			printf("error pane\n");
+			return 1;
+		}
+		mat = p->p.material;
+		if (strcmp(argv[5], "-") && !(a = lg_anim_bind(&l, &arc, argv[5], argv[4]))) {
+			printf("error bind\n");
+			return 1;
+		}
+		if (a) {
+			lg_anim_frame(a, (float) atof(argv[6]));
+			lg_relayout(&l);
+		}
+		if (lg_material_colours(&l, p, mat, c0, c1) < 0 || wf_lyt_material(&l.lyt, mat, &m) != WF_OK) {
+			printf("error material\n");
+			return 1;
+		}
+		printf("c0 %d %d %d %d c1 %d %d %d %d\n", c0[0], c0[1], c0[2], c0[3], c1[0], c1[1], c1[2], c1[3]);
+		if (m.textures) {
+			snprintf(path, sizeof(path), "arc/timg/%s", wf_lyt_texture(&l.lyt, m.tex[0]));
+			if (wf_u8_find(&arc, path, &f, &fn) != WF_OK || wf_tpl_get(f, fn, 0, &t) != WF_OK ||
+					tx < 0 || ty < 0 || tx >= t.w || ty >= t.h || !(rgba = malloc((size_t) t.w * t.h * 4)) ||
+					wf_tex_rgba(&t, rgba, (size_t) t.w * t.h * 4) < 0) {
+				printf("error texture\n");
+				return 1;
+			}
+			texel = (uint32_t) rgba[4 * (ty * t.w + tx)] << 24 | (uint32_t) rgba[4 * (ty * t.w + tx) + 1] << 16 |
+			        (uint32_t) rgba[4 * (ty * t.w + tx) + 2] << 8 | rgba[4 * (ty * t.w + tx) + 3];
+			free(rgba);
+			printf("texture %s %ux%u fmt %u\n", wf_lyt_texture(&l.lyt, m.tex[0]), t.w, t.h, (unsigned) t.fmt);
+		} else {
+			printf("texture none\n");
+		}
+		printf("texel %08x shaded %08x\n", (unsigned) texel, (unsigned) lg_material_shade(c0, c1, texel));
 		lg_anim_free(a);
 		lg_anim_clear(&l);
 	} else if (!strcmp(argv[1], "tex")) {
