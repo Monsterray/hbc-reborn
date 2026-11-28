@@ -199,17 +199,37 @@ visual.
 
 ## Animations: one state machine for every pane
 
-Every pane animation goes through `ku_pane_event(pane, kind, event)`. The
-events are the Menu's: NORMAL, FOCUS_IN, FOCUS_OUT, PUSHED, TOGGLE_ON and
-TOGGLE_OFF. A *kind* (a letter key, a phone key, a tab, a toolbar button,
-...) is one row of a table (`ku_anim.c`): the file each event plays, and the
-pane whose entries stand for the whole family (the files animate `P_key_00`
-for every letter key). NORMAL and the toggles *settle*: the file's last
-frame is put on the pane at once, as the Menu settles a toggle. FOCUS_IN,
-FOCUS_OUT and PUSHED *play* on the caller's clock (60 frames a second); a
-finished one keeps its last values. A kind with no file for an event does
-nothing for it (a candidate word has no Pushed). A focused pane whose kind
-has no Focus-IN animation gets a flat focus tint instead.
+Every pane is in one of the Menu's states (`ku_state`): NORMAL, FOCUS_IN,
+FOCUS_OUT, ROLL_OVER, PUSHED, TOGGLE_ON and TOGGLE_OFF. Its inputs
+(`ku_input`) are the Menu's pane events: PRESS (A on it), POINT_IN and
+POINT_OUT (the focus comes and goes), FINISHED (its state's animation has
+ended), and CLOSE (OK or Cancel, the Menu's `cancelStateFocusIn`). One
+transition table, `ku_next` in `ku_anim.c`, gives the next state for each
+*machine*, after the Menu's `NormalButtonAnmPane` and `ToggleButtonAnmPane`:
+
+- a button: pointed it goes Focus-IN, then Roll-over (the kind's one-frame
+  `*_Roll_over`, holding the Focus-IN pose); left it goes Focus-OUT, then
+  Normal; a press is Pushed from any state, and Pushed ends in Roll-over;
+- a toggle (the phone pad's tabs, the dictionary plates): a press counts only
+  when it is neither lit nor Pushed, and Pushed ends lit (TOGGLE_ON); nothing
+  moves a lit toggle but its part, which turns it off (TOGGLE_OFF, then
+  Normal, or Focus-IN when pointed);
+- CLOSE takes whatever is pointed or pressed to Focus-OUT (a pressed toggle
+  to lit), so the keyboard closes with no key left grown.
+
+`ku_pane_input(pane, kind, input)` moves a pane through the table;
+`ku_pane_set` puts it in a state whatever it was (the Menu's
+`changeAnimation`), optionally settled at its file's last frame (a rest pose,
+a toggle lit as a board appears). A *kind* (a letter key, a phone key, a tab,
+a toolbar button, ...) is one row of `ku_kinds`: its machine, the file each
+state plays, and the pane whose entries stand for the whole family (the files
+animate `P_key_00` for every letter key). A state's file plays once on the
+caller's clock (60 frames a second, frame 0 at once) and its end is the
+pane's FINISHED; a finished one keeps its last values. A state with no file
+for the kind counts as finished at once (a candidate word has no Pushed). A
+focused pane whose kind has no Focus-IN animation gets a flat focus tint
+instead. Roll-over starts in the update that ends Focus-IN, so a focused
+pane's animations end one update after its Focus-IN's last frame.
 
 ## Status for tests
 
@@ -266,6 +286,10 @@ checked on a Wii with `tests/wii/wii_kbdtest.py`.
 - [x] D-pad focus by the buttons' rectangles (`ku_focus_step`, after vbagx's
       GuiNavigate): a button in line first, rows wrapping inside a part, the
       same moves at 4:3 and 16:9; every board reachable, modal parts kept.
+- [x] The Menu's per-pane state machine with Roll-over: one transition table
+      (`ku_next`) for buttons and toggles, every kind's `*_Roll_over`, the
+      phone tabs and dictionary plates as toggles, CLOSE as
+      `cancelStateFocusIn`.
 - [ ] Appear and disappear animations (`Fade_IN`/`Fade_OUT`) in the configs.
 - [ ] Shift and Caps lit by the file's toggle animations instead of a tint.
 - [ ] Sounds through one observer (the Menu's `onSE`).

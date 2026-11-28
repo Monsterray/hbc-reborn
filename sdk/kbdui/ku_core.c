@@ -117,7 +117,7 @@ kbdui *kbdui_new(const kbdui_art *art) {
 	}
 	ui->state = KBDUI_HIDDEN;
 	ui->focus = -1;
-	ui->fa_part = -1;
+	ui->pt_part = -1;
 	ui->modal = -1;
 	ui->last_board = -1;
 	ui->dict.cur = -1;
@@ -233,7 +233,7 @@ static int press(kbdui *ui, int i) {
 	if (i < 0 || i >= ui->n)
 		return KBD_EV_NONE;
 	b = &ui->b[i];
-	ku_pane_event(&ui->pl, ku_layout(ui, b->part), b->kind, b->name, KU_EV_PUSHED, ui->now);
+	ku_pane_input(&ui->pl, ku_layout(ui, b->part), b->kind, b->name, KU_IN_PRESS, ui->now);
 	switch (b->press) {
 	case KU_PRESS_KEY:
 		return kbd_press(&ui->k, b->arg, ui->now);
@@ -343,6 +343,12 @@ void kbdui_close(kbdui *ui, int ok) {
 		return;
 	ui->ok = ok;
 	ui->state = KBDUI_DISAPPEARING;
+	// The Menu's onOK and onCancel (tiToolBar.cpp:195-215): what is pointed or pressed goes back
+	// (cancelStateFocusIn), and its pane manager starts again: nothing is pointed.
+	ku_panes_input(&ui->pl, KU_IN_CLOSE, ui->now);
+	ui->pt_part = -1;
+	ui->pt_name[0] = 0;
+	ui->pt_tint = 0;
 	transition(ui, ui->cfg->disappear);
 }
 

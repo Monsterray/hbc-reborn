@@ -30,17 +30,42 @@
 
 /* ---- Animations (ku_anim.c) ------------------------------------------------- */
 
-/* The Wii Menu's pane events (tiNw4rManager: press -> Pushed, hover -> FocusIn,
- * leave -> FocusOut; toggles settle to ToggleOn or ToggleOff). */
+/* A pane's animation state, the Wii Menu's (textinput's Animation, tiToolBar.h
+ * and tiCandidateBox.h): each state plays its own file of the kind. */
 typedef enum {
-	KU_EV_NORMAL,
-	KU_EV_FOCUS_IN,
-	KU_EV_FOCUS_OUT,
-	KU_EV_PUSHED,
-	KU_EV_TOGGLE_ON,
-	KU_EV_TOGGLE_OFF,
-	KU_EVENTS
-} ku_event;
+	KU_ST_NORMAL,        /* at rest */
+	KU_ST_FOCUS_IN,      /* pointed: it grows */
+	KU_ST_FOCUS_OUT,     /* left: it shrinks back */
+	KU_ST_ROLL_OVER,     /* still pointed after Focus-IN: the one-frame *_Roll_over holds the pose */
+	KU_ST_PUSHED,        /* pressed */
+	KU_ST_TOGGLE_ON,     /* a toggle lit */
+	KU_ST_TOGGLE_OFF,    /* a toggle going out */
+	KU_STATES
+} ku_state;
+
+/* What happens to a pane: the Menu's pane events (tiNw4rManager.h's
+ * AnmPaneEvent) and its close. */
+typedef enum {
+	KU_IN_PRESS,         /* PE_0: A on it */
+	KU_IN_POINT_IN,      /* PE_1: the focus comes to it */
+	KU_IN_POINT_OUT,     /* PE_2: the focus leaves it */
+	KU_IN_FINISHED,      /* PE_4: its state's animation has ended */
+	KU_IN_CLOSE,         /* OK or Cancel: LayoutByNW4R::cancelStateFocusIn (tiToolBar.cpp:162-193) */
+	KU_INPUTS
+} ku_input;
+
+/* How a kind answers the inputs: the Menu's NormalButtonAnmPane and
+ * ToggleButtonAnmPane (tiToolBar.cpp:275-373). */
+typedef enum {
+	KU_M_BUTTON,
+	KU_M_TOGGLE,
+	KU_MACHINES
+} ku_machine;
+
+/* The transition table (ku_anim.c): the state an input takes a pane to in
+ * each state, KU_STATES for none. A state with nothing to play for the pane
+ * counts as finished at once. */
+extern const uint8_t ku_next[KU_MACHINES][KU_STATES][KU_INPUTS];
 
 /* The kinds of pane, each a row of ku_kinds. */
 enum {
@@ -55,13 +80,13 @@ enum {
 	KU_K_TOOL_BUTTON,    /* P_BT_cancel, P_BT_confirm */
 	KU_K_TOOL_SWITCH,    /* P_kyChng_QWERTY, P_kyChng_CP */
 	KU_K_DICT_PLATE,     /* P_PRDC_US_*, P_PRDC_EU_*: a dictionary's toggle */
-	KU_K_DICT_ON,        /* the toggle of the dictionary in use: lit whether focused or not */
 	KU_KINDS
 };
 
 typedef struct {
 	const char *name;                 /* for tests: "qwerty_key" */
-	const char *file[KU_EVENTS];      /* the BRLAN each event plays, NULL for none */
+	ku_machine machine;
+	const char *file[KU_STATES];      /* the BRLAN each state plays, NULL for none */
 	/* The pane whose entries animate the whole family when a pane has none
 	 * of its own (the files animate P_key_00 for every letter key); NULL
 	 * when each pane has its own. */
@@ -80,20 +105,33 @@ typedef struct {
 } ku_run;
 
 /* What waits for an animation: TRANSITION, APPEARING or DISAPPEARING; DIALOG,
- * the dictionary dialog's fade in or out. */
-enum { KU_TAG_NONE, KU_TAG_TRANSITION, KU_TAG_DIALOG };
+ * the dictionary dialog's fade in or out; PANE, a pane's state machine (its
+ * end is the pane's KU_IN_FINISHED). */
+enum { KU_TAG_NONE, KU_TAG_TRANSITION, KU_TAG_DIALOG, KU_TAG_PANE };
+
+/* A pane away from rest: its kind and state. A pane without one is NORMAL. */
+typedef struct {
+	lg_layout *l;
+	char name[KU_NAME];
+	int kind;
+	ku_state state;
+} ku_pane_rec;
+
+/* Panes away from rest at once: the focused one, a few shrinking back, the lit
+ * toggles (a tab, a dictionary). */
+#define KU_PANES 32
 
 typedef struct {
 	const wf_u8 *arc;
 	ku_run run[KU_RUNNING];
 	int n;
 	int done;               /* finished since the player was made */
+	ku_pane_rec pane[KU_PANES];
+	int panes;
 } ku_player;
 
-/* NORMAL and the toggles settle (the last frame at once); the others play. */
-int ku_settles(ku_event ev);
-/* The file an event plays on a kind, NULL for none. */
-const char *ku_event_file(int kind, ku_event ev);
+/* The file state st plays on a kind, NULL for none. */
+const char *ku_state_file(int kind, ku_state st);
 
 /* Starts file on l for pane `only` (NULL: the whole layout), replacing what
  * runs on the same pane; frame 0 shows at once. entry: another pane's
@@ -101,15 +139,30 @@ const char *ku_event_file(int kind, ku_event ev);
 int ku_play(ku_player *pl, lg_layout *l, const char *file, const char *only, const char *entry, uint32_t now);
 /* The file's last frame put on pane (or its family's entries), for good. */
 int ku_settle(ku_player *pl, lg_layout *l, const char *file, const char *pane, const char *family);
-/* Every running animation to the clock's frame; finished ones drop. */
+/* Every running animation to the clock's frame; finished ones drop, and a
+ * pane's ends is its KU_IN_FINISHED. */
 void ku_tick(ku_player *pl, uint32_t now);
+/* Every animation stops and every pane is at rest (NORMAL). */
 void ku_stop_all(ku_player *pl);
 /* Tags the animation ku_play started last; how many with a tag run. */
 void ku_tag_last(ku_player *pl, int tag);
 int ku_running(const ku_player *pl, int tag);
-/* Event ev on pane (of kind) in l: plays or settles the kind's file for it,
- * the pane's own entries first, else its family's. 1 if it animated. */
-int ku_pane_event(ku_player *pl, lg_layout *l, int kind, const char *pane, ku_event ev, uint32_t now);
+
+/* The per-pane state machine. Input `in` on pane (of kind) in l: the state
+ * ku_next gives, and its file played on the pane (its own entries, else its
+ * family's). Returns -1 when the input changes nothing, else 1 if the new
+ * state's file had something for the pane, 0 if not. */
+int ku_pane_input(ku_player *pl, lg_layout *l, int kind, const char *pane, ku_input in, uint32_t now);
+/* Puts the pane in state st whatever it was (the Menu's changeAnimation):
+ * plays its file, or with settle shows its last frame at once (a rest pose,
+ * a lit toggle as a board appears), which then counts as finished. Returns
+ * as ku_pane_input. */
+int ku_pane_set(ku_player *pl, lg_layout *l, int kind, const char *pane, ku_state st, int settle, uint32_t now);
+ku_state ku_pane_state(const ku_player *pl, const lg_layout *l, const char *pane);
+/* Input `in` on every pane away from rest (KU_IN_CLOSE at OK and Cancel). */
+void ku_panes_input(ku_player *pl, ku_input in, uint32_t now);
+/* l's animations were cleared: its panes are at rest (NULL: every layout's). */
+void ku_panes_forget(ku_player *pl, const lg_layout *l);
 
 /* ---- Buttons and focus (ku_focus.c) ----------------------------------------- */
 
@@ -238,11 +291,11 @@ struct kbdui {
 	int focus;                   /* index in b, -1 for none */
 	char focus_name[KU_NAME];    /* kept across refreshes: the focus is found again by name */
 
-	/* The pane whose Focus-IN ran last (the per-pane machine's focused pane). */
-	int fa_part;                 /* -1 for none */
-	int fa_kind;
-	char fa_name[KU_NAME];
-	int fa_ok;                   /* it had an animation (else it is tinted) */
+	/* The pane the state machine was told is pointed (KU_IN_POINT_IN last). */
+	int pt_part;                 /* -1 for none */
+	int pt_kind;
+	char pt_name[KU_NAME];
+	int pt_tint;                 /* its kind had no Focus-IN for it: it is tinted */
 
 	int pointer_seen;
 	float last_x, last_y;        /* the pointer: the focus follows it when it moves */
@@ -305,15 +358,18 @@ lg_rect ku_button_rect(const ku_button *b, lg_layout *l);
 /* Its centre. */
 void ku_button_centre(const ku_button *b, lg_layout *l, float *x, float *y);
 /* After a refresh: the focus found again by name, else `first`, else the
- * first button; Focus-OUT and Focus-IN when it changed, the tint without one. */
+ * first button; when it changed, KU_IN_POINT_OUT for the pane pointed before
+ * and KU_IN_POINT_IN for it (not while the keyboard closes), the tint when its
+ * kind has no Focus-IN. */
 void ku_focus_resolve(kbdui *ui, const char *first);
 /* The nearest button that way from the focused one (dx, dy one of -1, 0, 1), -1 for none. */
 int ku_focus_step(kbdui *ui, int dx, int dy);
 /* The top button under (x, y) of the plane, -1 for none: the point is taken
  * to the screen as the panes are, and tested on the hit panes there. */
 int ku_focus_hit(kbdui *ui, float x, float y);
-/* Forgets the focused pane's animation record if it is in part (its
- * animations were cleared). part -1: always. */
+/* Part's animations were cleared: its panes are at rest, and the pointed pane
+ * is forgotten if it is one of them (the next resolve points it again).
+ * part -1: every part. */
 void ku_focus_forget(kbdui *ui, int part);
 
 /* ku_textbox.c, for the text box and the number box. */

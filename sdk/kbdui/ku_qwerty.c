@@ -43,10 +43,10 @@ static void rest(kbdui *ui, lg_layout *l, int keys) {
 
 	for (i = 0; i < keys; ++i) {
 		snprintf(nm, sizeof(nm), "P_key_%02d", i);
-		ku_pane_event(&ui->pl, l, KU_K_QWERTY_KEY, nm, KU_EV_NORMAL, ui->now);
+		ku_pane_set(&ui->pl, l, KU_K_QWERTY_KEY, nm, KU_ST_NORMAL, 1, ui->now);
 	}
 	for (i = 0; i < (int) (sizeof(own) / sizeof(own[0])); ++i)
-		ku_pane_event(&ui->pl, l, KU_K_QWERTY_FN, own[i].pane, KU_EV_NORMAL, ui->now);
+		ku_pane_set(&ui->pl, l, KU_K_QWERTY_FN, own[i].pane, KU_ST_NORMAL, 1, ui->now);
 }
 
 static void sync(kbdui *ui, int fresh) {

@@ -1,6 +1,8 @@
 """sdk/kbdui, the Wii Menu's software keyboard as a library, on a PC: the
-keyboard types' configs, which animation each pane event plays, the five-state
-caller contract, the D-pad and the pointer (B_ hit panes paired with their
+keyboard types' configs, the per-pane state machine (the Menu's transition
+table for buttons and toggles: Focus-IN then Roll-over, Focus-OUT, Pushed,
+the lit tab and dictionary, Cancel taking the focus out) and the file each
+state plays, the five-state caller contract, the D-pad and the pointer (B_ hit panes paired with their
 visuals), the parts' buttons and a scene of each board (the panes a frame
 draws, in drawing order, with their colours), and the number entry (NUMERIC,
 PIN): digits only, the limit, backspace, its parts, its focus grid, Quit and
@@ -215,22 +217,71 @@ class KbduiTest(unittest.TestCase):
         self.assertEqual((numeric[1], numeric[2], numeric[4]), ("8", "3", "1"), "digits only, on the digits board")
         self.assertEqual((numeric[5], pin[5], pin[6], pin[7]), ("0", "1", "1", "0"), "the PIN is secret, one row")
 
-    def test_events_play_the_files_animations(self):
-        table = {}
+    def test_states_play_the_files_animations(self):
+        table, machine = {}, {}
         for line in self.host("kinds").splitlines():
-            kind, event, file, how = line.split()
-            table[kind, event] = (file, how)
-        self.assertEqual(table["qwerty_key", "focus_in"], ("fs_VK_ascii_keytop_a_Focus-IN", "play"))
-        self.assertEqual(table["qwerty_key", "normal"], ("fs_VK_ascii_keytop_a_normal", "settle"))
-        self.assertEqual(table["phone_key", "pushed"], ("fs_VK_cellPhone_a_Pushed", "play"))
-        # the lit tab settles to toggle-ON, white; normal_toggle-ON would keep the teal
-        self.assertEqual(table["phone_tab", "toggle_on"], ("fs_VK_cellPhone_a_toggle-ON", "settle"))
-        self.assertEqual(table["sign_key", "focus_in"][0], "fs_signWindow_a_SGN_Focus-IN")
-        self.assertEqual(table["strip_word", "focus_in"][0], "fs_VK_predictInput_a_Foucus_IN")   # the file's spelling
-        self.assertEqual(table["strip_word", "pushed"][0], "-", "picking a word plays nothing")
-        self.assertEqual(table["tool_switch", "focus_out"][0], "fs_VK_toolbar_a_Focus-OUT")
-        for (kind, event), (file, how) in table.items():
-            self.assertEqual(how, "settle" if event in ("normal", "toggle_on", "toggle_off") else "play")
+            kind, state, file, m = line.split()
+            table[kind, state] = file
+            machine[kind] = m
+        self.assertEqual(table["qwerty_key", "focus_in"], "fs_VK_ascii_keytop_a_Focus-IN")
+        self.assertEqual(table["qwerty_key", "normal"], "fs_VK_ascii_keytop_a_normal")
+        self.assertEqual(table["phone_key", "pushed"], "fs_VK_cellPhone_a_Pushed")
+        # the lit tab is toggle-ON, white; normal_toggle-ON would keep the teal
+        self.assertEqual(table["phone_tab", "toggle_on"], "fs_VK_cellPhone_a_toggle-ON")
+        self.assertEqual(table["sign_key", "focus_in"], "fs_signWindow_a_SGN_Focus-IN")
+        self.assertEqual(table["strip_word", "focus_in"], "fs_VK_predictInput_a_Foucus_IN")   # the file's spelling
+        self.assertEqual(table["strip_word", "pushed"], "-", "picking a word plays nothing")
+        self.assertEqual(table["tool_switch", "focus_out"], "fs_VK_toolbar_a_Focus-OUT")
+        # Every kind's Roll-over is its layout's one-shot *_Roll_over (u8_list_00000097.txt, sofkeybd.ash).
+        roll = {"qwerty_key": "fs_VK_ascii_keytop_a_Roll_over", "qwerty_fn": "fs_VK_ascii_keytop_a_Roll_over",
+                "phone_key": "fs_VK_cellPhone_a_Roll_over", "phone_fn": "fs_VK_cellPhone_a_Roll_over",
+                "phone_tab": "fs_VK_cellPhone_a_Roll_over", "sign_key": "fs_signWindow_a_SGN_Roll_over",
+                "strip_word": "fs_VK_predictInput_a_Roll_over", "strip_button": "fs_VK_predictInput_a_Roll_over",
+                "tool_button": "fs_VK_toolbar_a_Roll_over", "tool_switch": "fs_VK_toolbar_a_Roll_over",
+                "dict_plate": "fs_prdicSelWidw_a_PRDC_Roll_over"}
+        self.assertEqual({k: table[k, "roll_over"] for k in machine}, roll)
+        self.assertEqual({k for k, m in machine.items() if m == "toggle"}, {"phone_tab", "dict_plate"})
+
+    def seq(self, kind, *inputs):
+        return self.host("seq", kind, *inputs).split()
+
+    def test_button_transitions(self):
+        """The Menu's NormalButtonAnmPane (tiToolBar.cpp:275-320) and CandidateTextAnmPane, for every button kind."""
+        for kind in ("qwerty_key", "qwerty_fn", "phone_key", "phone_fn", "sign_key", "strip_word", "strip_button",
+                     "tool_button", "tool_switch"):
+            with self.subTest(kind=kind):
+                # pointed: Focus-IN, then Roll-over; left: Focus-OUT, then rest
+                self.assertEqual(self.seq(kind, "in", "finished", "out", "finished"),
+                                 ["focus_in", "roll_over", "focus_out", "normal"])
+                # left while growing; pointed again while shrinking
+                self.assertEqual(self.seq(kind, "in", "out", "in", "finished"),
+                                 ["focus_in", "focus_out", "focus_in", "roll_over"])
+                # a press from any state, again while pressed; Pushed ends in Roll-over, or Focus-OUT if left
+                self.assertEqual(self.seq(kind, "press", "press", "finished", "press", "out", "finished"),
+                                 ["pushed", "pushed", "roll_over", "pushed", "focus_out", "normal"])
+                self.assertEqual(self.seq(kind, "in", "out", "press"), ["focus_in", "focus_out", "pushed"])
+                # Roll-over waits for the pointer; at rest nothing but in or a press moves it
+                self.assertEqual(self.seq(kind, "in", "finished", "finished", "in"), ["focus_in", "roll_over", "-", "-"])
+                self.assertEqual(self.seq(kind, "out", "finished", "close"), ["-", "-", "-"])
+
+    def test_toggle_transitions(self):
+        """The Menu's ToggleButtonAnmPane (tiToolBar.cpp:322-373): a press counts only when the toggle is neither
+        lit nor Pushed; Pushed ends lit, left or not; nothing but the part turns a lit toggle off."""
+        for kind in ("phone_tab", "dict_plate"):
+            with self.subTest(kind=kind):
+                self.assertEqual(self.seq(kind, "in", "finished", "press", "press", "out", "finished"),
+                                 ["focus_in", "roll_over", "pushed", "-", "-", "toggle_on"])
+                self.assertEqual(self.seq(kind, "press", "finished", "press", "in", "out", "close"),
+                                 ["pushed", "toggle_on", "-", "-", "-", "-"])
+                self.assertEqual(self.seq(kind, "in", "out", "finished"), ["focus_in", "focus_out", "normal"])
+
+    def test_close_cancels_the_focus(self):
+        """OK and Cancel: what is pointed or pressed goes Focus-OUT, a pressed toggle lit (cancelStateFocusIn,
+        tiToolBar.cpp:162-193)."""
+        self.assertEqual(self.seq("qwerty_key", "in", "close"), ["focus_in", "focus_out"])
+        self.assertEqual(self.seq("qwerty_key", "in", "finished", "close"), ["focus_in", "roll_over", "focus_out"])
+        self.assertEqual(self.seq("tool_button", "press", "close"), ["pushed", "focus_out"])
+        self.assertEqual(self.seq("dict_plate", "press", "close"), ["pushed", "toggle_on"])
 
     # ---- the caller contract ----
 
@@ -526,6 +577,28 @@ class KbduiTest(unittest.TestCase):
     def real(self, *tokens, wide=False):
         return self.run_kbd(MENU_U8, f"start:{TYPES['normal']}", "wait:20", *tokens, wide=wide)
 
+    def real_states(self, *tokens):
+        """The "st:P:PANE" answers after the tokens on the Wii's files: [(pane, state)]."""
+        out = self.host("run", MENU_U8, f"start:{TYPES['normal']}", *tokens)
+        return [tuple(line.split()[1:3]) for line in out.splitlines() if line.startswith("st ")]
+
+    @REAL
+    def test_real_pane_states(self):
+        """The machine on the Wii's files and clock: Focus-IN (5 frames) ends in Roll-over; the D-pad's move is out
+        for one key and in for the next; Pushed ends in Roll-over; Cancel takes the focused key out to rest."""
+        k11, k12 = f"st:{PART_QWERTY}:P_key_11", f"st:{PART_QWERTY}:P_key_12"
+        got = self.real_states(k11, "wait:200", k11, "r", k11, k12, "wait:300", k11, k12, "a", k12, "wait:400", k12,
+                               "close", k12, "wait:300", k12)
+        self.assertEqual([s for _, s in got], ["focus_in", "roll_over", "focus_out", "focus_in", "normal", "roll_over",
+                                               "pushed", "roll_over", "focus_out", "normal"])
+        # The phone pad's tabs are toggles: a press lights one (Pushed, then lit), the lit one goes off, and the
+        # pointer leaving the lit tab leaves it lit.
+        t0, t2 = "st:3:W_ChngTag_00", "st:3:W_ChngTag_02"
+        got = self.real_states("wait:20", "p:32:184", "a", "wait:1000", t0, "p:-235:65", t2, "a", t2, t0, "wait:1000",
+                               t2, t0, "p:-235:118", "wait:500", t2)
+        self.assertEqual([s for _, s in got], ["toggle_on", "focus_in", "pushed", "toggle_off", "toggle_on", "normal",
+                                               "toggle_on"])
+
     @REAL
     def test_real_steering_targets_do_what_the_wii_test_expects(self):
         """The panes tests/wii/wii_kbdtest.py steers to, by their places in its docstrings, and what A on each does;
@@ -802,10 +875,12 @@ class KbduiTest(unittest.TestCase):
         its middle 63.5 below the layout's) over everything, "Dictionary", English / Français / Español; English in
         use, lit (the white's blue 64: lime) at 1.07; the toggle Français focused pale (blue 160), Español at rest
         (240); the EU group hidden. Picking Français labels Eng "Fra"; B leaves English."""
-        s = self.dialog("scene", "r", "wait:200", "scene", "a", "wait:400", "wait:1000", dicts=f"0:{US_ALL}:-1",
-                        arc=MENU_U8, wait=400)
-        self.assertEqual((s[1]["modal"], s[1]["focus"], s[1]["buttons"]), (PART_DICT, "P_PRDC_US_US", 3))
-        scene = s[1]["scene"]
+        # wait:200 after the fade in: English (in use) plays Pushed when the fade ends, then is lit (ToggleOn)
+        # (and wait:20 at the end: Eng's Roll-over starts in the update that ends its Focus-IN)
+        s = self.dialog("wait:200", "scene", "r", "wait:200", "scene", "a", "wait:400", "wait:1000", "wait:20",
+                        dicts=f"0:{US_ALL}:-1", arc=MENU_U8, wait=400)
+        self.assertEqual((s[2]["modal"], s[2]["focus"], s[2]["buttons"]), (PART_DICT, "P_PRDC_US_US", 3))
+        scene = s[2]["scene"]
         self.assertEqual(scene[-1]["part"], "dict", "drawn last")
         panes = {it["pane"]: it for it in scene if it["part"] == "dict"}
         self.assertEqual(panes["T_PRDC_title"]["text"], "Dictionary")
@@ -817,8 +892,8 @@ class KbduiTest(unittest.TestCase):
         self.assertEqual(panes["P_PRDC_US_US"]["white"][2], 64)
         self.assertAlmostEqual(panes["P_PRDC_US_US"]["rect"][2], 160 * 1.07, 0)
         self.assertEqual(panes["P_PRDC_US_Fre"]["white"][2], 240)
-        panes = {it["pane"]: it for it in s[3]["scene"] if it["part"] == "dict"}
-        self.assertEqual(s[3]["focus"], "P_PRDC_US_Fre")
+        panes = {it["pane"]: it for it in s[4]["scene"] if it["part"] == "dict"}
+        self.assertEqual(s[4]["focus"], "P_PRDC_US_Fre")
         self.assertEqual([panes[f"P_PRDC_{d}"]["white"][2] for d in DICTS[:3]], [64, 160, 240])
         self.assertEqual((s[-1]["modal"], s[-1]["dict"], s[-1]["focus"]), (-1, 1, "W_USEU_prdc_lang"))
         self.assertEqual(s[-1]["running"], 0, "the fade out and Eng's focus have ended")
@@ -830,7 +905,8 @@ class KbduiTest(unittest.TestCase):
 
     @REAL
     def test_real_every_part_opens_and_settles(self):
-        s = self.real("wait:2000")
+        # Roll-over starts in the update that ends Focus-IN, so it settles one update later
+        s = self.real("wait:2000", "wait:20")
         self.assertEqual(s[-1]["running"], 0, "every animation ends")
         self.assertEqual((s[-1]["focus"], s[-1]["ch"]), ("P_key_11", "q"))
 

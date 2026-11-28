@@ -117,7 +117,7 @@ int ku_dict_open(kbdui *ui) {
 	ku_focus_forget(ui, P);
 	for (d = 0; d < KBDUI_DICTS; ++d)
 		if (in_group(ui->set.dicts, d))
-			ku_pane_event(&ui->pl, l, KU_K_DICT_PLATE, ku_dicts[d].pane, KU_EV_NORMAL, ui->now);
+			ku_pane_set(&ui->pl, l, KU_K_DICT_PLATE, ku_dicts[d].pane, KU_ST_NORMAL, 1, ui->now);
 	fade(ui, FADE_IN);
 	ui->dict.phase = KU_DICT_OPENING;
 	return KBD_EV_CHANGED;
@@ -135,9 +135,10 @@ int ku_dict_pick(kbdui *ui, int d) {
 	if (ui->dict.phase != KU_DICT_OPEN || !ku_dict_available(ui, d))
 		return KBD_EV_NONE;
 	if (d != ui->dict.cur) {
-		// The old toggle goes off; the picked one's Pushed (ku_core.c's press) ends lit.
-		ku_pane_event(&ui->pl, ku_layout(ui, P), KU_K_DICT_PLATE, ku_dicts[ui->dict.cur].pane, KU_EV_TOGGLE_OFF,
-					  ui->now);
+		// The old toggle goes off (the Menu does it as the pick's Pushed starts, tiPredictLang.cpp:462-511);
+		// the picked one's Pushed (ku_core.c's press) ends lit.
+		ku_pane_set(&ui->pl, ku_layout(ui, P), KU_K_DICT_PLATE, ku_dicts[ui->dict.cur].pane, KU_ST_TOGGLE_OFF, 0,
+					ui->now);
 		ui->dict.cur = d;
 		kbd_set_lexicon(&ui->k, ui->words ? ui->set.dicts->lex[d] : NULL);
 	}
@@ -167,8 +168,7 @@ static void sync(kbdui *ui, int fresh) {
 			lg_tint(l, cap, OFF_TEXT);
 		} else if (ui->dict.phase == KU_DICT_OPEN) {
 			// Buttons only between the fades, as the Menu takes no input while its window moves.
-			ku_button_add(ui, P, ku_dicts[d].pane, d == ui->dict.cur ? KU_K_DICT_ON : KU_K_DICT_PLATE, KU_PRESS_DICT,
-						  d);
+			ku_button_add(ui, P, ku_dicts[d].pane, KU_K_DICT_PLATE, KU_PRESS_DICT, d);
 		}
 	}
 }
@@ -179,8 +179,8 @@ static int tick(kbdui *ui) {
 	if (ku_running(&ui->pl, KU_TAG_DIALOG))
 		return 0;
 	if (ui->dict.phase == KU_DICT_OPENING) {
-		ku_pane_event(&ui->pl, ku_layout(ui, P), KU_K_DICT_PLATE, ku_dicts[ui->dict.cur].pane, KU_EV_TOGGLE_ON,
-					  ui->now);
+		// The Menu plays the toggle in use Pushed, which ends lit (tiPredictLang.cpp:191-273).
+		ku_pane_set(&ui->pl, ku_layout(ui, P), KU_K_DICT_PLATE, ku_dicts[ui->dict.cur].pane, KU_ST_PUSHED, 0, ui->now);
 		snprintf(ui->focus_name, sizeof(ui->focus_name), "%s", ku_dicts[ui->dict.cur].pane);
 		ui->dict.phase = KU_DICT_OPEN;
 		return 1;

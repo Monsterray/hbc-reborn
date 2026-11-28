@@ -1,6 +1,8 @@
 // A command-line front end to sdk/kbdui's logic for tests/host/test_kbdui.py.
 //   kbdui_host config                 each type's config: "type parts boards first linefeed digits secret rows switch"
-//   kbdui_host kinds                  each kind and event: "kind event file|- settle|play"
+//   kbdui_host kinds                  each kind and state: "kind state file|- button|toggle"
+//   kbdui_host seq KIND INPUT...      the states the transition table (ku_next) takes a pane of KIND through
+//                 from rest, one an input (press in out finished close): "STATE ..." (- for no change)
 //   kbdui_host run ARC [aspect:16x9] TOKEN...   a keyboard on ARC (an unpacked U8 archive), for a 4:3 console
 //                 or (aspect:16x9 first) a 16:9 one (kbdui_art.aspect), one update per token:
 //     start:T[:LIMIT[:INITIAL]]   kbdui_start with type T, a limit of LIMIT characters and the initial
@@ -15,6 +17,7 @@
 //                 "nav PART NAME x y w h UP DOWN LEFT RIGHT" (- for nowhere)
 //     text:P:PANE what pane PANE of part P (KBDUI_PART_*) is set to show:  "text PANE "..."" (any kind of
 //                 pane, so the small layouts' empty panes show what a part writes)
+//     st:P:PANE   the animation state of pane PANE of part P:  "st PANE STATE"
 //   After each token: "state S focus NAME X Y ch CH board B shift S mode M page P predict P anims R D
 //   modal M buttons N ok O dict D text "..." cands W,W,..."
 // Text metrics are a stand-in: every code point is 10 of the text pane's own units wide. Exit 2 with no
@@ -111,8 +114,10 @@ static void nav(kbdui *ui) {
 }
 
 int main(int argc, char **argv) {
-	static const char *const events[KU_EVENTS] = { "normal", "focus_in", "focus_out", "pushed", "toggle_on",
-		"toggle_off" };
+	static const char *const states[KU_STATES] = { "normal", "focus_in", "focus_out", "roll_over", "pushed",
+		"toggle_on", "toggle_off" };
+	static const char *const inputs[KU_INPUTS] = { "press", "in", "out", "finished", "close" };
+	static const char *const machines[KU_MACHINES] = { "button", "toggle" };
 	kbdui_art art;
 	kbd_learned learned;
 	kbd_dict empty;                    // a word list with no words: "has one" for the dialog
@@ -137,11 +142,35 @@ int main(int argc, char **argv) {
 	}
 	if (!strcmp(argv[1], "kinds")) {
 		for (t = 0; t < KU_KINDS; ++t)
-			for (i = 0; i < KU_EVENTS; ++i) {
-				const char *f = ku_event_file(t, (ku_event) i);
+			for (i = 0; i < KU_STATES; ++i) {
+				const char *f = ku_state_file(t, (ku_state) i);
 
-				printf("%s %s %s %s\n", ku_kinds[t].name, events[i], f ? f : "-", ku_settles((ku_event) i) ? "settle" : "play");
+				printf("%s %s %s %s\n", ku_kinds[t].name, states[i], f ? f : "-", machines[ku_kinds[t].machine]);
 			}
+		return 0;
+	}
+	if (!strcmp(argv[1], "seq") && argc >= 3) {
+		// seq KIND INPUT...: the states ku_next takes a pane of the kind through from NORMAL, one an input
+		// (as if every state had its file: a FINISHED comes only as an input)
+		int k, st = KU_ST_NORMAL;
+
+		for (k = 0; k < KU_KINDS && strcmp(ku_kinds[k].name, argv[2]); ++k)
+			;
+		if (k == KU_KINDS)
+			return 2;
+		for (i = 3; i < argc; ++i) {
+			int in, to;
+
+			for (in = 0; in < KU_INPUTS && strcmp(inputs[in], argv[i]); ++in)
+				;
+			if (in == KU_INPUTS)
+				return 2;
+			to = ku_next[ku_kinds[k].machine][st][in];
+			if (to != KU_STATES)
+				st = to;
+			printf("%s%s", i > 3 ? " " : "", to == KU_STATES ? "-" : states[st]);
+		}
+		printf("\n");
 		return 0;
 	}
 	if (strcmp(argv[1], "run") || argc < 3)
@@ -205,6 +234,12 @@ int main(int argc, char **argv) {
 			lg_pane *p = l ? lg_find(l, strchr(a + 5, ':') + 1) : NULL;
 
 			printf("text %s \"%s\"\n", strchr(a + 5, ':') + 1, p && p->text ? p->text : "");
+			continue;
+		} else if (!strncmp(a, "st:", 3) && strchr(a + 3, ':')) {
+			lg_layout *l = ku_layout(ui, atoi(a + 3));
+			const char *pane = strchr(a + 3, ':') + 1;
+
+			printf("st %s %s\n", pane, l ? states[ku_pane_state(&ui->pl, l, pane)] : "-");
 			continue;
 		} else if (!strcmp(a, "scene")) {
 			printf("scene %d\n", kbdui_scene(ui, scene_item, NULL));

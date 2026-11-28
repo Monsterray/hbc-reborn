@@ -112,19 +112,30 @@ static void rest(kbdui *ui, lg_layout *l, const face *f, int count) {
 	int i;
 
 	for (i = 0; i < count; ++i)
-		ku_pane_event(&ui->pl, l, f->keys[i].kind, f->keys[i].pane, KU_EV_NORMAL, ui->now);
+		ku_pane_set(&ui->pl, l, f->keys[i].kind, f->keys[i].pane, KU_ST_NORMAL, 1, ui->now);
 	for (i = 0; i < f->own_count; ++i)
-		ku_pane_event(&ui->pl, l, f->own[i].kind, f->own[i].pane, KU_EV_NORMAL, ui->now);
+		ku_pane_set(&ui->pl, l, f->own[i].kind, f->own[i].pane, KU_ST_NORMAL, 1, ui->now);
 }
 
-/* The lit tab settles to toggle-ON (white, slid out), the others to rest. */
-static void rest_tabs(kbdui *ui, lg_layout *l) {
+/* The tabs are toggles: the lit one toggle-ON (white, slid out), the others
+ * at rest. A tab pressed is already on its way (Pushed ends lit); a tab lit
+ * another way (+, a new board) settles lit. The tab lit before goes off
+ * (toggle-OFF, then rest). fresh: the board appears, every tab from rest. */
+static void rest_tabs(kbdui *ui, lg_layout *l, int fresh) {
 	char nm[KU_NAME];
 	int i;
 
 	for (i = 0; i < KBD_MODES; ++i) {
+		ku_state st;
+
 		snprintf(nm, sizeof(nm), "W_ChngTag_%02d", i);
-		ku_pane_event(&ui->pl, l, KU_K_PHONE_TAB, nm, i == ui->k.mode ? KU_EV_TOGGLE_ON : KU_EV_NORMAL, ui->now);
+		st = ku_pane_state(&ui->pl, l, nm);
+		if (i == ui->k.mode && st != KU_ST_PUSHED && st != KU_ST_TOGGLE_ON)
+			ku_pane_set(&ui->pl, l, KU_K_PHONE_TAB, nm, KU_ST_TOGGLE_ON, 1, ui->now);
+		else if (i != ui->k.mode && (st == KU_ST_PUSHED || st == KU_ST_TOGGLE_ON))
+			ku_pane_set(&ui->pl, l, KU_K_PHONE_TAB, nm, KU_ST_TOGGLE_OFF, 0, ui->now);
+		else if (i != ui->k.mode && fresh)
+			ku_pane_set(&ui->pl, l, KU_K_PHONE_TAB, nm, KU_ST_NORMAL, 1, ui->now);
 	}
 	ui->phone.tab_last = ui->k.mode;
 }
@@ -139,7 +150,7 @@ static void sync(kbdui *ui, int fresh) {
 	if (fresh)
 		rest(ui, l, f, count);
 	if (f->tabs && (fresh || ui->k.mode != ui->phone.tab_last))
-		rest_tabs(ui, l);
+		rest_tabs(ui, l, fresh);
 	ku_hide_all(l, f->hidden, f->hidden_count);
 	for (i = 0; i < count; ++i) {
 		const face_key *fk = &f->keys[i];

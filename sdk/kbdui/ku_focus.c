@@ -60,9 +60,11 @@ void ku_button_centre(const ku_button *b, lg_layout *l, float *x, float *y) {
 }
 
 void ku_focus_forget(kbdui *ui, int part) {
-	if (part < 0 || ui->fa_part == part) {
-		ui->fa_part = -1;
-		ui->fa_name[0] = 0;
+	ku_panes_forget(&ui->pl, part < 0 ? NULL : ku_layout(ui, part));
+	if (part < 0 || ui->pt_part == part) {
+		ui->pt_part = -1;
+		ui->pt_name[0] = 0;
+		ui->pt_tint = 0;
 	}
 }
 
@@ -85,15 +87,17 @@ void ku_focus_resolve(kbdui *ui, const char *first) {
 	f = &ui->b[ui->focus];
 	l = ku_layout(ui, f->part);
 	snprintf(ui->focus_name, sizeof(ui->focus_name), "%s", f->name);
-	if (ui->fa_part != f->part || strcmp(f->name, ui->fa_name)) {
-		if (ui->fa_part >= 0)
-			ku_pane_event(&ui->pl, ku_layout(ui, ui->fa_part), ui->fa_kind, ui->fa_name, KU_EV_FOCUS_OUT, ui->now);
-		ui->fa_ok = ku_pane_event(&ui->pl, l, f->kind, f->name, KU_EV_FOCUS_IN, ui->now);
-		ui->fa_part = f->part;
-		ui->fa_kind = f->kind;
-		snprintf(ui->fa_name, sizeof(ui->fa_name), "%s", f->name);
+	// While it closes, nothing is pointed: the Menu re-initialises its pane manager at OK and Cancel.
+	if (ui->state != KBDUI_DISAPPEARING && (ui->pt_part != f->part || strcmp(f->name, ui->pt_name))) {
+		if (ui->pt_part >= 0)
+			ku_pane_input(&ui->pl, ku_layout(ui, ui->pt_part), ui->pt_kind, ui->pt_name, KU_IN_POINT_OUT, ui->now);
+		// 0: it went Focus-IN with nothing to show it (no file for the pane); -1: no change (a lit toggle).
+		ui->pt_tint = ku_pane_input(&ui->pl, l, f->kind, f->name, KU_IN_POINT_IN, ui->now) == 0;
+		ui->pt_part = f->part;
+		ui->pt_kind = f->kind;
+		snprintf(ui->pt_name, sizeof(ui->pt_name), "%s", f->name);
 	}
-	if (!ui->fa_ok)
+	if (ui->pt_tint && ui->pt_part == f->part && !strcmp(f->name, ui->pt_name))
 		lg_tint(l, f->name, KU_FOCUS_TINT);
 }
 
