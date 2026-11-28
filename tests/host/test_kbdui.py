@@ -677,6 +677,18 @@ class KbduiTest(unittest.TestCase):
         self.assertEqual(tints(s[2]), ["9ce0b8ff"])
         self.assertNotIn("9ce0b8ff", tints(s[3]))
 
+    @REAL
+    def test_real_menu_symbols_window_is_a_dialog(self):
+        """Under the Wii Menu's controls the symbols window takes the dialog's controls: the D-pad moves its focus,
+        and the text under it takes no button (no caret move, no backspace)."""
+        s = self.menu(f"start:{TYPES['normal']}:0:ab", "wait:20", "p:186:129", "a", "wait:1000", "r", "l", "-", "u",
+                      arc=MENU_U8)
+        self.assertEqual((s[4]["board"], s[4]["focus"]), (1, "P_SGNkey_00"))
+        self.assertNotEqual(s[5]["focus"], "P_SGNkey_00")
+        self.assertEqual(s[6]["focus"], "P_SGNkey_00")
+        self.assertTrue(all(x["text"] == "ab" and x["cursor"] == 2 for x in s))
+        self.assertEqual(s[-1]["board"], 1)
+
     # ---- the caller's settings: the hint, suspend, presets and rules, the memo ----
 
     def lines(self, arc, word, *tokens):
