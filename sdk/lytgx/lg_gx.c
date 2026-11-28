@@ -229,96 +229,20 @@ static void draw_pic(lg_layout *l, lg_pane *p) {
 
 /* ---- Windows ---- */
 
-static uint32_t be32(const uint8_t *b) {
-	return (uint32_t) b[0] << 24 | (uint32_t) b[1] << 16 | (uint32_t) b[2] << 8 | b[3];
-}
-
-static float bef(const uint8_t *b) {
-	uint32_t u = be32(b);
-	float f;
-
-	memcpy(&f, &u, 4);
-	return f;
-}
-
-/* uv of the corner texture, flipped (1 = X, 2 = Y). */
-static void flipped(int flip, float *uv) {
-	static const float base[8] = { 0, 0, 1, 0, 0, 1, 1, 1 };
-	int i;
-
-	for (i = 0; i < 4; ++i) {
-		int k = i ^ (flip & 1 ? 1 : 0) ^ (flip & 2 ? 2 : 0);
-
-		uv[2 * i] = base[2 * k];
-		uv[2 * i + 1] = base[2 * k + 1];
-	}
-}
-
+/* The pieces are lg_window_pieces's (the geometry is tested on a PC). */
 static void draw_wnd(lg_layout *l, lg_pane *p) {
-	const uint8_t *s = p->p.section;
-	uint32_t len = p->p.section_size, foff, k, frames;
-	float x0, y0, x1, y1, ov[4];
+	lg_wpiece pc[LG_WINDOW_PIECES];
 	uint32_t col[4], white[4];
-	int i, mats[4], flips[4];
-	const tex_slot *t;
+	int i, n = lg_window_pieces(l, p, pc, LG_WINDOW_PIECES);
 
-	if (len < 104)
-		return;
-	rect_of(p, &x0, &y0, &x1, &y1);
-	for (i = 0; i < 4; ++i)
-		ov[i] = bef(s + 76 + 4 * i);
-	frames = s[92];
-	foff = be32(s + 100);
-	/* the content, grown by l, r, t, b */
-	use_material(l, p, p->material >= 0 ? p->material : p->p.material);
 	four(p, p->vtx, l->opaque, col);
-	quad(p, x0 - ov[0], y0 - ov[2], x1 + ov[1], y1 + ov[3], col, p->p.uv_sets ? p->p.uv : uv_full);
-	if (frames != 1 && frames != 4)
-		return;
-	if (foff > len || len - foff < 4 * frames)
-		return;
-	for (k = 0; k < 4; ++k) {
-		uint32_t at = be32(s + foff + 4 * (frames == 1 ? 0 : k));
-
-		if (at > len || len - at < 3)
-			return;
-		mats[k] = s[at] << 8 | s[at + 1];
-		flips[k] = frames == 1 ? (int) k : s[at + 2];
-	}
 	for (i = 0; i < 4; ++i)
 		white[i] = shade(p, 0xFFFFFFFF, 0);
-	for (k = 0; k < 4; ++k) {
-		float fw, fh, uv[8], ue, ve, w = x1 - x0, h = y1 - y0, cx, cy;
-		int fx = flips[k] & 1, fy = flips[k] >> 1 & 1;
-		wf_material m;
-
-		if (wf_lyt_material(&l->lyt, mats[k], &m) != WF_OK || !m.textures)
+	for (i = 0; i < n; ++i) {
+		/* the content is the pane's own; a frame piece has no pane of its own to animate */
+		if (!use_material(l, pc[i].content ? p : NULL, pc[i].mat) && !pc[i].content)
 			continue;
-		t = use_material(l, NULL, mats[k]);
-		if (!t)
-			continue;
-		fw = t->t.w < w / 2 ? t->t.w : w / 2;
-		fh = t->t.h < h / 2 ? t->t.h : h / 2;
-		cx = k & 1 ? x1 - fw : x0;
-		cy = k & 2 ? y1 - fh : y0;
-		flipped(flips[k], uv);
-		quad(p, cx, cy, cx + fw, cy + fh, white, uv);
-		/* Each corner's strip along the edge between its neighbours: its
-		 * inner row or column stretched. */
-		ue = (t->t.w - 0.5f) / t->t.w;
-		ve = (t->t.h - 0.5f) / t->t.h;
-		if (!(k & 1)) {   /* a strip across the top or bottom, from the left corner */
-			float hs[8] = { ue, fy ? 1.0f : 0.0f, ue, fy ? 1.0f : 0.0f, ue, fy ? 0.0f : 1.0f, ue, fy ? 0.0f : 1.0f };
-
-			if (w > 2 * fw)
-				quad(p, x0 + fw, cy, x1 - fw, cy + fh, white, hs);
-		}
-		if (!(k & 2)) {   /* a strip down the left or right side, from the top corner */
-			float vs[8] = { fx ? 1.0f : 0.0f, ve, fx ? 0.0f : 1.0f, ve, fx ? 1.0f : 0.0f, ve, fx ? 0.0f : 1.0f, ve };
-
-			if (h > 2 * fh)
-				quad(p, cx, y0 + fh, cx + fw, y1 - fh, white, vs);
-		}
+		quad(p, pc[i].x0, pc[i].y0, pc[i].x1, pc[i].y1, pc[i].content ? col : white, pc[i].uv);
 	}
 }
 

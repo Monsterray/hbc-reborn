@@ -190,6 +190,146 @@ uint32_t lg_material_shade(const int16_t c0[4], const int16_t c1[4], uint32_t te
 	return out;
 }
 
+/* ---- Windows ---- */
+
+/* Where a wnd1 section keeps what the frame needs (BRLYT): the content's
+ * growth on the left, right, top and bottom (four f32), the number of frame
+ * materials (u8) and the offset of the table of them (u32; each entry is a
+ * u16 material number and a u8 flip). */
+enum { WND_INFLATE = 76, WND_FRAMES = 92, WND_FRAME_TABLE = 100, WND_MIN_SIZE = 104 };
+
+/* The frame's flips, NW4R's TexFlip. */
+enum { FLIP_NONE, FLIP_H, FLIP_V, ROTATE_90, ROTATE_180, ROTATE_270, FLIPS };
+
+/* The texture coordinates each flip gives a piece, for its corners top left,
+ * top right, bottom left, bottom right: the texture point that corner shows.
+ * Turned 90 degrees clockwise, the texture's bottom left lands top left. */
+static const float flip_uv[FLIPS][8] = {
+	{ 0, 0, 1, 0, 0, 1, 1, 1 },   /* none */
+	{ 1, 0, 0, 0, 1, 1, 0, 1 },   /* left to right */
+	{ 0, 1, 1, 1, 0, 0, 1, 0 },   /* top to bottom */
+	{ 0, 1, 0, 0, 1, 1, 1, 0 },   /* 90 clockwise */
+	{ 1, 1, 0, 1, 1, 0, 0, 0 },   /* 180 */
+	{ 1, 0, 1, 1, 0, 0, 0, 1 },   /* 270 clockwise */
+};
+
+static uint32_t be32(const uint8_t *b) {
+	return (uint32_t) b[0] << 24 | (uint32_t) b[1] << 16 | (uint32_t) b[2] << 8 | b[3];
+}
+
+/* The size of material mat's first texture in texels. */
+static int material_tex_size(const lg_layout *l, int mat, float *w, float *h) {
+	wf_material m;
+	wf_tex t;
+	const uint8_t *d;
+	uint32_t n;
+	char path[96];
+
+	if (wf_lyt_material(&l->lyt, mat, &m) != WF_OK || !m.textures)
+		return -1;
+	snprintf(path, sizeof(path), "arc/timg/%s", wf_lyt_texture(&l->lyt, m.tex[0]));
+	if (wf_u8_find(l->arc, path, &d, &n) != WF_OK || wf_tpl_get(d, n, 0, &t) != WF_OK)
+		return -1;
+	*w = (float) t.w;
+	*h = (float) t.h;
+	return 0;
+}
+
+/* The point e of a piece's uv, half a texel towards o: the middle of the
+ * texture's edge texel. A strip stretched from it repeats that texel whatever
+ * the filter or the wrap mode (at the very edge a bilinear read blends with the
+ * texel beyond it), which is how the frame's edges join the corners' lines. */
+static void texel_inside(const float *e, const float *o, float tw, float th, float *out) {
+	out[0] = e[0] + (o[0] > e[0] ? 0.5f / tw : o[0] < e[0] ? -0.5f / tw : 0);
+	out[1] = e[1] + (o[1] > e[1] ? 0.5f / th : o[1] < e[1] ? -0.5f / th : 0);
+}
+
+static void piece(lg_wpiece *q, int mat, int content, float x0, float y0, float x1, float y1, const float *uv) {
+	q->mat = mat;
+	q->content = content;
+	q->x0 = x0;
+	q->y0 = y0;
+	q->x1 = x1;
+	q->y1 = y1;
+	memcpy(q->uv, uv, sizeof(q->uv));
+}
+
+int lg_window_pieces(const lg_layout *l, const lg_pane *p, lg_wpiece *out, int max) {
+	static const float full[8] = { 0, 0, 1, 0, 0, 1, 1, 1 };
+	/* A one-material frame is that texture at the top left, mirrored for the others. */
+	static const int around[4] = { FLIP_NONE, FLIP_H, FLIP_V, ROTATE_180 };
+	const uint8_t *s = p->p.section;
+	uint32_t len = p->p.section_size, table, k, frames;
+	float x0, y0, x1, y1, w = p->size[0], h = p->size[1], grow[4];
+	float cx[4], cy[4], cw[4], ch[4], tw[4], th[4], uv[4][8];
+	int mats[4], n = 0;
+
+	if (p->p.kind != WF_WND || !l->arc || max < LG_WINDOW_PIECES || !s || len < WND_MIN_SIZE)
+		return 0;
+	x0 = -w * (p->p.origin % 3) / 2;
+	y0 = -h * (p->p.origin / 3) / 2;
+	x1 = x0 + w;
+	y1 = y0 + h;
+	for (k = 0; k < 4; ++k) {
+		uint32_t u = be32(s + WND_INFLATE + 4 * k);
+
+		memcpy(&grow[k], &u, 4);
+	}
+	frames = s[WND_FRAMES];
+	table = be32(s + WND_FRAME_TABLE);
+	piece(&out[n++], p->material >= 0 ? p->material : p->p.material, 1, x0 - grow[0], y0 - grow[2], x1 + grow[1],
+	      y1 + grow[3], p->p.uv_sets ? p->p.uv : full);
+	if ((frames != 1 && frames != 4) || table > len || len - table < 4 * frames)
+		return n;
+	for (k = 0; k < 4; ++k) {
+		uint32_t at = be32(s + table + 4 * (frames == 1 ? 0 : k));
+		int flip;
+
+		if (at > len || len - at < 3)
+			return n;
+		mats[k] = s[at] << 8 | s[at + 1];
+		flip = frames == 1 ? around[k] : s[at + 2];
+		if (flip >= FLIPS || material_tex_size(l, mats[k], &tw[k], &th[k]) < 0)
+			return 1;   /* the content alone: a damaged frame draws no half of one */
+		memcpy(uv[k], flip_uv[flip], sizeof(uv[k]));
+		/* A turned texture is as wide as the texture is tall. */
+		cw[k] = flip == ROTATE_90 || flip == ROTATE_270 ? th[k] : tw[k];
+		ch[k] = flip == ROTATE_90 || flip == ROTATE_270 ? tw[k] : th[k];
+		cw[k] = cw[k] < w / 2 ? cw[k] : w / 2;
+		ch[k] = ch[k] < h / 2 ? ch[k] : h / 2;
+		cx[k] = k & 1 ? x1 - cw[k] : x0;
+		cy[k] = k & 2 ? y1 - ch[k] : y0;
+	}
+	for (k = 0; k < 4; ++k) {
+		float e[8];
+
+		piece(&out[n++], mats[k], 0, cx[k], cy[k], cx[k] + cw[k], cy[k] + ch[k], uv[k]);
+		if (!(k & 1) && cx[k] + cw[k] < cx[k + 1]) {
+			/* A strip across the top or bottom from the left corner to the right one:
+			 * the corner's right-hand column, stretched. */
+			texel_inside(&uv[k][2], &uv[k][0], tw[k], th[k], &e[0]);
+			texel_inside(&uv[k][6], &uv[k][4], tw[k], th[k], &e[4]);
+			e[2] = e[0];
+			e[3] = e[1];
+			e[6] = e[4];
+			e[7] = e[5];
+			piece(&out[n++], mats[k], 0, cx[k] + cw[k], cy[k], cx[k + 1], cy[k] + ch[k], e);
+		}
+		if (!(k & 2) && cy[k] + ch[k] < cy[k + 2]) {
+			/* A strip down the left or right side from the top corner to the bottom one:
+			 * the corner's bottom row, stretched. */
+			texel_inside(&uv[k][4], &uv[k][0], tw[k], th[k], &e[0]);
+			texel_inside(&uv[k][6], &uv[k][2], tw[k], th[k], &e[2]);
+			e[4] = e[0];
+			e[5] = e[1];
+			e[6] = e[2];
+			e[7] = e[3];
+			piece(&out[n++], mats[k], 0, cx[k], cy[k] + ch[k], cx[k] + cw[k], cy[k + 2], e);
+		}
+	}
+	return n;
+}
+
 void lg_close(lg_layout *l) {
 	int i;
 

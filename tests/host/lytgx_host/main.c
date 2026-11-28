@@ -75,6 +75,29 @@ int main(int argc, char **argv) {
 				printf("%s missing\n", argv[i]);
 			}
 		}
+	} else if (!strcmp(argv[1], "window") && argc >= 5) {
+		// window ARC LAYOUT PANE: the pieces of a window pane, "content|frame MATERIAL x0 y0 x1 y1 uv x8"
+		lg_pane *p = lg_find(&l, argv[4]);
+		lg_wpiece pc[LG_WINDOW_PIECES];
+		int k, count;
+
+		if (!p) {
+			printf("error pane\n");
+			return 1;
+		}
+		printf("pieces ");
+		count = lg_window_pieces(&l, p, pc, LG_WINDOW_PIECES);
+		printf("%d\n", count);
+		for (i = 0; i < count; ++i) {
+			wf_material m;
+
+			wf_lyt_material(&l.lyt, pc[i].mat, &m);
+			printf("%s %s %.2f %.2f %.2f %.2f uv", pc[i].content ? "content" : "frame", m.name, pc[i].x0, pc[i].y0,
+			       pc[i].x1, pc[i].y1);
+			for (k = 0; k < 8; ++k)
+				printf(" %.4f", pc[i].uv[k]);
+			printf("\n");
+		}
 	} else if (!strcmp(argv[1], "hit") && argc >= 7) {
 		lg_pane *p = lg_find(&l, argv[4]);
 

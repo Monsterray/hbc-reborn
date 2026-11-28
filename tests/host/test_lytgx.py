@@ -16,6 +16,7 @@ Nintendo and stays outside the repository."""
 import os
 import pathlib
 import random
+import struct
 import subprocess
 import sys
 import tempfile
@@ -367,6 +368,197 @@ class LytgxTest(unittest.TestCase):
                     "fs_VK_textBox_a", "fs_VK_bg_a"):
             for line in self.run_host("tex", MENU_U8, lay).splitlines():
                 self.assertTrue(line.endswith(" ok"), lay + ": " + line)
+
+    # ---- the rest and press colours of the phone pad (recording: hifi_phone_abc_rest.png, seq_236-288.png) ----
+
+    @unittest.skipUnless(MENU_U8 and os.path.exists(MENU_U8), "LYTGX_MENU_U8 not set")
+    def test_lit_phone_tab_is_white(self):
+        """The lit tab is white and slid out to x -8 (the recording: about (232, 230, 231) at its middle). That is
+        fs_VK_cellPhone_a_toggle-ON's last frame: white (251, 254, 254). Its neighbour fs_..._normal_toggle-ON
+        slides the tab out too but keeps the teal (144, 220, 232) of the unlit ones: kbdtest.c used that one
+        and the lit tab stayed teal."""
+        _, c0, c1, _, _ = self.shade("fs_VK_cellPhone_a", "W_ChngTag_00", "fs_VK_cellPhone_a_toggle-ON", 1, 20, 20)
+        self.assertGreaterEqual(min(c1[:3]), 250)
+        self.assertLessEqual(max(c0[:3]), 5)
+        for unlit in ("fs_VK_cellPhone_a_normal", "fs_VK_cellPhone_a_normal_toggle-ON"):
+            self.assertEqual(self.shade("fs_VK_cellPhone_a", "W_ChngTag_00", unlit, 1, 20, 20)[2], (144, 220, 232, 255))
+        src = (root / "channel/channelapp/source/kbdtest.c").read_text(encoding="utf-8")
+        rest = src[src.index("static void wl_rest_tabs"):]
+        rest = rest[:rest.index("\n}\n")]
+        self.assertIn('"fs_VK_cellPhone_a_toggle-ON"', rest)
+        self.assertNotIn("normal_toggle-ON\"", rest)
+
+    @unittest.skipUnless(MENU_U8 and os.path.exists(MENU_U8), "LYTGX_MENU_U8 not set")
+    def test_pressed_key_turns_lime(self):
+        """A pressed phone key takes its white's blue from 255 down to 128 at frame 7 and back by frame 20
+        (the pad's number keys are lime in the recording); the QWERTY keys' Pushed goes to 38 at frame 3 and
+        also lowers red and green to 224. Red and green stay high, so the plate goes yellow-green."""
+        pushed = "fs_VK_cellPhone_a_Pushed"
+        blues = [self.shade("fs_VK_cellPhone_a", "W_CPkey_00", pushed, f, 20, 20)[2][2] for f in (0, 7, 20)]
+        self.assertEqual(blues, [255, 128, 255])
+        _, _, c1, texel, shaded = self.shade("fs_VK_cellPhone_a", "W_CPkey_00", pushed, 7, 20, 20)
+        self.assertEqual(c1, (255, 255, 128, 255))
+        self.assertEqual(shaded[:3], (texel[0], texel[1], texel[2] // 2))   # the plate's own grey, blue halved
+        c1 = self.shade("fs_VK_ascii_keytop_a", "P_key_00", "fs_VK_ascii_keytop_a_Pushed", 3, 21, 17)[2]
+        self.assertEqual(c1, (224, 224, 38, 255))
+
+    # ---- window frames (the prediction strip's seams) ----
+
+    def window_pieces(self, arc, layout, pane):
+        """lg_window_pieces through lytgx_host: (content, [frame pieces]) as dicts; the frame in the order
+        corner, strip(s) of each corner: LT, top, left, RT, right, LB, bottom, RB."""
+        out = self.run_host("window", arc, layout, pane).splitlines()
+        count = int(out[0].split()[1])
+        self.assertEqual(len(out) - 1, count, out)
+        pieces = []
+        for line in out[1:]:
+            kind, mat, *v = line.split()
+            self.assertEqual(v[4], "uv", line)
+            x0, y0, x1, y1 = map(float, v[:4])
+            pieces.append({"content": kind == "content", "mat": mat, "rect": (x0, y0, x1, y1),
+                           "uv": tuple(map(float, v[5:13]))})
+        self.assertTrue(pieces[0]["content"])
+        return pieces[0], pieces[1:]
+
+    def assert_frame_joins(self, content, frame):
+        """The frame pieces tile the window's border: each strip starts where its corner ends and ends where the
+        next corner starts, on the corner's own rows or columns, with no gap or overlap (a gap or an overlap is
+        a seam). The window's own rectangle is the content's."""
+        lt, top, left, rt, right, lb, bottom, rb = (p["rect"] for p in frame)
+        x0, y0, x1, y1 = content["rect"]
+        self.assertEqual((lt[0], lt[1], rt[2], rt[1], lb[0], lb[3], rb[2], rb[3]), (x0, y0, x1, y0, x0, y1, x1, y1))
+        self.assertEqual(top, (lt[2], lt[1], rt[0], lt[3]))        # between LT and RT, on LT's rows
+        self.assertEqual(bottom, (lb[2], lb[1], rb[0], lb[3]))     # between LB and RB, on LB's rows
+        self.assertEqual(left, (lt[0], lt[3], lt[2], lb[1]))       # between LT and LB, on LT's columns
+        self.assertEqual(right, (rt[0], rt[3], rt[2], rb[1]))      # between RT and RB, on RT's columns
+        for p in frame:
+            self.assertTrue(all(0.0 <= u <= 1.0 for u in p["uv"]), p)
+
+    @staticmethod
+    def uv_at(piece, vertex):
+        """The texture point at vertex 0 top left, 1 top right, 2 bottom left, 3 bottom right of a piece."""
+        return piece["uv"][2 * vertex:2 * vertex + 2]
+
+    def synthetic_window(self, flips):
+        """A 100 x 60 window, origin in the middle, whose four frame textures are drawn with the NW4R flips
+        `flips` (LT, RT, LB, RB). Textures 8x8 except the third, 8x12: turned a quarter, it is 12 wide."""
+        tex = ["c", "f0", "f1", "f2", "f3"]
+        sizes = {"c": (8, 8), "f0": (8, 8), "f1": (8, 8), "f2": (8, 12), "f3": (8, 8)}
+        names = [f"{t}.tpl\0".encode() for t in tex]
+        tab, strs = bytearray(), bytearray()
+        for n in names:
+            tab += struct.pack(">II", 8 * len(names) + len(strs), 0)
+            strs += n
+        body = struct.pack(">HH", len(names), 0) + tab + strs
+        body += bytes(-len(body) % 4)
+        secs = [b"lyt1" + struct.pack(">IB3xff", 20, 1, 608.0, 456.0), b"txl1" + struct.pack(">I", 8 + len(body)) + body]
+        mats = b""
+        for i in range(len(tex)):
+            mats += f"mat_{tex[i]}".encode().ljust(20, b"\0") + struct.pack(">4h4h4h", 0, 0, 0, 0, 255, 255, 255, 255, 0, 0, 0, 0)
+            mats += bytes(16) + struct.pack(">I", 1) + struct.pack(">HBB", i, 0, 0)
+        first = 8 + 4 + 4 * len(tex)
+        body = struct.pack(">HH", len(tex), 0) + b"".join(struct.pack(">I", first + 68 * i) for i in range(len(tex))) + mats
+        secs.append(b"mat1" + struct.pack(">I", 8 + len(body)) + body)
+        # wnd1: the content's growth (none), 4 frames, the offsets of the content (104) and the frame table (124);
+        # the content (four white vertex colours, material 0, no uv sets); the table (entries from 140); the
+        # entries: material number, flip.
+        wnd = struct.pack(">4f", 0, 0, 0, 0) + bytes([4, 0, 0, 0]) + struct.pack(">II", 104, 124)
+        wnd += struct.pack(">4IHBB", *([0xFFFFFFFF] * 4), 0, 0, 0)
+        wnd += b"".join(struct.pack(">I", 140 + 4 * k) for k in range(4))
+        wnd += b"".join(struct.pack(">HBB", 1 + k, flips[k], 0) for k in range(4))
+        secs += [test_wiifmt.pane(b"pan1", "RootPane"), b"pas1" + struct.pack(">I", 8),
+                 test_wiifmt.pane(b"wnd1", "W_win", wnd, size=(100.0, 60.0)), b"pae1" + struct.pack(">I", 8)]
+        out = b"RLYT" + struct.pack(">HHIHH", 0xFEFF, 8, 0, 16, len(secs)) + b"".join(secs)
+        out = out[:8] + struct.pack(">I", len(out)) + out[12:]
+        files = {"arc/blyt/w.brlyt": out}
+        for t in tex:
+            w, h = sizes[t]
+            files[f"arc/timg/{t}.tpl"] = test_wiifmt.tpl([(w, h, 1, test_wiifmt.tile(w, h, 1, lambda x, y: 255))])
+        path = self.dir / "w.u8"
+        path.write_bytes(test_wiifmt.u8(files))
+        return path
+
+    def test_window_corners_show_their_art_in_their_own_corner(self):
+        """All four frame textures are top-left corner art. Each corner's flip must bring the art's top-left
+        point to that corner of the window: LT as is, RT mirrored (1), LB turned 270 (5: the Wii Menu's
+        prediction strip does this), RB turned 180 (4). lytgx read the flip as two bits (1 = mirror left to
+        right, 2 = top to bottom), so 5 only mirrored and 4 did nothing: the strip's bottom-left corner showed a
+        top-right corner's art, and every window with such a corner had a notch where its lines should meet."""
+        content, frame = self.window_pieces(self.synthetic_window((0, 1, 5, 4)), "w", "W_win")
+        lt, top, left, rt, right, lb, bottom, rb = frame
+        self.assert_frame_joins(content, frame)
+        self.assertEqual(self.uv_at(lt, 0), (0.0, 0.0))
+        self.assertEqual(self.uv_at(rt, 1), (0.0, 0.0))
+        self.assertEqual(self.uv_at(lb, 2), (0.0, 0.0))
+        self.assertEqual(self.uv_at(rb, 3), (0.0, 0.0))
+        # the 8x12 art turned a quarter is 12 wide and 8 high
+        self.assertEqual(lb["rect"], (-50.0, 22.0, -38.0, 30.0))
+        self.assertEqual(lt["rect"], (-50.0, -30.0, -42.0, -22.0))
+
+    def test_window_strips_repeat_the_corners_edge_texel(self):
+        """A strip stretches the middle of the edge texel of the corner it starts from (half a texel in, so a
+        bilinear read does not blend with the texel past the edge): the top strip is the right-hand column of
+        LT, the left strip the bottom row of LT, whatever the flip."""
+        content, frame = self.window_pieces(self.synthetic_window((0, 1, 5, 4)), "w", "W_win")
+        lt, top, left, rt, right, lb, bottom, rb = frame
+        edge = 1 - 0.5 / 8
+        self.assertEqual(top["uv"], (edge, 0.0, edge, 0.0, edge, 1.0, edge, 1.0))
+        self.assertEqual(left["uv"], (0.0, edge, 1.0, edge, 0.0, edge, 1.0, edge))
+        # RT mirrored: its strip down the right is the mirrored bottom row; LB turned 270 on the 8x12 art
+        # starts the bottom strip from the art's bottom row (v = 1 - 0.5 / 12), across it
+        self.assertEqual(right["uv"], (1.0, edge, 0.0, edge, 1.0, edge, 0.0, edge))
+        v = 1 - 0.5 / 12
+        for got, want in zip(bottom["uv"], (1.0, v, 1.0, v, 0.0, v, 0.0, v)):
+            self.assertAlmostEqual(got, want, delta=1e-4)   # lytgx_host prints 4 decimals
+
+    def test_window_with_one_frame_texture_mirrors_it_round(self):
+        """frames == 1 (the text box's): one texture at all four corners, mirrored as NW4R's 'around' frame."""
+        # a one-material frame is built by the same synthetic file with the table cut to one entry
+        path = self.synthetic_window((0, 0, 0, 0))
+        data = bytearray(path.read_bytes())
+        blyt = data.index(b"wnd1")
+        data[blyt + 92] = 1   # one frame in the table, whose entry is the first
+        path.write_bytes(bytes(data))
+        content, frame = self.window_pieces(path, "w", "W_win")
+        self.assert_frame_joins(content, frame)
+        lt, top, left, rt, right, lb, bottom, rb = frame
+        self.assertEqual(self.uv_at(lt, 0), (0.0, 0.0))
+        self.assertEqual(self.uv_at(rt, 1), (0.0, 0.0))
+        self.assertEqual(self.uv_at(lb, 2), (0.0, 0.0))
+        self.assertEqual(self.uv_at(rb, 3), (0.0, 0.0))
+
+    def test_damaged_window_flip_is_refused(self):
+        content, frame = self.window_pieces(self.synthetic_window((0, 1, 5, 4)), "w", "W_win")
+        self.assertEqual(len(frame), 8)
+        _, frame = self.window_pieces(self.synthetic_window((0, 1, 6, 4)), "w", "W_win")   # no such flip
+        self.assertEqual(frame, [])
+
+    @unittest.skipUnless(MENU_U8 and os.path.exists(MENU_U8), "LYTGX_MENU_U8 not set")
+    def test_real_windows_join_without_seams(self):
+        for lay, pane in (("fs_VK_predictInput_a", "W_predictWindow"), ("fs_VK_predictInput_a", "W_OnOff_Area"),
+                          ("fs_VK_textBox_a", "W_TextBox_00"), ("fs_VK_textBox_a", "W_TextBox_01"),
+                          ("fs_signWindow_a", "W_SGNkeytop_all"), ("fs_prdicSelWidw_a", "W_PRDCkeytop_all")):
+            with self.subTest(pane):
+                content, frame = self.window_pieces(MENU_U8, lay, pane)
+                self.assertEqual(len(frame), 8)
+                self.assert_frame_joins(content, frame)
+
+    @unittest.skipUnless(MENU_U8 and os.path.exists(MENU_U8), "LYTGX_MENU_U8 not set")
+    def test_real_prediction_strip_corners(self):
+        """W_predictWindow: LT and LB are one texture (fs_windowParts_g, top-left art; LB is it turned 270),
+        RT and RB another (fs_windowParts_h, top-right art; RB is it mirrored top to bottom). Each corner
+        shows its art in its own corner."""
+        _, frame = self.window_pieces(MENU_U8, "fs_VK_predictInput_a", "W_predictWindow")
+        lt, _, _, rt, _, lb, _, rb = frame
+        self.assertEqual((lt["mat"], lb["mat"]), ("W_predictWindowLT", "W_predictWindowLB"))
+        self.assertEqual(self.uv_at(lt, 0), (0.0, 0.0))
+        self.assertEqual(self.uv_at(lb, 2), (0.0, 0.0))
+        self.assertEqual(self.uv_at(rt, 1), (1.0, 0.0))
+        self.assertEqual(self.uv_at(rb, 3), (1.0, 0.0))
+        # the on/off button's area: fs_windowParts_d art mirrored for RT and turned 180 for RB
+        _, frame = self.window_pieces(MENU_U8, "fs_VK_predictInput_a", "W_OnOff_Area")
+        self.assertEqual(self.uv_at(frame[3], 1), (0.0, 0.0))
+        self.assertEqual(self.uv_at(frame[7], 3), (0.0, 0.0))
 
 
 if __name__ == "__main__":

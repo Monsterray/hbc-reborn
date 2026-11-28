@@ -118,6 +118,30 @@ lg_pane *lg_find(const lg_layout *l, const char *name);
 int lg_material_colours(const lg_layout *l, const lg_pane *p, int mat, int16_t c0[4], int16_t c1[4]);
 uint32_t lg_material_shade(const int16_t c0[4], const int16_t c1[4], uint32_t texel);
 
+/* A window pane (wnd1) is a content picture with a frame of corner pieces
+ * and the strips between them. lg_window_pieces lays them out in the pane's
+ * own space (the same rectangle units as lg_pane_rect, before the pane's
+ * matrix), in drawing order: the content first, then each corner with its
+ * strips. A piece is a rectangle with uv for its corners in the order top
+ * left, top right, bottom left, bottom right, and the material to shade it
+ * with; `content` pieces take the pane's own material, vertex colours and
+ * tint, the frame's are shaded white. Returns the count (0 for a damaged or
+ * unsupported window), at most LG_WINDOW_PIECES.
+ *
+ * The file's frame flips follow NW4R's TexFlip: 0 none, 1 mirrored left to
+ * right, 2 top to bottom, 3 turned 90 degrees clockwise, 4 180, 5 270 (the
+ * Wii Menu's bottom-left corners are the top-left texture turned 270). */
+enum { LG_WINDOW_PIECES = 1 + 4 * 3 };
+
+typedef struct {
+	int mat;              /* material number in the layout */
+	int content;          /* the window's content, not a frame piece */
+	float x0, y0, x1, y1; /* rectangle, y down */
+	float uv[8];
+} lg_wpiece;
+
+int lg_window_pieces(const lg_layout *l, const lg_pane *p, lg_wpiece *out, int max);
+
 /* The pane's rectangle in the world (the bounds, if it is rotated). */
 lg_rect lg_pane_rect(const lg_pane *p);
 
