@@ -18,6 +18,11 @@ bool kbdtest_asked(void);
 // suspended and hidden (kbdui_suspend), as under an app's dialog, or resumed.
 void kbdtest_ask_suspend(void);
 
+// HBCB c (`hbc.py buttons c`) while the Wii look's keyboard is open: the same
+// field opens again with its text under the other controls, kbdui's or the
+// Wii Menu's (kbdui_setting.controls).
+void kbdtest_ask_controls(void);
+
 // For HBCS: ,"keyboard":{...}: the text, the candidates, the board, the type.
 int kbdtest_status_json(char *buf, int size);
 

@@ -427,8 +427,8 @@ def send_keys(wii, keys):
 def send_buttons(wii, keys):
     """Presses on HBC's own menu (not an app's), one a frame."""
     keys = keys.encode("ascii")
-    if not keys or len(keys) > 64 or any(k not in b"udlrab12+-mpks" for k in keys):
-        raise HBCError("buttons are up to 64 of u d l r a b 1 2 + - m p k s")
+    if not keys or len(keys) > 64 or any(k not in b"udlrab12+-mpksc" for k in keys):
+        raise HBCError("buttons are up to 64 of u d l r a b 1 2 + - m p k s c")
     request(wii, b"HBCB" + struct.pack(">H", len(keys)), keys)
 
 
@@ -1853,6 +1853,9 @@ picker's or playground's keys.
     hbc.py buttons k      open the keyboard test (HOME > HBC > Keyboard test);
                           while it is open, its next field
     hbc.py buttons s      suspend (hidden) or resume the open test keyboard
+    hbc.py buttons c      the open test keyboard's field again, with its
+                          text, under the other controls (kbdui's or the
+                          Wii Menu's)
     hbc.py buttons +ra    the next page, right one Mii, choose it""",
     "anim": """hbc.py anim NAME
 

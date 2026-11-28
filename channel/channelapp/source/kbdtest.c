@@ -21,6 +21,9 @@
 // goes on to the next of `fields`, each one of kbdui's presets with its hint:
 // a Wii number, the PIN (masked), a Mii's name, then the letters again. HBCB
 // s suspends the keyboard (hidden, as under an app's dialog) and resumes it.
+// HBCB c opens the same field again, with its text, under the other controls
+// (kbdui_setting.controls): kbdui's, above, or the Wii Menu's (the D-pad moves
+// the caret, - is backspace, B held is Shift, B steps back on a phone key).
 // Its Eng button opens the dictionary dialog.
 
 #include <stdio.h>
@@ -84,6 +87,8 @@ static struct {
 	kbdui_art art;
 	kbdui *ui;              // the "wii" look; NULL for the widgets
 	int field;              // the "wii" look's field: an index in fields
+	kbdui_controls controls;   // the "wii" look's controls (HBCB c switches them)
+	char again[512];        // the text a field opens again with (HBCB c), "" for a new field
 	kbd k;                  // the widgets' keyboard
 	char text[512];
 	gfx_entity ent;         // the keyboard, drawn under HBC's view
@@ -91,7 +96,7 @@ static struct {
 } *kt;
 
 static char status[STATUS_MAX] = ",\"keyboard\":{\"open\":false}";
-static volatile bool ask, ask_suspend;
+static volatile bool ask, ask_suspend, ask_controls;
 
 void kbdtest_ask(void) {
 	ask = true;
@@ -112,6 +117,17 @@ static bool suspend_asked(void) {
 	bool r = ask_suspend;
 
 	ask_suspend = false;
+	return r;
+}
+
+void kbdtest_ask_controls(void) {
+	ask_controls = true;
+}
+
+static bool controls_asked(void) {
+	bool r = ask_controls;
+
+	ask_controls = false;
 	return r;
 }
 
@@ -152,16 +168,17 @@ static const char *type_name(kbdui_preset p) {
 	return s.type == KBDUI_NUMERIC ? "numeric" : s.type == KBDUI_PIN ? "pin" : "normal";
 }
 
-// The Wii look's own members: the field's preset and hint, suspended, the
-// memo (the one the keyboard opened with, until it closes) and its file.
+// The Wii look's own members: the field's preset, controls and hint,
+// suspended, the memo (the one the keyboard opened with, until it closes) and
+// its file.
 static int status_wii_json(char *buf, int size) {
 	kbdui_preset p = fields[kt->field].preset;
 	kbdui_memo m;
 	int n;
 
 	kbdui_memo_get(kt->ui, &m);
-	n = snprintf(buf, size, ",\"preset\":\"%s\",\"suspended\":%d,\"hint\":\"", kbdui_preset_name(p),
-				 kbdui_suspended(kt->ui));
+	n = snprintf(buf, size, ",\"preset\":\"%s\",\"controls\":\"%s\",\"suspended\":%d,\"hint\":\"", kbdui_preset_name(p),
+				 kt->controls == KBDUI_CONTROLS_MENU ? "menu" : "kbdui", kbdui_suspended(kt->ui));
 	if (n < size)
 		n += json_str(buf + n, size - n, kbdui_hint(kt->ui));
 	if (n < size)
@@ -299,10 +316,15 @@ static u32 buttons(u32 bd) {
 	return in;
 }
 
-// The keyboard of the current field until it has gone. *next: it was closed
-// to open the next field (the PC asked, HBCB k).
-static void run_type(view *v, bool *next) {
-	*next = false;
+// How a field's keyboard went: closed by the user, or by the PC to open the
+// next field (HBCB k) or this one again under the other controls (HBCB c).
+typedef enum { FIELD_DONE, FIELD_NEXT, FIELD_AGAIN } field_end;
+
+// The keyboard of the current field until it has gone. For FIELD_AGAIN the
+// controls are switched and kt->again holds the text it had.
+static field_end run_type(view *v) {
+	field_end end = FIELD_DONE;
+
 	while (kbdui_state(kt->ui) != KBDUI_HIDDEN_AFTER_DISAPPEAR) {
 		kbdui_input in = { 0 };
 		u32 bd, bh, bu;
@@ -311,12 +333,18 @@ static void run_type(view *v, bool *next) {
 
 		view_plot(v, 0, &bd, &bh, &bu);
 		loader_signal_threads();
-		if (main_exit_asked() || loader_handshaked())
+		if (main_exit_asked() || loader_handshaked()) {
+			end = FIELD_DONE;   // HBC is going: no keyboard after this one
 			break;
+		}
 		if (bd & PADS_1)
 			kbdui_close(kt->ui, 0);
 		if (kbdtest_asked()) {
-			*next = true;
+			end = FIELD_NEXT;
+			kbdui_close(kt->ui, 0);
+		}
+		if (controls_asked()) {
+			end = FIELD_AGAIN;
 			kbdui_close(kt->ui, 0);
 		}
 		// As an app does while it shows a dialog of its own over the keyboard.
@@ -337,17 +365,22 @@ static void run_type(view *v, bool *next) {
 		kbdui_update(kt->ui, &in, now_ms());
 		status_take();
 	}
+	if (end == FIELD_AGAIN) {
+		snprintf(kt->again, sizeof(kt->again), "%s", kbdui_text(kt->ui));
+		kt->controls = kt->controls == KBDUI_CONTROLS_MENU ? KBDUI_CONTROLS_KBDUI : KBDUI_CONTROLS_MENU;
+	}
 	kbdui_stop(kt->ui);
+	return end;
 }
 
 // The keyboard, a field at a time, until it has gone; false if it does not start.
 static bool run_wii(void) {
 	view *v = NULL;
-	bool next = true;
+	field_end end = FIELD_NEXT;
 
-	while (next) {
-		kbdui_setting s = { .initial = "", .hint = fields[kt->field].hint, .dicts = &kt->lex.set,
-							.memo = &kt->memo, .learned = &kt->learned };
+	while (end != FIELD_DONE) {
+		kbdui_setting s = { .controls = kt->controls, .initial = kt->again, .hint = fields[kt->field].hint,
+							.dicts = &kt->lex.set, .memo = &kt->memo, .learned = &kt->learned };
 
 		kbdui_preset_set(&s, fields[kt->field].preset);
 		suspend_asked();   // an s sent while no keyboard was open does not suspend this one
@@ -364,10 +397,12 @@ static bool run_wii(void) {
 			view_set_under(&kt->qe);
 		}
 		status_take();
-		run_type(v, &next);
+		end = run_type(v);
 		kbdui_memo_get(kt->ui, &kt->memo);   // what the user left, for the next keyboard (saved when the test closes)
-		if (next)
+		if (end == FIELD_NEXT) {
 			kt->field = (kt->field + 1) % FIELDS;
+			kt->again[0] = 0;
+		}
 	}
 	if (!v)
 		return false;

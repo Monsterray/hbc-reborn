@@ -458,7 +458,8 @@ bool devnet_handle(s32 s, const u8 *hdr, u32 client_ip) {
 	// pressed from the PC (`hbc.py buttons`), one a frame: u d l r (the
 	// D-pad), a b 1 2 + -, m for A on the avatar (the Mii picker), p
 	// for the Mii playground, k for the keyboard test (its next field while
-	// it is open) and s to suspend or resume its keyboard.
+	// it is open), s to suspend or resume its keyboard and c to switch its
+	// keyboard between kbdui's controls and the Wii Menu's.
 	if (!memcmp(hdr, "HBCB", 4)) {
 		static const char keys[] = "udlrab12+-";
 		static const u32 pads[] = { PADS_UP, PADS_DOWN, PADS_LEFT, PADS_RIGHT, PADS_A,
@@ -482,6 +483,8 @@ bool devnet_handle(s32 s, const u8 *hdr, u32 client_ip) {
 				kbdtest_ask();
 			else if (buf[i] == 's')
 				kbdtest_ask_suspend();
+			else if (buf[i] == 'c')
+				kbdtest_ask_controls();
 			else if (!k)
 				res = -EINVAL;
 			else if (!controls_queue_press(pads[k - keys]))
