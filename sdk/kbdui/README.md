@@ -27,22 +27,34 @@ static kbd_learned learned;             // the user's words (kbd.h), kbd_learned
 kbdui_art_load(&art, "sd:/wiimenu/keyboard/sofkeybd.ash", "sd:/wiimenu/font/wbf1.brfna");
 kbdui_lexicon_load(&lex, "sd:/wiimenu/keyboard/dict", &learned);
 
+kbdui_memo memo;                        // the user's keyboard settings, from your save
+kbdui_memo_unpack(&memo, saved_bytes, saved_len);   // the defaults for what it cannot read (none saved: 0 bytes)
+
 kbdui *ui = kbdui_new(&art);
-kbdui_setting s = { .type = KBDUI_NORMAL_WITHOUT_LINEFEED, .initial = "", .limit = 0,
-                    .dicts = &lex.set, .dictionary = saved };   // saved: last kbdui_dictionary, or KBDUI_DICT_DEFAULT
+kbdui_setting s = { .initial = "", .hint = "Type here", .dicts = &lex.set, .memo = &memo,
+                    .learned = &learned };
+kbdui_preset_set(&s, KBDUI_PRESET_TEXT);   // or set .type, .limit, .rows, .boards, .rules yourself
 kbdui_start(ui, &s, now_ms);
 while (kbdui_state(ui) != KBDUI_HIDDEN_AFTER_DISAPPEAR) {
 	kbdui_input in = { .down = my_buttons_down_as_KBDUI_IN(), .held = my_buttons_held_as_KBDUI_IN(),
 	                   .pointer = ir_ok, .x = lx, .y = ly };
+	if (my_dialog_opens)
+		kbdui_suspend(ui, 1);           // hidden, no input; kbdui_resume(ui) when it closes
 	kbdui_update(ui, &in, now_ms);
 	// in the frame's draw: kbdui_draw(ui, &view), then put your GX state back
 }
 if (kbdui_pressed_ok(ui))
 	use(kbdui_text(ui));
-saved = kbdui_dictionary(ui);           // the user's pick (Eng), for the next keyboard
+kbdui_memo_get(ui, &memo);              // what the user left (OK or Cancel), for the next keyboard
+kbdui_memo_pack(&memo, saved_bytes);    // KBDUI_MEMO_BYTES to keep where you like
 kbdui_stop(ui);                         // back to KBDUI_HIDDEN
 kbdui_free(ui);
 ```
+
+The library reads and writes no file but the art and the dictionaries: the
+learned words (`kbd_learned_save_file`) and the memo's bytes are the app's to
+keep. HBC's keyboard test keeps both per Wii, named by the console ID
+(`channel/channelapp/source/kbdtest.c`).
 
 The pointer is given in layout units (`KBDUI_W` x `KBDUI_H`, origin in the
 middle, y down); the caller maps its screen to them, since only it knows how
@@ -72,8 +84,11 @@ file's width, while the keys keep the file's width.
 | `getState()`: HIDDEN, APPEARING, VISIBLE, DISAPPEARING, HIDDEN_AFTER_DISAPPEAR | `kbdui_state` |
 | `State.pressOK`, the result string | `kbdui_pressed_ok`, `kbdui_text` |
 | the Wii Remote's buttons down and held, the pointer | `kbdui_input` { down, held, pointer, x, y } to `kbdui_update` |
-| the dictionary picked (`MemoSetting`'s byte in iplsave.bin) | `kbdui_dictionary`, given back as `kbdui_setting.dictionary` |
-| 14 `KeyboardType`s, each a config | `kbdui_type` -> `kbdui_config` (`kbdui_config_of`) |
+| the title text a caller sets while the text is empty (the parental PIN's) | `kbdui_setting.hint`; `kbdui_hint` says what shows |
+| `deactivate` and `sendRelease` while the caller shows its own dialog | `kbdui_suspend` (shown or hidden), `kbdui_resume`, `kbdui_suspended` |
+| `MemoSetting` (8 bytes in iplsave.bin: the dictionary, prediction, the sign page, the input modes), saved by `doSave` at OK and Cancel | `kbdui_memo` in `kbdui_setting.memo`, `kbdui_memo_get` after the close; `kbdui_memo_pack`/`unpack` for the app's file |
+| 14 `KeyboardType`s, each a config | `kbdui_type` -> `kbdui_config` (`kbdui_config_of`), narrowed by a field's `boards` and `rules` (`KBDUI_RULE_*`) |
+| the settings each of the Menu's callers gives (a Mii's name, the Address Book, the parental PIN) | `kbdui_preset_set` (`KBDUI_PRESET_*`), `kbdui_preset_name` |
 
 No callbacks: like the Menu's callers, the app polls. Sound is not played yet;
 `kbdui_update` returns the events of the frame (`KBDUI_EV_*`) so an app can
@@ -113,6 +128,78 @@ anything else at the text itself, so the caller's initial text keeps only
 its digits, and shift and caps do nothing. The initial text is also cut to
 the setting's limit. Words are predicted and learned only by a type that
 shows the strip, and never by a secret one.
+
+### A field's rules and the presets
+
+A setting narrows its type's config, never widens it (`ku_config_narrow`):
+
+- `boards`: the boards the field allows (bits `1 << kbd_board`, 0 for all
+  the type has). The board switch shows only with both letter boards; a
+  button whose board is not allowed (More without the symbols) is hidden.
+- `rules`: `KBDUI_RULE_NO_PREDICT` (no strip, no Eng button on either
+  board, nothing learned), `KBDUI_RULE_NO_LEARN` (predicts, learns nothing)
+  and `KBDUI_RULE_SECRET` (the text masked, and no prediction).
+
+A preset names the type, limit, rows, boards and rules of a field the Menu's
+own callers have; `kbdui_preset_set` leaves the text, hint, dictionaries,
+memo and learned words to the app:
+
+| Preset | Type | Limit | Rows | Rules |
+|---|---|---|---|---|
+| `KBDUI_PRESET_TEXT` | `NORMAL_WITHOUT_LINEFEED` | none | the type's | none |
+| `KBDUI_PRESET_MII_NAME` | `NORMAL_WITHOUT_LINEFEED` | 10 | 1 | `NO_PREDICT` |
+| `KBDUI_PRESET_WII_NUMBER` | `NUMERIC` | 16 | 1 | none |
+| `KBDUI_PRESET_PIN` | `PIN` | 4 | 1 | none (the type is secret) |
+
+A Mii's name is 10 UTF-16 characters (sdk/mii's `MII_NAME_MAX`); kbdui's
+limit counts code points, so a character outside the BMP takes two of the
+Mii's ten but one of the limit. The Wii's manual has predictive text only in
+the Message Board, hence `NO_PREDICT`.
+
+### The hint
+
+`kbdui_setting.hint` shows greyed in the box (the text box's or the number
+box's `T_title_text`, where the Menu puts a title) while the text is empty,
+and goes with the first character, as the parental PIN's "no PIN" line does
+(`iplParentalDialog.cpp`, `stt_wait_input`). The number box's title group is
+at alpha 0 in its file with no animation for it (the Menu shows it in code),
+so kbdui draws that layout as faded in.
+
+### Suspend
+
+While the app shows something of its own over the keyboard (a dialog, the
+HOME menu), `kbdui_suspend(ui, hidden)` stops input as the Menu's
+`deactivate` and `sendRelease` do: what was pointed or pressed goes back to
+rest, and with `hidden` nothing is drawn. The text, caret, board, page,
+dictionary and strip stay; the state machine and the animations go on.
+`kbdui_resume` takes input again and points the focus again. Only an open
+keyboard (APPEARING or VISIBLE) is suspended; start, close and stop end it.
+
+### The memo
+
+`kbdui_memo` is the Menu's `MemoSetting`: the dictionary, prediction on or
+off, the symbols page, the board a letter field opens on and the phone pad's
+tab. The start opens with it (values out of range read as the defaults);
+OK and Cancel alike take what the user left (`ku_memo_take`), and
+`kbdui_memo_get` gives it for the next start. A field takes only what it lets
+the user change: the number entry changes nothing, a field without
+prediction keeps the dictionary and prediction, one without the board switch
+keeps the board. The dictionary changes only when the user picks another in
+the dialog, so `KBDUI_DICT_DEFAULT` goes on following the console's language
+until then; prediction counts only where the dictionary has a word list
+(without one kbd starts with prediction off, and the user's choice is kept).
+
+The Menu saves its memo only for its letter configs (`iplKeyboard.cpp`,
+:465-485, in the decomp); kbdui saves only what the field allows, which for
+the number entry is nothing, as in the Menu, and for any letter field is
+what that field let the user change.
+
+`kbdui_memo_pack` writes 8 bytes: the format's revision (1), the dictionary
+(0xFF for the console's), prediction, the page, the board, the mode and two
+zeros. `kbdui_memo_unpack` gives -1 for a short blob, another revision, a
+value out of range or a non-zero pad, with the defaults for what it could not
+read, so an app can write the 8 bytes in place: a write cut off reads back as
+the defaults.
 
 ## Parts
 
@@ -171,9 +258,9 @@ letters and the Eng label are the language's too), so picking one without
 its words would change the label and nothing else. If the dictionary in use
 has no word list, the Eng button reads "---".
 
-`kbdui_dictionary` gives the pick as a `KBDUI_DICT_*` number for the app to
-save; the next keyboard takes it as `kbdui_setting.dictionary`
-(`KBDUI_DICT_DEFAULT`, -1, for the console's language's). The Menu keeps its
+`kbdui_dictionary` gives the dictionary in use as a `KBDUI_DICT_*` number;
+the memo keeps the user's pick for the next keyboard (`kbdui_memo.dictionary`,
+`KBDUI_DICT_DEFAULT`, -1, for the console's language's). The Menu keeps its
 choice as one byte in iplsave.bin whose encoding is not known, so the numbers
 are kbdui's own, in the file's order:
 
@@ -309,7 +396,8 @@ reference values without a Wii.
 | `kbdui.h` | the whole public API | |
 | `ku_int.h` | the parts, buttons, animation kinds and the keyboard's state, shared by the files below | |
 | `ku_core.c` | start, update, the state machine, the refresh pass, presses, the draw list, the queries and the scene | yes |
-| `ku_config.c` | the types and their configs | yes |
+| `ku_config.c` | the types and their configs, a field's narrowing, the presets | yes |
+| `ku_memo.c` | the memo: its defaults, checks and bytes, what a close takes | yes |
 | `ku_anim.c` | the animation player and the per-pane state machine with its kinds | yes |
 | `ku_focus.c` | buttons, B_ pairing, focus, the D-pad and the pointer | yes |
 | `ku_place.c`, `ku_place.h` | where the panes the files lay out for another region or off the picture go (the phone pad's tabs, the toolbar's Cancel plate) and the strip's text area; the widescreen rule itself is lytgx's | yes |
@@ -373,6 +461,17 @@ checked on a Wii with `tests/wii/wii_kbdtest.py`.
       recorded yet.
 - [ ] A host test of a leading U+3000: Windows' argv cannot carry it to
       `kbdui_host`.
+- [x] The caller's settings (kbdui 0.5.0): the hint, suspend and resume, the
+      memo with its 8-byte format, a field's boards and rules, the presets.
+- [ ] A field without prediction hides the strip and the Eng buttons (the
+      QWERTY board's and the phone pad's) by kbdui's own choice: no
+      recording of the Menu shows a Mii's name or another field without
+      prediction, so the Menu's look there is not known.
+- [ ] The memo's prediction defaults to on and counts only where the
+      dictionary has a word list; the Menu's default byte (0xFA) is not
+      decoded, so whether the Menu starts with prediction on is not known.
+- [ ] The memo's dictionary numbers are kbdui's own; the Menu's
+      `MemoSetting` byte encoding would let an app share the Menu's choice.
 - [ ] Appear and disappear animations (`Fade_IN`/`Fade_OUT`) in the configs.
 - [ ] Shift and Caps lit by the file's toggle animations instead of a tint.
 - [ ] Sounds through one observer (the Menu's `onSE`), the strip's scroll and
