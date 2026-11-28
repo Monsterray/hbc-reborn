@@ -187,6 +187,16 @@ toolbar, board, strip, symbols window. The toolbar's back panes (612 x 342,
 alpha 180) reach up behind the keys, so the toolbar is drawn before the
 board, as on the Wii.
 
+Inside a part, the pane the focus comes to (POINT_IN) is drawn on top
+(lytgx's `lg_draw_last`, the Menu's five-pane `PaneFifo`): a key that grows
+covers its neighbours, and the keys pointed before stay over the rest while
+they shrink, until five newer ones have been pointed. Start and close empty
+the list. The strip draws its words inside the text area across
+(`N_prdcTextArea`, lytgx's `lg_clip`, set once by `ku_place_strip`) and the
+pointed word inside only the area's right edge, as the Menu's
+`UITextArea::Draw` does: it grows over the window to its left, never under
+the arrows.
+
 ## Buttons and hit panes
 
 A button is a pane the user can focus and press: a key, a tab, a candidate
@@ -240,7 +250,7 @@ app needs to report what the keyboard shows; HBC's HBCS status is built from
 them.
 
 `kbdui_scene` lists what a frame draws, in drawing order: each visible pane
-with its rectangle, alpha, colours and text, and the extra steps (the
+with its rectangle, clip, alpha, colours and text, and the extra steps (the
 background fill, the caret). A PC test can then check the look against
 reference values without a Wii.
 
@@ -294,6 +304,10 @@ checked on a Wii with `tests/wii/wii_kbdtest.py`.
       the glyph's block, not its cell one texel in (NW4R's gap), so
       GX_LINEAR drew the bottom row of the cell above (a 'p' descender over
       't').
+- [x] Draw on top: the pointed pane drawn last (lytgx's `lg_draw_last`, the
+      Menu's `PaneFifo` of five), and the strip's words clipped to the text
+      area (`lg_clip`, the pointed one only on the right), in place of
+      lytgx's old "raised" pass for panes an animation lifted.
 - [ ] Appear and disappear animations (`Fade_IN`/`Fade_OUT`) in the configs.
 - [ ] Shift and Caps lit by the file's toggle animations instead of a tint.
 - [ ] Sounds through one observer (the Menu's `onSE`).

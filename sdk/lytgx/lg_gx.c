@@ -355,13 +355,17 @@ static void draw_text(lg_layout *l, lg_pane *p, lg_font *f) {
 	float sx = ts * p->p.font_size[0] / f->f.width, sy = ts * p->p.font_size[1] / f->f.height;
 	float lf = f->f.line_feed * sy + p->p.line_space, bw = 0, bh, bx, by, x0, y0, x1, y1, w, h;
 	float lw[32];
-	/* A tint replaces the colour of a text: the Wii sets some in code (the file's has no alpha). */
-	uint32_t top = shade(p, p->tint ? 0xFFFFFFFFu : p->p.text_top, 0);
-	uint32_t bottom = shade(p, p->tint ? 0xFFFFFFFFu : p->p.text_bottom, 0);
-	uint32_t col[4] = { top, top, bottom, bottom };
+	uint32_t top, bottom, col[4];
 	int cur = -1;
 
 	(void) l;
+	/* A tint replaces the colour of a text: the Wii sets some in code (the file's has no alpha). */
+	if (p->tint)
+		top = bottom = 0xFFFFFFFFu;
+	else
+		lg_text_colours(p, &top, &bottom);
+	col[0] = col[1] = shade(p, top, 0);
+	col[2] = col[3] = shade(p, bottom, 0);
 	if (n <= 0 || sx <= 0 || sy <= 0)
 		return;
 	/* the width of each line (the first 32) */
@@ -500,21 +504,79 @@ int lg_text_caret(lg_layout *l, lg_font *f, const char *name, int pos, lg_rect *
 
 /* ---- Layouts ---- */
 
-static void draw_one(void *ctx, lg_layout *l, lg_pane *p) {
-	lg_font *font = ctx;
+/* The scissor lg_draw last set, in EFB pixels: x, y, w, h. */
+static u32 scissor[4];
 
+static void set_scissor(const u32 *s) {
+	if (memcmp(s, scissor, sizeof(scissor))) {
+		memcpy(scissor, s, sizeof(scissor));
+		GX_SetScissor(s[0], s[1], s[2], s[3]);
+	}
+}
+
+/* The viewport's own scissor (lg_begin's). */
+static void view_scissor(u32 *s) {
+	s[0] = (u32) view.x;
+	s[1] = (u32) view.y;
+	s[2] = (u32) (view.w + 0.5f);
+	s[3] = (u32) (view.h + 0.5f);
+}
+
+/* A world coordinate in EFB pixels along one axis, inside the viewport (the
+ * sum the Wii Menu's UITextArea::Draw makes for its scissor, x 640 / width). */
+static float to_efb(float v, float win, float at, float size) {
+	float px = at + (v + win / 2) * size / win;
+
+	return px < at ? at : px > at + size ? at + size : px;
+}
+
+/* The scissor for a clip in the world (lg_visit's): the viewport's for none,
+ * whole pixels that cover it. 0 if nothing of it is on the screen. */
+static int clip_scissor(const lg_box *c, u32 *s) {
+	float x0, y0, x1, y1;
+
+	view_scissor(s);
+	if (!c)
+		return 1;
+	x0 = floorf(to_efb(c->x0, view.win_w, view.x, view.w));
+	x1 = ceilf(to_efb(c->x1, view.win_w, view.x, view.w));
+	y0 = floorf(to_efb(c->y0, view.win_h, view.y, view.h));
+	y1 = ceilf(to_efb(c->y1, view.win_h, view.y, view.h));
+	if (c->x1 <= c->x0 || c->y1 <= c->y0 || x1 <= x0 || y1 <= y0)
+		return 0;
+	s[0] = (u32) x0;
+	s[1] = (u32) y0;
+	s[2] = (u32) (x1 - x0);
+	s[3] = (u32) (y1 - y0);
+	return 1;
+}
+
+static void draw_one(void *ctx, lg_layout *l, lg_pane *p, const lg_box *clip) {
+	lg_font *font = ctx;
+	u32 s[4];
+
+	if (p->p.kind != WF_PIC && p->p.kind != WF_WND && (p->p.kind != WF_TXT || !font))
+		return;
+	if (!clip_scissor(clip, s))
+		return;
+	set_scissor(s);
 	if (p->p.kind == WF_PIC)
 		draw_pic(l, p);
 	else if (p->p.kind == WF_WND)
 		draw_wnd(l, p);
-	else if (p->p.kind == WF_TXT && font)
+	else
 		draw_text(l, p, font);
 }
 
-/* The panes in lg_visit's order (lg_tree.c): file order, then what an
- * animation raised (a focused key grows over its neighbours). */
+/* The panes in lg_visit's order (lg_tree.c): file order without the panes
+ * drawn last, then those (a pointed key grows over its neighbours). */
 void lg_draw(lg_layout *l, lg_font *font) {
+	u32 s[4];
+
+	memset(scissor, 0xFF, sizeof(scissor));   // whatever the caller set: the first pane sets its own
 	lg_visit(l, draw_one, font);
+	view_scissor(s);
+	set_scissor(s);
 }
 
 void lg_draw_fill(lg_layout *l, const char *name) {

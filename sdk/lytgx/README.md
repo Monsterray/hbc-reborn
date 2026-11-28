@@ -43,8 +43,38 @@ Hit rectangles are the `bnd1` panes (`B_key_00`...): they are never drawn;
 the middle, y down).
 
 `lg_visit(&board, fn, ctx)` calls `fn` for each pane `lg_draw` would draw,
-in its order, without GX: a PC test sees what a frame shows (sdk/kbdui's
-`kbdui_scene` is built on it).
+in its order and with its clip, without GX: a PC test sees what a frame
+shows (sdk/kbdui's `kbdui_scene` is built on it).
+
+## Drawing on top, and clipping
+
+The Wii Menu draws a layout in file order, then up to five panes it keeps in
+a list (`PaneFifo`, wii-ipl `tiNw4rManager.h:147-196`), each with its
+subtree: the panes the pointer came to, so a key that grows covers its
+neighbours and the one left before stays over them while it shrinks.
+
+```c
+lg_draw_last(&board, "P_key_11");    // to the newest end; a sixth drops the oldest
+lg_draw_last_clear(&board);          // all back in file order (lg_reset keeps the list)
+```
+
+A pane in the list is drawn with its parents' position, scale and alpha,
+when it and its parents are shown.
+
+`lg_clip` keeps a pane and its subtree inside another pane's rectangle, on
+the edges you name, with other edges for its panes drawn last. The Menu's
+candidate strip (`UITextArea::Draw`, `tiCandidateBox.cpp:1153-1192`) is the
+model: the words inside the text area across, the pointed word, drawn last,
+inside only its right edge.
+
+```c
+lg_clip(&strip, "N_prdc_Texts", "N_prdcTextArea", LG_CLIP_X, LG_CLIP_RIGHT);
+lg_clip(&strip, "N_prdc_Texts", NULL, 0, 0);   // no clip
+```
+
+`lg_draw` turns a clip into the GX scissor (whole EFB pixels inside the
+viewport) and leaves the viewport's scissor set after. Clips nest; like
+`lg_place`, `lg_reset` does not undo one.
 
 ## Widescreen
 
@@ -92,8 +122,9 @@ lg_anim_free(a);          // the pane keeps the last values until another animat
   material colours (`RLMC`) and visibility (`RLVI`). Texture SRT and pattern
   curves (`RLTS`, `RLTP`) are read by wiifmt but not played. The overrides
   (`lg_tint`, `lg_hide`, `lg_material`) stay on top of an animation.
-- A pane an animation lifts (translate Z above 0, as a focused key is) is
-  drawn after the rest of its layout, so it grows over its neighbours.
+- The drawing order is the file's whatever an animation does (translate Z
+  is not depth): a pane drawn on top is the caller's choice,
+  `lg_draw_last`, as in the Menu.
 - Layouts opened `opaque` ignore the file's alpha, except what an animation
   sets: the symbols window's alpha comes from its opening animation.
 - Cost: only the entries bound are evaluated, and only when you call
@@ -109,4 +140,5 @@ lg_anim_free(a);          // the pane keeps the last values until another animat
   and line alignment, `\n`, character and line spacing. Glyph sheets are
   unpacked as they are needed, 16 at a time.
 - Not done: texture animations, the window's 6 and 8 frame modes, masks,
-  palette textures, clipping of text to its pane, kerning, wrapping.
+  palette textures, clipping of text to its own pane (`lg_clip` clips to
+  another pane's rectangle), kerning, wrapping.

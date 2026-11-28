@@ -43,7 +43,11 @@
 
 void ku_place_phone(lg_layout *cp);
 
-/* The candidate words in their slots. */
+/* The candidate words in their slots, clipped as the Menu draws them
+ * (UITextArea::Draw, tiCandidateBox.cpp:1153-1192): N_prdc_Texts inside the
+ * text area N_prdcTextArea across, and a word drawn on top (the pointed one,
+ * lg_draw_last) inside only the area's right edge: it grows over the window
+ * to the left, never under the arrows. */
 void ku_place_strip(lg_layout *prd);
 
 /* The toolbar's Cancel plate: the file stores its focus pose (scale 1.12);

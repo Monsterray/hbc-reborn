@@ -61,6 +61,8 @@ US_ALL, EU_ALL = 0b111, 0b111111000
 # At 16:9 a location-adjusted pane is this much as wide in the plane as at 4:3 (lytgx's lg_set_aspect: the 4:3
 # projection's width over the 16:9 one's, 608 / 832).
 NARROW = 608 / 832
+# The layouts' plane (KBDUI_W x KBDUI_H): the whole picture at either aspect.
+KBDUI_W, KBDUI_H = 608.0, 456.0
 # The QWERTY board's Eng button (W_USEU_prdc_lang) in the small layouts, and in the Wii's.
 ENG_XY, REAL_ENG_XY = (-200, 150), (-187, 130)
 
@@ -81,6 +83,7 @@ STEER_TARGETS = {
                ("W_USEU_Chng_sign", (186, 129)), ("P_kyChng_CP", (32, 184)), (_W.ENG, _W.ENG_XY)],
     "phone": [("W_ChngTag_02", (-235, 65)), ("W_ChngTag_03", (-235, 118)), ("W_ChngTag_00", (-235, -41)),
               ("W_CPkey_04", _W.DIGIT_XY[5]), ("W_othersBT_EU", (123, 118)), ("P_kyChng_QWERTY", (-32, 184))],
+    "words": [(_W.STRIP_WORD, _W.STRIP_WORD_XY)],
     "symbols": [("P_SGNkey_close", (160, 105)), ("P_SGNkey_next", (-107, 168))],
     "dict": [(_W.US_FRENCH, _W.US_FRENCH_XY), (_W.US_ENGLISH, _W.US_ENGLISH_XY)],
     "digits": [(_W.DIGIT_PANE[d], _W.DIGIT_XY[d]) for d in range(10)],
@@ -91,7 +94,7 @@ STATE_RE = re.compile(r"^(\S+) -> (-?\d+) state (\d) focus (\S+) (\S+) (\S+) ch 
                       r"page (\d+) predict (\d) anims (\d+) (\d+) modal (-?\d+) buttons (\d+) ok (\d) dict (-?\d+) "
                       r"text \"(.*)\" cands (.*)$")
 ITEM_RE = re.compile(r"^item (\S+) (\S+) (-?\d+) (\d) (\S+) (\S+) (\S+) (\S+) (\S+) ([0-9a-f]{8}) ([0-9a-f]{8}) "
-                     r"(-?\d+),(-?\d+),(-?\d+),(-?\d+) \"(.*)\"$")
+                     r"(-?\d+),(-?\d+),(-?\d+),(-?\d+) clip (\S+) (\S+) (\S+) (\S+) \"(.*)\"$")
 
 
 def layout(panes):
@@ -196,7 +199,8 @@ class KbduiTest(unittest.TestCase):
                 g = m.groups()
                 items.append({"part": g[0], "pane": g[1], "kind": int(g[2]), "fill": int(g[3]),
                               "rect": tuple(map(float, g[4:8])), "alpha": float(g[8]), "vtx": g[9], "tint": g[10],
-                              "white": tuple(map(int, g[11:15])), "text": g[15]})
+                              "white": tuple(map(int, g[11:15])), "clip": tuple(map(float, g[15:19])),
+                              "text": g[19]})
             elif line.startswith("scene") and steps:
                 steps[-1]["scene"] = items
                 items = []
@@ -704,6 +708,7 @@ class KbduiTest(unittest.TestCase):
     STEER_SCENES = {
         "qwerty": ("normal", (), "qwerty"),
         "qwerty, words": ("normal", ("p:-60:-15", "a", "wait:1500"), "qwerty"),
+        "qwerty, a word": ("normal", ("p:-60:-15", "a", "wait:1500"), "words"),
         "qwerty, strip button": ("normal", BOARDS["qwerty, words"], "qwerty"),
         "phone": ("normal", BOARDS["phone"], "phone"),
         "phone, words": ("normal", BOARDS["phone, words"], "phone"),
@@ -868,6 +873,55 @@ class KbduiTest(unittest.TestCase):
         # the arrow (B_prdc_scrl_Rght) with the strip's Predict-ON pose, 34 up from the file's place
         s = self.real("2", "p:-60:-15", "a", "p:48:20", "a", "wait:1000", "p:180:-88")
         self.assertEqual(s[-1]["focus"], "P_prdc_scrl_Rght")
+
+    @REAL
+    def test_real_pointed_panes_drawn_last(self):
+        """The Menu's draw on top (lytgx's lg_draw_last): the pointed key and its label come after the rest of the
+        board, so as it grows it covers its neighbours, and the key pointed before stays over the others while it
+        shrinks; closing the keyboard and a new start put every key back in its place."""
+        def board_tail(step, n):
+            return [it["pane"] for it in step["scene"] if it["part"] == "qwerty"][-n:]
+
+        s = self.real("scene", "r", "scene", "close", "scene")
+        first, second = s[1]["focus"], s[2]["focus"]
+        self.assertNotEqual(first, second)
+        self.assertEqual(board_tail(s[1], 2), [first, "T" + first[1:]])
+        self.assertEqual(board_tail(s[2], 4), [first, "T" + first[1:], second, "T" + second[1:]])
+        self.assertEqual(s[3]["state"], "disappearing")
+        self.assertNotIn(second, board_tail(s[3], 4), "closing: nothing drawn on top")
+        s = self.run_kbd(MENU_U8, f"start:{TYPES['normal']}", "wait:20", "r", "close", "wait:2000", "stop",
+                         f"start:{TYPES['normal']}", "wait:20", "scene")
+        self.assertEqual(board_tail(s[-1], 2), [s[-1]["focus"], "T" + s[-1]["focus"][1:]], "only the new focus")
+
+    @REAL
+    def test_real_strip_words_clipped_to_the_text_area(self):
+        """The strip's words are drawn inside the text area across (UITextArea::Draw's scissor), whole picture high;
+        the pointed word is drawn after the others, inside only the area's right edge, so it grows over the window
+        to its left and never under the arrows."""
+        typed = ("2", "p:-60:-15", "a", "p:48:20", "a", "wait:1000")
+        for wide in (False, True):
+            words = [it for it in self.real(*typed, "scene", wide=wide)[-1]["scene"]
+                     if it["pane"].startswith("T_prdc_Text_") and it["text"]]
+            self.assertGreater(len(words), 1)
+            area = words[0]["clip"]
+            self.assertAlmostEqual(area[2], 390.0, 1, "N_prdcTextArea's width, in the plane at both aspects")
+            self.assertEqual((area[1], area[3]), (-KBDUI_H / 2, KBDUI_H), "not cut down or up")
+            self.assertTrue(all(w["clip"] == area for w in words))
+            # the line fits the area: each word's box is its text and 2 more each side (ku_strip.c's WORD_BOX_PAD),
+            # so the text of the first word starts at the area's left edge
+            self.assertTrue(all(w["rect"][0] >= area[0] - 2 and w["rect"][0] + w["rect"][2] <= area[0] + area[2] + 2
+                                for w in words), "the line fits the area")
+            # point at the second word: drawn last in the strip, its clip from the picture's left to the area's right
+            w = words[1]
+            x, y = w["rect"][0] + w["rect"][2] / 2, w["rect"][1] + w["rect"][3] / 2
+            last = self.real(*typed, f"p:{x:.1f}:{y:.1f}", "wait:200", "scene", wide=wide)[-1]
+            self.assertEqual(last["focus"], w["pane"])
+            strip = [it for it in last["scene"] if it["part"] == "strip"]
+            self.assertEqual(strip[-1]["pane"], w["pane"])
+            clip = strip[-1]["clip"]
+            self.assertEqual(clip[0], -KBDUI_W / 2)
+            self.assertAlmostEqual(clip[0] + clip[2], area[0] + area[2], 2)
+            self.assertEqual((clip[1], clip[3]), (-KBDUI_H / 2, KBDUI_H))
 
     @REAL
     def test_real_dict_dialog(self):

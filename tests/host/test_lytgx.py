@@ -34,6 +34,30 @@ WIIFMT = root / "sdk" / "wiifmt"
 MENU_U8 = os.environ.get("LYTGX_MENU_U8")
 
 
+def order_brlyt():
+    """A layout for the drawing order and the clips: RootPane holding N_area (40 x 10 at the centre), N_box with
+    N_w0 and N_w1 (20 x 20, 15 left and right of the centre), N_a to N_f, N_par with N_kid, and N_off (not
+    visible) with N_in."""
+    pane = test_wiifmt.pane
+    down, up = b"pas1" + struct.pack(">I", 8), b"pae1" + struct.pack(">I", 8)
+    secs = [b"lyt1" + struct.pack(">IB3xff", 20, 1, 608.0, 456.0),
+            pane(b"pan1", "RootPane"), down,
+            pane(b"pan1", "N_area", size=(40.0, 10.0)),
+            pane(b"pan1", "N_box"), down,
+            pane(b"pan1", "N_w0", at=(-15.0, 0.0), size=(20.0, 20.0)),
+            pane(b"pan1", "N_w1", at=(15.0, 0.0), size=(20.0, 20.0)), up,
+            *[pane(b"pan1", f"N_{c}") for c in "abcdef"],
+            pane(b"pan1", "N_par"), down, pane(b"pan1", "N_kid"), up,
+            pane(b"pan1", "N_off", flags=0), down, pane(b"pan1", "N_in"), up,
+            up]
+    out = b"RLYT" + struct.pack(">HHIHH", 0xFEFF, 8, 0, 16, len(secs)) + b"".join(secs)
+    return out[:8] + struct.pack(">I", len(out)) + out[12:]
+
+
+FILE_ORDER = ["RootPane", "N_area", "N_box", "N_w0", "N_w1", "N_a", "N_b", "N_c", "N_d", "N_e", "N_f", "N_par",
+              "N_kid"]
+
+
 @unittest.skipUnless(CC, "no C compiler")
 class LytgxTest(unittest.TestCase):
     @classmethod
@@ -51,7 +75,8 @@ class LytgxTest(unittest.TestCase):
         if not asan or subprocess.run([str(cls.exe)], capture_output=True).returncode != 2:
             subprocess.run(base, check=True)
         cls.arc = cls.dir / "t.u8"
-        cls.arc.write_bytes(test_wiifmt.u8({"arc/blyt/t.brlyt": test_wiifmt.brlyt(), "arc/anim/a.brlan": test_wiifmt.brlan()}))
+        cls.arc.write_bytes(test_wiifmt.u8({"arc/blyt/t.brlyt": test_wiifmt.brlyt(), "arc/anim/a.brlan": test_wiifmt.brlan(),
+                                            "arc/blyt/order.brlyt": order_brlyt()}))
 
     @classmethod
     def tearDownClass(cls):
@@ -178,7 +203,7 @@ class LytgxTest(unittest.TestCase):
         pic, text = at(0)
         # translate X 0 -> 10 and Y 0 -> 0 (a start slope of 2) replace the file's (5, -6); size stays 10x10
         self.assertEqual(pic[1:5], ["-5.00", "-5.00", "10.00", "10.00"])
-        self.assertEqual(pic[5:], ["alpha", "0.302", "vis", "1", "raised", "0", "vtx", "ff0000ff"])
+        self.assertEqual(pic[5:], ["alpha", "0.302", "vis", "1", "vtx", "ff0000ff"])
         pic, _ = at(5)
         self.assertEqual(pic[1:5], ["0.00", "-7.50", "10.00", "10.00"])   # x 5, y up 2.5
         self.assertEqual(pic[8], "0")                                       # the step key: hidden from frame 5
@@ -206,6 +231,68 @@ class LytgxTest(unittest.TestCase):
             path.write_bytes(test_wiifmt.u8({"arc/blyt/t.brlyt": bytes(data)}))
             self.run_host("all", path, "t", ok=False)
             self.run_host("rect", path, "t", "P_pic", ok=False)
+
+    def visit(self, *steps):
+        return self.run_host("visit", self.arc, "order", *steps).splitlines()
+
+    def test_draw_last_order(self):
+        """lg_draw_last: the panes drawn after the rest, the oldest first; a pane pushed again moves to the newest
+        end, a sixth drops the oldest, and lg_reset keeps the list."""
+        def after(*names):
+            return [n for n in FILE_ORDER if n not in names] + list(names)
+
+        self.assertEqual(self.visit(), FILE_ORDER, "a hidden pane hides its subtree")
+        self.assertEqual(self.visit("last:N_a"), after("N_a"))
+        self.assertEqual(self.visit("last:N_a", "last:N_b"), after("N_a", "N_b"))
+        self.assertEqual(self.visit("last:N_a", "last:N_b", "last:N_a"), after("N_b", "N_a"), "pushed again: newest")
+        six = [f"last:N_{c}" for c in "abcdef"]
+        self.assertEqual(self.visit(*six), after("N_b", "N_c", "N_d", "N_e", "N_f"), "the sixth drops the oldest")
+        self.assertEqual(self.visit(*six, "last:N_a"), after("N_c", "N_d", "N_e", "N_f", "N_a"))
+        # a pane drawn last takes its subtree along; one under another in the list is drawn once, at its turn
+        self.assertEqual(self.visit("last:N_box"), after("N_box", "N_w0", "N_w1"))
+        self.assertEqual(self.visit("last:N_par"), after("N_par", "N_kid"))
+        self.assertEqual(self.visit("last:N_kid", "last:N_par"), after("N_kid", "N_par"))
+        self.assertEqual(self.visit("last:N_par", "last:N_kid"), after("N_par", "N_kid"))
+        # not shown, or under a pane that is not: drawn nowhere
+        self.assertEqual(self.visit("last:N_in"), FILE_ORDER)
+        self.assertEqual(self.visit("hide:N_a", "last:N_a"), [n for n in FILE_ORDER if n != "N_a"])
+        # overrides go, the list stays; clearing it puts every pane back in its place
+        self.assertEqual(self.visit("last:N_a", "reset"), after("N_a"))
+        self.assertEqual(self.visit("last:N_a", "last:N_b", "clear"), FILE_ORDER)
+        self.assertEqual(self.visit("last:nope", "last:N_a"), ["error last:nope"] + after("N_a"))
+
+    def test_clip(self):
+        """lg_clip: a pane and its subtree drawn inside another pane's rectangle on the edges given; a pane of it
+        drawn last cut by the last edges; nested clips cut each other."""
+        LEFT, RIGHT, TOP, BOTTOM = 1, 2, 4, 8
+
+        def clips(*steps):
+            out = {}
+            for line in self.visit(*steps):
+                name, *rest = line.split()
+                out[name] = " ".join(rest[1:]) if rest else None
+            return out
+
+        across = clips(f"clip:N_box:N_area:{LEFT | RIGHT}:{RIGHT}")
+        # N_area is -20..20 by -5..5: the box's subtree is cut across only, the rest not at all
+        self.assertEqual({n: across[n] for n in ("N_box", "N_w0", "N_w1")},
+                         dict.fromkeys(("N_box", "N_w0", "N_w1"), "-20.00 - 20.00 -"))
+        self.assertTrue(all(across[n] is None for n in FILE_ORDER if n not in ("N_box", "N_w0", "N_w1")))
+        # the pointed word, drawn last: only the area's right edge holds
+        late = self.visit(f"clip:N_box:N_area:{LEFT | RIGHT}:{RIGHT}", "last:N_w0")
+        self.assertEqual(late[-1], "N_w0 clip - - 20.00 -")
+        self.assertIn("N_w1 clip -20.00 - 20.00 -", late)
+        # every edge; a clip on the root and one inside it: the narrower of each side
+        self.assertEqual(clips(f"clip:N_box:N_area:{LEFT | RIGHT | TOP | BOTTOM}:0")["N_w0"], "-20.00 -5.00 20.00 5.00")
+        nested = clips(f"clip:RootPane:N_w0:{LEFT | RIGHT | TOP | BOTTOM}:0", f"clip:N_box:N_area:{LEFT | RIGHT}:0")
+        self.assertEqual(nested["N_a"], "-25.00 -10.00 -5.00 10.00")
+        self.assertEqual(nested["N_w1"], "-20.00 -10.00 -5.00 10.00")
+        # last edges 0: a pane drawn last is not cut by that clip
+        self.assertIsNone(clips(f"clip:N_box:N_area:{LEFT | RIGHT}:0", "last:N_w1")["N_w1"])
+        # lg_reset keeps a clip; by "-" removes it; a missing pane is refused
+        self.assertEqual(clips(f"clip:N_box:N_area:{LEFT}:0", "reset")["N_w0"], "-20.00 - - -")
+        self.assertIsNone(clips(f"clip:N_box:N_area:{LEFT}:0", "clip:N_box:-:0:0")["N_w0"])
+        self.assertEqual(self.visit("clip:N_box:nope:1:1")[0], "error clip:N_box:nope:1:1")
 
     @unittest.skipUnless(MENU_U8 and os.path.exists(MENU_U8), "LYTGX_MENU_U8 not set")
     def test_real_keyboard(self):
@@ -237,7 +324,6 @@ class LytgxTest(unittest.TestCase):
         c, d = key(5)
         self.assertEqual(float(a[3]), 43.0)
         self.assertAlmostEqual(float(c[3]), 64.5, 1)          # the focused key grows to 1.5 times
-        self.assertEqual((a[-3], c[-3]), ("0", "1"))          # and is lifted: drawn over its neighbours
         self.assertEqual(b[1:5], d[1:5])                      # the key next to it is not touched
         # P_key_00's entries are the template of every letter key
         out = self.run_host("anim", MENU_U8, "fs_VK_ascii_keytop_a", "fs_VK_ascii_keytop_a_Focus-IN",
@@ -247,6 +333,12 @@ class LytgxTest(unittest.TestCase):
         # ...and a pane with no entry of its own binds nothing
         self.assertIn("error bind", self.run_host("anim", MENU_U8, "fs_VK_ascii_keytop_a",
                                                        "fs_VK_ascii_keytop_a_Focus-IN", "P_key_11", 5, "P_key_11", ok=False))
+        # a candidate word's Focus-IN animates its vertex colours, which are a text's two colours (NW4R's TextBox):
+        # grey to red, top and bottom
+        for frame, colours in ((0, ["606060f9", "606060f9"]), (99, ["ff0000ff", "ff0000ff"])):
+            out = self.run_host("anim", MENU_U8, "fs_VK_predictInput_a", "fs_VK_predictInput_a_Foucus_IN",
+                                "T_prdc_Text_00", frame, "T_prdc_Text_00").splitlines()
+            self.assertEqual(out[1].split()[-3:], ["text"] + colours, frame)
         # the symbols window opens: from 0.75 times its size and no alpha to full
         for frame, alpha, w in ((0, 0.0, 414.0), (18, 1.0, 552.0)):
             out = self.run_host("anim", MENU_U8, "fs_signWindow_a", "fs_signWindow_a_SGN_FADE-IN", "-", frame,

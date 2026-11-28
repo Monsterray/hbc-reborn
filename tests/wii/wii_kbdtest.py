@@ -12,7 +12,9 @@ widgets, so the same path of D-pad presses does not land on the same keys:
 the test steers by the status's "focus" (the focused button's name and
 centre, in layout units) toward each key's known place, and also saves
 keyboard_shift.png, keyboard_symbols.png and keyboard_phone.png, each after
-checking the status shows that state. The status's "aspect" ("4:3" or
+checking the status shows that state, and keyboard_strip_word.png with the
+strip's first word pointed (grown, drawn over the rest, cut only at the
+text area's right). The status's "aspect" ("4:3" or
 "16:9", the console's TV shape) must be there: at 16:9 the layouts follow
 the Wii Menu's widescreen rule, while the focus stays in layout units.
 
@@ -54,6 +56,8 @@ TYPE_THE = "drrrra" + "dra" + "ullla"
 # Wii Menu's fs_VK_ascii_keytop_a: (first x, y, characters, step).
 ROWS = [(-232, -15, "qwertyuiop"), (-167, 20, "asdfghjkl'"), (-154, 55, "zxcvbnm,./")]
 STEP = 43
+# The candidate strip's first word (fs_VK_predictInput_a), at the text area's left edge.
+STRIP_WORD, STRIP_WORD_XY = "T_prdc_Text_00", (-250, -88)
 
 
 def key_xy(ch):
@@ -337,6 +341,14 @@ def main():
     check(k.get("text") == "th", f"B deletes a letter ({k.get('text')!r})")
     check(len(k.get("candidates", [])) > 1 and all(c.startswith("th") for c in k["candidates"]),
           f"completions of 'th' ({k.get('candidates')})")
+    if wii_look:
+        # The pointed word grows and is drawn after the others, inside only the text area's right edge (lytgx's
+        # lg_draw_last and lg_clip): it may spread left over the strip's window; the other words stay in the area.
+        ok = steer(wii, STRIP_WORD, STRIP_WORD_XY, None)
+        check(ok, "steered to the strip's first word")
+        if ok:
+            time.sleep(1.5)
+            snap(wii, out, "keyboard_strip_word.png")
     while wii_look:
         done = k.get("anims_done", 0)
         send(wii, "r")   # a focus move starts Focus-OUT and Focus-IN: picture in the middle

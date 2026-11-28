@@ -93,6 +93,9 @@ void ku_focus_resolve(kbdui *ui, const char *first) {
 			ku_pane_input(&ui->pl, ku_layout(ui, ui->pt_part), ui->pt_kind, ui->pt_name, KU_IN_POINT_OUT, ui->now);
 		// 0: it went Focus-IN with nothing to show it (no file for the pane); -1: no change (a lit toggle).
 		ui->pt_tint = ku_pane_input(&ui->pl, l, f->kind, f->name, KU_IN_POINT_IN, ui->now) == 0;
+		// Drawn on top from now on, so as it grows it covers its neighbours, and as it shrinks after it
+		// is left, until four more have been pointed (the Menu's PaneFifo).
+		lg_draw_last(l, f->name);
 		ui->pt_part = f->part;
 		ui->pt_kind = f->kind;
 		snprintf(ui->pt_name, sizeof(ui->pt_name), "%s", f->name);

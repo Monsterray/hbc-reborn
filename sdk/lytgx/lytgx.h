@@ -43,7 +43,7 @@
 extern "C" {
 #endif
 
-#define LYTGX_VERSION "0.1.0"
+#define LYTGX_VERSION "0.2.0"
 
 /* A rectangle in layout units. */
 typedef struct {
@@ -66,14 +66,16 @@ typedef struct {
 	lg_pane_anim *an;        /* NULL until an animation touches the pane */
 	float size[2];           /* p.size, or the animation's */
 	uint32_t vtx[4];         /* p.vtx_color with the animation's */
-	uint8_t raised;          /* an animation lifts it (translate Z > 0): drawn last */
-	float m[6];              /* local -> world: X = m0*x + m1*y + m2, Y = m3*x + m4*y + m5 */
+	float m[6];             /* local -> world: X = m0*x + m1*y + m2, Y = m3*x + m4*y + m5 */
 	float alpha;             /* 0..1 with every parent's */
 	uint8_t hide;            /* lg_hide */
 	uint32_t tint;           /* lg_tint (RGBA multiplier), 0 for none */
 	int material;            /* lg_material, -1 for the file's */
 	char *text;              /* lg_text (UTF-8), NULL for the file's */
 	float tscale;            /* lg_text_scale, 0 for the file's size */
+	int clip_by;             /* lg_clip: the pane whose rectangle clips this subtree, -1 for none */
+	uint8_t clip_edges;      /* lg_clip's LG_CLIP_* edges, and those for its panes drawn last */
+	uint8_t clip_last;
 } lg_pane;
 
 /* A pane's flags as NW4R stores them (pan1's first byte; nw4r::lyt::Pane's
@@ -88,6 +90,9 @@ typedef enum {
 	LG_ASPECT_16X9
 } lg_aspect;
 
+/* How many panes a layout draws last (lg_draw_last): the Wii Menu's PaneFifo. */
+#define LG_DRAW_LAST 5
+
 typedef struct {
 	wf_lyt lyt;
 	const wf_u8 *arc;        /* where the textures are: arc/timg/NAME.tpl */
@@ -97,6 +102,8 @@ typedef struct {
 	int dirty;               /* animations changed the tree: lg_draw lays it out again */
 	lg_aspect aspect;        /* lg_set_aspect; 4:3 from lg_open */
 	float stretch;           /* the root pane's X scale for it: lg_stretch(aspect) */
+	int last[LG_DRAW_LAST];  /* lg_draw_last: pane indices, the oldest first */
+	int lasts;
 	void *gx;                /* lg_gx.c's texture cache */
 } lg_layout;
 
@@ -169,6 +176,14 @@ lg_pane *lg_find(const lg_layout *l, const char *name);
 int lg_material_colours(const lg_layout *l, const lg_pane *p, int mat, int16_t c0[4], int16_t c1[4]);
 uint32_t lg_material_shade(const int16_t c0[4], const int16_t c1[4], uint32_t texel);
 
+/* A text pane's top and bottom colours (RGBA) with its animation's. NW4R's
+ * TextBox has no vertex colours of its own: an animation of them sets its
+ * two text colours, the top-left and top-right vertices' channels the top,
+ * the bottom two the bottom (TextBox::SetVtxColorElement, idx / 8); where
+ * both vertices of a side are animated, the right one is used. The Wii
+ * Menu's candidate word turns red that way when pointed. */
+void lg_text_colours(const lg_pane *p, uint32_t *top, uint32_t *bottom);
+
 /* A window pane (wnd1) is a content picture with a frame of corner pieces
  * and the strips between them. lg_window_pieces lays them out in the pane's
  * own space (the same rectangle units as lg_pane_rect, before the pane's
@@ -193,14 +208,62 @@ typedef struct {
 
 int lg_window_pieces(const lg_layout *l, const lg_pane *p, lg_wpiece *out, int max);
 
+/* ---- Drawing order and clipping ------------------------------------------ */
+
+/* Drawn last: the Wii Menu draws up to five panes after the rest of a layout,
+ * each with its subtree, so a pointed key that grows covers its neighbours
+ * (textinput::nw4rmanager::PaneFifo and Layout::draw, wii-ipl
+ * tiNw4rManager.h:147-196, .cpp:143-178). lg_draw_last puts pane `name` at
+ * the newest end of that list: a pane already in it moves there, and a sixth
+ * pane drops the oldest. The rest of the layout is drawn without them; then
+ * each, the oldest first, with its parents' position, scale and alpha, if it
+ * and its parents are shown. A pane in the list that is under another one in
+ * it is drawn once, at its own turn. Not an override: lg_reset leaves the list
+ * (the Menu keeps it while its keyboard runs); lg_draw_last_clear empties it.
+ * Returns 0, or -1 if there is no such pane. */
+int lg_draw_last(lg_layout *l, const char *name);
+void lg_draw_last_clear(lg_layout *l);
+
+/* Clipping: pane `name` and its subtree are drawn only inside pane `by`'s
+ * world rectangle (lg_pane_rect, as it is when drawn), on its `edges`; the
+ * other sides stay open. A pane of the subtree that is drawn last
+ * (lg_draw_last) is cut by `last_edges` instead, so it can grow past the
+ * others. The Wii Menu's candidate strip (textinput::UITextArea::Draw,
+ * tiCandidateBox.cpp:1153-1192) draws its words inside the text area across
+ * (LG_CLIP_X) and the pointed word later inside the area's right edge only
+ * (LG_CLIP_RIGHT): it grows to the left over the window, never under the
+ * arrows. Nested clips cut each other. by NULL removes the clip. Like
+ * lg_place, not an override: lg_reset leaves it. Returns 0, or -1 if a pane
+ * is missing. */
+enum {
+	LG_CLIP_LEFT = 1,
+	LG_CLIP_RIGHT = 2,
+	LG_CLIP_TOP = 4,
+	LG_CLIP_BOTTOM = 8,
+	LG_CLIP_X = LG_CLIP_LEFT | LG_CLIP_RIGHT,
+	LG_CLIP_Y = LG_CLIP_TOP | LG_CLIP_BOTTOM,
+	LG_CLIP_ALL = LG_CLIP_X | LG_CLIP_Y
+};
+int lg_clip(lg_layout *l, const char *name, const char *by, unsigned edges, unsigned last_edges);
+
+/* Where a pane may show (lg_visit): its sides in the world, left, top, right
+ * and bottom. An open side is +-LG_CLIP_OPEN; x1 <= x0 or y1 <= y0 is empty.
+ * Sides rather than an lg_rect, so an open side keeps the other exact. */
+typedef struct {
+	float x0, y0, x1, y1;
+} lg_box;
+
+#define LG_CLIP_OPEN 1e30f
+
 /* The panes lg_draw draws, in its order: fn for each visible pane (shown,
  * not hidden by lg_hide or an animation, alpha above 0, under parents that
- * are too), in file order, then a second time for the panes an animation
- * raised (a focused key grows over its neighbours). Lays the tree out first
- * when animations changed it. Bounding panes are visited too (they are
- * never drawn; check p->p.kind). A PC test sees through it what a frame
- * shows. */
-void lg_visit(lg_layout *l, void (*fn)(void *ctx, lg_layout *l, lg_pane *p), void *ctx);
+ * are too), in file order, except those drawn last (lg_draw_last) and their
+ * subtrees, which follow, each list entry's subtree in file order. clip is
+ * where the pane may show (lg_clip), NULL when nothing clips it. Lays the
+ * tree out first when animations changed it. Bounding panes are visited too
+ * (they are never drawn; check p->p.kind). A PC test sees through it what a
+ * frame shows. */
+void lg_visit(lg_layout *l, void (*fn)(void *ctx, lg_layout *l, lg_pane *p, const lg_box *clip), void *ctx);
 
 /* The pane's rectangle in the world (the bounds, if it is rotated). */
 lg_rect lg_pane_rect(const lg_pane *p);
@@ -308,7 +371,8 @@ typedef struct {
  * (HBC: gfx_restore). */
 void lg_begin(const lg_view *v);
 
-/* Draws every visible pane. font may be NULL (no text). */
+/* Draws every visible pane in lg_visit's order, a clip as the GX scissor
+ * (the viewport's again after). font may be NULL (no text). */
 void lg_draw(lg_layout *l, lg_font *font);
 
 /* The picture pane `name` stretched over the whole window (a background). */

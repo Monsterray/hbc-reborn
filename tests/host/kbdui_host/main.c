@@ -12,7 +12,7 @@
 //                 choice SAVED (-1 for none). Before it: the US group, no word lists, no saved choice.
 //     u d l r a b + - 2   a button          p:X:Y   the pointer at (X, Y), layout units
 //     wait:MS     the clock MS on, one update   close   kbdui_close as Cancel   stop   kbdui_stop
-//     scene       the frame's draw steps:  "item PART PANE kind fill x y w h alpha vtx tint white text"
+//     scene       the frame's draw steps:  "item PART PANE kind fill x y w h alpha vtx tint white clip x y w h text"
 //     nav         each button, its rectangle in the plane and where each D-pad way goes from it:
 //                 "nav PART NAME x y w h UP DOWN LEFT RIGHT" (- for nowhere)
 //     text:P:PANE what pane PANE of part P (KBDUI_PART_*) is set to show:  "text PANE "..."" (any kind of
@@ -87,9 +87,10 @@ static void print_state(kbdui *ui) {
 
 static void scene_item(void *ctx, const kbdui_scene_item *it) {
 	(void) ctx;
-	printf("item %s %s %d %d %.2f %.2f %.2f %.2f %.3f %08x %08x %d,%d,%d,%d \"%s\"\n", it->part, it->pane, it->kind,
-		   it->fill, it->r.x, it->r.y, it->r.w, it->r.h, it->alpha, (unsigned) it->vtx, (unsigned) it->tint,
-		   it->white[0], it->white[1], it->white[2], it->white[3], it->text);
+	printf("item %s %s %d %d %.2f %.2f %.2f %.2f %.3f %08x %08x %d,%d,%d,%d clip %.2f %.2f %.2f %.2f \"%s\"\n",
+		   it->part, it->pane, it->kind, it->fill, it->r.x, it->r.y, it->r.w, it->r.h, it->alpha, (unsigned) it->vtx,
+		   (unsigned) it->tint, it->white[0], it->white[1], it->white[2], it->white[3], it->clip.x, it->clip.y,
+		   it->clip.w, it->clip.h, it->text);
 }
 
 // Each button and where the D-pad goes from it: "nav PART NAME x y w h UP DOWN LEFT RIGHT" (the rectangle in the

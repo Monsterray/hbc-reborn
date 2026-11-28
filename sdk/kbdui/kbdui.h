@@ -33,7 +33,7 @@
 extern "C" {
 #endif
 
-#define KBDUI_VERSION "0.2.0"
+#define KBDUI_VERSION "0.3.0"
 
 /* The layouts' plane (fs_VK_*.brlyt's lyt1 size): 608 x 456 units, origin in
  * the middle, y down. The Wii Menu stretches it over the whole picture, 4:3
@@ -293,6 +293,7 @@ typedef struct {
 	int kind;              /* WF_PIC, WF_WND, WF_TXT; -1 for a flat fill */
 	int fill;              /* drawn over the whole window (the background) */
 	lg_rect r;             /* where it is drawn, in layout units (the plane, as the pointer) */
+	lg_rect clip;          /* where it can show (lg_clip within the picture), in the plane */
 	float alpha;           /* 0..1, with every parent's */
 	uint32_t vtx;          /* the top-left vertex colour (RGBA), with the animation's */
 	uint32_t tint;         /* lg_tint, 0 for none; the fill's colour */

@@ -77,7 +77,6 @@ static void place(lg_layout *l, lg_pane *q) {
 		alpha = 1.0f;
 	alpha = alpha < 0 ? 0 : alpha > 1 ? 1 : alpha;
 	q->alpha = (parent ? parent->alpha : 1.0f) * alpha;
-	q->raised = (parent && parent->raised) || (q->an && (q->an->set >> 2 & 1) && q->an->v[2] > 0);
 }
 
 int lg_open(lg_layout *l, const wf_u8 *arc, const char *name, int opaque) {
@@ -110,6 +109,7 @@ int lg_open(lg_layout *l, const wf_u8 *arc, const char *name, int opaque) {
 	c.at = 0;
 	for (i = 0; i < l->count && wf_lyt_next(&l->lyt, &c, &l->pane[i].p) == WF_OK; ++i) {
 		l->pane[i].material = -1;
+		l->pane[i].clip_by = -1;
 		place(l, &l->pane[i]);
 	}
 	l->count = i;
@@ -185,6 +185,22 @@ void lg_set_aspect(lg_layout *l, lg_aspect a) {
 	l->aspect = a == LG_ASPECT_16X9 ? LG_ASPECT_16X9 : LG_ASPECT_4X3;
 	l->stretch = lg_stretch(l->aspect);
 	lg_relayout(l);
+}
+
+void lg_text_colours(const lg_pane *p, uint32_t *top, uint32_t *bottom) {
+	uint32_t c[2] = { p->p.text_top, p->p.text_bottom };
+	int k, ch;
+
+	for (k = 0; k < 4 && p->an; ++k)
+		for (ch = 0; ch < 4; ++ch)
+			if (p->an->set >> (11 + 4 * k + ch) & 1) {
+				float v = p->an->v[11 + 4 * k + ch];
+				uint32_t b = (uint32_t) (v < 0 ? 0 : v > 255 ? 255 : v + 0.5f);
+
+				c[k / 2] = (c[k / 2] & ~(0xFFu << (24 - 8 * ch))) | b << (24 - 8 * ch);
+			}
+	*top = c[0];
+	*bottom = c[1];
 }
 
 int lg_material_colours(const lg_layout *l, const lg_pane *p, int mat, int16_t c0[4], int16_t c1[4]) {
@@ -382,35 +398,145 @@ lg_pane *lg_find(const lg_layout *l, const char *name) {
 	return NULL;
 }
 
-/* Pass 0 visits what is not raised, pass 1 (only if any is) what an
- * animation raised; a hidden pane hides its whole subtree. */
-void lg_visit(lg_layout *l, void (*fn)(void *ctx, lg_layout *l, lg_pane *p), void *ctx) {
-	int i, skip, pass, any = 0;
+/* ---- Drawing order and clipping ---- */
+
+typedef void (*visit_fn)(void *ctx, lg_layout *l, lg_pane *p, const lg_box *clip);
+
+/* Pane i's parent, -1 for none (as place() reads it: a parent before its child). */
+static int parent_of(const lg_layout *l, int i) {
+	int p = l->pane[i].p.parent;
+
+	return p >= 0 && p < i ? p : -1;
+}
+
+/* The pane itself is drawn, its parents aside: shown, not hidden by lg_hide
+ * or an animation, alpha above 0. */
+static int shown(const lg_pane *p) {
+	return (p->p.flags & LG_PANE_VISIBLE) && !p->hide && !(p->an && p->an->vis == 0) && p->alpha > 0;
+}
+
+/* The pane and every parent are shown. */
+static int shown_with_parents(const lg_layout *l, int i) {
+	for (; i >= 0; i = parent_of(l, i))
+		if (!shown(&l->pane[i]))
+			return 0;
+	return 1;
+}
+
+static int is_drawn_last(const lg_layout *l, int i) {
+	int k;
+
+	for (k = 0; k < l->lasts; ++k)
+		if (l->last[k] == i)
+			return 1;
+	return 0;
+}
+
+/* The Menu's PaneFifo::push keeps a pane once and drops the oldest when full;
+ * here a pane pushed again moves to the newest end (the Menu's own push leaves
+ * a hole where it was, or a second copy while the list is not full). */
+int lg_draw_last(lg_layout *l, const char *name) {
+	lg_pane *p = lg_find(l, name);
+	int i, k, n = 0;
+
+	if (!p)
+		return -1;
+	i = (int) (p - l->pane);
+	for (k = 0; k < l->lasts; ++k)
+		if (l->last[k] != i)
+			l->last[n++] = l->last[k];
+	if (n == LG_DRAW_LAST) {
+		memmove(l->last, l->last + 1, sizeof(l->last[0]) * (LG_DRAW_LAST - 1));
+		--n;
+	}
+	l->last[n++] = i;
+	l->lasts = n;
+	return 0;
+}
+
+void lg_draw_last_clear(lg_layout *l) {
+	l->lasts = 0;
+}
+
+int lg_clip(lg_layout *l, const char *name, const char *by, unsigned edges, unsigned last_edges) {
+	lg_pane *p = lg_find(l, name), *b = by ? lg_find(l, by) : NULL;
+
+	if (!p || (by && !b))
+		return -1;
+	p->clip_by = b ? (int) (b - l->pane) : -1;
+	p->clip_edges = (uint8_t) (edges & LG_CLIP_ALL);
+	p->clip_last = (uint8_t) (last_edges & LG_CLIP_ALL);
+	return 0;
+}
+
+/* Where pane i may show: inside the clips of it and its parents, each on its
+ * edges; pane `last` (-1 for none) is drawn last, so its own clip and those
+ * above it cut on their last_edges. NULL when nothing cuts it. */
+static const lg_box *clip_of(const lg_layout *l, int i, int last, lg_box *b) {
+	int late = 0, cut = 0;
+
+	*b = (lg_box) { -LG_CLIP_OPEN, -LG_CLIP_OPEN, LG_CLIP_OPEN, LG_CLIP_OPEN };
+	for (; i >= 0; i = parent_of(l, i)) {
+		const lg_pane *q = &l->pane[i];
+		unsigned e;
+		lg_rect r;
+
+		late |= i == last;
+		if (q->clip_by < 0 || q->clip_by >= l->count || !(e = late ? q->clip_last : q->clip_edges))
+			continue;
+		r = lg_pane_rect(&l->pane[q->clip_by]);
+		if ((e & LG_CLIP_LEFT) && r.x > b->x0)
+			b->x0 = r.x;
+		if ((e & LG_CLIP_RIGHT) && r.x + r.w < b->x1)
+			b->x1 = r.x + r.w;
+		if ((e & LG_CLIP_TOP) && r.y > b->y0)
+			b->y0 = r.y;
+		if ((e & LG_CLIP_BOTTOM) && r.y + r.h < b->y1)
+			b->y1 = r.y + r.h;
+		cut = 1;
+	}
+	return cut ? b : NULL;
+}
+
+/* fn for panes from..to-1 in file order. A pane not shown hides its subtree,
+ * and so does one drawn last, but `last`: the one whose turn it is (-1 in the
+ * main pass). */
+static void visit_range(lg_layout *l, int from, int to, int last, visit_fn fn, void *ctx) {
+	int i, skip = -1;
+
+	for (i = from; i < to; ++i) {
+		lg_pane *p = &l->pane[i];
+		lg_box b;
+
+		if (skip >= 0) {
+			if (p->p.depth > skip)
+				continue;
+			skip = -1;
+		}
+		if (!shown(p) || (i != last && is_drawn_last(l, i))) {
+			skip = p->p.depth;
+			continue;
+		}
+		fn(ctx, l, p, clip_of(l, i, last, &b));
+	}
+}
+
+/* The layout without the panes drawn last, then each of them with its
+ * subtree, the oldest first (the Menu's Layout::draw). */
+void lg_visit(lg_layout *l, visit_fn fn, void *ctx) {
+	int k;
 
 	if (l->dirty)
 		lg_relayout(l);
-	for (pass = 0; pass < 2; ++pass) {
-		skip = -1;
-		for (i = 0; i < l->count; ++i) {
-			lg_pane *p = &l->pane[i];
+	visit_range(l, 0, l->count, -1, fn, ctx);
+	for (k = 0; k < l->lasts; ++k) {
+		int i = l->last[k], end = i + 1;
 
-			if (skip >= 0) {
-				if (p->p.depth > skip)
-					continue;
-				skip = -1;
-			}
-			if (!(p->p.flags & LG_PANE_VISIBLE) || p->hide || (p->an && p->an->vis == 0) || p->alpha <= 0) {
-				skip = p->p.depth;
-				continue;
-			}
-			if (pass == 0 && p->raised)
-				any = 1;
-			if (p->raised != pass)
-				continue;
-			fn(ctx, l, p);
-		}
-		if (!any)
-			break;
+		if (i < 0 || i >= l->count || !shown_with_parents(l, i))
+			continue;
+		while (end < l->count && l->pane[end].p.depth > l->pane[i].p.depth)
+			++end;
+		visit_range(l, i, end, i, fn, ctx);
 	}
 }
 

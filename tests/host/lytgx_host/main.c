@@ -4,6 +4,7 @@
 //   lytgx_host hit  ARC LAYOUT PANE X Y     1 or 0
 //   lytgx_host text ARC LAYOUT PANE [FILE]  the pane's text (after lg_text with FILE's UTF-8 if given)
 //   lytgx_host anim ARC LAYOUT ANIM ONLY|- FRAME PANE...   the panes with that frame of the animation shown
+//   lytgx_host visit ARC LAYOUT STEP...     lg_visit's order and clips after the steps (lg_draw_last, lg_clip)
 //   lytgx_host tex  ARC LAYOUT              each texture: "name ok|missing|misaligned"
 //   lytgx_host shade ARC LAYOUT PANE ANIM|- FRAME TX TY   the pane's material colours and one texel of its texture through stage 0
 // ARC is an unpacked U8 archive. A first argument --16x9 lays the layout out for a 16:9 console
@@ -33,6 +34,25 @@ static uint8_t *slurp(const char *path, size_t *n) {
 	fclose(f);
 	*n = len;
 	return d;
+}
+
+static void visit_print(void *ctx, lg_layout *l, lg_pane *p, const lg_box *clip) {
+	(void) ctx;
+	(void) l;
+	printf("%s", p->p.name);
+	if (clip) {
+		float side[4] = { clip->x0, clip->y0, clip->x1, clip->y1 };
+		int k;
+
+		printf(" clip");
+		for (k = 0; k < 4; ++k) {
+			if (side[k] <= -LG_CLIP_OPEN / 2 || side[k] >= LG_CLIP_OPEN / 2)
+				printf(" -");
+			else
+				printf(" %.2f", side[k]);
+		}
+	}
+	printf("\n");
 }
 
 int main(int argc, char **argv) {
@@ -163,8 +183,15 @@ int main(int argc, char **argv) {
 			if (p) {
 				lg_rect rc = lg_pane_rect(p);
 
-				printf("%s %.2f %.2f %.2f %.2f alpha %.3f vis %d raised %d vtx %08x\n", argv[i], rc.x, rc.y, rc.w,
-				       rc.h, p->alpha, p->an ? p->an->vis : -1, p->raised, (unsigned) p->vtx[0]);
+				printf("%s %.2f %.2f %.2f %.2f alpha %.3f vis %d vtx %08x", argv[i], rc.x, rc.y, rc.w, rc.h,
+				       p->alpha, p->an ? p->an->vis : -1, (unsigned) p->vtx[0]);
+				if (p->p.kind == WF_TXT) {   // a text's two colours, with the animation's
+					uint32_t top, bottom;
+
+					lg_text_colours(p, &top, &bottom);
+					printf(" text %08x %08x", (unsigned) top, (unsigned) bottom);
+				}
+				printf("\n");
 			} else {
 				printf("%s missing\n", argv[i]);
 			}
@@ -221,6 +248,36 @@ int main(int argc, char **argv) {
 		printf("texel %08x shaded %08x\n", (unsigned) texel, (unsigned) lg_material_shade(c0, c1, texel));
 		lg_anim_free(a);
 		lg_anim_clear(&l);
+	} else if (!strcmp(argv[1], "visit")) {
+		// visit ARC LAYOUT STEP...: the steps in order, then lg_visit's panes, "NAME" or "NAME clip LEFT TOP RIGHT
+		// BOTTOM" (an open side as "-"). A step: last:PANE (lg_draw_last), clear (lg_draw_last_clear), hide:PANE, reset
+		// (lg_reset), clip:PANE:BY:EDGES:LAST (lg_clip, edges as numbers; BY - for none). A refused step prints
+		// "error STEP".
+		for (i = 4; i < argc; ++i) {
+			char step[96], *f[5], *t;
+			int k = 0, bad;
+
+			snprintf(step, sizeof(step), "%s", argv[i]);
+			for (t = strtok(step, ":"); t && k < 5; t = strtok(NULL, ":"))
+				f[k++] = t;
+			if (!k)
+				return 2;
+			if (!strcmp(f[0], "last") && k == 2)
+				bad = lg_draw_last(&l, f[1]);
+			else if (!strcmp(f[0], "clear") && k == 1)
+				bad = (lg_draw_last_clear(&l), 0);
+			else if (!strcmp(f[0], "hide") && k == 2)
+				bad = lg_hide(&l, f[1], 1);
+			else if (!strcmp(f[0], "reset") && k == 1)
+				bad = (lg_reset(&l), 0);
+			else if (!strcmp(f[0], "clip") && k == 5)
+				bad = lg_clip(&l, f[1], strcmp(f[2], "-") ? f[2] : NULL, (unsigned) atoi(f[3]), (unsigned) atoi(f[4]));
+			else
+				return 2;
+			if (bad)
+				printf("error %s\n", argv[i]);
+		}
+		lg_visit(&l, visit_print, NULL);
 	} else if (!strcmp(argv[1], "tex")) {
 		for (i = 0; i < l.lyt.textures; ++i) {
 			char path[96];

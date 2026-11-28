@@ -320,8 +320,10 @@ int kbdui_start(kbdui *ui, const kbdui_setting *s, uint32_t now) {
 	// Every run starts from rest: no animation, the first focus, the strip at its first word.
 	ku_stop_all(&ui->pl);
 	for (i = 0; i < KBDUI_PARTS; ++i)
-		if (ui->open[i])
+		if (ui->open[i]) {
 			lg_anim_clear(&ui->lay[i]);
+			lg_draw_last_clear(&ui->lay[i]);
+		}
 	ui->under = c->first;
 	ui->last_board = -1;
 	ui->focus = -1;
@@ -339,13 +341,18 @@ int kbdui_start(kbdui *ui, const kbdui_setting *s, uint32_t now) {
 }
 
 void kbdui_close(kbdui *ui, int ok) {
+	int i;
+
 	if (ui->state != KBDUI_APPEARING && ui->state != KBDUI_VISIBLE)
 		return;
 	ui->ok = ok;
 	ui->state = KBDUI_DISAPPEARING;
 	// The Menu's onOK and onCancel (tiToolBar.cpp:195-215): what is pointed or pressed goes back
-	// (cancelStateFocusIn), and its pane manager starts again: nothing is pointed.
+	// (cancelStateFocusIn), and its pane manager starts again: nothing is pointed, nothing on top.
 	ku_panes_input(&ui->pl, KU_IN_CLOSE, ui->now);
+	for (i = 0; i < KBDUI_PARTS; ++i)
+		if (ui->open[i])
+			lg_draw_last_clear(&ui->lay[i]);
 	ui->pt_part = -1;
 	ui->pt_name[0] = 0;
 	ui->pt_tint = 0;
@@ -525,7 +532,24 @@ typedef struct {
 	int count;
 } scene_ctx;
 
-static void scene_pane(void *ctx, lg_layout *l, lg_pane *p) {
+/* The whole picture, in the plane. */
+static const lg_rect picture = { -KBDUI_W / 2, -KBDUI_H / 2, KBDUI_W, KBDUI_H };
+
+/* A clip of layout l (lg_visit's, in the world) within the picture, in the
+ * plane: w or h 0 when nothing of it is on the picture. */
+static lg_rect clip_in_plane(const lg_layout *l, const lg_box *c) {
+	float x0, y0, x1, y1;
+
+	if (!c)
+		return picture;
+	x0 = c->x0 / l->stretch > picture.x ? c->x0 / l->stretch : picture.x;
+	x1 = c->x1 / l->stretch < picture.x + picture.w ? c->x1 / l->stretch : picture.x + picture.w;
+	y0 = c->y0 > picture.y ? c->y0 : picture.y;
+	y1 = c->y1 < picture.y + picture.h ? c->y1 : picture.y + picture.h;
+	return (lg_rect) { x0, y0, x1 > x0 ? x1 - x0 : 0, y1 > y0 ? y1 - y0 : 0 };
+}
+
+static void scene_pane(void *ctx, lg_layout *l, lg_pane *p, const lg_box *clip) {
 	scene_ctx *s = ctx;
 	kbdui_scene_item it;
 	int mat = p->material >= 0 ? p->material : p->p.material, k;
@@ -538,6 +562,7 @@ static void scene_pane(void *ctx, lg_layout *l, lg_pane *p) {
 	it.pane = p->p.name;
 	it.kind = p->p.kind;
 	it.r = ku_plane_rect(l, lg_pane_rect(p));
+	it.clip = clip_in_plane(l, clip);
 	it.alpha = p->alpha;
 	it.vtx = p->vtx[0];
 	it.tint = p->tint;
@@ -573,6 +598,7 @@ int kbdui_scene(kbdui *ui, void (*fn)(void *ctx, const kbdui_scene_item *it), vo
 		it.part = s.part;
 		it.white[0] = it.white[1] = it.white[2] = it.white[3] = -1;
 		it.alpha = 1;
+		it.clip = picture;
 		if (ops[i].op == KU_OP_FILL) {
 			lg_pane *p = lg_find(l, ops[i].pane);
 
@@ -581,7 +607,7 @@ int kbdui_scene(kbdui *ui, void (*fn)(void *ctx, const kbdui_scene_item *it), vo
 			it.pane = ops[i].pane;
 			it.kind = p->p.kind;
 			it.fill = 1;
-			it.r = (lg_rect) { -KBDUI_W / 2, -KBDUI_H / 2, KBDUI_W, KBDUI_H };
+			it.r = picture;
 			it.vtx = p->vtx[0];
 			lg_material_colours(l, p, p->p.material, (int16_t[4]) { 0 }, it.white);
 		} else {
