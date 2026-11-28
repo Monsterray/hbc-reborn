@@ -12,6 +12,10 @@
 // backspace, + shift (abc, Abc, ABC on the phone pad), - the next candidate
 // (T9), 2 prediction on or off, 1 goes back. The words typed are learned in
 // sd:/wiimenu/keyboard/learned.txt.
+//
+// The Wii look opens the letter keyboard first; the PC's HBCB k while it is
+// open goes on to the number entry (KBDUI_NUMERIC, 16 digits), then the PIN
+// (KBDUI_PIN, 4 digits, masked), then the letters again (`types`).
 
 #include <stdio.h>
 #include <string.h>
@@ -41,12 +45,29 @@
 // changes or draws it.
 #define STATUS_MAX 2048
 
+// The keyboard types the test opens in turn, each with the limit its Wii
+// Menu caller gives it. HBCB k while the test is open closes the keyboard
+// and opens the next; the status's "type" names the one open.
+typedef struct {
+	kbdui_type type;
+	const char *name;       // the status's "type"
+	unsigned limit;         // characters, 0 for none
+} kbdtest_type;
+
+static const kbdtest_type types[] = {
+	{ KBDUI_NORMAL_WITHOUT_LINEFEED, "normal", 0 },
+	{ KBDUI_NUMERIC, "numeric", 16 },   // the Address Book's Wii number: 16 digits
+	{ KBDUI_PIN, "pin", 4 },            // the parental PIN (iplParentalDialog: 4)
+};
+#define TYPES ((int) (sizeof(types) / sizeof(types[0])))
+
 // What the test reads and runs, kept for as long as it is open.
 static struct {
 	kbdui_lexicon lex;      // the dictionaries; lex.lex predicts
 	kbd_learned learned;
 	kbdui_art art;
 	kbdui *ui;              // the "wii" look; NULL for the widgets
+	int type;               // the "wii" look's type: an index in types
 	kbd k;                  // the widgets' keyboard
 	char text[512];
 	gfx_entity ent;         // the keyboard, drawn under HBC's view
@@ -113,8 +134,8 @@ static int status_json(char *buf, int size) {
 	if (kt->ui)
 		kbdui_anims(kt->ui, &run, &done);
 	if (n < size)
-		n += snprintf(buf + n, size - n, "],\"look\":\"%s\",\"anims\":%d,\"anims_done\":%d", kt->ui ? "wii" : "widgets",
-					  run, done);
+		n += snprintf(buf + n, size - n, "],\"look\":\"%s\",\"type\":\"%s\",\"anims\":%d,\"anims_done\":%d",
+					  kt->ui ? "wii" : "widgets", kt->ui ? types[kt->type].name : "normal", run, done);
 	if (kt->ui && n < size) {
 		kbdui_focus_info f;
 
@@ -201,22 +222,10 @@ static u32 buttons(u32 bd) {
 	return in;
 }
 
-// The keyboard until it has gone; false if it does not start.
-static bool run_wii(void) {
-	kbdui_setting s = { KBDUI_NORMAL_WITHOUT_LINEFEED, "", 0, 0, &kt->lex.lex, &kt->learned, kt->lex.name };
-	view *v;
-
-	if (kbdui_start(kt->ui, &s, now_ms()) != KBDUI_OK)
-		return false;
-	v = view_new(1, NULL, 0, 0, TEX_LAYER_DIALOGS, 0);   // HBC's frame: the keyboard is drawn under it
-	kt->ent.type = GFXE_DRAW;
-	kt->ent.draw.fn = draw;
-	kt->ent.draw.ctx = NULL;
-	kt->ent.w = view_width;
-	kt->ent.h = view_height;
-	gfx_qe_entity(&kt->qe, &kt->ent, 0, 0, -2, COL_DEFAULT);
-	view_set_under(&kt->qe);
-	status_take();
+// The keyboard of the current type until it has gone. *next: it was closed
+// to open the next type (the PC asked, HBCB k).
+static void run_type(view *v, bool *next) {
+	*next = false;
 	while (kbdui_state(kt->ui) != KBDUI_HIDDEN_AFTER_DISAPPEAR) {
 		kbdui_input in = { 0, 0, 0, 0 };
 		u32 bd, bh, bu;
@@ -229,6 +238,10 @@ static bool run_wii(void) {
 			break;
 		if (bd & PADS_1)
 			kbdui_close(kt->ui, 0);
+		if (kbdtest_asked()) {
+			*next = true;
+			kbdui_close(kt->ui, 0);
+		}
 		in.down = buttons(bd);
 		// The pointer in the layouts' units: the plane fills the picture.
 		if (controls_ir(&px, &py, &roll)) {
@@ -239,8 +252,38 @@ static bool run_wii(void) {
 		kbdui_update(kt->ui, &in, now_ms());
 		status_take();
 	}
-	view_set_under(NULL);
 	kbdui_stop(kt->ui);
+}
+
+// The keyboard, a type at a time, until it has gone; false if it does not start.
+static bool run_wii(void) {
+	view *v = NULL;
+	bool next = true;
+
+	while (next) {
+		const kbdtest_type *t = &types[kt->type];
+		kbdui_setting s = { t->type, "", t->limit, 0, &kt->lex.lex, &kt->learned, kt->lex.name };
+
+		if (kbdui_start(kt->ui, &s, now_ms()) != KBDUI_OK)
+			break;
+		if (!v) {
+			v = view_new(1, NULL, 0, 0, TEX_LAYER_DIALOGS, 0);   // HBC's frame: the keyboard is drawn under it
+			kt->ent.type = GFXE_DRAW;
+			kt->ent.draw.fn = draw;
+			kt->ent.draw.ctx = NULL;
+			kt->ent.w = view_width;
+			kt->ent.h = view_height;
+			gfx_qe_entity(&kt->qe, &kt->ent, 0, 0, -2, COL_DEFAULT);
+			view_set_under(&kt->qe);
+		}
+		status_take();
+		run_type(v, &next);
+		if (next)
+			kt->type = (kt->type + 1) % TYPES;
+	}
+	if (!v)
+		return false;
+	view_set_under(NULL);
 	view_free(v);
 	return true;
 }

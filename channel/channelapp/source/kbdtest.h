@@ -9,11 +9,12 @@
 void show_keyboard_test(void);
 
 // The PC asks for it (HBCB k, `hbc.py buttons k`); main.c opens it from the
-// app list. Asking clears it.
+// app list. Asking clears it. Asked while the test is open (the Wii Menu's
+// look), it opens the next keyboard type: letters, number entry, PIN.
 void kbdtest_ask(void);
 bool kbdtest_asked(void);
 
-// For HBCS: ,"keyboard":{...}: the text, the candidates, the board.
+// For HBCS: ,"keyboard":{...}: the text, the candidates, the board, the type.
 int kbdtest_status_json(char *buf, int size);
 
 #endif

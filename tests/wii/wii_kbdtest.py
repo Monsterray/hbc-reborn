@@ -14,6 +14,13 @@ centre, in layout units) toward each key's known place, and also saves
 keyboard_shift.png, keyboard_symbols.png and keyboard_phone.png, each after
 checking the status shows that state.
 
+Then (the Wii look) `hbc.py buttons k` while the keyboard is open goes on to
+the number entry (status "type": "numeric"): 2468 and 0 typed by steering,
++ 2 - change nothing, B deletes (keyboard_numeric.png, and
+keyboard_numeric_pressed.png straight after a press); then the PIN ("pin"):
+five digits give the limit's four (keyboard_pin.png, masked); then k goes
+back to the letters.
+
 Needs the dictionaries on the card (HOME > HBC > Save Wii Menu art).
 
 queue: wiibench.py add --wii devwii --name kbdtest --cwd REPO --timeout 600 -- <python> tests/wii/wii_kbdtest.py
@@ -115,6 +122,78 @@ def steer(wii, want, xy, check, steps=40):
         skip = skip + 1 if g.get("name") == f.get("name") else 0
     print(f"steer to {want} failed, trail: {' '.join(trail)}", flush=True)
     return False
+
+
+# The number entry's keys (fs_VK_cellPhone_a's W_CPkey_*, layout units, y down): 1-9 in three columns, the 0
+# under the 8 (W_CPkey_10); tests/host/test_kbdui.py checks the same places on the Wii's files.
+DIGIT_XY = {d: (-109 + 116 * ((d - 1) % 3), -41 + 53 * ((d - 1) // 3)) for d in range(1, 10)}
+DIGIT_XY[0] = (7, 118)
+DIGIT_PANE = {d: f"W_CPkey_{d - 1:02d}" for d in range(1, 10)}
+DIGIT_PANE[0] = "W_CPkey_10"
+
+
+def next_type(wii, want):
+    """HBCB k while the keyboard test is open: the next keyboard type. Only while it is open (closed, k would
+    open the test from the app list instead); the status must then name `want`."""
+    k = keyboard(wii)
+    if k.get("open") is not True:
+        print(f"FAIL the keyboard is not open, k not sent (for {want!r})", flush=True)
+        raise Closed(1)
+    hbc.send_buttons(wii, "k")
+    time.sleep(2)
+    return keyboard(wii)
+
+
+def type_digits(wii, digits):
+    """Steers to each digit's key and presses A on it (only with the focus on that key)."""
+    for ch in digits:
+        name = DIGIT_PANE[int(ch)]
+        if not steer(wii, name, DIGIT_XY[int(ch)], None):
+            return False
+        send(wii, "a", want=name)
+        time.sleep(0.6)
+    return True
+
+
+def number_entry(wii, out, check):
+    """The number entry (KBDUI_NUMERIC, 16 digits) and the PIN (KBDUI_PIN, 4 digits, masked), opened in turn
+    with HBCB k from the letter keyboard, then back to the letters."""
+    k = next_type(wii, "numeric")
+    check(k.get("type") == "numeric" and k.get("board") == 3,
+          f"k opens the number entry on the digits board ({k.get('type')}, {k.get('board')})")
+    if k.get("type") != "numeric":
+        return
+    check(k.get("text") == "" and k.get("focus", {}).get("name") == "W_CPkey_01",
+          f"it opens empty, on the 2 ({k.get('text')!r}, {k.get('focus', {}).get('name')})")
+    check(type_digits(wii, "2468"), "steered to 2, 4, 6 and 8")
+    time.sleep(1)
+    k = keyboard(wii)
+    check(k.get("text") == "2468", f"the digits are typed ({k.get('text')!r})")
+    snap(wii, out, "keyboard_numeric.png")
+    # A key's Pushed animation pops it big and lime at its peak (the recording's 6): the picture straight after.
+    ok = steer(wii, DIGIT_PANE[0], DIGIT_XY[0], None)
+    check(ok, "steered to the 0")
+    if ok:
+        send(wii, "a", want=DIGIT_PANE[0])
+        snap(wii, out, "keyboard_numeric_pressed.png")
+        time.sleep(1.5)
+    k = press(wii, "+2-", 1.5)
+    check(k.get("text") == "24680" and k.get("shift") == 0 and k.get("predict") == 0,
+          f"+, 2 and - change nothing ({k.get('text')!r}, shift {k.get('shift')}, predict {k.get('predict')})")
+    k = press(wii, "b")
+    check(k.get("text") == "2468", f"B deletes a digit ({k.get('text')!r})")
+    k = next_type(wii, "pin")
+    check(k.get("type") == "pin" and k.get("text") == "", f"k opens the PIN entry ({k.get('type')}, {k.get('text')!r})")
+    if k.get("type") != "pin":
+        return
+    check(type_digits(wii, "13579"), "steered to 1, 3, 5, 7 and 9")
+    time.sleep(1)
+    k = keyboard(wii)
+    check(k.get("text") == "1357", f"the PIN holds 4 digits ({k.get('text')!r})")
+    snap(wii, out, "keyboard_pin.png")
+    k = next_type(wii, "normal")
+    check(k.get("type") == "normal" and k.get("board") == 0,
+          f"k goes back to the letters ({k.get('type')}, {k.get('board')})")
 
 
 def snap(wii, out, name):
@@ -300,6 +379,8 @@ def main():
         k = press(wii, "a", 2, want="W_USEU_prdc_lang")
         check(k.get("predict") == was, f"and flips it back ({k.get('predict')})")
         break
+    if wii_look:
+        number_entry(wii, out, check)
     # Last: 1 goes back (only while the keyboard is open); then nothing more is pressed.
     k = press(wii, "1", 2)
     check(k.get("open") is False, "1 goes back to the app list")
