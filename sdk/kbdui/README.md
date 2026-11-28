@@ -32,7 +32,8 @@ kbdui_setting s = { .type = KBDUI_NORMAL_WITHOUT_LINEFEED, .initial = "", .limit
                     .dicts = &lex.set, .dictionary = saved };   // saved: last kbdui_dictionary, or KBDUI_DICT_DEFAULT
 kbdui_start(ui, &s, now_ms);
 while (kbdui_state(ui) != KBDUI_HIDDEN_AFTER_DISAPPEAR) {
-	kbdui_input in = { .down = my_buttons_as_KBDUI_IN(), .pointer = ir_ok, .x = lx, .y = ly };
+	kbdui_input in = { .down = my_buttons_down_as_KBDUI_IN(), .held = my_buttons_held_as_KBDUI_IN(),
+	                   .pointer = ir_ok, .x = lx, .y = ly };
 	kbdui_update(ui, &in, now_ms);
 	// in the frame's draw: kbdui_draw(ui, &view), then put your GX state back
 }
@@ -51,6 +52,10 @@ focus's centre, the scene and the view's window (`kbdui_draw`) stay in these
 units and the caller's mapping does not change with the TV. A point off the
 plane (outside `KBDUI_W` x `KBDUI_H`) counts as no pointer.
 
+`down` holds the buttons that went down this frame, `held` those held down
+(those that went down too). Only the strip's arrows use `held` (A held on
+one scrolls on, as in the Menu); a caller that leaves it 0 loses only that.
+
 `art.aspect` is the console's TV shape (`lg_console_aspect`, read by
 `kbdui_art_load`; a PC test sets its own). At 16:9 every layout follows the
 Wii Menu's widescreen rule (lytgx's `lg_set_aspect`): the panes the files
@@ -66,6 +71,7 @@ file's width, while the keys keep the file's width.
 | `start(chan, setting)` | `kbdui_start` |
 | `getState()`: HIDDEN, APPEARING, VISIBLE, DISAPPEARING, HIDDEN_AFTER_DISAPPEAR | `kbdui_state` |
 | `State.pressOK`, the result string | `kbdui_pressed_ok`, `kbdui_text` |
+| the Wii Remote's buttons down and held, the pointer | `kbdui_input` { down, held, pointer, x, y } to `kbdui_update` |
 | the dictionary picked (`MemoSetting`'s byte in iplsave.bin) | `kbdui_dictionary`, given back as `kbdui_setting.dictionary` |
 | 14 `KeyboardType`s, each a config | `kbdui_type` -> `kbdui_config` (`kbdui_config_of`) |
 
@@ -192,10 +198,52 @@ Inside a part, the pane the focus comes to (POINT_IN) is drawn on top
 covers its neighbours, and the keys pointed before stay over the rest while
 they shrink, until five newer ones have been pointed. Start and close empty
 the list. The strip draws its words inside the text area across
-(`N_prdcTextArea`, lytgx's `lg_clip`, set once by `ku_place_strip`) and the
+(`N_prdcTextArea`, lytgx's `lg_clip`, set by the strip each refresh) and the
 pointed word inside only the area's right edge, as the Menu's
 `UITextArea::Draw` does: it grows over the window to its left, never under
-the arrows.
+the arrows. While the line scrolls every word stays inside the area.
+
+### The candidate strip
+
+The strip is the Menu's candidate box (`textinput::candidatebox`,
+`tiCandidateBox.cpp` in the decomp); the words are kbd's prediction, where
+the Wii's come from eZiText.
+
+- **The line.** The words stand on one line in the text area
+  (`N_prdcTextArea`, 390 units), each as wide as its text, a margin apart (20
+  at 4:3, 10 at 16:9: `GetMargin_`). A word's width is measured by the
+  font's own caret and times the Menu's `widthScale` (608 / the screen's
+  width), so it keeps its width on the TV while the area's frame stretches at
+  16:9 (`CalcPaneLocate_`, :983-1106; `ku_strip_lay`). The file's 20 word
+  panes hold the whole list, pane i candidate i.
+- **Pages.** The arrows page by measured widths (`GetNextPageIdx_`,
+  `GetPrevPageIdx_`, :1194-1240): the word the area cuts on the right is the
+  first of the next page, a word wider than the area is a page of its own,
+  and the page before ends where this one starts.
+- **The arrows** show only when there is more that way: left when a word is
+  before the first, right when one is after the last whole one
+  (`updateDisplay`). They change only at rest. A focused arrow that goes
+  gives the focus to the word beside it.
+- **The scroll.** A press slides the line to the page in 15 frames
+  (`StartScrollToIdx`, :1264-1305) and the first word changes at its end.
+  The easing is linear by inference: the decomp does not name the
+  `util::Animation` curve, and its `getValue` is 8 instructions, too short
+  for a call to `hermiteInterporation`. While it runs the strip's buttons
+  take no press and prediction cannot be turned on or off (`isInScroll`).
+- **Hold.** A held on an arrow scrolls on: after each scroll, every frame of
+  the arrow's pointed time but each 20th presses again (`UIButton`'s hold,
+  :1576-1585). The pointed time starts when the arrow is pointed and again
+  when A goes down on it.
+- **The area rule.** A word is a button only where it lies in the text area:
+  the pointer takes it and the D-pad sees it only inside `N_prdcTextArea`
+  (`UITextArea::onGUIEvent`, :1406-1466), so a word the area cuts is pointed
+  only by its part inside (`ku_button.within`).
+- **The space mark.** A candidate's leading space (U+0020 or U+3000) is
+  written as the font's space mark, U+E057, and only that one
+  (`Candidates::updateCandidate`, :187-195).
+
+`kbdui_strip` reports the line: the candidates, the first and last on it,
+the last whole one, the arrows shown and whether a scroll runs.
 
 ## Buttons and hit panes
 
@@ -264,7 +312,7 @@ reference values without a Wii.
 | `ku_config.c` | the types and their configs | yes |
 | `ku_anim.c` | the animation player and the per-pane state machine with its kinds | yes |
 | `ku_focus.c` | buttons, B_ pairing, focus, the D-pad and the pointer | yes |
-| `ku_place.c`, `ku_place.h` | where the panes the files lay out for another region or off the picture go (the phone pad's tabs, the strip's slots, the toolbar's Cancel plate); the widescreen rule itself is lytgx's | yes |
+| `ku_place.c`, `ku_place.h` | where the panes the files lay out for another region or off the picture go (the phone pad's tabs, the toolbar's Cancel plate) and the strip's text area; the widescreen rule itself is lytgx's | yes |
 | `ku_bg.c`, `ku_textbox.c`, `ku_numbox.c`, `ku_qwerty.c`, `ku_phone.c`, `ku_symbols.c`, `ku_strip.c`, `ku_toolbar.c`, `ku_dict.c` | the parts | yes |
 | `ku_gx.c` | carries out the draw list with GX; the font's text metrics | no (libogc) |
 | `ku_files.c` | loads sofkeybd.ash, the font and the dictionaries from the SD card | no (libogc) |
@@ -308,6 +356,24 @@ checked on a Wii with `tests/wii/wii_kbdtest.py`.
       Menu's `PaneFifo` of five), and the strip's words clipped to the text
       area (`lg_clip`, the pointed one only on the right), in place of
       lytgx's old "raised" pass for panes an animation lifted.
+- [x] The strip as the Menu's candidate box: one line of words as wide as
+      their text, pages by measured widths, arrows only when there is more,
+      the 15-frame scroll, A held on an arrow, words pointed only inside the
+      text area, U+E057 for a leading space only, and `kbdui_strip` for
+      tests.
+- [ ] The scroll's easing is linear by inference (`util::Animation`'s
+      `getValue` is 8 instructions); a frame-by-frame recording of a page
+      scroll would settle it.
+- [ ] Scroll the strip to the chosen word when the T9 `-` moves the choice
+      off the line. The decomp has `ScrollToSelectedText`, but nothing calls
+      it, so what the Menu does here is not known yet.
+- [ ] The pointed word as a provisional choice: the Menu's `changeSelect`
+      (tiCandidateBox.cpp:513) sets the input form's cursor-select flag and
+      sends it the word (command 0x16); what the text box then shows is not
+      recorded yet.
+- [ ] A host test of a leading U+3000: Windows' argv cannot carry it to
+      `kbdui_host`.
 - [ ] Appear and disappear animations (`Fade_IN`/`Fade_OUT`) in the configs.
 - [ ] Shift and Caps lit by the file's toggle animations instead of a tint.
-- [ ] Sounds through one observer (the Menu's `onSE`).
+- [ ] Sounds through one observer (the Menu's `onSE`), the strip's scroll and
+      arrows too.
