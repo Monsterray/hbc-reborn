@@ -11,7 +11,7 @@ keyboard backend build on it.
 
 | Part | Functions | What it does |
 |---|---|---|
-| Keyboard | `kbd_init`, `kbd_press`, `kbd_type`, `kbd_do`, `kbd_tick`, `kbd_pick` | boards, shift and caps lock, the phone pad, the candidate bar |
+| Keyboard | `kbd_init`, `kbd_press`, `kbd_press_back`, `kbd_type`, `kbd_do`, `kbd_hold_shift`, `kbd_tick`, `kbd_pick` | boards, shift and caps lock, the phone pad, the candidate bar |
 | Text | `kbd_text_*` | a UTF-8 buffer with a cursor; a size limit in bytes or characters; digits only for a number field |
 | Dictionaries | `kbd_dict_open`, `kbd_words_open` | the Wii's eZiText files, read in place |
 | Prediction | `kbd_predict`, `kbd_key_of`, `kbd_taps` | completions (QWERTY) and T9 words, best first |
@@ -53,7 +53,8 @@ if (kbd_do(&k, KBD_ACCEPT, now_ms) == KBD_EV_OK)
 The characters are the US Wii Menu's own tables (wii-ipl decomp:
 `tiPkData.cpp` for QWERTY, `tiSwData.cpp` for the ten symbol pages). Each
 QWERTY key has four characters, one a layer (`KBD_LAYER_*`), picked by Shift
-(one key, `KBD_SHIFT`) and Caps lock (`KBD_CAPS`, `k.caps`):
+(one key, `KBD_SHIFT`; or every key while a button is held as Shift,
+`kbd_hold_shift`, the Wii Menu's B) and Caps lock (`KBD_CAPS`, `k.caps`):
 
 | Layer | Letters | Digits, punctuation | Example: `2` `q` `` ` `` |
 |---|---|---|---|

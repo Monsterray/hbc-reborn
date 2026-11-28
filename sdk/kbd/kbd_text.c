@@ -129,6 +129,44 @@ void kbd_text_end(kbd_text *t) {
 	t->cursor = t->len;
 }
 
+/* The start of the line that holds byte `at` (a '\n' byte is never part of a
+ * longer character, so lines are found by bytes). */
+static size_t line_start(const kbd_text *t, size_t at) {
+	while (at && t->buf[at - 1] != '\n')
+		--at;
+	return at;
+}
+
+/* The end of that line: its '\n', or the end of the text. */
+static size_t line_end(const kbd_text *t, size_t at) {
+	while (at < t->len && t->buf[at] != '\n')
+		++at;
+	return at;
+}
+
+/* `col` characters into the line that starts at `from`, or its end. */
+static size_t line_column(const kbd_text *t, size_t from, size_t col) {
+	size_t end = line_end(t, from);
+
+	while (col-- && from < end)
+		from = forward(t, from);
+	return from;
+}
+
+void kbd_text_up(kbd_text *t) {
+	size_t start = line_start(t, t->cursor);
+
+	if (start)
+		t->cursor = line_column(t, line_start(t, start - 1), count_chars(t->buf + start, t->cursor - start));
+}
+
+void kbd_text_down(kbd_text *t) {
+	size_t start = line_start(t, t->cursor), end = line_end(t, t->cursor);
+
+	if (end < t->len)
+		t->cursor = line_column(t, end + 1, count_chars(t->buf + start, t->cursor - start));
+}
+
 size_t kbd_text_word_start(const kbd_text *t) {
 	size_t at = t->cursor;
 

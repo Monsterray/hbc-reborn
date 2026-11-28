@@ -155,7 +155,7 @@ int kbd_board_keys(kbd_board b, int layer, int page, const kbd_key **keys) {
 }
 
 int kbd_layer(const kbd *k) {
-	return (k->caps ? KBD_LAYER_CAPS : 0) | (k->shift != KBD_CASE_LOWER ? KBD_LAYER_SHIFT : 0);
+	return (k->caps ? KBD_LAYER_CAPS : 0) | (k->shift != KBD_CASE_LOWER || k->shift_held ? KBD_LAYER_SHIFT : 0);
 }
 
 static void refresh(kbd *k);
@@ -355,22 +355,25 @@ static int press_t9(kbd *k, int digit) {
 	return KBD_EV_CHANGED;
 }
 
-static int press_tap(kbd *k, int digit, uint32_t now) {
+/* Multi-tap: the same key again steps through its characters (step +1 forward,
+ * -1 back, round at either end); a new key starts at its first, or at its
+ * last going back. */
+static int press_tap(kbd *k, int digit, int step, uint32_t now) {
 	uint16_t t[64];
 	char s[4];
 	int n;
 
 	if (k->composing == KBD_PHONE_TAP && k->tap_key == digit && now - k->tap_time < KBD_TAP_MS) {
 		n = kbd_taps(k->lex, digit, k->tap_upper, t, 64);
-		k->tap_index = n > 0 ? (k->tap_index + 1) % n : 0;
+		k->tap_index = n > 0 ? (k->tap_index + step + n) % n : 0;
 	} else {
 		settle(k);
 		k->composing = KBD_PHONE_TAP;
 		k->compose = k->text.cursor;
 		k->tap_key = digit;
-		k->tap_index = 0;
 		k->tap_upper = k->shift != KBD_CASE_LOWER;
 		n = kbd_taps(k->lex, digit, k->tap_upper, t, 64);
+		k->tap_index = step < 0 && n > 0 ? n - 1 : 0;
 	}
 	k->tap_time = now;
 	if (n <= 0)
@@ -412,7 +415,8 @@ int kbd_type(kbd *k, uint32_t cp, uint32_t now_ms) {
 	return KBD_EV_CHANGED;
 }
 
-int kbd_press(kbd *k, int i, uint32_t now_ms) {
+/* Key i of the board shown; step: which way a multi-tap key goes (+1 or -1). */
+static int press_key(kbd *k, int i, int step, uint32_t now_ms) {
 	const kbd_key *keys;
 	int n = kbd_board_keys(k->board, kbd_layer(k), k->page, &keys);
 
@@ -427,8 +431,8 @@ int kbd_press(kbd *k, int i, uint32_t now_ms) {
 		k->shift = shift;
 		return i;
 	}
-	if (keys[i].phone >= 0)
-		return k->predict && k->lex ? press_t9(k, keys[i].phone) : press_tap(k, keys[i].phone, now_ms);
+	if (keys[i].phone >= 0)   /* T9 takes a key the same either way */
+		return k->predict && k->lex ? press_t9(k, keys[i].phone) : press_tap(k, keys[i].phone, step, now_ms);
 	if (keys[i].ch) {
 		/* The layer's table already holds the case: its character goes in as it is.
 		 * A key uses up Shift (the next letter); a lock (the phone pad's ABC) stays. */
@@ -440,6 +444,24 @@ int kbd_press(kbd *k, int i, uint32_t now_ms) {
 		return r;
 	}
 	return kbd_do(k, keys[i].act, now_ms);
+}
+
+int kbd_press(kbd *k, int i, uint32_t now_ms) {
+	return press_key(k, i, 1, now_ms);
+}
+
+int kbd_press_back(kbd *k, int i, uint32_t now_ms) {
+	return press_key(k, i, -1, now_ms);
+}
+
+int kbd_hold_shift(kbd *k, int held) {
+	held = held != 0;
+	if (held == k->shift_held || (held && k->board != KBD_QWERTY))
+		return KBD_EV_NONE;
+	k->shift_held = held;
+	if (!held && k->board == KBD_QWERTY)
+		k->shift = KBD_CASE_LOWER;   /* the Wii Menu's release: Shift off */
+	return KBD_EV_CHANGED;
 }
 
 /* Backspace inside the provisional span. */
@@ -512,6 +534,8 @@ int kbd_do(kbd *k, kbd_action a, uint32_t now_ms) {
 		case KBD_RIGHT: kbd_text_right(&k->text); break;
 		case KBD_HOME: kbd_text_home(&k->text); break;
 		case KBD_END: kbd_text_end(&k->text); break;
+		case KBD_UP: kbd_text_up(&k->text); break;
+		case KBD_DOWN: kbd_text_down(&k->text); break;
 		/* The symbols page stays across boards: the window opens again on the
 		 * page it was left on, as the Wii Menu keeps it (MemoSetting's
 		 * uSignPage). */

@@ -188,6 +188,11 @@ void kbd_text_left(kbd_text *t);
 void kbd_text_right(kbd_text *t);
 void kbd_text_home(kbd_text *t);
 void kbd_text_end(kbd_text *t);
+/* The line before or after the cursor's (lines end at '\n'), in the same column
+ * (characters from the line's start), or that line's end if it is shorter. On
+ * the first (last) line the cursor stays. */
+void kbd_text_up(kbd_text *t);
+void kbd_text_down(kbd_text *t);
 /* Where the word that ends at the cursor starts (== cursor if none). */
 size_t kbd_text_word_start(const kbd_text *t);
 
@@ -223,7 +228,8 @@ typedef enum {
 	KBD_PREDICT,      /* prediction on or off: T9 on the phone pad, completions on QWERTY */
 	KBD_NEXT_WORD,    /* T9: the next candidate */
 	KBD_ACCEPT,       /* OK: the text is done */
-	KBD_DISMISS       /* Cancel */
+	KBD_DISMISS,      /* Cancel */
+	KBD_UP, KBD_DOWN  /* the cursor to the line before or after, same column (kbd_text_up) */
 } kbd_action;
 
 /* A key on a board: a character, or an action when ch == 0. */
@@ -275,6 +281,7 @@ typedef struct {
 	int shift;                /* KBD_CASE_*: lower; the next letter upper (QWERTY's Shift, the
 	                           * phone pad's Abc); all upper (the phone pad's ABC) */
 	int caps;                 /* QWERTY: Caps lock (KBD_CAPS) */
+	int shift_held;           /* QWERTY: a button held as Shift (kbd_hold_shift) */
 	int mode;                 /* phone pad: KBD_MODE_* (set with kbd_set_phone_mode) */
 	int predict;              /* phone pad: T9 instead of multi-tap */
 
@@ -291,12 +298,22 @@ typedef struct {
 } kbd;
 
 void kbd_init(kbd *k, char *buf, size_t cap, const char *initial, const kbd_lexicon *lex);
-/* The QWERTY layer (KBD_LAYER_*) Shift and Caps select now: for kbd_board_keys. */
+/* The QWERTY layer (KBD_LAYER_*) Shift (or a button held as Shift) and Caps select
+ * now: for kbd_board_keys. */
 int kbd_layer(const kbd *k);
 /* Input. now_ms is any millisecond clock; it times the multi-tap. */
 int kbd_press(kbd *k, int key, uint32_t now_ms);  /* key i of the board shown */
+/* Key i pressed the other way (the Wii Menu's phone pad, B on a key): a
+ * multi-tap key steps back through its characters, and a new one starts at
+ * its last (key 2: 2, C, B, A). Any other key does what kbd_press does. */
+int kbd_press_back(kbd *k, int key, uint32_t now_ms);
 int kbd_type(kbd *k, uint32_t cp, uint32_t now_ms);            /* a character (USB) */
 int kbd_do(kbd *k, kbd_action a, uint32_t now_ms);
+/* A button held down as Shift (the Wii Menu's B on QWERTY): while held, the
+ * keys come from the Shift layer and Shift shows lit (kbd_layer). Its release
+ * turns Shift off, as the Menu does, even when the Shift key had turned it on.
+ * Only on QWERTY: held elsewhere it does nothing (KBD_EV_NONE). */
+int kbd_hold_shift(kbd *k, int held);
 /* Call each frame: ends a multi-tap letter after KBD_TAP_MS. */
 int kbd_tick(kbd *k, uint32_t now_ms);
 /* Selects a phone tab (KBD_MODE_*): the case the pad types in, or digits only. Ends

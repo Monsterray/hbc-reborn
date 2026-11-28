@@ -243,7 +243,7 @@ class KbdTest(unittest.TestCase):
         out = self.host("script", "--dict", self.zsd, *args, stdin="".join(x + "\n" for x in lines))
         states = []
         for line in out.split("\n"):
-            if not line or line.startswith(("dict", "learned", "save", "label")):
+            if not line or line.startswith(("dict", "learned", "save", "label", "layer")):
                 continue
             ev, rest = line.split(" ", 1)
             text, cands = rest[1:].split("\" ", 1)
@@ -333,6 +333,45 @@ class KbdTest(unittest.TestCase):
                         "do end", "type 21", "do home", "do backspace")
         self.assertEqual([x[1] for x in s], ["é|", "é→|", "é|→", "|é→", "|é→", "é|→", "é|", "é|", "é!|",
                                              "|é!", "|é!"])
+
+    def test_cursor_moves_by_line(self):
+        """Up and down (the Wii Menu's D-pad in a letter): the line before or after, the same column in characters,
+        the line's end when it is shorter; nothing on the first or last line."""
+        s = self.script("type e9", "type 62", "do enter", "type 63", "type 64", "type 65", "do enter", "type 66",
+                        "do up", "do up", "do up", "do down", "do right", "do right", "do up", "do down", "do down",
+                        "do down", args=("--multiline",))
+        self.assertEqual([x[1] for x in s[8:]],
+                         ["éb\\nc|de\\nf", "é|b\\ncde\\nf", "é|b\\ncde\\nf", "éb\\nc|de\\nf", "éb\\ncd|e\\nf",
+                          "éb\\ncde|\\nf", "éb|\\ncde\\nf", "éb\\ncd|e\\nf", "éb\\ncde\\nf|", "éb\\ncde\\nf|"])
+
+    def test_press_back_steps_backward(self):
+        """kbd_press_back (the Wii Menu's B on a phone key): a multi-tap key starts at its last character and steps
+        back, round at the start; A (kbd_press) steps forward from there; another key starts at its last. A key of
+        any other board, and a T9 key, do what kbd_press does."""
+        cycle = "".join(chr(int(c, 16)) for c in self.host("taps", "--dict", self.zsd, 2, 1).split()[2:])
+        self.assertEqual(cycle[:4], "ABC2")
+        s = self.script("do phone", "do predict", "back 1 0", "back 1 100", "press 1 200", "press 1 300",
+                        "back 1 400", "back 2 500")
+        last3 = self.host("taps", "--dict", self.zsd, 3, 0).split()[-1]   # Abc: small letters after the first
+        self.assertEqual([x[1] for x in s[2:]], ["[%s|" % cycle[-1], "[%s|" % cycle[-2], "[%s|" % cycle[-1],
+                                                 "[A|", "[%s|" % cycle[-1], "%s[%s|" % (cycle[-1], chr(int(last3, 16)))])
+        self.assertEqual(self.script("back 11", "back 12")[-1][1], "qw|")
+        t9 = [x[1] for x in self.script("do phone", *[f"back {k} 0" for k in (3, 5, 5, 2)])]
+        self.assertEqual(t9[-1], "[Good|")
+
+    def test_held_shift(self):
+        """kbd_hold_shift (the Wii Menu's B held on QWERTY): the Shift layer while held, for every key; its release
+        turns Shift off, the Shift key's too. Off QWERTY it does nothing."""
+        lines = ("hold 1", "layer", "press 11", "press 1", "hold 1", "hold 0", "layer", "press 12",
+                 "do shift", "hold 1", "hold 0", "press 13", "do caps", "hold 1", "layer", "press 14")
+        out = self.host("script", "--dict", self.zsd, stdin="".join(x + "\n" for x in lines))
+        self.assertEqual([x for x in out.split("\n") if x.startswith("layer")], ["layer 2", "layer 0", "layer 3"])
+        s = self.script(*lines)
+        self.assertEqual([x[0] for x in s[3:5]], [EV_NONE, EV_CHANGED], "held again: nothing; released: a change")
+        self.assertEqual([x[1] for x in s if x[1] != s[0][1]][:2], ["Q|", "Q\\|"], "every key from the Shift layer")
+        self.assertEqual(s[-1][1], "Q\\wer|", "Shift off at the release; with Caps, the Shift-Caps layer")
+        s = self.script("do phone", "hold 1", "do qwerty", "press 11")
+        self.assertEqual((s[1][0], s[-1][1]), (EV_NONE, "q|"), "held on the phone pad: no Shift")
 
     # ---- the boards of the US Wii Menu (wii-ipl tiPkData.cpp, tiSwData.cpp) ----
 

@@ -7,8 +7,10 @@
  *   kbd_host taps [OPTIONS] KEY UPPER
  *                                the multi-tap cycle, as hex code points
  *   kbd_host script [OPTIONS]    drives a keyboard, a command per stdin line:
- *                                press I T, type HEX T, do NAME T, tick T,
- *                                pick I, board NAME, lexicon dict|none;
+ *                                press I T, back I T (kbd_press_back), type HEX T,
+ *                                do NAME T, tick T, pick I, hold 1|0 (kbd_hold_shift),
+ *                                mode M, lexicon dict|none; label I (the key's label
+ *                                and the page) and layer (kbd_layer) print only that;
  *                                after each prints the
  *                                event, "text" with | at the cursor and [ at
  *                                the provisional span, and the candidates
@@ -163,7 +165,7 @@ static const struct {
 	{ "symbols", KBD_TO_SYMBOLS }, { "phone", KBD_TO_PHONE }, { "page", KBD_NEXT_PAGE },
 	{ "prevpage", KBD_PREV_PAGE }, { "digits", KBD_TO_DIGITS }, { "language", KBD_LANGUAGE },
 	{ "predict", KBD_PREDICT }, { "next", KBD_NEXT_WORD }, { "ok", KBD_ACCEPT },
-	{ "cancel", KBD_DISMISS },
+	{ "cancel", KBD_DISMISS }, { "up", KBD_UP }, { "down", KBD_DOWN },
 };
 
 static void print_state(const kbd *k, int ev) {
@@ -211,6 +213,10 @@ static int script(setup *s) {
 			continue;
 		if (!strcmp(cmd, "press") && n >= 2)
 			ev = kbd_press(&k, atoi(arg), (uint32_t) t);
+		else if (!strcmp(cmd, "back") && n >= 2)
+			ev = kbd_press_back(&k, atoi(arg), (uint32_t) t);
+		else if (!strcmp(cmd, "hold") && n >= 2)
+			ev = kbd_hold_shift(&k, atoi(arg));
 		else if (!strcmp(cmd, "type") && n >= 2)
 			ev = kbd_type(&k, (uint32_t) strtoul(arg, NULL, 16), (uint32_t) t);
 		else if (!strcmp(cmd, "tick") && n >= 2)
@@ -226,6 +232,9 @@ static int script(setup *s) {
 
 			kbd_key_label(&k, atoi(arg), lab, sizeof(lab));
 			printf("label %s page %d/%d\n", lab, k.page + 1, kbd_symbol_pages());
+			continue;
+		} else if (!strcmp(cmd, "layer")) {   /* the QWERTY layer Shift, a held Shift and Caps select */
+			printf("layer %d\n", kbd_layer(&k));
 			continue;
 		} else if (!strcmp(cmd, "do") && n >= 2)
 			for (a = 0; a < sizeof(actions) / sizeof(actions[0]); ++a)
