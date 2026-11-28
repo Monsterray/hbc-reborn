@@ -109,7 +109,7 @@ typedef struct {
 typedef struct {
 	kbd_learned_word w[KBD_LEARNED_MAX];
 	int count;
-	uint32_t clock;
+	uint32_t clock;   /* moves at each learn and unlearn: the table needs saving when it moved */
 } kbd_learned;
 
 void kbd_learned_init(kbd_learned *h);
@@ -118,8 +118,25 @@ int kbd_unlearn(kbd_learned *h, const char *word);
 /* Text form, one "uses last word" line each: load replaces the table. */
 int kbd_learned_load(kbd_learned *h, const char *text, size_t n);
 long kbd_learned_save(const kbd_learned *h, char *out, size_t size);
+/* The text form in a file, through kbd_file_read and kbd_file_write: load
+ * reads at most KBD_LEARNED_FILE_MAX bytes (a full table is about 16 KB) and
+ * gives KBD_E_NOTFOUND without the file, KBD_E_IO when it cannot read it. */
+#define KBD_LEARNED_FILE_MAX (64 * 1024)
 int kbd_learned_load_file(kbd_learned *h, const char *path);
 int kbd_learned_save_file(const kbd_learned *h, const char *path);
+
+/* ---- Files ----------------------------------------------------------------- */
+
+/* A small file saved so a power cut cannot lose it (kbd_file.c, stdio): the
+ * whole of it is written to "<path>.part", then put in place, so a cut leaves
+ * the old file or the new one, or between the two steps only the .part. */
+#define KBD_PATH_MAX 256
+/* The file read into buf, at most max bytes; without it, the .part a cut-off
+ * save left (*part = 1; part may be NULL). The bytes read, KBD_E_NOTFOUND
+ * when neither file is there, KBD_E_IO when one is and cannot be read. */
+long kbd_file_read(const char *path, void *buf, size_t max, int *part);
+/* n bytes written whole to "<path>.part", then put in place: KBD_OK or KBD_E_IO. */
+int kbd_file_write(const char *path, const void *data, size_t n);
 
 /* ---- Prediction ------------------------------------------------------------ */
 

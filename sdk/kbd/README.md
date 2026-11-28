@@ -16,6 +16,7 @@ keyboard backend build on it.
 | Dictionaries | `kbd_dict_open`, `kbd_words_open` | the Wii's eZiText files, read in place |
 | Prediction | `kbd_predict`, `kbd_key_of`, `kbd_taps` | completions (QWERTY) and T9 words, best first |
 | Learned words | `kbd_learn`, `kbd_learned_load_file`, `kbd_learned_save_file` | the words this user types, ranked first |
+| Files | `kbd_file_read`, `kbd_file_write` | a small file saved so a power cut cannot lose it (the learned words use it) |
 
 ## A keyboard in a few lines
 
@@ -95,7 +96,13 @@ The file's own T9 jump table (record 1) is not used: it would save about
 `kbd_learned` keeps up to 256 words with their use counts, in a text file of
 `uses last word` lines. A word is learned when the user ends it (space,
 punctuation, OK) or picks it. Use one file per user, and set `k.learn = 0`
-for passwords and other private fields.
+for passwords and other private fields. `learned.clock` moves at every
+change, so an app saves the file only when it moved.
+
+The file is saved with `kbd_file_write`: the whole of it to `<path>.part`,
+then put in place, so a power cut leaves the old file or the new one, or
+between the two steps only the `.part`, which `kbd_file_read` then reads
+(and says so: save again to put it in place).
 
 ## Building
 

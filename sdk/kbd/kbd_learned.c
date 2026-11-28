@@ -11,8 +11,6 @@
 
 #include "kbd.h"
 
-#define FILE_MAX (64 * 1024)   /* a full table is about 16 KB */
-
 void kbd_learned_init(kbd_learned *h) {
 	memset(h, 0, sizeof(*h));
 }
@@ -108,6 +106,7 @@ int kbd_unlearn(kbd_learned *h, const char *word) {
 	if (i < 0)
 		return KBD_E_NOTFOUND;
 	h->w[i] = h->w[--h->count];
+	++h->clock;   /* a change, as a word learned is */
 	return KBD_OK;
 }
 
@@ -175,51 +174,25 @@ long kbd_learned_save(const kbd_learned *h, char *out, size_t size) {
 	return (long) at;
 }
 
-/* A save cut off between its two steps left only "<path>.part": read that. */
+/* ---- Files (kbd_file.c: a save cut off between its two steps left only
+ * the .part, and that is read) ---- */
+
 int kbd_learned_load_file(kbd_learned *h, const char *path) {
-	FILE *f = fopen(path, "rb");
-	char part[256], *buf;
-	size_t n;
+	char *buf = malloc(KBD_LEARNED_FILE_MAX);
+	long n = buf ? kbd_file_read(path, buf, KBD_LEARNED_FILE_MAX, NULL) : KBD_E_IO;
 
 	kbd_learned_init(h);
-	if (!f && snprintf(part, sizeof(part), "%s.part", path) < (int) sizeof(part))
-		f = fopen(part, "rb");
-	if (!f)
-		return KBD_E_IO;
-	buf = malloc(FILE_MAX);
-	n = buf ? fread(buf, 1, FILE_MAX, f) : 0;
-	fclose(f);
-	if (!buf)
-		return KBD_E_IO;
-	kbd_learned_load(h, buf, n);
+	if (n >= 0)
+		kbd_learned_load(h, buf, (size_t) n);
 	free(buf);
-	return KBD_OK;
+	return n >= 0 ? KBD_OK : (int) n;
 }
 
-/* Written whole to "<path>.part", then put in place, so a power cut leaves
- * the old file or the new one (or, between the two steps, only the .part). */
 int kbd_learned_save_file(const kbd_learned *h, const char *path) {
-	char part[256];
-	char *buf;
-	long n;
-	FILE *f;
-	int ok;
+	char *buf = malloc(KBD_LEARNED_FILE_MAX);
+	long n = buf ? kbd_learned_save(h, buf, KBD_LEARNED_FILE_MAX) : KBD_E_IO;
+	int r = n >= 0 ? kbd_file_write(path, buf, (size_t) n) : KBD_E_IO;
 
-	if (snprintf(part, sizeof(part), "%s.part", path) >= (int) sizeof(part))
-		return KBD_E_IO;
-	if (!(buf = malloc(FILE_MAX)))
-		return KBD_E_IO;
-	n = kbd_learned_save(h, buf, FILE_MAX);
-	ok = n >= 0 && (f = fopen(part, "wb")) != NULL;
-	if (ok) {
-		ok = fwrite(buf, 1, (size_t) n, f) == (size_t) n;
-		ok = !fclose(f) && ok;
-	}
 	free(buf);
-	if (!ok) {
-		remove(part);
-		return KBD_E_IO;
-	}
-	remove(path);                 /* FAT's rename does not replace a file */
-	return rename(part, path) ? KBD_E_IO : KBD_OK;
+	return r;
 }

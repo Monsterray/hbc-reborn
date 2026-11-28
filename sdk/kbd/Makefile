@@ -15,7 +15,7 @@ AR = $(PREFIX)ar
 
 CFLAGS = -DGEKKO -mrvl -mcpu=750 -meabi -mhard-float -O2 -std=c99 -Wall -Wextra $(EXTRA_CFLAGS)
 
-SOURCES = kbd_char.c kbd_dict.c kbd_predict.c kbd_learned.c kbd_text.c kbd_board.c
+SOURCES = kbd_char.c kbd_dict.c kbd_predict.c kbd_learned.c kbd_file.c kbd_text.c kbd_board.c
 OBJECTS = $(SOURCES:%.c=build/%.o)
 
 libkbd.a: $(OBJECTS)
