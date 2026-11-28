@@ -14,6 +14,12 @@ centre, in layout units) toward each key's known place, and also saves
 keyboard_shift.png, keyboard_symbols.png and keyboard_phone.png, each after
 checking the status shows that state.
 
+Back on QWERTY, the Eng button opens the dictionary dialog (status "modal":
+7) on English (keyboard_dict.png); Français focused (keyboard_dict_focus.png)
+and picked closes it with "dictionary": "FRCA" and the focus on Eng, which
+reads "Fra" (keyboard_dict_fra.png); English is picked back, and B closes the
+dialog with the dictionary and the text unchanged.
+
 Then (the Wii look) `hbc.py buttons k` while the keyboard is open goes on to
 the number entry (status "type": "numeric"): 2468 and 0 typed by steering,
 + 2 - change nothing, B deletes (keyboard_numeric.png, and
@@ -196,6 +202,72 @@ def number_entry(wii, out, check):
           f"k goes back to the letters ({k.get('type')}, {k.get('board')})")
 
 
+# The dictionary dialog (fs_prdicSelWidw_a), opened by the QWERTY board's Eng button: status "modal" is
+# KBDUI_PART_DICT while it is open, -1 when nothing modal is. The toggles' centres (status, layout units).
+ENG = "W_USEU_prdc_lang"
+ENG_XY = (-187, 130)
+MODAL_DICT = 7
+US_ENGLISH, US_FRENCH = "P_PRDC_US_US", "P_PRDC_US_Fre"
+US_FRENCH_XY = (0, 85)
+US_ENGLISH_XY = (-180, 85)
+
+
+def open_dict(wii, check):
+    """Steers to Eng and presses A (only with the focus on it): the dialog opens on the toggle in use."""
+    ok = steer(wii, ENG, ENG_XY, None)
+    check(ok, "steered to the Eng button")
+    if not ok:
+        return None
+    k = press(wii, "a", 1.0, want=ENG)
+    check(k.get("modal") == MODAL_DICT, f"Eng opens the dictionary dialog (modal {k.get('modal')})")
+    return k if k.get("modal") == MODAL_DICT else None
+
+
+def pick_dict(wii, check, want, xy, dict_name):
+    """In the open dialog: steers to the toggle and presses A on it; the dialog closes on Eng."""
+    ok = steer(wii, want, xy, None)
+    check(ok, f"steered to {want}")
+    if not ok:
+        return None
+    k = press(wii, "a", 1.0, want=want)
+    check(k.get("dictionary") == dict_name and k.get("modal") == -1 and k.get("focus", {}).get("name") == ENG,
+          f"{want} picks {dict_name} and closes on Eng ({k.get('dictionary')!r}, modal {k.get('modal')}, "
+          f"{k.get('focus', {}).get('name')})")
+    return k
+
+
+def dictionary(wii, out, check):
+    """The Eng button's dictionary dialog: opens on English (lit and focused), Français picked closes it with
+    FRCA in use (the button reads "Fra"), English picked back, and B closes it with nothing changed."""
+    before = keyboard(wii)
+    k = open_dict(wii, check)
+    if not k:
+        return
+    check(k.get("focus", {}).get("name") == US_ENGLISH, f"it opens on English ({k.get('focus', {}).get('name')})")
+    snap(wii, out, "keyboard_dict.png")
+    ok = steer(wii, US_FRENCH, US_FRENCH_XY, None)
+    check(ok, "steered to Français")
+    if not ok:
+        return
+    time.sleep(0.5)   # the toggle's Focus-IN to its end
+    snap(wii, out, "keyboard_dict_focus.png")
+    k = press(wii, "a", 1.0, want=US_FRENCH)
+    check(k.get("dictionary") == "FRCA" and k.get("modal") == -1 and k.get("focus", {}).get("name") == ENG,
+          f"Français picks FRCA and closes on Eng ({k.get('dictionary')!r}, modal {k.get('modal')}, "
+          f"{k.get('focus', {}).get('name')})")
+    snap(wii, out, "keyboard_dict_fra.png")   # Eng reads "Fra"
+    if not open_dict(wii, check):
+        return
+    if not pick_dict(wii, check, US_ENGLISH, US_ENGLISH_XY, before.get("dictionary")):
+        return
+    k = open_dict(wii, check)
+    if not k:
+        return
+    k = press(wii, "b", 1.0)
+    check(k.get("modal") == -1 and k.get("dictionary") == before.get("dictionary") and k.get("text") == before.get("text"),
+          f"B closes it with nothing changed (modal {k.get('modal')}, {k.get('dictionary')!r}, {k.get('text')!r})")
+
+
 def snap(wii, out, name):
     width, height, data = hbc.screen(wii)
     (out / name).write_bytes(hbc.yuyv_png(width, height, data))
@@ -320,8 +392,8 @@ def main():
         send(wii, "a", want="W_CPkey_04")
         snap(wii, out, "keyboard_phone_pressed.png")
         time.sleep(1.5)
-        # Button 2 is the strip's toggle: predict flips and back (the pad's Eng
-        # key is the dictionary dialog's and changes nothing yet).
+        # Button 2 is the strip's toggle: predict flips and back (the Eng
+        # buttons open the dictionary dialog, checked on QWERTY below).
         was = k.get("predict")
         k = press(wii, "2", 2)
         check(k.get("predict") == (0 if was else 1), f"2 flips predict ({was} -> {k.get('predict')})")
@@ -361,23 +433,13 @@ def main():
             if k.get("mode") == 0:
                 break
             k = press(wii, "+", 1)
-        # QWERTY: the prediction button (bottom left) toggles predict; restore it.
         ok = steer(wii, "P_kyChng_QWERTY", (-32, 184), None)
         check(ok, "steered to the QWERTY button")
         if not ok:
             break
         k = press(wii, "a", 2, want="P_kyChng_QWERTY")
         check(k.get("board") == 0, f"the QWERTY button goes back to QWERTY ({k.get('board')})")
-        was = k.get("predict")
-        ok = steer(wii, "W_USEU_prdc_lang", (-187, 130), None)
-        check(ok, "steered to the QWERTY prediction button")
-        if not ok:
-            break
-        k = press(wii, "a", 2, want="W_USEU_prdc_lang")
-        check(k.get("predict") == (0 if was else 1), f"W_USEU_prdc_lang flips predict ({was} -> {k.get('predict')})")
-        snap(wii, out, "keyboard_qwerty_predict_off.png" if was else "keyboard_qwerty_predict_on.png")
-        k = press(wii, "a", 2, want="W_USEU_prdc_lang")
-        check(k.get("predict") == was, f"and flips it back ({k.get('predict')})")
+        dictionary(wii, out, check)
         break
     if wii_look:
         number_entry(wii, out, check)
