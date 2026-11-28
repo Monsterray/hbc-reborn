@@ -407,6 +407,13 @@ class KbdTest(unittest.TestCase):
         self.assertEqual(got, [". page 1/10", "\u0390 page 10/10", "\u03a0 page 9/10", ". page 1/10"])
         self.assertEqual(self.host("board", 1, 0, 0).count("\n"), 20)
 
+    def test_symbol_page_stays_across_boards(self):
+        """The symbols window opens again on the page it was left on (the Wii Menu keeps it as MemoSetting's
+        uSignPage), from the QWERTY board and the phone pad alike."""
+        got = self.labels("do symbols", "do page", "do page", "label 0", "do qwerty", "do symbols", "label 0",
+                          "do phone", "do symbols", "label 0")
+        self.assertEqual([x.split(" ", 1)[1] for x in got], ["page 3/10"] * 3)
+
     def test_digits_board(self):
         keys = self.board(3)
         self.assertEqual("".join(chr(c) for c, _, _ in keys[:10]), "1234567890")

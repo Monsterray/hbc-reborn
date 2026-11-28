@@ -271,7 +271,7 @@ typedef struct {
 	int multiline;            /* Enter types a new line; else Enter is OK */
 
 	kbd_board board;
-	int page;                 /* symbols page */
+	int page;                 /* symbols page; kept while other boards show */
 	int shift;                /* KBD_CASE_*: lower; the next letter upper (QWERTY's Shift, the
 	                           * phone pad's Abc); all upper (the phone pad's ABC) */
 	int caps;                 /* QWERTY: Caps lock (KBD_CAPS) */

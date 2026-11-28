@@ -512,13 +512,16 @@ int kbd_do(kbd *k, kbd_action a, uint32_t now_ms) {
 		case KBD_RIGHT: kbd_text_right(&k->text); break;
 		case KBD_HOME: kbd_text_home(&k->text); break;
 		case KBD_END: kbd_text_end(&k->text); break;
+		/* The symbols page stays across boards: the window opens again on the
+		 * page it was left on, as the Wii Menu keeps it (MemoSetting's
+		 * uSignPage). */
 		case KBD_TO_QWERTY:
 			if (k->board == KBD_PHONE)
 				k->shift = KBD_CASE_LOWER;
-			k->board = KBD_QWERTY; k->page = 0; break;
-		case KBD_TO_SYMBOLS: k->board = KBD_SYMBOLS; k->page = 0; break;
-		case KBD_TO_PHONE: k->board = KBD_PHONE; k->page = 0; k->shift = mode_shift(k->mode); break;
-		case KBD_TO_DIGITS: k->board = KBD_DIGITS; k->page = 0; break;
+			k->board = KBD_QWERTY; break;
+		case KBD_TO_SYMBOLS: k->board = KBD_SYMBOLS; break;
+		case KBD_TO_PHONE: k->board = KBD_PHONE; k->shift = mode_shift(k->mode); break;
+		case KBD_TO_DIGITS: k->board = KBD_DIGITS; break;
 		case KBD_NEXT_PAGE: k->page = (k->page + 1) % KBD_SYMBOL_PAGES; break;
 		case KBD_PREV_PAGE: k->page = (k->page + KBD_SYMBOL_PAGES - 1) % KBD_SYMBOL_PAGES; break;
 		case KBD_PREDICT: k->predict = !k->predict && k->lex; break;
