@@ -1,7 +1,8 @@
 /*
  * ku_files.c - kbdui's files from the SD card: the Wii Menu's keyboard art
- * (sofkeybd.ash), the system font, and the dictionary of the console's
- * language, as HBC's "Save Wii Menu art" copies them. libogc. Public domain.
+ * (sofkeybd.ash), the system font, and the dictionaries of the console's
+ * region's group, as HBC's "Save Wii Menu art" copies them. libogc. Public
+ * domain.
  */
 
 #include <malloc.h>
@@ -77,75 +78,68 @@ int kbdui_art_load(kbdui_art *a, const char *ash_path, const char *font_path) {
 	return KBDUI_OK;
 }
 
-/* The file `name` in the U8 archive dir/arc: the archive (kept while the file
- * is used) and where the file is in it. */
-static uint8_t *from_arc(const char *dir, const char *arc, const char *name, const uint8_t **file, size_t *file_size) {
-	char path[160];
-	size_t size;
-	uint32_t n;
-	wf_u8 a;
-	uint8_t *d;
-
-	snprintf(path, sizeof(path), "%s/%s", dir, arc);
-	if (!(d = load(path, MAX_DICT_ARC, &size)))
-		return NULL;
-	if (wf_u8_open(&a, d, size) != WF_OK || wf_u8_find(&a, name, file, &n) != WF_OK) {
-		free(d);
-		return NULL;
-	}
-	*file_size = n;
-	return d;
-}
-
 void kbdui_lexicon_free(kbdui_lexicon *x) {
 	free(x->words_arc);
 	free(x->extra_arc);
 	memset(x, 0, sizeof(*x));
 }
 
-/* The Wii's eZiText sets: eZTSystem{NA,EU}.arc with one .zsd per language,
- * eZTNintendo{NA,EU}.arc with Nintendo's own words (.znd). English is ENAM
- * in the NA set, ENUK in the EU one; German, Italian and Dutch are EU only. */
-void kbdui_lexicon_load(kbdui_lexicon *x, const char *dir) {
-	static const char *const names[][2] = {
-		[CONF_LANG_ENGLISH] = { "ENAM", "ENUK" }, [CONF_LANG_GERMAN] = { NULL, "DE" },
-		[CONF_LANG_FRENCH] = { "FRCA", "FREU" }, [CONF_LANG_SPANISH] = { "ESSA", "ESEU" },
-		[CONF_LANG_ITALIAN] = { NULL, "IT" }, [CONF_LANG_DUTCH] = { NULL, "NL" },
+/* The file `name` in a U8 archive already in memory. */
+static int in_arc(const uint8_t *d, size_t size, const char *name, const uint8_t **file, uint32_t *n) {
+	wf_u8 a;
+
+	return d && wf_u8_open(&a, d, size) == WF_OK && wf_u8_find(&a, name, file, n) == WF_OK;
+}
+
+/* The Wii's eZiText sets, one a group: eZTSystem{NA,EU}.arc with a .zsd per
+ * language (ku_dicts' file names: ENAM, FRCA, ESSA; ENUK, DE, FREU, ESEU,
+ * IT, NL), eZTNintendo{NA,EU}.arc with Nintendo's own words (.znd). The group
+ * is the console's region's, as the Menu's dialog shows N_PRDCkey_EU on a
+ * European Wii and N_PRDCkey_US elsewhere. */
+void kbdui_lexicon_load(kbdui_lexicon *x, const char *dir, const kbd_learned *learned) {
+	static const char *const sets[] = { [KBDUI_GROUP_US] = "NA", [KBDUI_GROUP_EU] = "EU" };
+	/* The console's language's dictionary in each group (CONF_LANG_*); English where the group has none. */
+	static const int8_t by_lang[][2] = {
+		[CONF_LANG_ENGLISH] = { KBDUI_DICT_US_ENGLISH, KBDUI_DICT_EU_ENGLISH },
+		[CONF_LANG_GERMAN] = { KBDUI_DICT_US_ENGLISH, KBDUI_DICT_EU_GERMAN },
+		[CONF_LANG_FRENCH] = { KBDUI_DICT_US_FRENCH, KBDUI_DICT_EU_FRENCH },
+		[CONF_LANG_SPANISH] = { KBDUI_DICT_US_SPANISH, KBDUI_DICT_EU_SPANISH },
+		[CONF_LANG_ITALIAN] = { KBDUI_DICT_US_ENGLISH, KBDUI_DICT_EU_ITALIAN },
+		[CONF_LANG_DUTCH] = { KBDUI_DICT_US_ENGLISH, KBDUI_DICT_EU_DUTCH },
 	};
-	static const char *const sets[2] = { "NA", "EU" };
+	kbdui_group g = CONF_GetRegion() == CONF_REGION_EU ? KBDUI_GROUP_EU : KBDUI_GROUP_US;
 	s32 lang = CONF_GetLanguage();
-	int first = CONF_GetRegion() == CONF_REGION_EU, i;
+	size_t words_size = 0, extra_size = 0;
+	char path[160];
+	int d;
 
 	memset(x, 0, sizeof(*x));
-	if (lang < 0 || lang >= (s32) (sizeof(names) / sizeof(names[0])) || (!names[lang][0] && !names[lang][1]))
-		lang = CONF_LANG_ENGLISH;
-	for (i = 0; i < 2 && !x->words_arc; ++i) {
-		int set = (first + i) % 2;
-		const char *lng = names[lang][set];
-		char arc[32], name[32];
+	x->set.group = g;
+	// A language with no row (Japanese, Chinese, Korean) has zeros there: not of the EU group, and English in the US one.
+	x->set.first = lang >= 0 && lang < (s32) (sizeof(by_lang) / sizeof(by_lang[0])) ? by_lang[lang][g] : -1;
+	if (x->set.first < 0 || ku_dicts[x->set.first].group != g)
+		x->set.first = by_lang[CONF_LANG_ENGLISH][g];
+	snprintf(path, sizeof(path), "%s/eZTSystem%s.arc", dir, sets[g]);
+	x->words_arc = load(path, MAX_DICT_ARC, &words_size);
+	snprintf(path, sizeof(path), "%s/eZTNintendo%s.arc", dir, sets[g]);
+	x->extra_arc = load(path, MAX_DICT_ARC, &extra_size);
+	for (d = 0; d < KBDUI_DICTS; ++d) {
+		kbd_lexicon *lx = &x->lex[d];
 		const uint8_t *file;
-		size_t size;
+		uint32_t n;
+		char name[32];
 
-		if (!lng)
+		if (ku_dicts[d].group != g)
 			continue;
-		snprintf(arc, sizeof(arc), "eZTSystem%s.arc", sets[set]);
-		snprintf(name, sizeof(name), "eZTSystem%s.zsd", lng);
-		x->words_arc = from_arc(dir, arc, name, &file, &size);
-		if (x->words_arc && kbd_dict_open(&x->dict, file, size) != KBD_OK) {
-			free(x->words_arc);
-			x->words_arc = NULL;
-		}
-		if (!x->words_arc)
-			continue;
-		snprintf(x->name, sizeof(x->name), "%s", lng);
-		x->lex.dict = &x->dict;
-		// Nintendo's own words, from the same set.
-		snprintf(arc, sizeof(arc), "eZTNintendo%s.arc", sets[set]);
-		snprintf(name, sizeof(name), "eZTNintendo%s.znd", lng);
-		x->extra_arc = from_arc(dir, arc, name, &file, &size);
-		if (x->extra_arc && kbd_words_open(&x->extra, file, size) == KBD_OK) {
-			x->lex.extra[0] = &x->extra;
-			x->lex.extras = 1;
+		lx->learned = learned;
+		x->set.lex[d] = lx;
+		snprintf(name, sizeof(name), "eZTSystem%s.zsd", ku_dicts[d].file);
+		if (in_arc(x->words_arc, words_size, name, &file, &n) && kbd_dict_open(&x->dict[d], file, n) == KBD_OK)
+			lx->dict = &x->dict[d];
+		snprintf(name, sizeof(name), "eZTNintendo%s.znd", ku_dicts[d].file);
+		if (in_arc(x->extra_arc, extra_size, name, &file, &n) && kbd_words_open(&x->extra[d], file, n) == KBD_OK) {
+			lx->extra[0] = &x->extra[d];
+			lx->extras = 1;
 		}
 	}
 }

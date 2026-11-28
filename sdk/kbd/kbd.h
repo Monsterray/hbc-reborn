@@ -285,6 +285,10 @@ int kbd_tick(kbd *k, uint32_t now_ms);
 /* Selects a phone tab (KBD_MODE_*): the case the pad types in, or digits only. Ends
  * the letter being formed. KBD_TO_PHONE keeps the mode (Abc at the start). */
 int kbd_set_phone_mode(kbd *k, int mode);
+/* Predicts from lex from now on (another dictionary, the UI's dialog behind
+ * the Eng key): ends the letter or T9 word being formed, as it stands, and
+ * finds the candidates again. Prediction stays on or off. */
+int kbd_set_lexicon(kbd *k, const kbd_lexicon *lex);
 /* The text of key i of the board shown, in the current phone mode, as UTF-8 (NUL-ended):
  * its length. A phone key reads ".,?@", "ABC" .. "WXYZ", "_0" (lower case in abc) or, in
  * 123, its digit; a character key its character; an action key (Eng, More) is empty. */

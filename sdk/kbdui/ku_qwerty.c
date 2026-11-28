@@ -19,7 +19,7 @@ static const struct {
 	{ "P_key_DELETE", KBD_BACKSPACE }, { "P_key_LF", KBD_ENTER }, { "P_key_SHIFT", KBD_SHIFT },
 	{ "P_key_CAPS", KBD_CAPS }, { "P_key_SPACE", KBD_SPACE },
 	{ "W_USEU_Chng_sign", KBD_TO_SYMBOLS },    // "More": the symbols window
-	{ "W_USEU_prdc_lang", KBD_PREDICT },       // "Eng": prediction on or off
+	{ "W_USEU_prdc_lang", KBD_LANGUAGE },      // "Eng": the dictionary dialog (prediction on or off is 2 and the strip's button)
 };
 
 /* What the layout carries for other languages: the Japanese mode keys and

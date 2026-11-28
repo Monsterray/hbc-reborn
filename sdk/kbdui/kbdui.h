@@ -12,6 +12,7 @@
  *   kbdui_draw                            each frame, in the caller's GX frame
  *   kbdui_state                           HIDDEN .. HIDDEN_AFTER_DISAPPEAR
  *   kbdui_pressed_ok, kbdui_text          the result
+ *   kbdui_dictionary                      the dictionary picked (Eng), for the app to save
  *   kbdui_stop                            back to HIDDEN, for the next start
  *
  * Everything except kbdui_draw and the file loaders is plain C on lytgx's
@@ -32,7 +33,7 @@
 extern "C" {
 #endif
 
-#define KBDUI_VERSION "0.1.0"
+#define KBDUI_VERSION "0.2.0"
 
 /* The layouts' plane (fs_VK_*.brlyt's lyt1 size): 608 x 456 units, origin in
  * the middle, y down. The Wii Menu stretches it over the whole picture, 4:3
@@ -65,19 +66,65 @@ typedef struct {
 int kbdui_art_load(kbdui_art *a, const char *ash_path, const char *font_path);
 void kbdui_art_free(kbdui_art *a);
 
-/* The dictionary of the console's language from dir (the Wii's eZiText
- * archives as "Save Wii Menu art" copies them): the console's region's set
- * first, then the other's. name is the dictionary's ("ENAM"), "" if none
- * was found; lex then predicts from nothing but the learned words. */
+/* ---- Dictionaries ------------------------------------------------------------ */
+
+/* The dictionaries of the Wii Menu's dictionary dialog (fs_prdicSelWidw_a's
+ * P_PRDC_* toggles, the Eng button's window), in the file's order: the US
+ * group (N_PRDCkey_US) and the EU group (N_PRDCkey_EU). The value is the byte
+ * an app saves for the next keyboard. The Menu keeps a one-byte choice in
+ * iplsave.bin's MemoSetting (default 0xFA, system_menu_keyboard.md), but its
+ * encoding is not known, so this numbering is kbdui's own. */
+typedef enum {
+	KBDUI_DICT_US_ENGLISH,     /* P_PRDC_US_US, eZTSystemENAM */
+	KBDUI_DICT_US_FRENCH,      /* P_PRDC_US_Fre, FRCA */
+	KBDUI_DICT_US_SPANISH,     /* P_PRDC_US_Spa, ESSA */
+	KBDUI_DICT_EU_ENGLISH,     /* P_PRDC_EU_UK, ENUK */
+	KBDUI_DICT_EU_GERMAN,      /* P_PRDC_EU_Ger, DE */
+	KBDUI_DICT_EU_FRENCH,      /* P_PRDC_EU_Fre, FREU */
+	KBDUI_DICT_EU_SPANISH,     /* P_PRDC_EU_Spa, ESEU */
+	KBDUI_DICT_EU_ITALIAN,     /* P_PRDC_EU_Ita, IT */
+	KBDUI_DICT_EU_DUTCH,       /* P_PRDC_EU_Dut, NL */
+	KBDUI_DICTS
+} kbdui_dict;
+
+/* kbdui_setting.dictionary with no saved choice: the console's language's. */
+#define KBDUI_DICT_DEFAULT (-1)
+
+/* The group the dialog offers: the console's region's (the Menu's
+ * N_PRDCkey_US or N_PRDCkey_EU). */
+typedef enum {
+	KBDUI_GROUP_US,
+	KBDUI_GROUP_EU
+} kbdui_group;
+
+/* What the keyboard predicts from and its dialog offers. */
 typedef struct {
-	uint8_t *words_arc, *extra_arc;
-	kbd_dict dict;
-	kbd_words extra;
-	kbd_lexicon lex;
-	char name[24];
+	kbdui_group group;
+	int first;                            /* KBDUI_DICT_* of the group with no saved choice */
+	/* The word sources of each dictionary, NULL for none (no prediction). One
+	 * with no word list (lex->dict NULL) predicts only the learned words; its
+	 * toggle shows greyed and cannot be picked. */
+	const kbd_lexicon *lex[KBDUI_DICTS];
+} kbdui_dicts;
+
+/* The dictionary's eZiText name ("ENAM": eZTSystemENAM.zsd), "" for none. */
+const char *kbdui_dict_name(int d);
+
+/* The console's region's group of dictionaries from dir (the Wii's eZiText
+ * archives as "Save Wii Menu art" copies them, eZTSystem{NA,EU}.arc and
+ * eZTNintendo{NA,EU}.arc), each predicting the learned words too. set.first
+ * is the console's language's (English where the group has not got it). A
+ * dictionary whose word list is missing still has a lexicon, of the learned
+ * words only. */
+typedef struct {
+	uint8_t *words_arc, *extra_arc;   /* the group's two archives, read whole; the lists point into them */
+	kbd_dict dict[KBDUI_DICTS];
+	kbd_words extra[KBDUI_DICTS];
+	kbd_lexicon lex[KBDUI_DICTS];
+	kbdui_dicts set;                  /* what kbdui_setting.dicts takes */
 } kbdui_lexicon;
 
-void kbdui_lexicon_load(kbdui_lexicon *x, const char *dir);
+void kbdui_lexicon_load(kbdui_lexicon *x, const char *dir, const kbd_learned *learned);
 void kbdui_lexicon_free(kbdui_lexicon *x);
 
 /* ---- Types, configs and the setting --------------------------------------- */
@@ -100,7 +147,7 @@ enum {
 	KBDUI_PART_SYMBOLS,    /* fs_signWindow_a */
 	KBDUI_PART_STRIP,      /* fs_VK_predictInput_a */
 	KBDUI_PART_TOOLBAR,    /* fs_VK_toolbar_a */
-	KBDUI_PART_DICT,       /* fs_prdicSelWidw_a: the dictionary dialog (to come) */
+	KBDUI_PART_DICT,       /* fs_prdicSelWidw_a: the dictionary dialog */
 	KBDUI_PART_NUMBOX,     /* fs_VK_textBox_b: the number box */
 	KBDUI_PARTS
 };
@@ -134,9 +181,9 @@ typedef struct {
 	const char *initial;           /* UTF-8, NULL for none */
 	unsigned limit;                /* characters, 0 for only the buffer's */
 	unsigned rows;                 /* lines, 0 for the config's */
-	const kbd_lexicon *lexicon;    /* NULL: no prediction */
+	const kbdui_dicts *dicts;      /* NULL: no prediction, and the Eng button does nothing */
+	int dictionary;                /* KBDUI_DICT_* the app saved (kbdui_dictionary), or KBDUI_DICT_DEFAULT */
 	kbd_learned *learned;          /* NULL: nothing learned */
-	const char *language;          /* the dictionary's name ("ENAM"): the Eng button's label */
 } kbdui_setting;
 
 /* ---- The keyboard ----------------------------------------------------------- */
@@ -193,6 +240,10 @@ void kbdui_stop(kbdui *ui);
 kbdui_state_t kbdui_state(const kbdui *ui);
 int kbdui_pressed_ok(const kbdui *ui);
 const char *kbdui_text(const kbdui *ui);
+/* The dictionary in use (KBDUI_DICT_*), -1 without dicts: the one the user
+ * picked in the dialog, OK or Cancel alike, for the app to save and give the
+ * next start. */
+int kbdui_dictionary(const kbdui *ui);
 
 /* Draws the keyboard (ku_gx.c, libogc): lg_begin(v), then its layouts. The
  * caller puts its own GX state back. Nothing is drawn while HIDDEN. */
@@ -212,6 +263,9 @@ typedef struct {
 
 /* The focused button: 0, or -1 if there is none. */
 int kbdui_focus(kbdui *ui, kbdui_focus_info *out);
+
+/* The modal part shown (KBDUI_PART_SYMBOLS, KBDUI_PART_DICT), -1 for none. */
+int kbdui_modal(const kbdui *ui);
 
 /* Animations running now, and finished since kbdui_new. */
 void kbdui_anims(const kbdui *ui, int *running, int *done);

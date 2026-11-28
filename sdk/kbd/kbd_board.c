@@ -152,6 +152,13 @@ int kbd_set_phone_mode(kbd *k, int mode) {
 	return KBD_EV_CHANGED;
 }
 
+int kbd_set_lexicon(kbd *k, const kbd_lexicon *lex) {
+	settle(k);
+	k->lex = lex;
+	refresh(k);
+	return KBD_EV_CHANGED;
+}
+
 int kbd_symbol_pages(void) {
 	return KBD_SYMBOL_PAGES;
 }

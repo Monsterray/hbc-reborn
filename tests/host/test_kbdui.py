@@ -37,10 +37,18 @@ REAL = unittest.skipUnless(MENU_U8 and os.path.exists(MENU_U8), "LYTGX_MENU_U8 n
 
 # The library's pure files: everything but ku_gx.c and ku_files.c (libogc).
 PURE = ["ku_core", "ku_config", "ku_anim", "ku_focus", "ku_place", "ku_bg", "ku_textbox", "ku_qwerty", "ku_phone",
-        "ku_symbols", "ku_strip", "ku_toolbar", "ku_numbox"]
+        "ku_symbols", "ku_strip", "ku_toolbar", "ku_numbox", "ku_dict"]
 LAYOUTS = ["fs_VK_bg_a", "fs_VK_textBox_a", "fs_VK_ascii_keytop_a", "fs_VK_cellPhone_a", "fs_signWindow_a",
-           "fs_VK_predictInput_a", "fs_VK_toolbar_a", "fs_VK_textBox_b"]
-PART_NUMBOX, PART_TOOLBAR = 8, 6   # KBDUI_PART_*
+           "fs_VK_predictInput_a", "fs_VK_toolbar_a", "fs_prdicSelWidw_a", "fs_VK_textBox_b"]
+PART_QWERTY, PART_TOOLBAR, PART_DICT, PART_NUMBOX = 2, 6, 7, 8   # KBDUI_PART_*
+
+# The dictionaries (KBDUI_DICT_*): the US group's three, then the EU group's six; their toggles in
+# fs_prdicSelWidw_a and what the toggles say.
+DICTS = ["US_US", "US_Fre", "US_Spa", "EU_UK", "EU_Ger", "EU_Fre", "EU_Spa", "EU_Ita", "EU_Dut"]
+CAPTIONS = ["English", "Français", "Español", "English", "Deutsch", "Français", "Español", "Italiano", "Nederlands"]
+US_ALL, EU_ALL = 0b111, 0b111111000
+# The QWERTY board's Eng button (W_USEU_prdc_lang) in the small layouts, and in the Wii's.
+ENG_XY, REAL_ENG_XY = (-200, 150), (-187, 130)
 
 # The phone pad's key centres in the real fs_VK_cellPhone_a (layout units, y down): the number entry's 1-9 in
 # three columns, the 0 under the 8, backspace right of the 3; the toolbar's Quit and OK.
@@ -53,7 +61,8 @@ TYPES = {"letter": 0, "normal": 1, "numeric": 2, "pin": 3}
 STATES = ["hidden", "appearing", "visible", "disappearing", "hidden_after"]
 
 STATE_RE = re.compile(r"^(\S+) -> (-?\d+) state (\d) focus (\S+) (\S+) (\S+) ch (\S+) board (\d) shift (\d) mode (\d) "
-                      r"page (\d+) predict (\d) anims (\d+) (\d+) modal (-?\d+) buttons (\d+) ok (\d) text \"(.*)\" cands (.*)$")
+                      r"page (\d+) predict (\d) anims (\d+) (\d+) modal (-?\d+) buttons (\d+) ok (\d) dict (-?\d+) "
+                      r"text \"(.*)\" cands (.*)$")
 ITEM_RE = re.compile(r"^item (\S+) (\S+) (-?\d+) (\d) (\S+) (\S+) (\S+) (\S+) (\S+) ([0-9a-f]{8}) ([0-9a-f]{8}) "
                      r"(-?\d+),(-?\d+),(-?\d+),(-?\d+) \"(.*)\"$")
 
@@ -80,7 +89,18 @@ def small_keyboard():
         for col in range(3):
             keys.append((f"P_key_{first + col:02d}", (-40.0 + 40 * col, 40.0 - 40 * row), (36.0, 36.0)))
     keys.append(("B_key_13", (200.0, 0.0), (36.0, 36.0)))
+    # The Eng button, down at the left, away from the grid's D-pad walks.
+    keys += [("W_USEU_prdc_lang", (ENG_XY[0], -ENG_XY[1]), (60.0, 30.0)), ("T_USEU_prdc_lang", (0.0, 0.0), (10.0, 10.0))]
     files["arc/blyt/fs_VK_ascii_keytop_a.brlyt"] = layout(keys)
+    # The dictionary dialog: the title, both groups' toggles where the real file has them (file units, y up), each
+    # with its B_ pane and caption, and the group panes.
+    dialog = [("N_PRDCkeytop_all", (0.0, 0.0), (64.0, 64.0)), ("T_PRDC_title", (0.0, 50.0), (480.0, 48.0)),
+              ("N_PRDCkey_US", (0.0, 0.0), (64.0, 64.0)), ("N_PRDCkey_EU", (0.0, 0.0), (64.0, 64.0))]
+    places = {"US_US": (-180, -85), "US_Fre": (0, -85), "US_Spa": (179, -85), "EU_UK": (-179, -39), "EU_Ger": (0, -39),
+              "EU_Fre": (179, -39), "EU_Spa": (-179, -136), "EU_Ita": (0, -136), "EU_Dut": (179, -136)}
+    for name, (x, y) in places.items():
+        dialog += [(f"{p}_PRDC_{name}", (float(x), float(y)), (160.0, 80.0)) for p in ("P", "B", "T")]
+    files["arc/blyt/fs_prdicSelWidw_a.brlyt"] = layout(dialog)
     # The number entry: the phone pad's keys where the real file has them (file units, y up), the number box's
     # group and text, the toolbar's buttons and labels (left of the QWERTY grid's right column, so the D-pad
     # tests above never step onto them).
@@ -139,7 +159,8 @@ class KbduiTest(unittest.TestCase):
                               "x": float(g[4]), "y": float(g[5]), "ch": g[6], "board": int(g[7]), "shift": int(g[8]),
                               "mode": int(g[9]), "page": int(g[10]), "predict": int(g[11]), "running": int(g[12]),
                               "done": int(g[13]), "modal": int(g[14]), "buttons": int(g[15]), "ok": int(g[16]),
-                              "text": g[17], "cands": [] if g[18] == "-" else g[18].split(","), "scene": items})
+                              "dict": int(g[17]), "text": g[18], "cands": [] if g[19] == "-" else g[19].split(","),
+                              "scene": items})
                 items = []
                 continue
             m = ITEM_RE.match(line)
@@ -158,8 +179,9 @@ class KbduiTest(unittest.TestCase):
     def test_configs(self):
         rows = {int(r.split()[0]): r.split()[1:] for r in self.host("config").splitlines()}
         letter, normal, numeric, pin = (rows[TYPES[t]] for t in ("letter", "normal", "numeric", "pin"))
-        seven = (1 << 7) - 1   # bg, text box, QWERTY, phone, symbols, strip, toolbar
-        self.assertEqual(int(letter[0], 16), seven)
+        eight = (1 << 8) - 1   # bg, text box, QWERTY, phone, symbols, strip, toolbar, the dictionary dialog
+        self.assertEqual(int(letter[0], 16), eight)
+        self.assertEqual(int(numeric[0], 16) & (1 << PART_DICT), 0, "the number entry has no Eng button")
         self.assertEqual(int(letter[1], 16), 0b111)   # QWERTY, symbols, phone
         self.assertEqual((letter[3], normal[3]), ("1", "0"), "a letter types line feeds; a normal field's Enter is OK")
         self.assertEqual(letter[7], "1", "the board switch")
@@ -253,7 +275,10 @@ class KbduiTest(unittest.TestCase):
 
     def text_of(self, part, pane, *tokens):
         """What `pane` of `part` is set to show after the tokens, on the small layouts."""
-        out = self.host("run", self.small, *tokens, f"text:{part}:{pane}")
+        return self.text_of_arc(self.small, part, pane, *tokens)
+
+    def text_of_arc(self, arc, part, pane, *tokens):
+        out = self.host("run", arc, *tokens, f"text:{part}:{pane}")
         return re.search(r'^text \S+ "(.*)"$', out, re.M).group(1)
 
     def test_number_entry_types_only_digits(self):
@@ -356,6 +381,76 @@ class KbduiTest(unittest.TestCase):
         self.assertEqual(text[0]["text"], "**")
         self.assertEqual(len([it for it in s[-1]["scene"] if it["pane"] == "(caret)"]), 1)
 
+    # ---- the dictionary dialog ----
+
+    def dialog(self, *tokens, dicts=f"0:{0b011}:-1", initial="", arc=None, wait=20):
+        """A letter keyboard with the dictionaries `dicts` (group:mask:saved; by default English and French have word
+        lists, Spanish not), its Eng button pressed: the steps from the press on. `wait` lets the fade in end."""
+        eng = REAL_ENG_XY if arc else ENG_XY
+        start = f"start:{TYPES['normal']}:0" + (f":{initial}" if initial else "")
+        s = self.run_kbd(arc or self.small, f"dicts:{dicts}", start, "wait:20", f"p:{eng[0]}:{eng[1]}", "a",
+                         f"wait:{wait}", *tokens)
+        self.assertEqual(s[2]["focus"], "W_USEU_prdc_lang")
+        return s[3:]
+
+    def test_dict_opens_modal_on_the_one_in_use(self):
+        """Eng opens the dialog (modal) with no buttons while it fades in; then the toggle in use has the focus, and
+        only the toggles with a word list are buttons (Spanish has none here)."""
+        s = self.dialog()
+        self.assertEqual((s[0]["modal"], s[0]["buttons"], s[0]["focus"]), (PART_DICT, 0, "-"), "fading in")
+        self.assertEqual((s[1]["modal"], s[1]["buttons"], s[1]["focus"]), (PART_DICT, 2, "P_PRDC_US_US"))
+        self.assertEqual(s[1]["dict"], 0)
+
+    def test_dict_pick_changes_the_dictionary_and_the_label(self):
+        """The D-pad to Français and A: the dialog fades out, the focus goes back to Eng, the dictionary is French
+        and Eng says "Fra"; the D-pad cannot reach Español (no word list) nor leave the dialog."""
+        s = self.dialog("r", "r", "d", "u", "a", "wait:20")
+        self.assertEqual([x["focus"] for x in s[2:6]], ["P_PRDC_US_Fre"] * 4)
+        self.assertEqual((s[6]["modal"], s[6]["buttons"], s[6]["dict"]), (PART_DICT, 0, 1), "fading out")
+        self.assertEqual((s[7]["modal"], s[7]["focus"], s[7]["dict"]), (-1, "W_USEU_prdc_lang", 1))
+        tokens = [f"dicts:0:{0b011}:-1", f"start:{TYPES['normal']}", "wait:20", f"p:{ENG_XY[0]}:{ENG_XY[1]}", "a",
+                  "wait:20"]
+        self.assertEqual(self.text_of(PART_QWERTY, "T_USEU_prdc_lang", *tokens[:3]), "Eng")
+        self.assertEqual(self.text_of(PART_QWERTY, "T_USEU_prdc_lang", *tokens, "r", "a", "wait:20"), "Fra")
+
+    def test_dict_b_closes_it_unchanged(self):
+        """B closes it as it was: the dictionary, and the text (B is not backspace while it is open); +, 2 and - do
+        nothing in it."""
+        s = self.dialog("r", "+", "2", "-", "b", "wait:20", initial="ab")
+        self.assertTrue(all(x["text"] == "ab" and x["shift"] == 0 for x in s))
+        self.assertEqual(len({x["predict"] for x in s}), 1)
+        self.assertEqual((s[-1]["modal"], s[-1]["dict"], s[-1]["focus"]), (-1, 0, "W_USEU_prdc_lang"))
+
+    def test_dict_pointer_stays_in_the_dialog(self):
+        """Modal: the pointer on a key of the board under it focuses nothing new; on a toggle (its B_ pane) it
+        focuses that toggle."""
+        s = self.dialog("p:0:0", "p:0:85")
+        self.assertEqual([x["focus"] for x in s[1:]], ["P_PRDC_US_US", "P_PRDC_US_US", "P_PRDC_US_Fre"])
+
+    def test_dict_saved_choice(self):
+        """The saved byte wins when its dictionary has a word list; else the group's first (the console's)."""
+        self.assertEqual(self.dialog(dicts=f"0:{US_ALL}:2")[1]["focus"], "P_PRDC_US_Spa")
+        self.assertEqual(self.dialog(dicts=f"0:{US_ALL}:2")[1]["dict"], 2)
+        self.assertEqual(self.dialog(dicts=f"0:{0b011}:2")[1]["dict"], 0, "Spanish has no word list")
+        self.assertEqual(self.dialog(dicts=f"0:{US_ALL}:4")[1]["dict"], 0, "German is not of the US group")
+
+    def test_dict_without_word_lists(self):
+        """No word list at all: Eng says "---", the dialog shows the three greyed with no buttons, and B closes it."""
+        tokens = ["dicts:0:0:-1", f"start:{TYPES['normal']}", "wait:20"]
+        self.assertEqual(self.text_of(PART_QWERTY, "T_USEU_prdc_lang", *tokens), "---")
+        s = self.dialog("b", "wait:20", dicts="0:0:-1")
+        self.assertEqual((s[1]["modal"], s[1]["buttons"]), (PART_DICT, 0))
+        self.assertEqual(s[-1]["modal"], -1)
+
+    def test_dict_eu_group(self):
+        """The EU group: six toggles, English (ENUK) first, the captions in each language."""
+        s = self.dialog(dicts=f"1:{EU_ALL}:-1")
+        self.assertEqual((s[1]["buttons"], s[1]["focus"], s[1]["dict"]), (6, "P_PRDC_EU_UK", 3))
+        tokens = [f"dicts:1:{EU_ALL}:-1", f"start:{TYPES['normal']}", "wait:20", f"p:{ENG_XY[0]}:{ENG_XY[1]}", "a",
+                  "wait:20"]
+        for d in range(3, 9):
+            self.assertEqual(self.text_of(PART_DICT, f"T_PRDC_{DICTS[d]}", *tokens), CAPTIONS[d])
+
     # ---- the real keyboard ----
 
     def real(self, *tokens):
@@ -370,7 +465,7 @@ class KbduiTest(unittest.TestCase):
         want = [("W_USEU_Chng_sign", "board", 1), ("P_SGNkey_close", "board", 0), ("P_kyChng_CP", "board", 2),
                 ("W_ChngTag_02", "mode", 2), ("W_ChngTag_03", "mode", 3), ("W_ChngTag_00", "mode", 0),
                 ("W_othersBT_EU", "board", 1), ("P_SGNkey_next", "page", 1), ("P_SGNkey_close", "board", 2),
-                ("P_kyChng_QWERTY", "board", 0), ("W_USEU_prdc_lang", "predict", 1)]
+                ("P_kyChng_QWERTY", "board", 0), ("W_USEU_prdc_lang", "modal", PART_DICT)]
         presses = [x for x in s if x["token"] == "a"]
         points = [x for x in s if x["token"].startswith("p:")]
         for (name, field, value), at, pressed in zip(want, points, presses):
@@ -442,6 +537,38 @@ class KbduiTest(unittest.TestCase):
         # the arrow (B_prdc_scrl_Rght) with the strip's Predict-ON pose, 34 up from the file's place
         s = self.real("2", "p:-60:-15", "a", "p:48:20", "a", "wait:1000", "p:180:-88")
         self.assertEqual(s[-1]["focus"], "P_prdc_scrl_Rght")
+
+    @REAL
+    def test_real_dict_dialog(self):
+        """On the Wii's files, as the US Menu shows it (recording 2026-11-27, 261.5-262 s): the window (552 x 280,
+        its middle 63.5 below the layout's) over everything, "Dictionary", English / Français / Español; English in
+        use, lit (the white's blue 64: lime) at 1.07; the toggle Français focused pale (blue 160), Español at rest
+        (240); the EU group hidden. Picking Français labels Eng "Fra"; B leaves English."""
+        s = self.dialog("scene", "r", "wait:200", "scene", "a", "wait:400", "wait:1000", dicts=f"0:{US_ALL}:-1",
+                        arc=MENU_U8, wait=400)
+        self.assertEqual((s[1]["modal"], s[1]["focus"], s[1]["buttons"]), (PART_DICT, "P_PRDC_US_US", 3))
+        scene = s[1]["scene"]
+        self.assertEqual(scene[-1]["part"], "dict", "drawn last")
+        panes = {it["pane"]: it for it in scene if it["part"] == "dict"}
+        self.assertEqual(panes["T_PRDC_title"]["text"], "Dictionary")
+        self.assertEqual([panes[f"T_PRDC_{d}"]["text"] for d in DICTS[:3]], CAPTIONS[:3])
+        self.assertFalse([p for p in panes if "_EU_" in p], "the EU group is hidden")
+        window = panes["W_PRDCkeytop_all"]["rect"]
+        for got, want in zip(window, (-276.0, -76.5, 552.0, 280.0)):
+            self.assertAlmostEqual(got, want, 0)
+        self.assertEqual(panes["P_PRDC_US_US"]["white"][2], 64)
+        self.assertAlmostEqual(panes["P_PRDC_US_US"]["rect"][2], 160 * 1.07, 0)
+        self.assertEqual(panes["P_PRDC_US_Fre"]["white"][2], 240)
+        panes = {it["pane"]: it for it in s[3]["scene"] if it["part"] == "dict"}
+        self.assertEqual(s[3]["focus"], "P_PRDC_US_Fre")
+        self.assertEqual([panes[f"P_PRDC_{d}"]["white"][2] for d in DICTS[:3]], [64, 160, 240])
+        self.assertEqual((s[-1]["modal"], s[-1]["dict"], s[-1]["focus"]), (-1, 1, "W_USEU_prdc_lang"))
+        self.assertEqual(s[-1]["running"], 0, "the fade out and Eng's focus have ended")
+        self.assertEqual(self.text_of_arc(MENU_U8, PART_QWERTY, "T_USEU_prdc_lang", f"dicts:0:{US_ALL}:-1",
+                                          f"start:{TYPES['normal']}", "wait:20", "p:-187:130", "a", "wait:400", "r",
+                                          "a", "wait:400"), "Fra")
+        s = self.dialog("b", "wait:400", dicts=f"0:{US_ALL}:-1", arc=MENU_U8, wait=400)
+        self.assertEqual((s[-1]["modal"], s[-1]["dict"]), (-1, 0))
 
     @REAL
     def test_real_every_part_opens_and_settles(self):

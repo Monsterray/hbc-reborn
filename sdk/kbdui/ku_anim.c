@@ -19,6 +19,7 @@
 #define SGN "fs_signWindow_a_"
 #define PRD "fs_VK_predictInput_a_"
 #define BAR "fs_VK_toolbar_a_"
+#define PRDC "fs_prdicSelWidw_a_"
 
 /* Columns: NORMAL, FOCUS_IN, FOCUS_OUT, PUSHED, TOGGLE_ON, TOGGLE_OFF. */
 #define ROW(p) { p "normal", p "Focus-IN", p "Focus-OUT", p "Pushed", p "toggle-ON", p "toggle-OFF" }
@@ -43,6 +44,19 @@ const ku_kind ku_kinds[KU_KINDS] = {
 	/* The file has Cancel's entries for both: its focus pose grows the plate. */
 	[KU_K_TOOL_BUTTON] = { "tool_button", ROW(BAR), "P_BT_cancel" },
 	[KU_K_TOOL_SWITCH] = { "tool_switch", ROW(BAR), "P_kyChng_QWERTY" },
+	/* The files animate P_PRDC_US_US for every toggle: Focus-IN grows it to
+	 * 1.07 and takes its white's blue from 240 to 160 (pale yellow), Pushed and
+	 * toggle-ON to 64 (the recording's lime, 2026-11-27 at 261.5 s). */
+	[KU_K_DICT_PLATE] = { "dict_plate",
+		{ PRDC "PRDC_normal", PRDC "PRDC_Focus-IN", PRDC "PRDC_Focus-OUT", PRDC "PRDC_Pushed", PRDC "PRDC_toggle-ON",
+		  PRDC "PRDC_toggle-OFF" },
+		"P_PRDC_US_US" },
+	/* The lit toggle: focus in or out leaves it lit (toggle-ON is its focus
+	 * pose too, 1.07); Focus-IN would bring its blue back to 160. */
+	[KU_K_DICT_ON] = { "dict_on",
+		{ PRDC "PRDC_toggle-ON", PRDC "PRDC_toggle-ON", PRDC "PRDC_toggle-ON", PRDC "PRDC_Pushed", PRDC "PRDC_toggle-ON",
+		  PRDC "PRDC_toggle-OFF" },
+		"P_PRDC_US_US" },
 };
 
 int ku_settles(ku_event ev) {

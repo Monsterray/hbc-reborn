@@ -12,8 +12,9 @@
 #define PART(p) (1u << KBDUI_PART_##p)
 #define BOARD(b) (1u << (b))
 
-/* The letter keyboard: every part but the dialogs, every board but digits. */
-#define LETTER_PARTS (PART(BG) | PART(TEXTBOX) | PART(QWERTY) | PART(PHONE) | PART(SYMBOLS) | PART(STRIP) | PART(TOOLBAR))
+/* The letter keyboard: every part but the number box, every board but digits. */
+#define LETTER_PARTS (PART(BG) | PART(TEXTBOX) | PART(QWERTY) | PART(PHONE) | PART(SYMBOLS) | PART(STRIP) | PART(TOOLBAR) | \
+					  PART(DICT))
 #define LETTER_BOARDS (BOARD(KBD_QWERTY) | BOARD(KBD_SYMBOLS) | BOARD(KBD_PHONE))
 
 /* The number entry (the Address Book's Wii number, recorded 2026-11-27): the

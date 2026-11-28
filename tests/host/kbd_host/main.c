@@ -8,7 +8,8 @@
  *                                the multi-tap cycle, as hex code points
  *   kbd_host script [OPTIONS]    drives a keyboard, a command per stdin line:
  *                                press I T, type HEX T, do NAME T, tick T,
- *                                pick I, board NAME; after each prints the
+ *                                pick I, board NAME, lexicon dict|none;
+ *                                after each prints the
  *                                event, "text" with | at the cursor and [ at
  *                                the provisional span, and the candidates
  *
@@ -187,8 +188,11 @@ static void print_state(const kbd *k, int ev) {
 
 static int script(setup *s) {
 	char line[256], *buf = malloc(s->cap ? s->cap : 1);
+	kbd_lexicon bare;   /* the learned words only (another language with no word list) */
 	kbd k;
 
+	memset(&bare, 0, sizeof(bare));
+	bare.learned = &s->learned;
 	kbd_init(&k, buf, s->cap, "", &s->lx);
 	k.learned = &s->learned;
 	k.learn = s->learn;
@@ -215,6 +219,8 @@ static int script(setup *s) {
 			ev = kbd_pick(&k, atoi(arg));
 		else if (!strcmp(cmd, "mode") && n >= 2)
 			ev = kbd_set_phone_mode(&k, atoi(arg));
+		else if (!strcmp(cmd, "lexicon") && n >= 2)   /* "dict": the options' word sources; "none": no word list */
+			ev = kbd_set_lexicon(&k, !strcmp(arg, "dict") ? &s->lx : &bare);
 		else if (!strcmp(cmd, "label") && n >= 2) {   /* the label of key i, and the page */
 			char lab[16];
 

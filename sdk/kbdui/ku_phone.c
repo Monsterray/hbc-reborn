@@ -56,7 +56,7 @@ typedef struct {
  * group's buttons (N_CP_onlyEU) stand where keys 9 and 11 are. */
 static const face_key phone_keys[12] = {
 	KEY(00), KEY(01), KEY(02), KEY(03), KEY(04), KEY(05), KEY(06), KEY(07), KEY(08),
-	{ "W_prdcModeBT_EU", NULL, KU_K_PHONE_FN },   // Eng: the dictionary dialog (to come)
+	{ "W_prdcModeBT_EU", NULL, KU_K_PHONE_FN },   // Eng: the dictionary dialog
 	KEY(10),
 	{ "W_othersBT_EU", NULL, KU_K_PHONE_FN },     // More
 };

@@ -15,7 +15,9 @@
 //
 // The Wii look opens the letter keyboard first; the PC's HBCB k while it is
 // open goes on to the number entry (KBDUI_NUMERIC, 16 digits), then the PIN
-// (KBDUI_PIN, 4 digits, masked), then the letters again (`types`).
+// (KBDUI_PIN, 4 digits, masked), then the letters again (`types`). Its Eng
+// button opens the dictionary dialog; the dictionary picked there stays for
+// the next keyboard while the test is open (an app would save the byte).
 
 #include <stdio.h>
 #include <string.h>
@@ -63,11 +65,12 @@ static const kbdtest_type types[] = {
 
 // What the test reads and runs, kept for as long as it is open.
 static struct {
-	kbdui_lexicon lex;      // the dictionaries; lex.lex predicts
+	kbdui_lexicon lex;      // the dictionaries of the console's group (lex.set)
 	kbd_learned learned;
 	kbdui_art art;
 	kbdui *ui;              // the "wii" look; NULL for the widgets
 	int type;               // the "wii" look's type: an index in types
+	int dict;               // the dictionary picked (kbdui_dictionary), KBDUI_DICT_DEFAULT at first
 	kbd k;                  // the widgets' keyboard
 	char text[512];
 	gfx_entity ent;         // the keyboard, drawn under HBC's view
@@ -94,6 +97,11 @@ static u32 now_ms(void) {
 
 // ---- Status for the PC ----
 
+// Dictionary d's name ("ENAM") when it has a word list on the card, else "".
+static const char *dict_name(int d) {
+	return d >= 0 && d < KBDUI_DICTS && kt->lex.set.lex[d] && kt->lex.set.lex[d]->dict ? kbdui_dict_name(d) : "";
+}
+
 // s as a JSON string's contents (quotes, backslashes and controls escaped).
 static int json_str(char *buf, int size, const char *s) {
 	int n = 0;
@@ -119,7 +127,8 @@ static int status_json(char *buf, int size) {
 
 	n = snprintf(buf, size, ",\"keyboard\":{\"open\":true,\"board\":%d,\"shift\":%d,\"mode\":%d,\"page\":%d,\"predict\":%d,"
 				 "\"dictionary\":\"%s\",\"learned\":%d,\"cursor\":%u,\"text\":\"", k->board, k->shift, k->mode, k->page,
-				 k->predict, kt->lex.name, kt->learned.count, (unsigned) k->text.cursor);
+				 k->predict, dict_name(kt->ui ? kbdui_dictionary(kt->ui) : kt->lex.set.first),
+				 kt->learned.count, (unsigned) k->text.cursor);
 	if (n < size)
 		n += json_str(buf + n, size - n, k->text.buf);
 	if (n < size)
@@ -134,8 +143,9 @@ static int status_json(char *buf, int size) {
 	if (kt->ui)
 		kbdui_anims(kt->ui, &run, &done);
 	if (n < size)
-		n += snprintf(buf + n, size - n, "],\"look\":\"%s\",\"type\":\"%s\",\"anims\":%d,\"anims_done\":%d",
-					  kt->ui ? "wii" : "widgets", kt->ui ? types[kt->type].name : "normal", run, done);
+		n += snprintf(buf + n, size - n, "],\"look\":\"%s\",\"type\":\"%s\",\"anims\":%d,\"anims_done\":%d,\"modal\":%d",
+					  kt->ui ? "wii" : "widgets", kt->ui ? types[kt->type].name : "normal", run, done,
+					  kt->ui ? kbdui_modal(kt->ui) : -1);
 	if (kt->ui && n < size) {
 		kbdui_focus_info f;
 
@@ -262,7 +272,8 @@ static bool run_wii(void) {
 
 	while (next) {
 		const kbdtest_type *t = &types[kt->type];
-		kbdui_setting s = { t->type, "", t->limit, 0, &kt->lex.lex, &kt->learned, kt->lex.name };
+		kbdui_setting s = { .type = t->type, .initial = "", .limit = t->limit, .dicts = &kt->lex.set,
+							.dictionary = kt->dict, .learned = &kt->learned };
 
 		if (kbdui_start(kt->ui, &s, now_ms()) != KBDUI_OK)
 			break;
@@ -278,6 +289,8 @@ static bool run_wii(void) {
 		}
 		status_take();
 		run_type(v, &next);
+		if (kbdui_dictionary(kt->ui) >= 0)
+			kt->dict = kbdui_dictionary(kt->ui);   // the Menu saves this byte; the test keeps it while it is open
 		if (next)
 			kt->type = (kt->type + 1) % TYPES;
 	}
@@ -304,9 +317,9 @@ void show_keyboard_test(void) {
 	kt = calloc(1, sizeof(*kt));
 	if (!kt)
 		return;
-	kbdui_lexicon_load(&kt->lex, DICT_DIR);
 	kbd_learned_load_file(&kt->learned, LEARNED_PATH);
-	kt->lex.lex.learned = &kt->learned;
+	kbdui_lexicon_load(&kt->lex, DICT_DIR, &kt->learned);
+	kt->dict = KBDUI_DICT_DEFAULT;
 	if (kbdui_art_load(&kt->art, ASH_PATH, FONT_PATH) == KBDUI_OK && !(kt->ui = kbdui_new(&kt->art)))
 		kbdui_art_free(&kt->art);   // the art loaded, a layout did not open
 
@@ -314,10 +327,11 @@ void show_keyboard_test(void) {
 	view_show_avatar(false);
 	if (!kt->ui || !run_wii()) {
 		drop_wii();   // no art, or it did not start: HBC's own look
-		kbd_init(&kt->k, kt->text, sizeof(kt->text), "", &kt->lex.lex);
+		// The widgets have no dictionary dialog: the console's language's.
+		kbd_init(&kt->k, kt->text, sizeof(kt->text), "", kt->lex.set.lex[kt->lex.set.first]);
 		kt->k.learned = &kt->learned;
 		status_take();
-		kbdtest_widgets_run(&kt->k, kt->lex.name, &kt->learned, status_take);
+		kbdtest_widgets_run(&kt->k, dict_name(kt->lex.set.first), &kt->learned, status_take);
 	}
 	status_set(closed, sizeof(closed) - 1);
 	view_show_logo(true);

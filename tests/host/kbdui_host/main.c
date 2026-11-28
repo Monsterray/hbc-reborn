@@ -4,13 +4,16 @@
 //   kbdui_host run ARC TOKEN...       a keyboard on ARC (an unpacked U8 archive), one update per token:
 //     start:T[:LIMIT[:INITIAL]]   kbdui_start with type T, a limit of LIMIT characters and the initial
 //                 text INITIAL (the learned words "the then there they" predict)
+//     dicts:G:MASK:SAVED   the next start's dictionaries: group G (kbdui_group), a word list (an empty
+//                 one) for each dictionary d with bit d of MASK set, the group's first first, and the saved
+//                 choice SAVED (-1 for none). Before it: the US group, no word lists, no saved choice.
 //     u d l r a b + - 2   a button          p:X:Y   the pointer at (X, Y), layout units
 //     wait:MS     the clock MS on, one update   close   kbdui_close as Cancel   stop   kbdui_stop
 //     scene       the frame's draw steps:  "item PART PANE kind fill x y w h alpha vtx tint white text"
 //     text:P:PANE what pane PANE of part P (KBDUI_PART_*) is set to show:  "text PANE "..."" (any kind of
 //                 pane, so the small layouts' empty panes show what a part writes)
 //   After each token: "state S focus NAME X Y ch CH board B shift S mode M page P predict P anims R D
-//   modal M buttons N ok O text "..." cands W,W,..."
+//   modal M buttons N ok O dict D text "..." cands W,W,..."
 // Text metrics are a stand-in: every code point is 10 units wide. Exit 2 with no arguments.
 
 #include <stdint.h>
@@ -67,9 +70,9 @@ static void print_state(kbdui *ui) {
 	if (kbdui_focus(ui, &f))
 		snprintf(f.name, sizeof(f.name), "-");
 	printf("state %d focus %s %.1f %.1f ch %s board %d shift %d mode %d page %d predict %d anims %d %d modal %d "
-		   "buttons %d ok %d text \"%s\" cands ",
+		   "buttons %d ok %d dict %d text \"%s\" cands ",
 		   kbdui_state(ui), f.name, f.x, f.y, f.ch[0] ? f.ch : "-", k->board, k->shift, k->mode, k->page, k->predict,
-		   run, done, ui->modal, ui->n, kbdui_pressed_ok(ui), kbdui_text(ui));
+		   run, done, kbdui_modal(ui), ui->n, kbdui_pressed_ok(ui), kbdui_dictionary(ui), kbdui_text(ui));
 	for (i = 0; i < k->cands; ++i)
 		printf("%s%s", i ? "," : "", k->cand[i].word);
 	printf("%s\n", k->cands ? "" : "-");
@@ -87,7 +90,10 @@ int main(int argc, char **argv) {
 		"toggle_off" };
 	kbdui_art art;
 	kbd_learned learned;
-	kbd_lexicon lex;
+	kbd_dict empty;                    // a word list with no words: "has one" for the dialog
+	kbd_lexicon lex[KBDUI_DICTS];
+	kbdui_dicts dicts;
+	int saved = KBDUI_DICT_DEFAULT;
 	kbdui *ui;
 	uint32_t now = 1000;
 	size_t n;
@@ -130,15 +136,32 @@ int main(int argc, char **argv) {
 	kbd_learn(&learned, "then");
 	kbd_learn(&learned, "there");
 	kbd_learn(&learned, "they");
-	memset(&lex, 0, sizeof(lex));
-	lex.learned = &learned;
+	memset(&empty, 0, sizeof(empty));
+	memset(lex, 0, sizeof(lex));
+	memset(&dicts, 0, sizeof(dicts));
+	for (t = 0; t < KBDUI_DICTS; ++t) {
+		lex[t].learned = &learned;
+		dicts.lex[t] = &lex[t];
+	}
 	for (i = 3; i < argc; ++i) {
 		const char *a = argv[i];
 		kbdui_input in = { 0, 0, 0, 0 };
 		int r = 0;
 
-		if (!strncmp(a, "start:", 6)) {
-			kbdui_setting s = { (kbdui_type) atoi(a + 6), "", 0, 0, &lex, NULL, "ENAM" };
+		if (!strncmp(a, "dicts:", 6)) {
+			unsigned group, mask;
+
+			if (sscanf(a + 6, "%u:%u:%d", &group, &mask, &saved) != 3) {
+				printf("error token %s\n", a);
+				return 2;
+			}
+			dicts.group = (kbdui_group) group;
+			dicts.first = group == KBDUI_GROUP_EU ? KBDUI_DICT_EU_ENGLISH : KBDUI_DICT_US_ENGLISH;
+			for (t = 0; t < KBDUI_DICTS; ++t)
+				lex[t].dict = mask & (1u << t) ? &empty : NULL;
+			continue;
+		} else if (!strncmp(a, "start:", 6)) {
+			kbdui_setting s = { .type = (kbdui_type) atoi(a + 6), .initial = "", .dicts = &dicts, .dictionary = saved };
 			const char *limit = strchr(a + 6, ':'), *initial = limit ? strchr(limit + 1, ':') : NULL;
 
 			if (limit)

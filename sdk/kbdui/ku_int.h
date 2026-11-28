@@ -15,7 +15,7 @@
 
 /* The most buttons one refresh adds: the QWERTY board's 47 keys and 7 own
  * buttons, 20 candidate words, 3 strip buttons and the toolbar's 4 make 81;
- * the symbols window (modal) has 23. */
+ * the symbols window (modal) has 23, the dictionary dialog (modal) 6. */
 #define KU_BUTTONS 96
 
 /* Animations running at once: a focus move plays Focus-OUT and Focus-IN, a
@@ -54,6 +54,8 @@ enum {
 	KU_K_STRIP_BUTTON,   /* B_prdc_scrl_Left/_Rght, W_OnOff_Area */
 	KU_K_TOOL_BUTTON,    /* P_BT_cancel, P_BT_confirm */
 	KU_K_TOOL_SWITCH,    /* P_kyChng_QWERTY, P_kyChng_CP */
+	KU_K_DICT_PLATE,     /* P_PRDC_US_*, P_PRDC_EU_*: a dictionary's toggle */
+	KU_K_DICT_ON,        /* the toggle of the dictionary in use: lit whether focused or not */
 	KU_KINDS
 };
 
@@ -77,7 +79,9 @@ typedef struct {
 	int tag;                /* KU_TAG_*: what waits for it */
 } ku_run;
 
-enum { KU_TAG_NONE, KU_TAG_TRANSITION };   /* TRANSITION: APPEARING or DISAPPEARING waits for it */
+/* What waits for an animation: TRANSITION, APPEARING or DISAPPEARING; DIALOG,
+ * the dictionary dialog's fade in or out. */
+enum { KU_TAG_NONE, KU_TAG_TRANSITION, KU_TAG_DIALOG };
 
 typedef struct {
 	const wf_u8 *arc;
@@ -115,7 +119,8 @@ typedef enum {
 	KU_PRESS_ACTION,       /* kbd_do(arg) */
 	KU_PRESS_CANDIDATE,    /* kbd_pick(arg) */
 	KU_PRESS_CAND_PAGE,    /* the strip's arrows: arg -1 or 1 */
-	KU_PRESS_PHONE_MODE    /* kbd_set_phone_mode(arg): a phone tab */
+	KU_PRESS_PHONE_MODE,   /* kbd_set_phone_mode(arg): a phone tab */
+	KU_PRESS_DICT          /* ku_dict_pick(arg): a dictionary's toggle */
 } ku_press;
 
 typedef struct {
@@ -165,10 +170,47 @@ typedef struct ku_part {
 	int (*shown)(const kbdui *ui);            /* NULL: whenever the config has it */
 	void (*sync)(kbdui *ui, int fresh);       /* overrides, buttons; fresh: a new board */
 	int (*draw)(kbdui *ui, ku_op *ops, int max);   /* NULL: the layout */
+	/* Each VISIBLE update while shown, after the animations: 1 when what it
+	 * shows changed (its own fade ended), and a refresh follows. NULL: none. */
+	int (*tick)(kbdui *ui);
+	/* A dialog: while it is modal, B calls this (it closes it, a kbd event)
+	 * instead of backspace, and +, - and 2 do nothing. NULL: not a dialog. */
+	int (*cancel)(kbdui *ui);
 } ku_part;
 
 extern const ku_part ku_part_bg, ku_part_textbox, ku_part_qwerty, ku_part_phone, ku_part_symbols,
-	ku_part_strip, ku_part_toolbar, ku_part_numbox;
+	ku_part_strip, ku_part_toolbar, ku_part_numbox, ku_part_dict;
+
+/* A part's layout op, laid out again first (an animation scales the part:
+ * the symbols window, the dictionary dialog). */
+int ku_draw_relayout(int part, ku_op *ops, int max);
+
+/* ---- Dictionaries (ku_dict.c) ------------------------------------------------- */
+
+/* A dictionary as the dialog and the files name it. */
+typedef struct {
+	kbdui_group group;
+	const char *file;      /* the eZiText name: eZTSystem<file>.zsd, eZTNintendo<file>.znd */
+	const char *pane;      /* its toggle (P_PRDC_US_US); the caption is the T_ pane of the same name */
+	const char *caption;   /* what the toggle says ("English") */
+	const char *label;     /* the Eng button's label while it is in use ("Eng") */
+} ku_dict_info;
+
+extern const ku_dict_info ku_dicts[KBDUI_DICTS];
+
+/* The dialog's phases: closed; fading in (no buttons yet); open; fading out. */
+enum { KU_DICT_CLOSED, KU_DICT_OPENING, KU_DICT_OPEN, KU_DICT_CLOSING };
+
+/* The dictionary a start uses: the saved one when ds offers it with a word
+ * list, else ds->first (the group's first if that is not of the group); -1
+ * without ds. */
+int ku_dict_start(const kbdui_dicts *ds, int saved);
+/* Dictionary d has a word list in the dicts of the setting. */
+int ku_dict_available(const kbdui *ui, int d);
+/* The Eng button (KBD_LANGUAGE): the dialog fades in. A kbd event. */
+int ku_dict_open(kbdui *ui);
+/* A toggle pressed: d is the dictionary from now on, and the dialog fades out. A kbd event. */
+int ku_dict_pick(kbdui *ui, int d);
 
 /* ---- The keyboard --------------------------------------------------------------- */
 
@@ -178,8 +220,8 @@ struct kbdui {
 	uint8_t open[KBDUI_PARTS];
 	const kbdui_config *cfg;
 	kbdui_setting set;
-	char language[24];
 	unsigned rows;               /* the row limit in force, 0 for none */
+	int words;                   /* words are predicted and learned (a strip shows them, the text is not secret) */
 
 	kbdui_state_t state;
 	int ok;                      /* pressed OK */
@@ -221,6 +263,11 @@ struct kbdui {
 		int last_predict;
 		char w0[KBD_WORD_BYTES]; /* the first candidate: a new list starts again at the first */
 	} strip;
+	struct {
+		int cur;                 /* KBDUI_DICT_* in use, -1 without dicts */
+		int phase;               /* KU_DICT_* */
+		char back[KU_NAME];      /* the focus it gives back when it closes (the Eng button) */
+	} dict;
 };
 
 /* ku_core.c */
@@ -228,9 +275,10 @@ lg_layout *ku_layout(kbdui *ui, int part);
 int ku_part_shown(const kbdui *ui, int part);
 /* Board b's keys as the keyboard's shift and page show them: the count. */
 int ku_board_keys(const kbdui *ui, kbd_board b, const kbd_key **keys);
-/* The prediction button's language label ("Eng" for an English dictionary,
- * as the US Wii writes it; "---" without one). */
+/* The Eng button's label: the dictionary in use's ("Eng", "Fra", "Esp" as the
+ * US Wii writes them), KU_LABEL_NO_DICT when it has no word list. */
 const char *ku_lang_label(const kbdui *ui);
+#define KU_LABEL_NO_DICT "---"
 /* Text pane `fmt` % i of a layout. */
 void ku_textf(lg_layout *l, const char *fmt, int i, const char *s);
 /* Hides each pane of a list. */

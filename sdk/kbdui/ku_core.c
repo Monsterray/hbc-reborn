@@ -21,23 +21,25 @@ static const ku_part *const parts[KBDUI_PARTS] = {
 	[KBDUI_PART_STRIP] = &ku_part_strip,
 	[KBDUI_PART_TOOLBAR] = &ku_part_toolbar,
 	[KBDUI_PART_NUMBOX] = &ku_part_numbox,
+	[KBDUI_PART_DICT] = &ku_part_dict,
 };
 
 /* The refresh order: the order of the buttons. The first is the focus when
  * nothing else is; the pointer tries the last first. */
 static const int sync_order[] = {
 	KBDUI_PART_TEXTBOX, KBDUI_PART_NUMBOX, KBDUI_PART_QWERTY, KBDUI_PART_PHONE, KBDUI_PART_SYMBOLS, KBDUI_PART_STRIP,
-	KBDUI_PART_TOOLBAR,
+	KBDUI_PART_TOOLBAR, KBDUI_PART_DICT,
 };
 
 /* The drawing order. The toolbar's back panes (612 x 342 at alpha 180, and
  * 612 x 78) reach up behind the keys, so the toolbar goes before the board, as
  * on the Wii; drawn over it they washed the key plates out to about 20%
  * (lrwii, 2026-11-27). The symbols window stands over everything: its Close
- * row is over the toolbar's OK button. */
+ * row is over the toolbar's OK button. The dictionary dialog too (it covers
+ * the strip, the board and the toolbar: recording 2026-11-27, 262 s). */
 static const int draw_order[] = {
 	KBDUI_PART_BG, KBDUI_PART_TEXTBOX, KBDUI_PART_NUMBOX, KBDUI_PART_TOOLBAR, KBDUI_PART_QWERTY, KBDUI_PART_PHONE,
-	KBDUI_PART_STRIP, KBDUI_PART_SYMBOLS,
+	KBDUI_PART_STRIP, KBDUI_PART_SYMBOLS, KBDUI_PART_DICT,
 };
 
 #define COUNT(a) ((int) (sizeof(a) / sizeof((a)[0])))
@@ -59,17 +61,17 @@ int ku_board_keys(const kbdui *ui, kbd_board b, const kbd_key **keys) {
 }
 
 const char *ku_lang_label(const kbdui *ui) {
-	static const struct {
-		const char *dict, *label;
-	} names[] = {
-		{ "EN", "Eng" }, { "DE", "Deu" }, { "FR", "Fra" }, { "ES", "Esp" }, { "IT", "Ita" }, { "NL", "Nld" },
-	};
-	int i;
+	return ku_dict_available(ui, ui->dict.cur) ? ku_dicts[ui->dict.cur].label : KU_LABEL_NO_DICT;
+}
 
-	for (i = 0; i < COUNT(names); ++i)
-		if (!strncmp(ui->language, names[i].dict, 2))
-			return names[i].label;
-	return "---";
+int ku_draw_relayout(int part, ku_op *ops, int max) {
+	if (max < 1)
+		return 0;
+	memset(ops, 0, sizeof(*ops));
+	ops->op = KU_OP_LAYOUT;
+	ops->part = part;
+	ops->relayout = 1;
+	return 1;
 }
 
 void ku_textf(lg_layout *l, const char *fmt, int i, const char *s) {
@@ -112,6 +114,7 @@ kbdui *kbdui_new(const kbdui_art *art) {
 	ui->fa_part = -1;
 	ui->modal = -1;
 	ui->last_board = -1;
+	ui->dict.cur = -1;
 	return ui;
 }
 
@@ -212,7 +215,9 @@ static int act(kbdui *ui, kbd_action a) {
 	// Digits have no case (what they type is kbd_text.digits' to refuse).
 	if (ui->cfg->digits && (a == KBD_SHIFT || a == KBD_CAPS))
 		return KBD_EV_NONE;
-	// KBD_LANGUAGE (the Eng button) will open the dictionary dialog part; kbd does nothing with it.
+	// The Eng button: kbd does nothing with it, the dictionary dialog opens.
+	if (a == KBD_LANGUAGE)
+		return ku_dict_open(ui);
 	return kbd_do(&ui->k, a, ui->now);
 }
 
@@ -233,6 +238,8 @@ static int press(kbdui *ui, int i) {
 		return KBD_EV_CHANGED;
 	case KU_PRESS_PHONE_MODE:
 		return kbd_set_phone_mode(&ui->k, b->arg);
+	case KU_PRESS_DICT:
+		return ku_dict_pick(ui, b->arg);
 	default:
 		return act(ui, (kbd_action) b->arg);
 	}
@@ -276,7 +283,7 @@ int kbdui_start(kbdui *ui, const kbdui_setting *s, uint32_t now) {
 		[KBD_PHONE] = KBD_TO_PHONE, [KBD_DIGITS] = KBD_TO_DIGITS };
 	const kbdui_config *c = kbdui_config_of(s->type);
 	char initial[KU_TEXT_BYTES];
-	int i, words;
+	int i;
 
 	if (ui->state != KBDUI_HIDDEN && ui->state != KBDUI_HIDDEN_AFTER_DISAPPEAR)
 		return KBDUI_E_STATE;
@@ -287,15 +294,17 @@ int kbdui_start(kbdui *ui, const kbdui_setting *s, uint32_t now) {
 			return KBDUI_E_UNSUPPORTED;
 	ui->cfg = c;
 	ui->set = *s;
-	snprintf(ui->language, sizeof(ui->language), "%s", s->language ? s->language : "");
 	ui->rows = s->rows ? s->rows : c->rows;
 	ui->now = now;
 	// Words are predicted and learned only where the strip shows them, and never in a secret field.
-	words = (c->parts & (1u << KBDUI_PART_STRIP)) && !c->secret;
+	ui->words = (c->parts & (1u << KBDUI_PART_STRIP)) && !c->secret;
+	ui->dict.cur = ku_dict_start(s->dicts, s->dictionary);
+	ui->dict.phase = KU_DICT_CLOSED;
 	initial_text(s->initial ? s->initial : "", c->digits, s->limit, initial, sizeof(initial));
-	kbd_init(&ui->k, ui->text, sizeof(ui->text), initial, words ? s->lexicon : NULL);
-	ui->k.learned = words ? s->learned : NULL;
-	ui->k.learn = words;
+	kbd_init(&ui->k, ui->text, sizeof(ui->text), initial,
+			 ui->words && ui->dict.cur >= 0 ? s->dicts->lex[ui->dict.cur] : NULL);
+	ui->k.learned = ui->words ? s->learned : NULL;
+	ui->k.learn = ui->words;
 	ui->k.multiline = c->linefeed;
 	ui->k.text.max_chars = s->limit;
 	ui->k.text.digits = c->digits;
@@ -341,7 +350,9 @@ int kbdui_update(kbdui *ui, const kbdui_input *in, uint32_t now) {
 		uint32_t in;
 		int dx, dy;
 	} dpad[] = { { KBDUI_IN_UP, 0, -1 }, { KBDUI_IN_DOWN, 0, 1 }, { KBDUI_IN_LEFT, -1, 0 }, { KBDUI_IN_RIGHT, 1, 0 } };
-	int out = 0, ev, i;
+	const ku_part *dialog;
+	uint32_t down;
+	int out = 0, ev, i, changed = 0;
 
 	ui->now = now;
 	if (ui->state == KBDUI_HIDDEN || ui->state == KBDUI_HIDDEN_AFTER_DISAPPEAR)
@@ -361,6 +372,15 @@ int kbdui_update(kbdui *ui, const kbdui_input *in, uint32_t now) {
 			refresh(ui);
 		return out;
 	}
+	// The parts' own timing (a dialog's fade has ended): what they show changed.
+	for (i = 0; i < COUNT(sync_order); ++i)
+		if (parts[sync_order[i]]->tick && ku_part_shown(ui, sync_order[i]))
+			changed |= parts[sync_order[i]]->tick(ui);
+	if (changed) {
+		refresh(ui);
+		out |= KBDUI_EV_CHANGED;
+	}
+	dialog = ui->modal >= 0 && parts[ui->modal]->cancel ? parts[ui->modal] : NULL;
 
 	// The pointer moves the focus when it moves.
 	if (in && in->pointer && (!ui->pointer_seen || in->x != ui->last_x || in->y != ui->last_y)) {
@@ -372,20 +392,26 @@ int kbdui_update(kbdui *ui, const kbdui_input *in, uint32_t now) {
 	for (i = 0; in && i < COUNT(dpad); ++i)
 		if (in->down & dpad[i].in)
 			out |= set_focus(ui, ku_focus_step(ui, dpad[i].dx, dpad[i].dy));
-	if (in && (in->down & KBDUI_IN_B))
+	// A dialog takes the D-pad, A and B (its cancel) only.
+	down = !in ? 0 : dialog ? in->down & (KBDUI_IN_A | KBDUI_IN_B) : in->down;
+	if (dialog && (down & KBDUI_IN_B)) {
+		ev = merge(ev, dialog->cancel(ui));
+		down &= ~(uint32_t) KBDUI_IN_A;   // closing: nothing more to press
+	} else if (down & KBDUI_IN_B) {
 		ev = merge(ev, act(ui, KBD_BACKSPACE));
-	if (in && (in->down & KBDUI_IN_PLUS)) {
+	}
+	if (down & KBDUI_IN_PLUS) {
 		// Our addition: on the phone pad + goes round Abc, abc, ABC (the tabs do it on the Wii).
 		if (ui->k.board == KBD_PHONE)
 			ev = merge(ev, kbd_set_phone_mode(&ui->k, ui->k.mode < KBD_MODE_UPPER ? ui->k.mode + 1 : KBD_MODE_INITIAL));
 		else
 			ev = merge(ev, act(ui, KBD_SHIFT));
 	}
-	if (in && (in->down & KBDUI_IN_TWO))
+	if (down & KBDUI_IN_TWO)
 		ev = merge(ev, act(ui, KBD_PREDICT));
-	if (in && (in->down & KBDUI_IN_MINUS))
+	if (down & KBDUI_IN_MINUS)
 		ev = merge(ev, act(ui, KBD_NEXT_WORD));
-	if (in && (in->down & KBDUI_IN_A) && ui->focus >= 0) {
+	if ((down & KBDUI_IN_A) && ui->focus >= 0) {
 		ev = merge(ev, press(ui, ui->focus));
 		out |= KBDUI_EV_PRESSED;
 	}
@@ -409,6 +435,14 @@ int kbdui_pressed_ok(const kbdui *ui) {
 
 const char *kbdui_text(const kbdui *ui) {
 	return ui->text;
+}
+
+int kbdui_dictionary(const kbdui *ui) {
+	return ui->dict.cur;
+}
+
+int kbdui_modal(const kbdui *ui) {
+	return ui->state == KBDUI_HIDDEN ? -1 : ui->modal;
 }
 
 /* ---- Queries ---- */

@@ -263,6 +263,17 @@ class KbdTest(unittest.TestCase):
         self.assertEqual(s[1][2][:3], ["the/0/0/0", "they/0/0/0", "them/0/0/0"])
         self.assertEqual(s[-1][1], "them |")
 
+    def test_set_lexicon(self):
+        """Another dictionary (kbdui's dialog behind the Eng key): the candidates are found again from it, and a T9
+        word being formed stays as it stands, as ordinary text."""
+        s = self.script("type 74", "type 68", "lexicon none", "lexicon dict")
+        self.assertTrue(s[1][2])
+        self.assertEqual((s[2][0], s[2][1], s[2][2]), (EV_CHANGED, "th|", []), "no word list, nothing learned")
+        self.assertEqual(s[3][2], s[1][2])
+        s = self.script("do phone", "press 3 0", "press 5 0", "press 5 0", "press 2 0", "lexicon none")
+        self.assertEqual(s[4][1], "[Good|")
+        self.assertEqual((s[5][1], s[5][2]), ("Good|", []))
+
     def test_multitap(self):
         s = self.script("do phone", "do predict", "press 1 0", "press 1 100", "press 1 200", "tick 900",
                         "tick 1300", "press 1 1400", "press 1 2600", "do backspace")

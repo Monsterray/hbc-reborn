@@ -5,7 +5,6 @@
  */
 
 #include <stdio.h>
-#include <string.h>
 
 #include "ku_int.h"
 
@@ -51,16 +50,9 @@ static void sync(kbdui *ui, int fresh) {
 	ku_button_add(ui, P, "P_SGNkey_next", KU_K_SIGN_KEY, KU_PRESS_ACTION, KBD_NEXT_PAGE);
 }
 
-/* Laid out again before it is drawn: its opening animation scales it. */
 static int draw(kbdui *ui, ku_op *ops, int max) {
 	(void) ui;
-	if (max < 1)
-		return 0;
-	memset(ops, 0, sizeof(*ops));
-	ops->op = KU_OP_LAYOUT;
-	ops->part = P;
-	ops->relayout = 1;
-	return 1;
+	return ku_draw_relayout(P, ops, max);   // its opening animation scales it
 }
 
 const ku_part ku_part_symbols = {
