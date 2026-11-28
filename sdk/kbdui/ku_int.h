@@ -27,6 +27,8 @@
 
 /* The text buffer (bytes of UTF-8, with the NUL). */
 #define KU_TEXT_BYTES 512
+/* The hint (kbdui_setting.hint), with the NUL. */
+#define KU_HINT_BYTES 128
 
 /* ---- Animations (ku_anim.c) ------------------------------------------------- */
 
@@ -319,12 +321,18 @@ struct kbdui {
 	const kbdui_art *art;
 	lg_layout lay[KBDUI_PARTS];
 	uint8_t open[KBDUI_PARTS];
+	/* The field's config: its type's, narrowed by the setting's boards and
+	 * rules (ku_config_narrow); cfg points at it while the keyboard is in use. */
+	kbdui_config conf;
 	const kbdui_config *cfg;
 	kbdui_setting set;
 	unsigned rows;               /* the row limit in force, 0 for none */
 	int words;                   /* words are predicted and learned (a strip shows them, the text is not secret) */
+	char hint[KU_HINT_BYTES];    /* the setting's hint, "" for none */
+	kbdui_memo memo;             /* the start's, then what OK or Cancel left (kbdui_memo_get) */
 
 	kbdui_state_t state;
+	int suspended;               /* 0, KBDUI_SUSPENDED or KBDUI_SUSPENDED_HIDDEN */
 	int ok;                      /* pressed OK */
 	char text[KU_TEXT_BYTES];
 	kbd k;
@@ -379,13 +387,37 @@ struct kbdui {
 	} strip;
 	struct {
 		int cur;                 /* KBDUI_DICT_* in use, -1 without dicts */
+		int at_start;            /* cur as the start chose it: the memo changes only when the user picks another */
 		int phase;               /* KU_DICT_* */
 		char back[KU_NAME];      /* the focus it gives back when it closes (the Eng button) */
 	} dict;
 };
 
+/* ku_config.c: the field's config, c narrowed by setting s's boards and rules:
+ * the boards it allows (the first board one of them), the board switch only
+ * with both letter boards, no strip or dictionary dialog without prediction,
+ * the text secret. */
+void ku_config_narrow(kbdui_config *out, const kbdui_config *c, const kbdui_setting *s);
+
+/* ku_memo.c: the memo the start takes (the setting's, else the defaults, each
+ * value checked), and what the user leaves of it at OK or Cancel (only what
+ * the field lets the user change). */
+void ku_memo_start(kbdui *ui, const kbdui_memo *given);
+void ku_memo_take(kbdui *ui);
+/* The memo's prediction counts here: the field predicts, from a dictionary
+ * with a word list (without one kbd starts with prediction off, and the
+ * user's choice is kept for a keyboard that has one). */
+int ku_memo_predicts(const kbdui *ui);
+
 /* ku_core.c */
 lg_layout *ku_layout(kbdui *ui, int part);
+/* The config lets action a do something here: a board it allows, the
+ * dictionary dialog, prediction. A part leaves out (and hides) the buttons
+ * of actions it does not. */
+int ku_action_allowed(const kbdui *ui, kbd_action a);
+/* The focus is shown as pointed (Focus-IN): not while the keyboard closes or
+ * is suspended. */
+int ku_pointing(const kbdui *ui);
 /* Two units: lytgx's world, the screen (the projection: the plane widened by
  * the layout's stretch at 16:9, lg_set_aspect), and the layouts' plane
  * (KBDUI_W x KBDUI_H over the whole picture), which the API speaks. Only x
@@ -421,7 +453,7 @@ lg_rect ku_button_rect(const ku_button *b, lg_layout *l);
 void ku_button_centre(const ku_button *b, lg_layout *l, float *x, float *y);
 /* After a refresh: the focus found again by name, else `first`, else the
  * first button; when it changed, KU_IN_POINT_OUT for the pane pointed before
- * and KU_IN_POINT_IN for it (not while the keyboard closes), the tint when its
+ * and KU_IN_POINT_IN for it (only while ku_pointing), the tint when its
  * kind has no Focus-IN. */
 void ku_focus_resolve(kbdui *ui, const char *first);
 /* The nearest button that way from the focused one (dx, dy one of -1, 0, 1), -1 for none. */
@@ -437,6 +469,8 @@ void ku_focus_forget(kbdui *ui, int part);
 /* ku_textbox.c, for the text box and the number box. */
 /* The text pane of both boxes (fs_VK_textBox_a and fs_VK_textBox_b). */
 #define KU_BOX_TEXT "T_2l_TextBox"
+/* Their title text: the hint (kbdui_setting.hint), over the text's place. */
+#define KU_BOX_HINT "T_title_text"
 /* What a secret field (KBDUI_PIN) shows for each character: an asterisk.
  * The recording of 2026-11-27 has no secret field; the Wii's parental PIN
  * field is described as asterisks, and the system font (wbf1.brfna) has the
@@ -445,7 +479,8 @@ void ku_focus_forget(kbdui *ui, int part);
 /* What the box shows of the text (its end; each character as mask when it
  * is not 0), and where the caret is in it: the bytes written. */
 int ku_textbox_tail(const kbd_text *t, uint32_t mask, char *s, size_t size, int *caret);
-/* The text of part's box as the config shows it, the caret noted. */
+/* The text of part's box as the config shows it, the caret noted, and the
+ * hint while the text is empty. */
 void ku_box_sync(kbdui *ui, int part);
 /* part's layout, then the caret. */
 int ku_box_draw(kbdui *ui, int part, ku_op *ops, int max);

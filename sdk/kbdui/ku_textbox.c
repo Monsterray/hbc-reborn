@@ -44,10 +44,16 @@ int ku_textbox_tail(const kbd_text *t, uint32_t mask, char *s, size_t size, int 
 }
 
 void ku_box_sync(kbdui *ui, int part) {
+	lg_layout *l = ku_layout(ui, part);
 	char s[160];
 
 	ku_textbox_tail(&ui->k.text, ui->cfg->secret ? KU_SECRET_CHAR : 0, s, sizeof(s), &ui->box.caret);
-	lg_text(ku_layout(ui, part), KU_BOX_TEXT, s);
+	lg_text(l, KU_BOX_TEXT, s);
+	// The hint where the text goes, in the file's grey (T_title_text: 0xBEBEBE over 0xC4C4C4), while
+	// the text is empty: the Wii Menu's title text as its parental PIN uses it (iplParentalDialog.cpp,
+	// stt_wait_input: the title set while the PIN is empty, cleared once it is not). Not kbdui_hint: the
+	// start syncs the parts before the state leaves HIDDEN.
+	lg_text(l, KU_BOX_HINT, ui->k.text.len ? "" : ui->hint);
 }
 
 int ku_box_draw(kbdui *ui, int part, ku_op *ops, int max) {
@@ -77,7 +83,6 @@ static void sync(kbdui *ui, int fresh) {
 
 	(void) fresh;
 	lg_hide(l, "N_txt_scrl", 1);       // the scroll bar: the box does not scroll yet
-	lg_text(l, "T_title_text", "");    // a title the caller could set
 	ku_box_sync(ui, KBDUI_PART_TEXTBOX);
 }
 

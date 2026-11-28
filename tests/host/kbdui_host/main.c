@@ -7,9 +7,20 @@
 //                 or (aspect:16x9 first) a 16:9 one (kbdui_art.aspect), one update per token:
 //     start:T[:LIMIT[:INITIAL]]   kbdui_start with type T, a limit of LIMIT characters and the initial
 //                 text INITIAL (the learned words "the then there they" predict)
+//     preset:P[:INITIAL]   kbdui_start with preset P's rules (kbdui_preset_set) and the initial text
 //     dicts:G:MASK:SAVED   the next start's dictionaries: group G (kbdui_group), a word list (an empty
 //                 one) for each dictionary d with bit d of MASK set, the group's first first, and the saved
-//                 choice SAVED (-1 for none). Before it: the US group, no word lists, no saved choice.
+//                 choice SAVED (-1 for none) in the memo. Before it: the US group, no word lists, no saved choice.
+//     hint:TEXT   the next start's hint ("hint:" for none)
+//     rules:R:B   the next start's rules (KBDUI_RULE_* bits) and boards (bits 1 << kbd_board, 0 for the type's)
+//     memo:D:P:PG:B:M   the next start's memo (dictionary, predict, page, board, mode); memo:get takes the
+//                 keyboard's (kbdui_memo_get, as an app saves it). Before it: kbdui_memo_default.
+//     memo        prints the keyboard's memo: "memo D P PG B M"
+//     pack:HEX    kbdui_memo_unpack of the bytes HEX: "unpack R D P PG B M", then kbdui_memo_pack of the result:
+//                 "pack HEX"
+//     hint        prints what the box's hint shows (kbdui_hint): "hint "...""
+//     learned     prints how many words are learned (four at first): "learned N"
+//     suspend:H   kbdui_suspend (H 1: hidden)    resume   kbdui_resume    (each prints the state, suspended S)
 //     u d l r a b + - 2   a button          p:X:Y   the pointer at (X, Y), layout units
 //     wait:MS     the clock MS on, one update   close   kbdui_close as Cancel   stop   kbdui_stop
 //     scene       the frame's draw steps:  "item PART PANE kind fill x y w h alpha vtx tint white clip x y w h text"
@@ -130,7 +141,8 @@ int main(int argc, char **argv) {
 	kbd_dict empty;                    // a word list with no words: "has one" for the dialog
 	kbd_lexicon lex[KBDUI_DICTS];
 	kbdui_dicts dicts;
-	int saved = KBDUI_DICT_DEFAULT;
+	kbdui_memo memo;
+	kbdui_setting next = { 0 };            // the next start's hint, rules and boards
 	kbdui *ui;
 	uint32_t now = 1000;
 	size_t n;
@@ -229,6 +241,7 @@ int main(int argc, char **argv) {
 		lex[t].learned = &learned;
 		dicts.lex[t] = &lex[t];
 	}
+	kbdui_memo_default(&memo);
 	for (i = first; i < argc; ++i) {
 		const char *a = argv[i];
 		kbdui_input in = { 0 };
@@ -237,7 +250,7 @@ int main(int argc, char **argv) {
 		if (!strncmp(a, "dicts:", 6)) {
 			unsigned group, mask;
 
-			if (sscanf(a + 6, "%u:%u:%d", &group, &mask, &saved) != 3) {
+			if (sscanf(a + 6, "%u:%u:%d", &group, &mask, &memo.dictionary) != 3) {
 				printf("error token %s\n", a);
 				return 2;
 			}
@@ -246,16 +259,84 @@ int main(int argc, char **argv) {
 			for (t = 0; t < KBDUI_DICTS; ++t)
 				lex[t].dict = mask & (1u << t) ? &empty : NULL;
 			continue;
-		} else if (!strncmp(a, "start:", 6)) {
-			kbdui_setting s = { .type = (kbdui_type) atoi(a + 6), .initial = "", .dicts = &dicts, .dictionary = saved };
-			const char *limit = strchr(a + 6, ':'), *initial = limit ? strchr(limit + 1, ':') : NULL;
+		} else if (!strncmp(a, "hint:", 5)) {
+			next.hint = a + 5;
+			continue;
+		} else if (!strncmp(a, "rules:", 6)) {
+			if (sscanf(a + 6, "%u:%u", &next.rules, &next.boards) != 2) {
+				printf("error token %s\n", a);
+				return 2;
+			}
+			continue;
+		} else if (!strcmp(a, "memo:get")) {
+			kbdui_memo_get(ui, &memo);
+			continue;
+		} else if (!strncmp(a, "memo:", 5)) {
+			int board;
 
-			if (limit)
-				s.limit = (unsigned) atoi(limit + 1);
+			if (sscanf(a + 5, "%d:%d:%d:%d:%d", &memo.dictionary, &memo.predict, &memo.page, &board, &memo.mode) != 5) {
+				printf("error token %s\n", a);
+				return 2;
+			}
+			memo.board = (kbd_board) board;
+			continue;
+		} else if (!strcmp(a, "memo")) {
+			kbdui_memo m;
+
+			kbdui_memo_get(ui, &m);
+			printf("memo %d %d %d %d %d\n", m.dictionary, m.predict, m.page, m.board, m.mode);
+			continue;
+		} else if (!strncmp(a, "pack:", 5)) {
+			uint8_t bytes[16], packed[KBDUI_MEMO_BYTES];
+			unsigned b;
+			size_t nb = 0;
+			kbdui_memo m;
+
+			for (const char *h = a + 5; h[0] && h[1] && nb < sizeof(bytes) && sscanf(h, "%2x", &b) == 1; h += 2)
+				bytes[nb++] = (uint8_t) b;
+			r = kbdui_memo_unpack(&m, bytes, nb);
+			printf("unpack %d %d %d %d %d %d\n", r, m.dictionary, m.predict, m.page, m.board, m.mode);
+			kbdui_memo_pack(&m, packed);
+			printf("pack ");
+			for (t = 0; t < KBDUI_MEMO_BYTES; ++t)
+				printf("%02x", packed[t]);
+			printf("\n");
+			continue;
+		} else if (!strcmp(a, "hint")) {
+			printf("hint \"%s\"\n", kbdui_hint(ui));
+			continue;
+		} else if (!strcmp(a, "learned")) {
+			printf("learned %d\n", learned.count);
+			continue;
+		} else if (!strncmp(a, "start:", 6) || !strncmp(a, "preset:", 7)) {
+			// start:T[:LIMIT[:INITIAL]] or preset:P[:INITIAL]
+			kbdui_setting s = next;
+			const char *at = strchr(a, ':') + 1, *limit = strchr(at, ':'), *initial = NULL;
+
+			s.initial = "";
+			s.dicts = &dicts;
+			s.memo = &memo;
+			s.learned = &learned;
+			if (a[0] == 'p') {
+				if (kbdui_preset_set(&s, (kbdui_preset) atoi(at)))
+					printf("preset unknown\n");
+				initial = limit;
+			} else {
+				s.type = (kbdui_type) atoi(at);
+				if (limit)
+					s.limit = (unsigned) atoi(limit + 1);
+				initial = limit ? strchr(limit + 1, ':') : NULL;
+			}
 			if (initial)
 				s.initial = initial + 1;
 			r = kbdui_start(ui, &s, now);
 			printf("start %d\n", r);
+		} else if (!strncmp(a, "suspend:", 8)) {
+			kbdui_suspend(ui, atoi(a + 8));
+			printf("suspended %d\n", kbdui_suspended(ui));
+		} else if (!strcmp(a, "resume")) {
+			kbdui_resume(ui);
+			printf("suspended %d\n", kbdui_suspended(ui));
 		} else if (!strncmp(a, "text:", 5) && strchr(a + 5, ':')) {
 			lg_layout *l = ku_layout(ui, atoi(a + 5));
 			lg_pane *p = l ? lg_find(l, strchr(a + 5, ':') + 1) : NULL;

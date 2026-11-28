@@ -7,12 +7,14 @@
  *
  *   kbdui_art_load, kbdui_lexicon_load    the files from the SD card (ku_files.c)
  *   kbdui_new                             the layouts opened on the art
- *   kbdui_start                           a setting: the type, the text, the limits
+ *   kbdui_preset_set                      a field's rules the Wii Menu's callers use (a Mii's name, a PIN)
+ *   kbdui_start                           a setting: the type, the text, the hint, the rules, the memo
  *   kbdui_update                          each frame: the buttons and the pointer
  *   kbdui_draw                            each frame, in the caller's GX frame
+ *   kbdui_suspend, kbdui_resume           no input (and not drawn) while the app shows a dialog
  *   kbdui_state                           HIDDEN .. HIDDEN_AFTER_DISAPPEAR
  *   kbdui_pressed_ok, kbdui_text          the result
- *   kbdui_dictionary                      the dictionary picked (Eng), for the app to save
+ *   kbdui_memo_get                        the user's keyboard settings, for the app to save
  *   kbdui_stop                            back to HIDDEN, for the next start
  *
  * Everything except kbdui_draw and the file loaders is plain C on lytgx's
@@ -33,7 +35,7 @@
 extern "C" {
 #endif
 
-#define KBDUI_VERSION "0.4.0"
+#define KBDUI_VERSION "0.5.0"
 
 /* The layouts' plane (fs_VK_*.brlyt's lyt1 size): 608 x 456 units, origin in
  * the middle, y down. The Wii Menu stretches it over the whole picture, 4:3
@@ -80,10 +82,11 @@ void kbdui_art_free(kbdui_art *a);
 
 /* The dictionaries of the Wii Menu's dictionary dialog (fs_prdicSelWidw_a's
  * P_PRDC_* toggles, the Eng button's window), in the file's order: the US
- * group (N_PRDCkey_US) and the EU group (N_PRDCkey_EU). The value is the byte
- * an app saves for the next keyboard. The Menu keeps a one-byte choice in
- * iplsave.bin's MemoSetting (default 0xFA, system_menu_keyboard.md), but its
- * encoding is not known, so this numbering is kbdui's own. */
+ * group (N_PRDCkey_US) and the EU group (N_PRDCkey_EU). The value is the
+ * memo's (kbdui_memo.dictionary) that an app saves for the next keyboard. The
+ * Menu keeps a one-byte choice in iplsave.bin's MemoSetting (default 0xFA,
+ * system_menu_keyboard.md), but its encoding is not known, so this numbering
+ * is kbdui's own. */
 typedef enum {
 	KBDUI_DICT_US_ENGLISH,     /* P_PRDC_US_US, eZTSystemENAM */
 	KBDUI_DICT_US_FRENCH,      /* P_PRDC_US_Fre, FRCA */
@@ -97,7 +100,7 @@ typedef enum {
 	KBDUI_DICTS
 } kbdui_dict;
 
-/* kbdui_setting.dictionary with no saved choice: the console's language's. */
+/* kbdui_memo.dictionary with no saved choice: the console's language's. */
 #define KBDUI_DICT_DEFAULT (-1)
 
 /* The group the dialog offers: the console's region's (the Menu's
@@ -186,15 +189,78 @@ typedef struct {
 /* The config of a type, NULL for an unknown one. */
 const kbdui_config *kbdui_config_of(kbdui_type t);
 
+/* The user's keyboard settings, kept from one keyboard to the next: the Wii
+ * Menu's MemoSetting (8 bytes in iplsave.bin: the dictionary, prediction on
+ * or off, the symbols page, the board and the phone pad's input mode). The
+ * Menu saves it at OK and at Cancel; kbdui does the same (kbdui_memo_get),
+ * and the app keeps it where it likes (kbdui_memo_pack) and gives it to the
+ * next start. A field changes only what it lets the user change: the number
+ * entry changes nothing, a field without prediction leaves the dictionary
+ * and prediction as they were, and the dictionary changes only when the user
+ * picks another in the dialog (KBDUI_DICT_DEFAULT goes on following the
+ * console's language until then). */
+typedef struct {
+	int dictionary;    /* KBDUI_DICT_*, or KBDUI_DICT_DEFAULT: the console's language's */
+	int predict;       /* prediction on (it shows only where there is a dictionary) */
+	int page;          /* the symbols window's page, 0 .. KBD_SYMBOL_PAGES - 1 */
+	kbd_board board;   /* the board a letter field opens on: KBD_QWERTY or KBD_PHONE */
+	int mode;          /* the phone pad's tab, KBD_MODE_* */
+} kbdui_memo;
+
+/* A new user's: the console's dictionary, prediction on, the first symbols
+ * page ("1/10"), QWERTY, Abc. */
+void kbdui_memo_default(kbdui_memo *m);
+
+/* The memo as bytes to store, and back: byte 0 the format's revision, then
+ * the dictionary (0xFF for the default), prediction, the page, the board and
+ * the mode, and two zeros. Unpack gives the defaults for what it cannot read:
+ * 0 when every byte was good, -1 when anything was not (a short or newer
+ * blob, a value out of range). Neither touches a file: that is the app's. */
+#define KBDUI_MEMO_BYTES 8
+void kbdui_memo_pack(const kbdui_memo *m, uint8_t out[KBDUI_MEMO_BYTES]);
+int kbdui_memo_unpack(kbdui_memo *m, const uint8_t *in, size_t n);
+
+/* A field's own rules, narrowing its type's config (kbdui_setting.rules). */
+enum {
+	KBDUI_RULE_NO_PREDICT = 1 << 0,  /* no prediction: no strip, no dictionary button, nothing learned */
+	KBDUI_RULE_NO_LEARN = 1 << 1,    /* predicts, but learns no words (an address, a name) */
+	KBDUI_RULE_SECRET = 1 << 2       /* the text shown masked, and NO_PREDICT's rule (a password) */
+};
+
 typedef struct {
 	kbdui_type type;
 	const char *initial;           /* UTF-8, NULL for none */
+	/* Shown greyed in the box while the text is empty (the Wii Menu's title
+	 * text: the parental PIN's "no PIN" line), UTF-8, NULL for none; copied
+	 * at start, cut to 127 bytes. */
+	const char *hint;
 	unsigned limit;                /* characters, 0 for only the buffer's */
 	unsigned rows;                 /* lines, 0 for the config's */
+	/* The boards the field allows (bit 1 << kbd_board), within its type's; 0
+	 * for all the type has. A field of one letter board (an address: QWERTY
+	 * and its symbols) has no board switch; a board not allowed has no button. */
+	uint32_t boards;
+	uint32_t rules;                /* KBDUI_RULE_* */
 	const kbdui_dicts *dicts;      /* NULL: no prediction, and the Eng button does nothing */
-	int dictionary;                /* KBDUI_DICT_* the app saved (kbdui_dictionary), or KBDUI_DICT_DEFAULT */
-	kbd_learned *learned;          /* NULL: nothing learned */
+	const kbdui_memo *memo;        /* the one the app saved (kbdui_memo_get), NULL for the defaults */
+	kbd_learned *learned;          /* NULL: nothing learned; it must live while the keyboard does */
 } kbdui_setting;
+
+/* Ready rules for the fields the Wii Menu's own callers have. kbdui_preset
+ * sets a setting's type, limit, rows, boards and rules and leaves the rest
+ * (the text, the hint, the dictionaries, the memo, the learned words). */
+typedef enum {
+	KBDUI_PRESET_TEXT,         /* one paragraph, every board, prediction: NORMAL_WITHOUT_LINEFEED */
+	KBDUI_PRESET_MII_NAME,     /* a Mii's name or its creator's: 10 characters, one line, no prediction */
+	KBDUI_PRESET_WII_NUMBER,   /* the Address Book's Wii number: NUMERIC, 16 digits */
+	KBDUI_PRESET_PIN,          /* the parental PIN: PIN (secret), 4 digits, one row */
+	KBDUI_PRESETS
+} kbdui_preset;
+
+/* 0, or -1 for an unknown preset (s unchanged). */
+int kbdui_preset_set(kbdui_setting *s, kbdui_preset p);
+/* The preset's name for status reports and logs ("mii_name"), "" for an unknown one. */
+const char *kbdui_preset_name(kbdui_preset p);
 
 /* ---- The keyboard ----------------------------------------------------------- */
 
@@ -251,17 +317,35 @@ void kbdui_free(kbdui *ui);
 int kbdui_start(kbdui *ui, const kbdui_setting *s, uint32_t now_ms);
 /* One frame: the state machine, then (VISIBLE only) the input. */
 int kbdui_update(kbdui *ui, const kbdui_input *in, uint32_t now_ms);
-/* Closes it as Cancel (or OK when ok): DISAPPEARING. */
+/* Closes it as Cancel (or OK when ok): DISAPPEARING. The memo is taken now,
+ * as the user leaves it (kbdui_memo_get). */
 void kbdui_close(kbdui *ui, int ok);
 void kbdui_stop(kbdui *ui);
+
+/* While the app shows something of its own over the keyboard (a dialog, the
+ * HOME menu): the Wii Menu's deactivate and sendRelease. The keyboard takes
+ * no input, what was pointed or pressed goes back to rest, and with hidden
+ * it is not drawn either; the text, the caret, the board, the page, the
+ * dictionary and the strip stay as they are, and the state machine and the
+ * animations go on. Resume takes input again and points the focus again;
+ * the pointer takes the focus when it next moves. Only while APPEARING or
+ * VISIBLE; a start, a close and a stop end it. */
+void kbdui_suspend(kbdui *ui, int hidden);
+void kbdui_resume(kbdui *ui);
+/* 0 (taking input), KBDUI_SUSPENDED (drawn) or KBDUI_SUSPENDED_HIDDEN. */
+enum { KBDUI_SUSPENDED = 1, KBDUI_SUSPENDED_HIDDEN = 2 };
+int kbdui_suspended(const kbdui *ui);
 
 kbdui_state_t kbdui_state(const kbdui *ui);
 int kbdui_pressed_ok(const kbdui *ui);
 const char *kbdui_text(const kbdui *ui);
-/* The dictionary in use (KBDUI_DICT_*), -1 without dicts: the one the user
- * picked in the dialog, OK or Cancel alike, for the app to save and give the
- * next start. */
+/* The dictionary in use (KBDUI_DICT_*), -1 without dicts. */
 int kbdui_dictionary(const kbdui *ui);
+/* The memo to save: the start's, and from the last OK or Cancel what the
+ * field let the user change. The app gives it to the next start. */
+void kbdui_memo_get(const kbdui *ui, kbdui_memo *out);
+/* The hint the box shows now: the setting's while the text is empty, else "". */
+const char *kbdui_hint(const kbdui *ui);
 
 /* Draws the keyboard (ku_gx.c, libogc): lg_begin(v), then its layouts. v's
  * window is in layout units (KBDUI_W x KBDUI_H for the whole picture); kbdui

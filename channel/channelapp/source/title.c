@@ -6,7 +6,7 @@
 #include <string.h>
 #include "title.h"
 
-u32 ng_id = 0;
+static u32 ng_id = 0;
 u32 ms_id = 0;
 
 static u64 title_id = 0;
@@ -68,6 +68,10 @@ const char *title_get_path(void) {
 
 u64 title_get_id(void) {
 	return title_id;
+}
+
+u32 title_get_device_id(void) {
+	return ng_id;
 }
 
 static bool title_is_installed(u64 title_id) {

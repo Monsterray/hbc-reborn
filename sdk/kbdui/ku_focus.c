@@ -100,8 +100,9 @@ void ku_focus_resolve(kbdui *ui, const char *first) {
 	f = &ui->b[ui->focus];
 	l = ku_layout(ui, f->part);
 	snprintf(ui->focus_name, sizeof(ui->focus_name), "%s", f->name);
-	// While it closes, nothing is pointed: the Menu re-initialises its pane manager at OK and Cancel.
-	if (ui->state != KBDUI_DISAPPEARING && (ui->pt_part != f->part || strcmp(f->name, ui->pt_name))) {
+	// While it closes or is suspended, nothing is pointed: the Menu re-initialises its pane manager at OK
+	// and Cancel, and sendRelease ends the hover.
+	if (ku_pointing(ui) && (ui->pt_part != f->part || strcmp(f->name, ui->pt_name))) {
 		if (ui->pt_part >= 0)
 			ku_pane_input(&ui->pl, ku_layout(ui, ui->pt_part), ui->pt_kind, ui->pt_name, KU_IN_POINT_OUT, ui->now);
 		// 0: it went Focus-IN with nothing to show it (no file for the pane); -1: no change (a lit toggle).

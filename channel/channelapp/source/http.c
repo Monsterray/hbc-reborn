@@ -16,6 +16,7 @@
 
 #include "tcp.h"
 #include "panic.h"
+#include "title.h"
 
 #include "http.h"
 
@@ -70,7 +71,6 @@ static char * tcp_readln (s32 s, u16 max_length, s64 start_time, u16 timeout) {
 }
 
 extern u32 ms_id;
-extern u32 ng_id;
 
 typedef enum {
 	HTTPCMD_IDLE = 0,
@@ -192,7 +192,7 @@ static void * http_func (void *arg) {
 		r += sprintf (r, "Cache-Control: no-cache\r\n");
 		r += sprintf (r, "User-Agent: TheHomebrewChannel/%s Wii/%08lx"
 						" (%u; %u; %s-%s)\r\n", CHANNEL_VERSION_STR,
-						ng_id, ms_id, ta->sysmenu_version, ta->region,
+						title_get_device_id(), ms_id, ta->sysmenu_version, ta->region,
 						ta->area);
 
 		strcat (r, "\r\n");

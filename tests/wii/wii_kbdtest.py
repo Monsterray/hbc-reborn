@@ -30,12 +30,29 @@ and picked closes it with "dictionary": "FRCA" and the focus on Eng, which
 reads "Fra" (keyboard_dict_fra.png); English is picked back, and B closes the
 dialog with the dictionary and the text unchanged.
 
-Then (the Wii look) `hbc.py buttons k` while the keyboard is open goes on to
-the number entry (status "type": "numeric"): 2468 and 0 typed by steering,
-+ 2 - change nothing, B deletes (keyboard_numeric.png, and
+The Wii look opens on a text field (status "preset": "text") with its hint
+"Type here" in the empty box (keyboard_hint.png), gone once a letter is
+typed. `hbc.py buttons s` suspends the keyboard hidden, as under an app's
+dialog (status "suspended": 2, keyboard_suspended.png): a D-pad press then
+moves nothing; s again resumes it with the focus, text, board and page as
+they were.
+
+Then `hbc.py buttons k` while the keyboard is open goes on to the next
+field: the number entry (status "type": "numeric"): 2468 and 0 typed by
+steering, + 2 - change nothing, B deletes (keyboard_numeric.png, and
 keyboard_numeric_pressed.png straight after a press); then the PIN ("pin"):
-five digits give the limit's four (keyboard_pin.png, masked); then k goes
-back to the letters.
+five digits give the limit's four (keyboard_pin.png, masked); then a Mii's
+name ("mii_name": its hint, no strip, keyboard_mii_name.png), where the
+phone pad and its ABC tab are picked; k goes back to the letters, which open
+on the phone pad's ABC as the memo kept it (status "memo"), and are set back
+to Abc and QWERTY. After 1 closes the test, the Wii's own files (status
+"memo_file", "learned_file", named by its console ID) are read back: the
+memo's 8 bytes say what the last keyboard left.
+
+Every press first checks the status shows the keyboard open; A only with
+the focus on the button meant. The memo makes a run start where the last
+one left the keyboard: a run that opens on the phone pad goes to QWERTY
+first, and the symbols page is checked as a step from where it was.
 
 Needs the dictionaries on the card (HOME > HBC > Save Wii Menu art).
 
@@ -187,8 +204,8 @@ def type_digits(wii, digits):
 
 
 def number_entry(wii, out, check):
-    """The number entry (KBDUI_NUMERIC, 16 digits) and the PIN (KBDUI_PIN, 4 digits, masked), opened in turn
-    with HBCB k from the letter keyboard, then back to the letters."""
+    """The number entry (KBDUI_PRESET_WII_NUMBER: 16 digits) and the PIN (KBDUI_PRESET_PIN: 4 digits, masked),
+    opened in turn with HBCB k from the letter keyboard, each with its hint; then a Mii's name (mii_name)."""
     k = next_type(wii, "numeric")
     check(k.get("type") == "numeric" and k.get("board") == 3,
           f"k opens the number entry on the digits board ({k.get('type')}, {k.get('board')})")
@@ -196,6 +213,9 @@ def number_entry(wii, out, check):
         return
     check(k.get("text") == "" and k.get("focus", {}).get("name") == "W_CPkey_01",
           f"it opens empty, on the 2 ({k.get('text')!r}, {k.get('focus', {}).get('name')})")
+    check(k.get("preset") == "wii_number" and k.get("hint") == "Wii Number",
+          f"a Wii number with its hint ({k.get('preset')!r}, {k.get('hint')!r})")
+    snap(wii, out, "keyboard_numeric_hint.png")
     check(type_digits(wii, "2468"), "steered to 2, 4, 6 and 8")
     time.sleep(1)
     k = keyboard(wii)
@@ -217,14 +237,95 @@ def number_entry(wii, out, check):
     check(k.get("type") == "pin" and k.get("text") == "", f"k opens the PIN entry ({k.get('type')}, {k.get('text')!r})")
     if k.get("type") != "pin":
         return
+    check(k.get("hint") == "Enter the PIN", f"the PIN's hint ({k.get('hint')!r})")
     check(type_digits(wii, "13579"), "steered to 1, 3, 5, 7 and 9")
     time.sleep(1)
     k = keyboard(wii)
     check(k.get("text") == "1357", f"the PIN holds 4 digits ({k.get('text')!r})")
     snap(wii, out, "keyboard_pin.png")
-    k = next_type(wii, "normal")
-    check(k.get("type") == "normal" and k.get("board") == 0,
-          f"k goes back to the letters ({k.get('type')}, {k.get('board')})")
+    mii_name(wii, out, check)
+
+
+def steer_press(wii, check, name, xy, what, key, want, settle=1.5):
+    """Steers to `name` and presses A on it (only with the focus there); then the status's `key` must be `want`."""
+    ok = steer(wii, name, xy, None)
+    check(ok, f"steered to {what}")
+    if not ok:
+        return None
+    k = press(wii, "a", settle, want=name)
+    check(k.get(key) == want, f"{what} gives {key} {want} ({k.get(key)})")
+    return k if k.get(key) == want else None
+
+
+def mii_name(wii, out, check):
+    """k after the PIN: a Mii's name (KBDUI_PRESET_MII_NAME): its hint, no strip and no prediction. The phone pad and
+    its ABC tab picked there are the memo the next field opens with: k goes back to the letters on the phone pad's
+    ABC (the status's memo says so), which are then set back to Abc and QWERTY for the next run."""
+    k = next_type(wii, "mii_name")
+    check(k.get("preset") == "mii_name" and k.get("type") == "normal" and k.get("text") == "",
+          f"k opens a Mii's name ({k.get('preset')}, {k.get('type')}, {k.get('text')!r})")
+    if k.get("preset") != "mii_name":
+        return
+    check(k.get("hint") == "Mii name", f"its hint ({k.get('hint')!r})")
+    check("strip" not in k and k.get("predict") == 0, f"no strip, no prediction ({k.get('strip')}, {k.get('predict')})")
+    snap(wii, out, "keyboard_mii_name.png")
+    if k.get("board") != 2 and not steer_press(wii, check, "P_kyChng_CP", (32, 184), "the phone pad button", "board", 2):
+        return
+    if not steer_press(wii, check, "W_ChngTag_02", (-235, 65), "the ABC tab", "mode", 2):
+        return
+    k = next_type(wii, "text")
+    memo = k.get("memo", {})
+    check(k.get("preset") == "text" and k.get("board") == 2 and k.get("mode") == 2,
+          f"k goes back to the letters, on the phone pad's ABC ({k.get('preset')}, board {k.get('board')}, "
+          f"mode {k.get('mode')})")
+    check(memo.get("board") == 2 and memo.get("mode") == 2, f"the memo says so ({memo})")
+    snap(wii, out, "keyboard_memo_phone.png")
+    if k.get("board") != 2:
+        return
+    if not steer_press(wii, check, "W_ChngTag_00", (-235, -41), "the Abc tab", "mode", 0):
+        return
+    steer_press(wii, check, "P_kyChng_QWERTY", (-32, 184), "the QWERTY button", "board", 0, 2)
+
+
+def suspend(wii, out, check):
+    """HBCB s: the keyboard suspended and hidden, as under an app's dialog; a D-pad press moves nothing; s again
+    resumes it as it was."""
+    before = keyboard(wii)
+    k = press(wii, "s", 1.5)
+    check(k.get("suspended") == 2, f"s suspends it hidden (suspended {k.get('suspended')})")
+    snap(wii, out, "keyboard_suspended.png")
+    if k.get("suspended") != 2:
+        return
+    k = press(wii, "r", 1.0)
+    check(k.get("focus", {}).get("name") == before.get("focus", {}).get("name") and k.get("text") == before.get("text"),
+          f"a D-pad press moves nothing ({k.get('focus', {}).get('name')}, {k.get('text')!r})")
+    k = press(wii, "s", 1.5)
+    same = all(k.get(key) == before.get(key) for key in ("text", "board", "page", "mode"))
+    check(k.get("suspended") == 0 and same and k.get("focus", {}).get("name") == before.get("focus", {}).get("name"),
+          f"s resumes it as it was (suspended {k.get('suspended')}, focus {k.get('focus', {}).get('name')}, "
+          f"text {k.get('text')!r}, board {k.get('board')}, page {k.get('page')})")
+    snap(wii, out, "keyboard_resumed.png")
+
+
+def files(wii, out, check, last):
+    """After the test closed: this Wii's memo file holds what the last keyboard left (8 bytes: revision 1, the
+    dictionary, prediction, the page, the board, the mode, two zeros), and its learned file is there when words
+    are learned."""
+    memo_file, learned_file = last.get("memo_file", ""), last.get("learned_file", "")
+    check(memo_file.startswith("sd:/wiimenu/keyboard/memo-") and learned_file.startswith(
+        "sd:/wiimenu/keyboard/learned-"), f"the status names this Wii's files ({memo_file!r}, {learned_file!r})")
+    if not memo_file:
+        return
+    blob = hbc.get_file(wii, memo_file)
+    (out / "memo.bin").write_bytes(blob)
+    print(f"memo file: {blob.hex()}", flush=True)
+    check(len(blob) == 8 and blob[0] == 1 and blob[6:] == b"\0\0", f"the memo file is revision 1's 8 bytes ({blob.hex()})")
+    if len(blob) == 8:
+        check((blob[3], blob[4], blob[5]) == (last.get("page"), 0, 0),
+              f"it keeps the page, QWERTY and Abc ({blob[3]}, {blob[4]}, {blob[5]}; page was {last.get('page')})")
+    names = {name for _, _, name in hbc.list_dir(wii, "sd:/wiimenu/keyboard")[0]}
+    if last.get("learned", 0):
+        check(learned_file.rsplit("/", 1)[-1] in names, f"the learned words are in {learned_file} ({sorted(names)})")
 
 
 # The dictionary dialog (fs_prdicSelWidw_a), opened by the QWERTY board's Eng button: status "modal" is
@@ -392,6 +493,13 @@ def main():
     # The console's TV shape (Wii Settings), which sets the Wii Menu's widescreen rule.
     check(k.get("aspect") in ("4:3", "16:9"), f"the status names the aspect ({k.get('aspect')!r})")
     if wii_look:
+        check(k.get("preset") == "text" and k.get("hint") == "Type here",
+              f"it opens a text field with its hint ({k.get('preset')!r}, {k.get('hint')!r})")
+        snap(wii, out, "keyboard_hint.png")
+        # The memo opens the keyboard where the last run left it: the steps below start from QWERTY.
+        if k.get("board") == 2:
+            steer_press(wii, check, "P_kyChng_QWERTY", (-32, 184), "the QWERTY button (the memo opened the phone pad)",
+                        "board", 0, 2)
         check(type_wii(wii, "the"), "steered to t, h and e")
         time.sleep(1.5)
         k = keyboard(wii)
@@ -404,6 +512,8 @@ def main():
         check(k.get("anims") == 0, f"none is left running ({k.get('anims')})")
     check(k.get("text") == "the", f"the text is 'the' ({k.get('text')!r})")
     check("the" in k.get("candidates", []), f"'the' is a candidate ({k.get('candidates')})")
+    if wii_look:
+        check(k.get("hint") == "", f"the hint goes with the first letter ({k.get('hint')!r})")
     width, height, data = hbc.screen(wii)
     (out / "keyboard.png").write_bytes(hbc.yuyv_png(width, height, data))
     print(f"keyboard.png: {width}x{height}", flush=True)
@@ -412,6 +522,7 @@ def main():
     check(len(k.get("candidates", [])) > 1 and all(c.startswith("th") for c in k["candidates"]),
           f"completions of 'th' ({k.get('candidates')})")
     if wii_look:
+        suspend(wii, out, check)
         # The pointed word grows and is drawn after the others, inside only the text area's right edge (lytgx's
         # lg_draw_last and lg_clip): it may spread left over the strip's window; the other words stay in the area.
         ok = steer(wii, STRIP_WORD, STRIP_WORD_XY, None)
@@ -505,6 +616,7 @@ def main():
         k = press(wii, "a", 2, want="W_othersBT_EU")
         check(k.get("board") == 1, f"the symbols button opens the symbols board ({k.get('board')})")
         snap(wii, out, "keyboard_phone_symbols.png")
+        page = k.get("page", 0)   # the page the window was left on (kept across boards, and in the memo)
         # The status reports the open window at 4/3 of the file's size: the next arrow is at x -80, y 126 in
         # the file's units, so (-107, 168) here, on the bottom row left of Close (160, 168).
         ok = steer(wii, "P_SGNkey_next", (-107, 168), None)
@@ -512,7 +624,7 @@ def main():
         if not ok:
             break
         k = press(wii, "a", 1.5, want="P_SGNkey_next")
-        check(k.get("page") == 1, f"the arrow shows page 2 of 10 ({k.get('page')})")
+        check(k.get("page") == (page + 1) % 10, f"the arrow shows the next page ({page} -> {k.get('page')})")
         snap(wii, out, "keyboard_symbols_page2.png")
         ok = steer(wii, "P_SGNkey_close", (160, 105), None)
         check(ok, "steered to Close")
@@ -541,8 +653,11 @@ def main():
     if wii_look:
         number_entry(wii, out, check)
     # Last: 1 goes back (only while the keyboard is open); then nothing more is pressed.
+    last = keyboard(wii)
     k = press(wii, "1", 2)
     check(k.get("open") is False, "1 goes back to the app list")
+    if wii_look and k.get("open") is False:
+        files(wii, out, check, last)
     for f in failed:
         print("FAIL", f)
     if failed:

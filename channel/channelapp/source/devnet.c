@@ -457,7 +457,8 @@ bool devnet_handle(s32 s, const u8 *hdr, u32 client_ip) {
 	// HBCB: header bytes 4-5, a count of keys that follow: HBC's own menu
 	// pressed from the PC (`hbc.py buttons`), one a frame: u d l r (the
 	// D-pad), a b 1 2 + -, m for A on the avatar (the Mii picker), p
-	// for the Mii playground, and k for the keyboard test.
+	// for the Mii playground, k for the keyboard test (its next field while
+	// it is open) and s to suspend or resume its keyboard.
 	if (!memcmp(hdr, "HBCB", 4)) {
 		static const char keys[] = "udlrab12+-";
 		static const u32 pads[] = { PADS_UP, PADS_DOWN, PADS_LEFT, PADS_RIGHT, PADS_A,
@@ -479,6 +480,8 @@ bool devnet_handle(s32 s, const u8 *hdr, u32 client_ip) {
 				miiplay_ask();
 			else if (buf[i] == 'k')
 				kbdtest_ask();
+			else if (buf[i] == 's')
+				kbdtest_ask_suspend();
 			else if (!k)
 				res = -EINVAL;
 			else if (!controls_queue_press(pads[k - keys]))

@@ -10,14 +10,18 @@
 //
 // The pointer and A press a key; the D-pad moves between keys. B is
 // backspace, + shift (abc, Abc, ABC on the phone pad), - the next candidate
-// (T9), 2 prediction on or off, 1 goes back. The words typed are learned in
-// sd:/wiimenu/keyboard/learned.txt.
+// (T9), 2 prediction on or off, 1 goes back. Each Wii keeps its own files,
+// named by its console ID: the words typed are learned in
+// sd:/wiimenu/keyboard/learned-<id>.txt (the first time, from the shared
+// learned.txt older HBCs wrote), and the Wii look's memo (kbdui_memo: the
+// dictionary, prediction, the symbols page, the board, the phone pad's tab)
+// in memo-<id>.bin, as an app keeps them for its next keyboard.
 //
-// The Wii look opens the letter keyboard first; the PC's HBCB k while it is
-// open goes on to the number entry (KBDUI_NUMERIC, 16 digits), then the PIN
-// (KBDUI_PIN, 4 digits, masked), then the letters again (`types`). Its Eng
-// button opens the dictionary dialog; the dictionary picked there stays for
-// the next keyboard while the test is open (an app would save the byte).
+// The Wii look opens a letter field first; the PC's HBCB k while it is open
+// goes on to the next of `fields`, each one of kbdui's presets with its hint:
+// a Wii number, the PIN (masked), a Mii's name, then the letters again. HBCB
+// s suspends the keyboard (hidden, as under an app's dialog) and resumes it.
+// Its Eng button opens the dictionary dialog.
 
 #include <stdio.h>
 #include <string.h>
@@ -33,44 +37,53 @@
 #include "gfx.h"
 #include "view.h"
 #include "loader.h"
+#include "title.h"
 #include "kbdtest.h"
 #include "kbdtest_widgets.h"
 
 #define ASH_PATH "sd:/wiimenu/keyboard/sofkeybd.ash"
 #define FONT_PATH "sd:/wiimenu/font/wbf1.brfna"
 #define DICT_DIR "sd:/wiimenu/keyboard/dict"
-#define LEARNED_PATH "sd:/wiimenu/keyboard/learned.txt"
+// This Wii's files (%08lx: its console ID), and the learned words of HBCs
+// before them, shared by every Wii that used the card.
+#define LEARNED_FMT "sd:/wiimenu/keyboard/learned-%08lx.txt"
+#define MEMO_FMT "sd:/wiimenu/keyboard/memo-%08lx.bin"
+#define LEARNED_SHARED "sd:/wiimenu/keyboard/learned.txt"
 
 // The status (kbdtest_status_json) is asked for on the network thread. The
 // main thread writes it once a frame, after the input; the network thread
 // only copies it, so it never reads the keyboard while the main thread
 // changes or draws it.
-#define STATUS_MAX 2048
+#define STATUS_MAX 3072
 
-// The keyboard types the test opens in turn, each with the limit its Wii
-// Menu caller gives it. HBCB k while the test is open closes the keyboard
-// and opens the next; the status's "type" names the one open.
+// The fields the test opens in turn, each a preset (the rules a Wii Menu
+// caller gives it) with its hint. HBCB k while the test is open closes the
+// keyboard and opens the next; the status's "preset" names the one open.
 typedef struct {
-	kbdui_type type;
-	const char *name;       // the status's "type"
-	unsigned limit;         // characters, 0 for none
-} kbdtest_type;
+	kbdui_preset preset;
+	const char *hint;
+} kbdtest_field;
 
-static const kbdtest_type types[] = {
-	{ KBDUI_NORMAL_WITHOUT_LINEFEED, "normal", 0 },
-	{ KBDUI_NUMERIC, "numeric", 16 },   // the Address Book's Wii number: 16 digits
-	{ KBDUI_PIN, "pin", 4 },            // the parental PIN (iplParentalDialog: 4)
+static const kbdtest_field fields[] = {
+	{ KBDUI_PRESET_TEXT, "Type here" },
+	{ KBDUI_PRESET_WII_NUMBER, "Wii Number" },
+	{ KBDUI_PRESET_PIN, "Enter the PIN" },
+	{ KBDUI_PRESET_MII_NAME, "Mii name" },
 };
-#define TYPES ((int) (sizeof(types) / sizeof(types[0])))
+#define FIELDS ((int) (sizeof(fields) / sizeof(fields[0])))
 
 // What the test reads and runs, kept for as long as it is open.
 static struct {
 	kbdui_lexicon lex;      // the dictionaries of the console's group (lex.set)
 	kbd_learned learned;
+	u32 learned_clock;      // learned.clock as loaded: the words are saved when it moved
+	bool learned_moved;     // the words came from the shared file: saved to this Wii's at the close
+	kbdui_memo memo;        // the "wii" look's memo: the card's, then each keyboard's (kbdui_memo_get)
+	u8 memo_saved[KBDUI_MEMO_BYTES];   // the memo as on the card (packed): saved when it changed
+	char learned_path[64], memo_path[64];
 	kbdui_art art;
 	kbdui *ui;              // the "wii" look; NULL for the widgets
-	int type;               // the "wii" look's type: an index in types
-	int dict;               // the dictionary picked (kbdui_dictionary), KBDUI_DICT_DEFAULT at first
+	int field;              // the "wii" look's field: an index in fields
 	kbd k;                  // the widgets' keyboard
 	char text[512];
 	gfx_entity ent;         // the keyboard, drawn under HBC's view
@@ -78,7 +91,7 @@ static struct {
 } *kt;
 
 static char status[STATUS_MAX] = ",\"keyboard\":{\"open\":false}";
-static volatile bool ask;
+static volatile bool ask, ask_suspend;
 
 void kbdtest_ask(void) {
 	ask = true;
@@ -88,6 +101,17 @@ bool kbdtest_asked(void) {
 	bool r = ask;
 
 	ask = false;
+	return r;
+}
+
+void kbdtest_ask_suspend(void) {
+	ask_suspend = true;
+}
+
+static bool suspend_asked(void) {
+	bool r = ask_suspend;
+
+	ask_suspend = false;
 	return r;
 }
 
@@ -120,16 +144,44 @@ static int json_str(char *buf, int size, const char *s) {
 	return n;
 }
 
+// The status's "type": the field's kbdui_type ("normal" for the letters).
+static const char *type_name(kbdui_preset p) {
+	kbdui_setting s = { 0 };
+
+	kbdui_preset_set(&s, p);
+	return s.type == KBDUI_NUMERIC ? "numeric" : s.type == KBDUI_PIN ? "pin" : "normal";
+}
+
+// The Wii look's own members: the field's preset and hint, suspended, the
+// memo (the one the keyboard opened with, until it closes) and its file.
+static int status_wii_json(char *buf, int size) {
+	kbdui_preset p = fields[kt->field].preset;
+	kbdui_memo m;
+	int n;
+
+	kbdui_memo_get(kt->ui, &m);
+	n = snprintf(buf, size, ",\"preset\":\"%s\",\"suspended\":%d,\"hint\":\"", kbdui_preset_name(p),
+				 kbdui_suspended(kt->ui));
+	if (n < size)
+		n += json_str(buf + n, size - n, kbdui_hint(kt->ui));
+	if (n < size)
+		n += snprintf(buf + n, size - n,
+					  "\",\"memo\":{\"dictionary\":%d,\"predict\":%d,\"page\":%d,\"board\":%d,\"mode\":%d},"
+					  "\"memo_file\":\"%s\"",
+					  m.dictionary, m.predict, m.page, m.board, m.mode, kt->memo_path);
+	return n < size ? n : size - 1;
+}
+
 // The keyboard's state as HBCS's "keyboard" member.
 static int status_json(char *buf, int size) {
 	const kbd *k = kt->ui ? kbdui_kbd(kt->ui) : &kt->k;
 	int n, i, run = 0, done = 0;
 
 	n = snprintf(buf, size, ",\"keyboard\":{\"open\":true,\"board\":%d,\"shift\":%d,\"caps\":%d,\"mode\":%d,\"page\":%d,"
-				 "\"predict\":%d,\"dictionary\":\"%s\",\"learned\":%d,\"cursor\":%u,\"text\":\"", k->board, k->shift,
-				 k->caps, k->mode, k->page,
+				 "\"predict\":%d,\"dictionary\":\"%s\",\"learned\":%d,\"learned_file\":\"%s\",\"cursor\":%u,\"text\":\"",
+				 k->board, k->shift, k->caps, k->mode, k->page,
 				 k->predict, dict_name(kt->ui ? kbdui_dictionary(kt->ui) : kt->lex.set.first),
-				 kt->learned.count, (unsigned) k->text.cursor);
+				 kt->learned.count, kt->learned_path, (unsigned) k->text.cursor);
 	if (n < size)
 		n += json_str(buf + n, size - n, k->text.buf);
 	if (n < size)
@@ -146,10 +198,12 @@ static int status_json(char *buf, int size) {
 	if (n < size)
 		n += snprintf(buf + n, size - n,
 					  "],\"look\":\"%s\",\"type\":\"%s\",\"anims\":%d,\"anims_done\":%d,\"modal\":%d,\"aspect\":\"%s\"",
-					  kt->ui ? "wii" : "widgets", kt->ui ? types[kt->type].name : "normal", run, done,
+					  kt->ui ? "wii" : "widgets", kt->ui ? type_name(fields[kt->field].preset) : "normal", run, done,
 					  kt->ui ? kbdui_modal(kt->ui) : -1,
 					  // the aspect the layouts were opened at (kbdui_art_load reads the console's)
 					  (kt->ui ? kt->art.aspect : lg_console_aspect()) == LG_ASPECT_16X9 ? "16:9" : "4:3");
+	if (kt->ui && n < size)
+		n += status_wii_json(buf + n, size - n);
 	if (kt->ui && n < size) {
 		kbdui_strip_info s;
 
@@ -245,8 +299,8 @@ static u32 buttons(u32 bd) {
 	return in;
 }
 
-// The keyboard of the current type until it has gone. *next: it was closed
-// to open the next type (the PC asked, HBCB k).
+// The keyboard of the current field until it has gone. *next: it was closed
+// to open the next field (the PC asked, HBCB k).
 static void run_type(view *v, bool *next) {
 	*next = false;
 	while (kbdui_state(kt->ui) != KBDUI_HIDDEN_AFTER_DISAPPEAR) {
@@ -265,6 +319,13 @@ static void run_type(view *v, bool *next) {
 			*next = true;
 			kbdui_close(kt->ui, 0);
 		}
+		// As an app does while it shows a dialog of its own over the keyboard.
+		if (suspend_asked()) {
+			if (kbdui_suspended(kt->ui))
+				kbdui_resume(kt->ui);
+			else
+				kbdui_suspend(kt->ui, 1);
+		}
 		in.down = buttons(bd);
 		in.held = buttons(bh);   // A held on a strip arrow scrolls on
 		// The pointer in the layouts' units: the plane fills the picture.
@@ -279,16 +340,17 @@ static void run_type(view *v, bool *next) {
 	kbdui_stop(kt->ui);
 }
 
-// The keyboard, a type at a time, until it has gone; false if it does not start.
+// The keyboard, a field at a time, until it has gone; false if it does not start.
 static bool run_wii(void) {
 	view *v = NULL;
 	bool next = true;
 
 	while (next) {
-		const kbdtest_type *t = &types[kt->type];
-		kbdui_setting s = { .type = t->type, .initial = "", .limit = t->limit, .dicts = &kt->lex.set,
-							.dictionary = kt->dict, .learned = &kt->learned };
+		kbdui_setting s = { .initial = "", .hint = fields[kt->field].hint, .dicts = &kt->lex.set,
+							.memo = &kt->memo, .learned = &kt->learned };
 
+		kbdui_preset_set(&s, fields[kt->field].preset);
+		suspend_asked();   // an s sent while no keyboard was open does not suspend this one
 		if (kbdui_start(kt->ui, &s, now_ms()) != KBDUI_OK)
 			break;
 		if (!v) {
@@ -303,10 +365,9 @@ static bool run_wii(void) {
 		}
 		status_take();
 		run_type(v, &next);
-		if (kbdui_dictionary(kt->ui) >= 0)
-			kt->dict = kbdui_dictionary(kt->ui);   // the Menu saves this byte; the test keeps it while it is open
+		kbdui_memo_get(kt->ui, &kt->memo);   // what the user left, for the next keyboard (saved when the test closes)
 		if (next)
-			kt->type = (kt->type + 1) % TYPES;
+			kt->field = (kt->field + 1) % FIELDS;
 	}
 	if (!v)
 		return false;
@@ -323,6 +384,47 @@ static void drop_wii(void) {
 	}
 }
 
+// ---- This Wii's files ----
+
+// The learned words and the memo, from this Wii's files. Without a learned
+// file of its own, the shared one older HBCs wrote: its words go to this
+// Wii's file at the close (once; the shared file stays for the other Wiis).
+static void files_load(void) {
+	unsigned long id = title_get_device_id();
+	u8 b[KBDUI_MEMO_BYTES];
+	size_t n = 0;
+	FILE *f;
+
+	snprintf(kt->learned_path, sizeof(kt->learned_path), LEARNED_FMT, id);
+	snprintf(kt->memo_path, sizeof(kt->memo_path), MEMO_FMT, id);
+	if (kbd_learned_load_file(&kt->learned, kt->learned_path) != KBD_OK)
+		kt->learned_moved = kbd_learned_load_file(&kt->learned, LEARNED_SHARED) == KBD_OK && kt->learned.count;
+	kt->learned_clock = kt->learned.clock;
+	if ((f = fopen(kt->memo_path, "rb"))) {
+		n = fread(b, 1, sizeof(b), f);
+		fclose(f);
+	}
+	kbdui_memo_unpack(&kt->memo, b, n);   // the defaults without a file, or for one it cannot read
+	memcpy(kt->memo_saved, b, n);
+}
+
+// What changed, back to the card: the learned words when a word was learned
+// (or they came from the shared file), the memo when it is not the card's.
+// The memo is 8 bytes written in place: a write cut off reads back as the
+// defaults (kbdui_memo_unpack).
+static void files_save(void) {
+	u8 b[KBDUI_MEMO_BYTES];
+	FILE *f;
+
+	if (kt->learned_moved || kt->learned.clock != kt->learned_clock)
+		kbd_learned_save_file(&kt->learned, kt->learned_path);
+	kbdui_memo_pack(&kt->memo, b);
+	if (memcmp(b, kt->memo_saved, sizeof(b)) && (f = fopen(kt->memo_path, "wb"))) {
+		fwrite(b, 1, sizeof(b), f);
+		fclose(f);
+	}
+}
+
 // ---- The test ----
 
 void show_keyboard_test(void) {
@@ -331,9 +433,8 @@ void show_keyboard_test(void) {
 	kt = calloc(1, sizeof(*kt));
 	if (!kt)
 		return;
-	kbd_learned_load_file(&kt->learned, LEARNED_PATH);
+	files_load();
 	kbdui_lexicon_load(&kt->lex, DICT_DIR, &kt->learned);
-	kt->dict = KBDUI_DICT_DEFAULT;
 	if (kbdui_art_load(&kt->art, ASH_PATH, FONT_PATH) == KBDUI_OK && !(kt->ui = kbdui_new(&kt->art)))
 		kbdui_art_free(&kt->art);   // the art loaded, a layout did not open
 
@@ -351,7 +452,7 @@ void show_keyboard_test(void) {
 	view_show_logo(true);
 	view_show_avatar(true);
 
-	kbd_learned_save_file(&kt->learned, LEARNED_PATH);
+	files_save();
 	drop_wii();
 	kbdui_lexicon_free(&kt->lex);
 	free(kt);

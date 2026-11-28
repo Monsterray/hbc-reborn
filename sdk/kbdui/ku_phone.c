@@ -163,11 +163,14 @@ static void sync(kbdui *ui, int fresh) {
 			lg_text(l, fk->label, s);
 			lg_text_scale(l, fk->label, letters ? LETTERS_SCALE : 1.0f);
 		}
-		// A key that types goes to kbd_press; an action key goes through the config's checks (ku_core.c's act).
+		// A key that types goes to kbd_press; an action key goes through the config's checks (ku_core.c's act),
+		// and one whose action the field does not allow is not there (More, Eng).
 		if (keys[i].ch || keys[i].phone >= 0)
 			ku_button_add(ui, P, fk->pane, fk->kind, KU_PRESS_KEY, i);
-		else
+		else if (ku_action_allowed(ui, keys[i].act))
 			ku_button_add(ui, P, fk->pane, fk->kind, KU_PRESS_ACTION, keys[i].act);
+		else
+			lg_hide(l, fk->pane, 1);
 	}
 	for (i = 0; i < f->own_count; ++i)
 		ku_button_add(ui, P, f->own[i].pane, f->own[i].kind, KU_PRESS_ACTION, f->own[i].act);

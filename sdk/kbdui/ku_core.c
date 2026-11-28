@@ -56,6 +56,32 @@ int ku_part_shown(const kbdui *ui, int part) {
 	return !parts[part]->shown || parts[part]->shown(ui);
 }
 
+int ku_action_allowed(const kbdui *ui, kbd_action a) {
+	switch (a) {
+	case KBD_TO_QWERTY:
+		return (ui->cfg->boards & (1u << KBD_QWERTY)) != 0;
+	case KBD_TO_SYMBOLS:
+		return (ui->cfg->boards & (1u << KBD_SYMBOLS)) != 0;
+	case KBD_TO_PHONE:
+		return (ui->cfg->boards & (1u << KBD_PHONE)) != 0;
+	case KBD_TO_DIGITS:
+		return (ui->cfg->boards & (1u << KBD_DIGITS)) != 0;
+	case KBD_SHIFT:
+	case KBD_CAPS:
+		return !ui->cfg->digits;   // digits have no case (what they type is kbd_text.digits' to refuse)
+	case KBD_LANGUAGE:
+		return (ui->cfg->parts & (1u << KBDUI_PART_DICT)) != 0;
+	case KBD_PREDICT:
+		return ui->words;
+	default:
+		return 1;
+	}
+}
+
+int ku_pointing(const kbdui *ui) {
+	return ui->state != KBDUI_DISAPPEARING && !ui->suspended;
+}
+
 int ku_board_keys(const kbdui *ui, kbd_board b, const kbd_key **keys) {
 	return kbd_board_keys(b, kbd_layer(&ui->k), ui->k.page, keys);
 }
@@ -209,22 +235,11 @@ static int busy(const kbdui *ui, int p) {
 	return parts[p]->busy && ku_part_shown(ui, p) && parts[p]->busy(ui);
 }
 
-/* An action, within what the config allows: the boards it has, the rows. */
+/* An action, within what the config allows (ku_action_allowed) and the rows. */
 static int act(kbdui *ui, kbd_action a) {
-	static const struct {
-		kbd_action a;
-		kbd_board b;
-	} to[] = { { KBD_TO_QWERTY, KBD_QWERTY }, { KBD_TO_SYMBOLS, KBD_SYMBOLS }, { KBD_TO_PHONE, KBD_PHONE },
-			   { KBD_TO_DIGITS, KBD_DIGITS } };
-	int i;
-
-	for (i = 0; i < COUNT(to); ++i)
-		if (a == to[i].a && !(ui->cfg->boards & (1u << to[i].b)))
-			return KBD_EV_NONE;
-	if (a == KBD_ENTER && ui->k.multiline && ui->rows && lines(&ui->k.text) >= ui->rows)
+	if (!ku_action_allowed(ui, a))
 		return KBD_EV_NONE;
-	// Digits have no case (what they type is kbd_text.digits' to refuse).
-	if (ui->cfg->digits && (a == KBD_SHIFT || a == KBD_CAPS))
+	if (a == KBD_ENTER && ui->k.multiline && ui->rows && lines(&ui->k.text) >= ui->rows)
 		return KBD_EV_NONE;
 	// The Eng button: kbd does nothing with it, the dictionary dialog opens.
 	if (a == KBD_LANGUAGE)
@@ -296,6 +311,7 @@ int kbdui_start(kbdui *ui, const kbdui_setting *s, uint32_t now) {
 		[KBD_PHONE] = KBD_TO_PHONE, [KBD_DIGITS] = KBD_TO_DIGITS };
 	const kbdui_config *c = kbdui_config_of(s->type);
 	char initial[KU_TEXT_BYTES];
+	kbd_board first;
 	int i;
 
 	if (ui->state != KBDUI_HIDDEN && ui->state != KBDUI_HIDDEN_AFTER_DISAPPEAR)
@@ -305,24 +321,37 @@ int kbdui_start(kbdui *ui, const kbdui_setting *s, uint32_t now) {
 	for (i = 0; i < KBDUI_PARTS; ++i)
 		if ((c->parts & (1u << i)) && !ui->open[i])
 			return KBDUI_E_UNSUPPORTED;
-	ui->cfg = c;
+	// The field's own config: the type's, narrowed by the setting's boards and rules.
+	ku_config_narrow(&ui->conf, c, s);
+	c = ui->cfg = &ui->conf;
 	ui->set = *s;
 	ui->rows = s->rows ? s->rows : c->rows;
 	ui->now = now;
+	initial_text(s->hint ? s->hint : "", 0, 0, ui->hint, sizeof(ui->hint));
+	ku_memo_start(ui, s->memo);
 	// Words are predicted and learned only where the strip shows them, and never in a secret field.
 	ui->words = (c->parts & (1u << KBDUI_PART_STRIP)) && !c->secret;
-	ui->dict.cur = ku_dict_start(s->dicts, s->dictionary);
+	ui->dict.cur = ui->dict.at_start = ku_dict_start(s->dicts, ui->memo.dictionary);
 	ui->dict.phase = KU_DICT_CLOSED;
 	initial_text(s->initial ? s->initial : "", c->digits, s->limit, initial, sizeof(initial));
 	kbd_init(&ui->k, ui->text, sizeof(ui->text), initial,
 			 ui->words && ui->dict.cur >= 0 ? s->dicts->lex[ui->dict.cur] : NULL);
 	ui->k.learned = ui->words ? s->learned : NULL;
-	ui->k.learn = ui->words;
+	ui->k.learn = ui->words && !(s->rules & KBDUI_RULE_NO_LEARN);
 	ui->k.multiline = c->linefeed;
 	ui->k.text.max_chars = s->limit;
 	ui->k.text.digits = c->digits;
-	if (c->first != KBD_QWERTY)
-		kbd_do(&ui->k, to[c->first], now);
+	// The memo: prediction, the phone pad's tab and the symbols page (both kept while other boards show:
+	// KBD_TO_PHONE takes the tab's case), and the board a letter field opens on.
+	if (ku_memo_predicts(ui) && (ui->k.predict != 0) != (ui->memo.predict != 0))
+		kbd_do(&ui->k, KBD_PREDICT, now);
+	if (c->boards & (1u << KBD_PHONE))
+		ui->k.mode = ui->memo.mode;
+	if (c->boards & (1u << KBD_SYMBOLS))
+		ui->k.page = ui->memo.page;
+	first = c->board_switch && (c->boards & (1u << ui->memo.board)) ? ui->memo.board : c->first;
+	if (first != KBD_QWERTY)
+		kbd_do(&ui->k, to[first], now);
 
 	// Every run starts from rest: no animation, the first focus, the strip at its first word.
 	ku_stop_all(&ui->pl);
@@ -331,7 +360,8 @@ int kbdui_start(kbdui *ui, const kbdui_setting *s, uint32_t now) {
 			lg_anim_clear(&ui->lay[i]);
 			lg_draw_last_clear(&ui->lay[i]);
 		}
-	ui->under = c->first;
+	ui->under = first;
+	ui->suspended = 0;
 	ui->last_board = -1;
 	ui->focus = -1;
 	ui->focus_name[0] = 0;
@@ -347,15 +377,12 @@ int kbdui_start(kbdui *ui, const kbdui_setting *s, uint32_t now) {
 	return KBDUI_OK;
 }
 
-void kbdui_close(kbdui *ui, int ok) {
+/* What is pointed or pressed goes back to rest (cancelStateFocusIn), and the
+ * pane manager starts again: nothing is pointed, nothing on top. The next
+ * focus resolve that may point (ku_pointing) points the focus again. */
+static void release(kbdui *ui) {
 	int i;
 
-	if (ui->state != KBDUI_APPEARING && ui->state != KBDUI_VISIBLE)
-		return;
-	ui->ok = ok;
-	ui->state = KBDUI_DISAPPEARING;
-	// The Menu's onOK and onCancel (tiToolBar.cpp:195-215): what is pointed or pressed goes back
-	// (cancelStateFocusIn), and its pane manager starts again: nothing is pointed, nothing on top.
 	ku_panes_input(&ui->pl, KU_IN_CLOSE, ui->now);
 	for (i = 0; i < KBDUI_PARTS; ++i)
 		if (ui->open[i])
@@ -363,12 +390,47 @@ void kbdui_close(kbdui *ui, int ok) {
 	ui->pt_part = -1;
 	ui->pt_name[0] = 0;
 	ui->pt_tint = 0;
+	ui->pointer_seen = 0;
+}
+
+void kbdui_close(kbdui *ui, int ok) {
+	if (ui->state != KBDUI_APPEARING && ui->state != KBDUI_VISIBLE)
+		return;
+	ui->ok = ok;
+	ui->state = KBDUI_DISAPPEARING;
+	ui->suspended = 0;
+	// The Menu's onOK and onCancel (tiToolBar.cpp:195-215), and ok() and cancel()'s doSave.
+	release(ui);
+	ku_memo_take(ui);
 	transition(ui, ui->cfg->disappear);
 }
 
 void kbdui_stop(kbdui *ui) {
 	ku_stop_all(&ui->pl);
 	ui->state = KBDUI_HIDDEN;
+	ui->suspended = 0;
+}
+
+void kbdui_suspend(kbdui *ui, int hidden) {
+	if (ui->state != KBDUI_APPEARING && ui->state != KBDUI_VISIBLE)
+		return;
+	// The Menu's deactivate and sendRelease ("no pointer, no buttons": hover and drag end).
+	if (!ui->suspended)
+		release(ui);
+	ui->suspended = hidden ? KBDUI_SUSPENDED_HIDDEN : KBDUI_SUSPENDED;
+	refresh(ui);   // the focus's tint goes with it
+}
+
+void kbdui_resume(kbdui *ui) {
+	if (!ui->suspended)
+		return;
+	ui->suspended = 0;
+	if (ui->state == KBDUI_APPEARING || ui->state == KBDUI_VISIBLE)
+		refresh(ui);   // the focus pointed again
+}
+
+int kbdui_suspended(const kbdui *ui) {
+	return ui->suspended;
 }
 
 /* A point of the plane on the picture: the projection rect, which is the
@@ -411,6 +473,14 @@ int kbdui_update(kbdui *ui, const kbdui_input *in, uint32_t now) {
 	if (changed) {
 		refresh(ui);
 		out |= KBDUI_EV_CHANGED;
+	}
+	// Suspended: no input; only what goes on by itself (a multi-tap letter's time ends it).
+	if (ui->suspended) {
+		if (ev == KBD_EV_CHANGED) {
+			refresh(ui);
+			out |= KBDUI_EV_CHANGED;
+		}
+		return out;
 	}
 	dialog = ui->modal >= 0 && parts[ui->modal]->cancel ? parts[ui->modal] : NULL;
 
@@ -486,6 +556,10 @@ int kbdui_dictionary(const kbdui *ui) {
 	return ui->dict.cur;
 }
 
+const char *kbdui_hint(const kbdui *ui) {
+	return ui->state != KBDUI_HIDDEN && !ui->k.text.len ? ui->hint : "";
+}
+
 int kbdui_modal(const kbdui *ui) {
 	return ui->state == KBDUI_HIDDEN ? -1 : ui->modal;
 }
@@ -524,7 +598,8 @@ void kbdui_anims(const kbdui *ui, int *running, int *done) {
 int ku_draw_list(kbdui *ui, ku_op *ops, int max) {
 	int i, n = 0;
 
-	if (ui->state == KBDUI_HIDDEN || ui->state == KBDUI_HIDDEN_AFTER_DISAPPEAR)
+	if (ui->state == KBDUI_HIDDEN || ui->state == KBDUI_HIDDEN_AFTER_DISAPPEAR ||
+		ui->suspended == KBDUI_SUSPENDED_HIDDEN)
 		return 0;
 	for (i = 0; i < COUNT(draw_order) && n < max; ++i) {
 		int p = draw_order[i];

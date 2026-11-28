@@ -47,11 +47,11 @@ MENU_U8 = os.environ.get("LYTGX_MENU_U8")
 REAL = unittest.skipUnless(MENU_U8 and os.path.exists(MENU_U8), "LYTGX_MENU_U8 not set")
 
 # The library's pure files: everything but ku_gx.c and ku_files.c (libogc).
-PURE = ["ku_core", "ku_config", "ku_anim", "ku_focus", "ku_place", "ku_bg", "ku_textbox", "ku_qwerty", "ku_phone",
+PURE = ["ku_core", "ku_config", "ku_memo", "ku_anim", "ku_focus", "ku_place", "ku_bg", "ku_textbox", "ku_qwerty", "ku_phone",
         "ku_symbols", "ku_strip", "ku_toolbar", "ku_numbox", "ku_dict"]
 LAYOUTS = ["fs_VK_bg_a", "fs_VK_textBox_a", "fs_VK_ascii_keytop_a", "fs_VK_cellPhone_a", "fs_signWindow_a",
            "fs_VK_predictInput_a", "fs_VK_toolbar_a", "fs_prdicSelWidw_a", "fs_VK_textBox_b"]
-PART_QWERTY, PART_SYMBOLS, PART_TOOLBAR, PART_DICT, PART_NUMBOX = 2, 4, 6, 7, 8   # KBDUI_PART_*
+PART_TEXTBOX, PART_QWERTY, PART_SYMBOLS, PART_TOOLBAR, PART_DICT, PART_NUMBOX = 1, 2, 4, 6, 7, 8   # KBDUI_PART_*
 
 # The dictionaries (KBDUI_DICT_*): the US group's three, then the EU group's six; their toggles in
 # fs_prdicSelWidw_a and what the toggles say.
@@ -74,6 +74,11 @@ DELETE_XY, QUIT_XY, OK_XY = (264, -41), (-195, 185), (198, 185)
 DIGIT_PANE = {d: f"W_CPkey_{d - 1:02d}" for d in range(1, 10)}
 DIGIT_PANE[0] = "W_CPkey_10"
 TYPES = {"letter": 0, "normal": 1, "numeric": 2, "pin": 3}
+PRESETS = {"text": 0, "mii_name": 1, "wii_number": 2, "pin": 3}   # KBDUI_PRESET_*
+RULE_NO_PREDICT, RULE_NO_LEARN, RULE_SECRET = 1, 2, 4               # KBDUI_RULE_*
+QWERTY, SYMBOLS, PHONE, DIGITS = 0, 1, 2, 3                         # kbd_board
+# The small layouts' keys (status units, y down): w right of the first focus q, the toolbar's OK.
+SMALL_W, SMALL_OK = "p:0:0", "p:20:185"
 
 # The buttons tests/wii/wii_kbdtest.py steers to on each screen, with the point it steers toward (status units,
 # y down): its constants where it names them, else the places its main() gives inline.
@@ -483,8 +488,9 @@ class KbduiTest(unittest.TestCase):
                      *(f"W_CPkey_{i:02d}" for i in range(9))):
             self.assertIn(name, panes)
         for name in ("W_ChngTag_00", "W_prdcModeBT_EU", "W_othersBT_EU", "W_CPkey_LF", "W_CPkey_09", "W_CPkey_11",
-                     "P_kyChng_QWERTY", "P_keyChange", "P_sprtBarKOR_00", "T_title_text", "P_txtScrll_UP"):
+                     "P_kyChng_QWERTY", "P_keyChange", "P_sprtBarKOR_00", "T_title_textJPN", "P_txtScrll_UP"):
             self.assertNotIn(name, panes)
+        self.assertEqual(panes["T_title_text"]["text"], "", "the title holds the hint, and there is none")
         self.assertEqual((panes["T_BT_cancel"]["text"], panes["T_BT_confirm"]["text"]), ("Quit", "OK"))
         self.assertEqual([panes[f"T_CPkey_{i:02d}"]["text"] for i in (0, 1, 2, 3, 4, 5, 6, 7, 8, 10)],
                          list("1234567890"))
@@ -586,6 +592,199 @@ class KbduiTest(unittest.TestCase):
                   "wait:20"]
         for d in range(3, 9):
             self.assertEqual(self.text_of(PART_DICT, f"T_PRDC_{DICTS[d]}", *tokens), CAPTIONS[d])
+
+    # ---- the caller's settings: the hint, suspend, presets and rules, the memo ----
+
+    def lines(self, arc, word, *tokens):
+        """What kbdui_host prints after `word` ("hint", "memo", "suspended", ...) for the tokens, in order."""
+        out = self.host("run", arc, *tokens).splitlines()
+        return [line[len(word) + 1:] for line in out if line.startswith(word + " ")]
+
+    # q, then w, then OK: a word the keyboard learns where it learns.
+    TYPE_QW_OK = ("a", SMALL_W, "a", SMALL_OK, "a", "wait:20")
+
+    def test_hint_while_the_text_is_empty(self):
+        """The setting's hint shows while the text is empty (kbdui_hint): a letter takes it away, deleting it brings
+        it back; an initial text hides it; a start without one has none, and a hidden keyboard shows none."""
+        normal = f"start:{TYPES['normal']}"
+        got = self.lines(self.small, "hint", "hint:Type here", normal, "wait:20", "hint", "a", "hint", "b", "hint",
+                         "close", "wait:20", "stop", "hint")
+        self.assertEqual(got, ['"Type here"', '""', '"Type here"', '""'])
+        self.assertEqual(self.lines(self.small, "hint", "hint:Type here", f"{normal}:0:ab", "wait:20", "hint"), ['""'])
+        self.assertEqual(self.lines(self.small, "hint", normal, "wait:20", "hint"), ['""'])
+
+    @REAL
+    def test_real_hint_in_the_title(self):
+        """On the Wii's files the hint is the box's title text (T_title_text, the file's grey, over the text's place):
+        the letter box's from the start, cleared by a key; the number box's for a Wii number (its title group is at
+        alpha 0 in the file, drawn here as the Menu shows it), cleared by a digit."""
+        tokens = ["hint:Type here", f"start:{TYPES['normal']}", "wait:20"]
+        self.assertEqual(self.text_of_arc(MENU_U8, PART_TEXTBOX, "T_title_text", *tokens), "Type here")
+        self.assertEqual(self.text_of_arc(MENU_U8, PART_TEXTBOX, "T_title_text", *tokens, "a"), "")
+        start = ["hint:Wii Number", f"preset:{PRESETS['wii_number']}", "wait:20"]
+        title = [it for it in self.run_kbd(MENU_U8, *start, "scene")[-1]["scene"] if it["pane"] == "T_title_text"]
+        self.assertEqual([(it["part"], it["text"]) for it in title], [("numbox", "Wii Number")])
+        self.assertGreater(title[0]["alpha"], 0.9)
+        title = [it for it in self.run_kbd(MENU_U8, *start, *self.digits("1"), "scene")[-1]["scene"]
+                 if it["pane"] == "T_title_text"]
+        self.assertEqual([it["text"] for it in title], [""])
+
+    def test_suspend_takes_no_input(self):
+        """kbdui_suspend: the D-pad, A and the pointer do nothing; resume takes input with the focus and the text as
+        they were. Only an open keyboard is suspended, and a close ends it."""
+        out = self.host("run", self.small, f"start:{TYPES['normal']}", "wait:20", "r", "a", "suspend:1", "l", "a",
+                        "p:-40:40", "wait:20", "resume", "a").splitlines()
+        got =[(m.group(1), m.group(2)) for m in (re.search(r"focus (\S+) .* text \"(.*)\" cands", line)
+                                                  for line in out if " -> " in line) if m]
+        # start, wait, r, a | suspend, l, a, p, wait | resume, a
+        self.assertEqual(got[3:9], [("P_key_12", "w")] * 6, "nothing moves or types while suspended")
+        self.assertEqual(got[-1], ("P_key_12", "ww"), "resumed: A types the focused key again")
+        self.assertEqual([line for line in out if line.startswith("suspended ")], ["suspended 2", "suspended 0"])
+        self.assertEqual(self.lines(self.small, "suspended", "suspend:0", f"start:{TYPES['normal']}", "wait:20",
+                                    "suspend:0", "close", "resume"), ["0", "1", "0"])
+
+    @REAL
+    def test_real_suspend_keeps_the_keyboard(self):
+        """On the Wii's files: the pointed key goes back to rest when the keyboard is suspended (the Menu's
+        sendRelease) and is pointed again at resume; suspended hidden, nothing is drawn, and resumed, all of it again;
+        the board, the symbols page and the text stay as they were."""
+        start = [f"start:{TYPES['normal']}", "wait:20"]
+        drawn = self.lines(MENU_U8, "scene", *start, "scene", "suspend:0", "scene", "suspend:1", "scene", "resume",
+                           "scene")
+        self.assertEqual(drawn[2], "0", "hidden")
+        self.assertEqual({drawn[0], drawn[1], drawn[3]}, {drawn[0]}, "suspended but shown, and resumed: as before")
+        self.assertGreater(int(drawn[0]), 0)
+        k15 = f"st:{PART_QWERTY}:P_key_15"
+        got = self.real_states("wait:20", "p:-60:-15", "wait:300", k15, "suspend:0", k15, "wait:300", k15, "resume",
+                               k15, "wait:300", k15)
+        self.assertEqual([s for _, s in got], ["roll_over", "focus_out", "normal", "focus_in", "roll_over"])
+        s = self.real("p:-60:-15", "a", "p:186:129", "a", "wait:300", "p:-107:168", "a", "wait:300", "suspend:1",
+                      "a", "u", "wait:300", "resume", "wait:300")
+        before, after = s[9], s[-1]   # after the next arrow's press; after the resume
+        self.assertEqual((before["board"], before["page"], before["text"]), (SYMBOLS, 1, "t"))
+        for key in ("board", "page", "text", "focus", "modal"):
+            self.assertEqual(after[key], before[key], key)
+
+    def test_preset_mii_name(self):
+        """KBDUI_PRESET_MII_NAME: one line of 10 characters with no prediction: no strip, nothing learned (where the
+        text preset learns the word)."""
+        mii = f"preset:{PRESETS['mii_name']}"
+        s = self.run_kbd(self.small, f"{mii}:abcdefghijklm", "wait:20")
+        self.assertEqual(s[-1]["text"], "abcdefghij")
+        self.assertEqual(self.lines(self.small, "strip", mii, "wait:20", "strip"), ["-"])
+        self.assertEqual(self.lines(self.small, "learned", mii, "wait:20", *self.TYPE_QW_OK, "learned"), ["4"])
+        self.assertEqual(self.lines(self.small, "learned", f"preset:{PRESETS['text']}", "wait:20", *self.TYPE_QW_OK,
+                                    "learned"), ["5"])
+        self.assertEqual(self.lines(self.small, "strip", f"preset:{PRESETS['text']}", "wait:20", "strip")[0][:5],
+                         "count")
+
+    @REAL
+    def test_real_preset_mii_name_buttons(self):
+        """A Mii's name on the Wii's files: no Eng button on QWERTY nor the phone pad, no strip drawn; the board switch
+        and the symbols stay."""
+        mii = f"preset:{PRESETS['mii_name']}"
+        qwerty = self.nav(MENU_U8, mii, "wait:20")
+        phone = self.nav(MENU_U8, mii, "wait:20", "p:32:184", "a", "wait:300")
+        self.assertNotIn("W_USEU_prdc_lang", qwerty)
+        self.assertNotIn("W_prdcModeBT_EU", phone)
+        for name in ("W_USEU_Chng_sign", "P_kyChng_CP", "P_kyChng_QWERTY"):
+            self.assertIn(name, qwerty)
+        self.assertIn("W_othersBT_EU", phone)
+        scene = self.run_kbd(MENU_U8, mii, "wait:20", "scene")[-1]["scene"]
+        self.assertNotIn("strip", {it["part"] for it in scene})
+
+    def test_rules(self):
+        """A setting's rules narrow its type: NO_LEARN predicts (the strip) but learns nothing; SECRET predicts
+        nothing either."""
+        normal = f"start:{TYPES['normal']}"
+        self.assertEqual(self.lines(self.small, "learned", f"rules:{RULE_NO_LEARN}:0", normal, "wait:20",
+                                    *self.TYPE_QW_OK, "learned"), ["4"])
+        self.assertEqual(self.lines(self.small, "strip", f"rules:{RULE_NO_LEARN}:0", normal, "wait:20", "strip")[0][:5],
+                         "count")
+        secret = [f"rules:{RULE_SECRET}:0", normal, "wait:20"]
+        self.assertEqual(self.lines(self.small, "strip", *secret, "strip"), ["-"])
+        self.assertEqual(self.lines(self.small, "learned", *secret, *self.TYPE_QW_OK, "learned"), ["4"])
+        self.assertEqual(self.run_kbd(self.small, *secret, "a")[-1]["text"], "q", "the text is the letters")
+
+    @REAL
+    def test_real_rules(self):
+        """SECRET masks a letter field's text and has no Eng button; boards QWERTY and symbols alone leave out the
+        board switch, the phone pad's place does nothing, and a memo on the phone pad opens QWERTY and stays."""
+        secret = [f"rules:{RULE_SECRET}:0", f"start:{TYPES['normal']}", "wait:20"]
+        self.assertEqual(self.text_of_arc(MENU_U8, PART_TEXTBOX, "T_2l_TextBox", *secret, "p:-60:-15", "a", "a"),
+                         "**")
+        self.assertNotIn("W_USEU_prdc_lang", self.nav(MENU_U8, *secret))
+        boards = [f"rules:0:{1 << QWERTY | 1 << SYMBOLS}", f"memo:-1:1:0:{PHONE}:0", f"start:{TYPES['normal']}",
+                  "wait:20"]
+        graph = self.nav(MENU_U8, *boards)
+        self.assertFalse({"P_kyChng_CP", "P_kyChng_QWERTY"} & set(graph), "no board switch")
+        self.assertIn("W_USEU_Chng_sign", graph)
+        s = self.run_kbd(MENU_U8, *boards, "p:32:184", "a")
+        self.assertEqual([x["board"] for x in s], [QWERTY] * len(s))
+        self.assertEqual(self.lines(MENU_U8, "memo", *boards, "close", "memo"), [f"-1 1 0 {PHONE} 0"],
+                         "a field that cannot show the phone pad leaves the memo's board")
+
+    def test_memo_opens_where_the_user_left_it(self):
+        """A letter field starts on the memo's board, phone pad tab and symbols page; Cancel takes the memo as the user
+        left it (a tab picked with +), and the next start opens there."""
+        normal = f"start:{TYPES['normal']}"
+        s = self.run_kbd(self.small, f"memo:-1:1:3:{PHONE}:2", normal, "wait:20", "+", "close", "wait:20")
+        self.assertEqual((s[1]["board"], s[1]["mode"], s[1]["page"]), (PHONE, 2, 3))
+        self.assertEqual(s[2]["mode"], 0)
+        tokens = [f"memo:-1:1:3:{PHONE}:2", normal, "wait:20", "+", "close", "wait:20"]
+        self.assertEqual(self.lines(self.small, "memo", *tokens, "memo"), [f"-1 1 3 {PHONE} 0"], "Cancel takes it too")
+        s = self.run_kbd(self.small, *tokens, "memo:get", "stop", normal, "wait:20")
+        self.assertEqual((s[-1]["board"], s[-1]["mode"], s[-1]["page"]), (PHONE, 0, 3))
+        self.assertEqual(self.lines(self.small, "memo", normal, "wait:20", "close", "memo"), [f"-1 1 0 {QWERTY} 0"],
+                         "no memo: the defaults, and nothing changed")
+
+    def test_memo_number_entry_changes_nothing(self):
+        """The number entry and the PIN open on the digits whatever the memo says, and leave it as it was."""
+        memo = f"memo:-1:0:5:{PHONE}:3"
+        for kind in ("numeric", "pin"):
+            s = self.run_kbd(self.small, memo, f"start:{TYPES[kind]}:4", "wait:20", *self.digits("12"), "close",
+                             "wait:20")
+            self.assertEqual(s[1]["board"], DIGITS, kind)
+            self.assertEqual(self.lines(self.small, "memo", memo, f"start:{TYPES[kind]}:4", "wait:20",
+                                        *self.digits("12"), "close", "memo"), [f"-1 0 5 {PHONE} 3"], kind)
+
+    def test_memo_prediction_and_dictionary(self):
+        """Prediction is the memo's where the dictionary has a word list, and the memo takes the user's 2; without a
+        word list it keeps the memo's. The dictionary changes only when the user picks another in the dialog: a memo
+        on the console's goes on following it; a field without prediction (a Mii's name) keeps both."""
+        normal = f"start:{TYPES['normal']}"
+        lists = f"dicts:0:{0b011}:-1"
+        s = self.run_kbd(self.small, lists, normal, "wait:20", "2")
+        self.assertEqual((s[1]["predict"], s[2]["predict"]), (1, 0))
+        self.assertEqual(self.lines(self.small, "memo", lists, normal, "wait:20", "2", "close", "memo"),
+                         [f"-1 0 0 {QWERTY} 0"])
+        self.assertEqual(self.run_kbd(self.small, lists, f"memo:-1:0:0:{QWERTY}:0", normal, "wait:20")[1]["predict"], 0)
+        self.assertEqual(self.lines(self.small, "memo", "dicts:0:0:-1", normal, "wait:20", "2", "close", "memo"),
+                         [f"-1 1 0 {QWERTY} 0"], "no word list: the memo's prediction stays")
+        pick_french = [f"p:{ENG_XY[0]}:{ENG_XY[1]}", "a", "wait:20", "r", "a", "wait:20"]
+        self.assertEqual(self.lines(self.small, "memo", lists, normal, "wait:20", *pick_french, "close", "memo"),
+                         [f"1 1 0 {QWERTY} 0"])
+        pick_english = [f"p:{ENG_XY[0]}:{ENG_XY[1]}", "a", "wait:20", "l", "a", "wait:20"]
+        self.assertEqual(self.lines(self.small, "memo", lists, normal, "wait:20", *pick_french, *pick_english, "close",
+                                    "memo"), [f"-1 1 0 {QWERTY} 0"], "English picked back: the console's still")
+        mii = f"preset:{PRESETS['mii_name']}"
+        self.assertEqual(self.lines(self.small, "memo", f"dicts:0:{0b011}:1", f"memo:1:0:0:{QWERTY}:0", mii,
+                                    "wait:20", "close", "memo"), [f"1 0 0 {QWERTY} 0"])
+
+    def test_memo_bytes(self):
+        """kbdui_memo_pack and unpack: revision 1, the dictionary (0xFF for the console's), prediction, the page, the
+        board and the mode, two zeros. A short blob, another revision, a value out of range or a non-zero pad gives
+        -1, with the defaults for what it could not read; packing writes only good values."""
+        cases = {"0103010402010000": ["0 3 1 4 2 1", "0103010402010000"],
+                 "01ff000000000000": ["0 -1 0 0 0 0", "01ff000000000000"],
+                 "0203010402010000": ["-1 -1 1 0 0 0", "01ff010000000000"],
+                 "010301": ["-1 -1 1 0 0 0", "01ff010000000000"],
+                 "0103012002010000": ["-1 3 1 0 2 1", "0103010002010000"],
+                 "0103010401010000": ["-1 3 1 4 0 1", "0103010400010000"],
+                 "0103010402010001": ["-1 3 1 4 2 1", "0103010402010000"]}
+        for blob, (unpacked, packed) in cases.items():
+            out = self.host("run", self.small, f"pack:{blob}").splitlines()
+            self.assertEqual(out, [f"unpack {unpacked}", f"pack {packed}"], blob)
 
     # ---- the real keyboard ----
 

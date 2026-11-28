@@ -81,8 +81,13 @@ static void sync(kbdui *ui, int fresh) {
 		lg_tint(l, "P_key_SHIFT", KU_LIT_TINT);
 	if (ui->k.caps)
 		lg_tint(l, "P_key_CAPS", KU_LIT_TINT);
+	// A button whose action the field does not allow is not there (More without the symbols, Eng without
+	// prediction).
 	for (i = 0; i < (int) (sizeof(own) / sizeof(own[0])); ++i)
-		ku_button_add(ui, P, own[i].pane, KU_K_QWERTY_FN, KU_PRESS_ACTION, own[i].act);
+		if (ku_action_allowed(ui, own[i].act))
+			ku_button_add(ui, P, own[i].pane, KU_K_QWERTY_FN, KU_PRESS_ACTION, own[i].act);
+		else
+			lg_hide(l, own[i].pane, 1);
 }
 
 const ku_part ku_part_qwerty = {

@@ -10,9 +10,13 @@ void show_keyboard_test(void);
 
 // The PC asks for it (HBCB k, `hbc.py buttons k`); main.c opens it from the
 // app list. Asking clears it. Asked while the test is open (the Wii Menu's
-// look), it opens the next keyboard type: letters, number entry, PIN.
+// look), it opens the next field: letters, a Wii number, the PIN, a Mii name.
 void kbdtest_ask(void);
 bool kbdtest_asked(void);
+
+// HBCB s (`hbc.py buttons s`) while the Wii look's keyboard is open: it is
+// suspended and hidden (kbdui_suspend), as under an app's dialog, or resumed.
+void kbdtest_ask_suspend(void);
 
 // For HBCS: ,"keyboard":{...}: the text, the candidates, the board, the type.
 int kbdtest_status_json(char *buf, int size);
