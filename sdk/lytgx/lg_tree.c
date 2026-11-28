@@ -3,7 +3,7 @@
  *
  * Each pane's position is relative to its parent's origin point, scaled and
  * turned by the parent: world = parent * T(x, -y) * Rz * S, an affine with
- * y down. The pane's own rectangle starts at that point and extends by its
+ * y down. S carries the widescreen rule's factors (lg_set_aspect). The pane's own rectangle starts at that point and extends by its
  * origin setting: x by origin % 3 (left, centre, right), y by origin / 3
  * (top, centre, bottom).
  */
@@ -38,9 +38,23 @@ static void place(lg_layout *l, lg_pane *q) {
 	float tx = pv(q, 0, q->p.trans[0]), ty = pv(q, 1, q->p.trans[1]);
 	float rad = pv(q, 5, q->p.rot[2]) * 3.14159265f / 180.0f, c = cosf(rad), s = sinf(rad);
 	float sx = pv(q, 6, q->p.scale[0]), sy = pv(q, 7, q->p.scale[1]);
-	float loc[6] = { c * sx, s * sy, tx, -s * sx, c * sy, -ty };
 	float alpha = q->p.alpha / 255.0f;
+	float loc[6];
 	int k, ch;
+
+	/* The widescreen rule (lg_set_aspect): the root stretched, a flagged pane's
+	 * own scale (the file's or the animation's) times the inverse, before its
+	 * rotation, as nw4r::lyt::Pane::CalculateMtx does. */
+	if (!parent)
+		sx *= l->stretch;
+	if (q->p.flags & LG_PANE_LOCATION_ADJUST)
+		sx /= l->stretch;
+	loc[0] = c * sx;
+	loc[1] = s * sy;
+	loc[2] = tx;
+	loc[3] = -s * sx;
+	loc[4] = c * sy;
+	loc[5] = -ty;
 
 	concat(parent ? parent->m : identity, loc, q->m);
 	q->size[0] = pv(q, 8, q->p.size[0]);
@@ -77,6 +91,8 @@ int lg_open(lg_layout *l, const wf_u8 *arc, const char *name, int opaque) {
 	memset(l, 0, sizeof(*l));
 	l->arc = arc;
 	l->opaque = opaque;
+	l->aspect = LG_ASPECT_4X3;
+	l->stretch = lg_stretch(LG_ASPECT_4X3);
 	snprintf(path, sizeof(path), "arc/blyt/%s.brlyt", name);
 	if ((r = wf_u8_find(arc, path, &d, &n)) != WF_OK || (r = wf_lyt_open(&l->lyt, d, n)) != WF_OK)
 		return r;
@@ -153,6 +169,22 @@ void lg_relayout(lg_layout *l) {
 	for (i = 0; i < l->count; ++i)
 		place(l, &l->pane[i]);
 	l->dirty = 0;
+}
+
+/* ---- Widescreen ---- */
+
+float lg_screen_width(lg_aspect a) {
+	return a == LG_ASPECT_16X9 ? LG_SCREEN_W_16X9 : LG_SCREEN_W_4X3;
+}
+
+float lg_stretch(lg_aspect a) {
+	return lg_screen_width(a) / LG_SCREEN_W_4X3;
+}
+
+void lg_set_aspect(lg_layout *l, lg_aspect a) {
+	l->aspect = a == LG_ASPECT_16X9 ? LG_ASPECT_16X9 : LG_ASPECT_4X3;
+	l->stretch = lg_stretch(l->aspect);
+	lg_relayout(l);
 }
 
 int lg_material_colours(const lg_layout *l, const lg_pane *p, int mat, int16_t c0[4], int16_t c1[4]) {
@@ -367,7 +399,7 @@ void lg_visit(lg_layout *l, void (*fn)(void *ctx, lg_layout *l, lg_pane *p), voi
 					continue;
 				skip = -1;
 			}
-			if (!(p->p.flags & 1) || p->hide || (p->an && p->an->vis == 0) || p->alpha <= 0) {
+			if (!(p->p.flags & LG_PANE_VISIBLE) || p->hide || (p->an && p->an->vis == 0) || p->alpha <= 0) {
 				skip = p->p.depth;
 				continue;
 			}

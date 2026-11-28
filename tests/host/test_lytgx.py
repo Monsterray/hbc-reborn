@@ -82,6 +82,79 @@ class LytgxTest(unittest.TestCase):
         self.assertEqual(self.run_host("hit", self.arc, "t", "P_pic", 0, 1).split(), ["1"])
         self.assertEqual(self.run_host("hit", self.arc, "t", "nope", 0, 0).split(), ["-1"])
 
+    # ---- the widescreen rule (lg_set_aspect) ----
+
+    STRETCH = 832 / 608   # the root's X scale at 16:9: the 16:9 projection's width over the 4:3 one's
+
+    @staticmethod
+    def adjust_layout():
+        """Under the root: N_plain at x 100 (not flagged), P_adj at x 100 (flagged, 0x04), and the flagged group
+        N_adj at x -100 holding T_in (not flagged, 8 right of it) and P_twice (flagged again); each 100 x 10, the
+        last two 40 x 10."""
+        pas, pae = b"pas1" + struct.pack(">I", 8), b"pae1" + struct.pack(">I", 8)
+        pane = test_wiifmt.pane
+        secs = [b"lyt1" + struct.pack(">IB3xff", 20, 1, 608.0, 456.0), pane(b"pan1", "RootPane", size=(608.0, 456.0)), pas,
+                pane(b"pan1", "N_plain", at=(100.0, 0.0), size=(100.0, 10.0)),
+                pane(b"pan1", "P_adj", flags=5, at=(100.0, 0.0), size=(100.0, 10.0)),
+                pane(b"pan1", "N_adj", flags=5, at=(-100.0, 0.0), size=(100.0, 10.0)), pas,
+                pane(b"pan1", "T_in", at=(8.0, 0.0), size=(40.0, 10.0)),
+                pane(b"pan1", "P_twice", flags=5, size=(40.0, 10.0)), pae, pae]
+        out = b"RLYT" + struct.pack(">HHIHH", 0xFEFF, 8, 0, 16, len(secs)) + b"".join(secs)
+        return out[:8] + struct.pack(">I", len(out)) + out[12:]
+
+    def adjust_rects(self, *args):
+        arc = self.dir / "adjust.u8"
+        arc.write_bytes(test_wiifmt.u8({"arc/blyt/adjust.brlyt": self.adjust_layout()}))
+        out = self.run_host(*args[:-1], "rect", arc, "adjust", *args[-1])
+        return {line.split()[0]: tuple(map(float, line.split()[1:])) for line in out.splitlines()}
+
+    def test_widescreen_rule(self):
+        """4:3 is the file. At 16:9 the root is stretched 832 / 608 across: the screen is 832 wide, a plain pane
+        and its position stretch; a flagged pane keeps its file width on the screen at its stretched position, and
+        so does what is under it (T_in, though its offset in the group is the file's); a flagged pane under a
+        flagged pane is narrowed again (P_twice), as in NW4R. Heights never change."""
+        names = ["RootPane", "N_plain", "P_adj", "N_adj", "T_in", "P_twice"]
+        r = self.adjust_rects(names)
+        for name, w in zip(names, (608, 100, 100, 100, 40, 40)):
+            self.assertEqual(r[name][2:], (w, 10.0 if name != "RootPane" else 456.0), name)
+        r = self.adjust_rects("--16x9", names)
+        s = self.STRETCH
+        want = {"RootPane": (0, 832), "N_plain": (100 * s, 100 * s), "P_adj": (100 * s, 100),
+                "N_adj": (-100 * s, 100), "T_in": (-100 * s + 8, 40), "P_twice": (-100 * s, 40 / s)}
+        for name, (cx, w) in want.items():
+            self.assertAlmostEqual(r[name][0] + r[name][2] / 2, cx, 2, name)
+            self.assertAlmostEqual(r[name][2], w, 2, name)
+            self.assertEqual(r[name][3], 456.0 if name == "RootPane" else 10.0, name)
+
+    def test_widescreen_hit(self):
+        """Hit tests are on the screen after the rule: P_adj (100 wide at x 136.8) takes x 180 but not 190 at 16:9,
+        where N_plain (136.8 wide) takes both."""
+        arc = self.dir / "adjust.u8"
+        arc.write_bytes(test_wiifmt.u8({"arc/blyt/adjust.brlyt": self.adjust_layout()}))
+        for x, adj, plain in ((180, "1", "1"), (190, "0", "1")):
+            self.assertEqual(self.run_host("--16x9", "hit", arc, "adjust", "P_adj", x, 0).split(), [adj], x)
+            self.assertEqual(self.run_host("--16x9", "hit", arc, "adjust", "N_plain", x, 0).split(), [plain], x)
+
+    @unittest.skipUnless(MENU_U8 and os.path.exists(MENU_U8), "LYTGX_MENU_U8 not set")
+    def test_real_widescreen_panes(self):
+        """The Wii's files at 16:9, on the screen (832 wide): the panes the files flag keep the file's width (the
+        number box's frame 504, the toolbar's plates 172 and hit panes, a key's letter's box 40); the key plates
+        and the toolbar's back stretch with the screen."""
+        def rects(lay, names, wide):
+            out = self.run_host(*(["--16x9"] if wide else []), "krect", MENU_U8, lay, *names)
+            return {line.split()[0]: tuple(map(float, line.split()[1:])) for line in out.splitlines()}
+
+        s = self.STRETCH
+        cases = [("fs_VK_textBox_b", "W_TextBox_00", True), ("fs_VK_toolbar_a", "P_BT_cancel", True),
+                 ("fs_VK_toolbar_a", "B_BT_cancel", True), ("fs_VK_ascii_keytop_a", "T_key_11", True),
+                 ("fs_VK_ascii_keytop_a", "P_key_11", False), ("fs_VK_toolbar_a", "P_toolbar_back", False),
+                 ("fs_VK_textBox_b", "RootPane", False)]
+        for lay, name, flagged in cases:
+            w4 = rects(lay, [name], False)[name][2]
+            w16 = rects(lay, [name], True)[name][2]
+            self.assertAlmostEqual(w16, w4 if flagged else w4 * s, 2, name)
+        self.assertEqual(rects("fs_VK_textBox_b", ["W_TextBox_00"], True)["W_TextBox_00"][2], 504.0)
+
     def test_text_and_override(self):
         out = subprocess.run([str(self.exe), "text", str(self.arc), "t", "T_text"], capture_output=True, timeout=60)
         self.assertEqual(out.stdout.decode("utf-8").strip(), "Hié")

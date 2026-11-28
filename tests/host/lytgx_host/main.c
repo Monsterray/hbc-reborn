@@ -6,7 +6,8 @@
 //   lytgx_host anim ARC LAYOUT ANIM ONLY|- FRAME PANE...   the panes with that frame of the animation shown
 //   lytgx_host tex  ARC LAYOUT              each texture: "name ok|missing|misaligned"
 //   lytgx_host shade ARC LAYOUT PANE ANIM|- FRAME TX TY   the pane's material colours and one texel of its texture through stage 0
-// ARC is an unpacked U8 archive. Exit 2 with no arguments.
+// ARC is an unpacked U8 archive. A first argument --16x9 lays the layout out for a 16:9 console
+// (lg_set_aspect) before the command. Exit 2 with no arguments.
 
 #include <stdint.h>
 #include <stdio.h>
@@ -39,8 +40,14 @@ int main(int argc, char **argv) {
 	uint8_t *d;
 	wf_u8 arc;
 	lg_layout l;
+	lg_aspect aspect = LG_ASPECT_4X3;
 	int i, r;
 
+	if (argc > 1 && !strcmp(argv[1], "--16x9")) {
+		aspect = LG_ASPECT_16X9;
+		--argc;
+		++argv;
+	}
 	if (argc < 4)
 		return 2;
 	if (!(d = slurp(argv[2], &n)) || wf_u8_open(&arc, d, n) != WF_OK) {
@@ -51,6 +58,7 @@ int main(int argc, char **argv) {
 		printf("error lg_open %d\n", r);
 		return 1;
 	}
+	lg_set_aspect(&l, aspect);
 	if (!strcmp(argv[1], "all") || !strcmp(argv[1], "opaque")) {
 		for (i = 0; i < l.count; ++i) {
 			lg_rect rc = lg_pane_rect(&l.pane[i]);

@@ -78,6 +78,10 @@ static void tev_out(int stage) {
 	GX_SetTevAlphaOp(stage, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
 }
 
+lg_aspect lg_console_aspect(void) {
+	return CONF_GetAspectRatio() == CONF_ASPECT_16_9 ? LG_ASPECT_16X9 : LG_ASPECT_4X3;
+}
+
 void lg_begin(const lg_view *v) {
 	Mtx44 p;
 	Mtx m;

@@ -16,7 +16,8 @@
  * Coordinates are the layout's: the origin in the middle, x to the right,
  * and (unlike the file, which has y up) y DOWN; a 608x456 layout spans
  * -304..304 by -228..228. A pane's world rectangle (lg_pane_rect) is in the
- * same units; so are the hit tests.
+ * same units; so are the hit tests. On a 16:9 console the Wii Menu widens
+ * that plane (lg_set_aspect): the world is then the 16:9 screen's units.
  *
  * The caller owns the buffers: the archive (wf_u8 over a memalign(32)'d,
  * DCFlushRange'd copy of the unpacked .ash) and the font file stay in place
@@ -75,6 +76,18 @@ typedef struct {
 	float tscale;            /* lg_text_scale, 0 for the file's size */
 } lg_pane;
 
+/* A pane's flags as NW4R stores them (pan1's first byte; nw4r::lyt::Pane's
+ * BIT_VISIBLE, BIT_INFLUENCED_ALPHA, BIT_LOCATION_ADJUST). */
+#define LG_PANE_VISIBLE 0x01
+#define LG_PANE_INFLUENCED_ALPHA 0x02
+#define LG_PANE_LOCATION_ADJUST 0x04   /* keeps its width on a 16:9 screen: lg_set_aspect */
+
+/* The console's picture shape (the Wii's settings, SYSCONF IPL.AR). */
+typedef enum {
+	LG_ASPECT_4X3,
+	LG_ASPECT_16X9
+} lg_aspect;
+
 typedef struct {
 	wf_lyt lyt;
 	const wf_u8 *arc;        /* where the textures are: arc/timg/NAME.tpl */
@@ -82,6 +95,8 @@ typedef struct {
 	int count;
 	int opaque;              /* see lg_open */
 	int dirty;               /* animations changed the tree: lg_draw lays it out again */
+	lg_aspect aspect;        /* lg_set_aspect; 4:3 from lg_open */
+	float stretch;           /* the root pane's X scale for it: lg_stretch(aspect) */
 	void *gx;                /* lg_gx.c's texture cache */
 } lg_layout;
 
@@ -97,6 +112,42 @@ void lg_close(lg_layout *l);
 /* Lays the tree out again after animations changed it (lg_draw does it when
  * needed; call it before reading lg_pane_rect or lg_hit of an animated pane). */
 void lg_relayout(lg_layout *l);
+
+/* ---- Widescreen: NW4R's location adjust, as the Wii Menu sets it ---------- */
+
+/* The Wii Menu draws its layouts in one of two projections (the same in
+ * textinput::util and ipl::System, getProjectionRect4x3 / 16x9): x -304..304
+ * or -416..416, y -228..228 in both. Either fills the whole picture. */
+#define LG_SCREEN_W_4X3 608.0f
+#define LG_SCREEN_W_16X9 832.0f
+#define LG_SCREEN_H 456.0f
+
+/* The projection's width for an aspect, and the root pane's X scale that
+ * fills it with a 608-wide layout: 1, or 832 / 608 (about 1.368). */
+float lg_screen_width(lg_aspect a);
+float lg_stretch(lg_aspect a);
+
+/* The Wii Menu's widescreen rule (ipl::layout::Object::initLocationAdjust,
+ * textinput's Layout::setRootPaneScaleFor16x9 / 4x3). For 16:9 the root pane
+ * is scaled lg_stretch across, so the layout fills the wider projection, and
+ * the panes that carry LG_PANE_LOCATION_ADJUST are scaled back by its
+ * inverse (nw4r::lyt::Pane::CalculateMtx multiplies such a pane's own scale
+ * by DrawInfo's location adjust scale). Positions stretch with the screen;
+ * a flagged pane and everything under it keep the width the file gives them
+ * in screen units. So against the 608-wide plane stretched over the picture,
+ * a flagged pane is 608 / 832 (about 0.73) as wide as the file has it: on the
+ * keyboard the labels, captions and titles, the number box and the
+ * toolbar's plates. The TV stretches the picture back, so these keep their
+ * shape on a 16:9 TV while the key plates widen. A nested flagged pane is
+ * scaled again, as in NW4R. 4:3 is the file as it is (scale 1).
+ *
+ * The world (lg_pane_rect, lg_hit, lg_text_caret) is then in the screen's
+ * units: x -416..416 for 16:9. Draw with lg_view.win_w = lg_screen_width. */
+void lg_set_aspect(lg_layout *l, lg_aspect a);
+
+/* The console's aspect from its settings (CONF, after libogc's CONF_Init):
+ * 16:9 when the Wii is set to widescreen, else 4:3. lg_gx.c, libogc. */
+lg_aspect lg_console_aspect(void);
 
 /* The pane called name (the first, if the file reuses one), or NULL. */
 lg_pane *lg_find(const lg_layout *l, const char *name);
@@ -245,9 +296,8 @@ float lg_font_width(lg_font *f, const char *utf8, float sx, float char_space);
 
 /* Where on the screen the layout goes: the EFB viewport (pixels) and the
  * part of the layout's plane it shows, centred on its middle (so a 608x456
- * layout in a 4:3 viewport has win_w 608, win_h 456; widen win_w for a wider
- * viewport and the layout sits in the middle of it). z is the viewport's
- * far depth. */
+ * layout in a 4:3 viewport has win_w 608, win_h 456; after lg_set_aspect
+ * win_w is lg_screen_width, 832 for 16:9). z is the viewport's far depth. */
 typedef struct {
 	float x, y, w, h, z;
 	float win_w, win_h;
