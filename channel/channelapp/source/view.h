@@ -37,6 +37,12 @@ void view_free (view *v);
 
 void view_plot (view *v, u32 alpha, u32 *down, u32 *held, u32 *up);
 bool view_back (const view *v, u32 up);
+// One short Wii Remote pulse, as the pointer coming to a button gives (the
+// next view_plot calls end it): true when it started, false while the last
+// one runs or rests or when the console's rumble setting is off.
+bool view_rumble (void);
+// The console's rumble setting (SYSCONF's motor mode) as read at the start.
+bool view_rumble_enabled (void);
 void view_fade (view *v, s16 z, u32 c1, u32 c2, u32 c3, u32 c4, u8 steps,
 				s8 modifier);
 

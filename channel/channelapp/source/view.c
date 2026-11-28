@@ -451,12 +451,8 @@ void view_plot (view *v, u32 alpha, u32 *down, u32 *held, u32 *up) {
 				widget_set_flag (&v->widgets[w], WF_CURSOR, true);
 				v->cursor = w;
 
-				if (rumble_enabled && (c != w) && (ct != CUR_DRAG) &&
-						(v->widgets[w].flags & WF_RUMBLE) &&
-						(rumble_timeout == -RUMBLE_DELAY)) {
-					rumble_timeout = RUMBLE_TIME;
-					controls_rumble(1);
-				} 
+				if ((c != w) && (ct != CUR_DRAG) && (v->widgets[w].flags & WF_RUMBLE))
+					view_rumble();
 			}
 
 			if ((v->widgets[w].flags & FOCUS_FLAGS) == FOCUS_FLAGS)
@@ -537,6 +533,23 @@ void view_plot (view *v, u32 alpha, u32 *down, u32 *held, u32 *up) {
 
 	if (rumble_timeout < 1)
 		controls_rumble(0);
+}
+
+// The pulse a pointer coming to a button gives: the motor on for RUMBLE_TIME
+// frames, then none for RUMBLE_DELAY more (view_plot turns it off and counts
+// them down). Not while the last one runs or rests, nor when the console's
+// rumble setting is off. True when it started one.
+bool view_rumble (void) {
+	if (!rumble_enabled || (rumble_timeout != -RUMBLE_DELAY))
+		return false;
+
+	rumble_timeout = RUMBLE_TIME;
+	controls_rumble(1);
+	return true;
+}
+
+bool view_rumble_enabled (void) {
+	return rumble_enabled;
 }
 
 // B backs out of a dialog when it is let go without dragging: B also drags

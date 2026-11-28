@@ -24,6 +24,11 @@ The status's "aspect" ("4:3" or
 "16:9", the console's TV shape) must be there: at 16:9 the layouts follow
 the Wii Menu's widescreen rule, while the focus stays in layout units.
 
+The status's "feedback" counts what the keyboard reported for sounds and
+rumble (kbdui_feedback_next) by kind: with "th" typed, A on the focused key
+is one "type", B one "delete", and a D-pad move one "focus" with one rumble
+pulse ("rumbles") when the console's rumble setting ("rumble") is on.
+
 Back on QWERTY, the Eng button opens the dictionary dialog (status "modal":
 7) on English (keyboard_dict.png); Français focused (keyboard_dict_focus.png)
 and picked closes it with "dictionary": "FRCA" and the focus on Eng, which
@@ -313,6 +318,47 @@ def suspend(wii, out, check):
     snap(wii, out, "keyboard_resumed.png")
 
 
+# The kinds of the keyboard's feedback (kbdui_feedback_name), each counted in the status's "feedback".
+FEEDBACK_KINDS = ["open", "focus", "type", "delete", "refused", "caret", "caret_edge", "shift", "mode", "board",
+                  "window_open", "window_close", "page", "scroll", "word", "predict", "dict", "ok", "cancel"]
+
+
+def feedback_delta(before, after):
+    """The kinds whose count changed between two statuses, with the change."""
+    a, b = before.get("feedback", {}), after.get("feedback", {})
+    return {kind: b.get(kind, 0) - a.get(kind, 0) for kind in FEEDBACK_KINDS if b.get(kind, 0) != a.get(kind, 0)}
+
+
+def feedback(wii, check):
+    """The feedback for sounds and rumble (status "feedback": each kind counted since the test opened; "rumbles":
+    the pulses it started; "rumble": the console's setting): the keyboard's opening and "the" typed are counted;
+    then, with "th" typed and the focus on a key, A is one TYPE, B one DELETE (the text as it was), and a D-pad
+    move one FOCUS with one pulse when the console's rumble setting is on, none when it is off."""
+    k = keyboard(wii)
+    fb, name = k.get("feedback", {}), k.get("focus", {}).get("name", "")
+    check(sorted(fb) == sorted(FEEDBACK_KINDS), f"the status counts every kind of feedback ({sorted(fb)})")
+    check(fb.get("open", 0) >= 1 and fb.get("type", 0) >= 3 and fb.get("delete", 0) >= 1 and fb.get("focus", 0) >= 3,
+          f"the opening, the letters, the delete and the focus moves so far are counted ({fb})")
+    check(k.get("rumbles", -1) <= fb.get("focus", 0), f"a pulse only for a focus ({k.get('rumbles')} pulses)")
+    if k.get("text") != "th" or not name.startswith("P_key_"):
+        check(False, f"feedback: not on a key with 'th' typed ({name!r}, {k.get('text')!r}): nothing pressed")
+        return
+    a = press(wii, "a", 1.0, want=name)
+    check(feedback_delta(k, a) == {"type": 1}, f"A on {name} is one type ({feedback_delta(k, a)})")
+    b = press(wii, "b", 1.0)
+    check(feedback_delta(a, b) == {"delete": 1} and b.get("text") == "th",
+          f"B is one delete ({feedback_delta(a, b)}, {b.get('text')!r})")
+    r = press(wii, "r", 1.0)
+    moved = r.get("focus", {}).get("name") != name
+    pulses = r.get("rumbles", 0) - b.get("rumbles", 0)
+    check(moved and feedback_delta(b, r) == {"focus": 1}, f"a D-pad move is one focus ({feedback_delta(b, r)})")
+    check(pulses == (1 if r.get("rumble") else 0),
+          f"with one pulse when the console's rumble is on ({pulses} pulses, rumble {r.get('rumble')})")
+    if moved:
+        send(wii, "l", want=r.get("focus", {}).get("name"))   # back to the key it was on
+        time.sleep(1.0)
+
+
 def menu_controls(wii, out, check):
     """HBCB c: the same field again under the Wii Menu's controls, with "th" typed: - deletes the h, the D-pad
     moves the caret and not the focus, Right at the end of a one-line field types no space, a B press and +
@@ -564,6 +610,7 @@ def main():
     check(len(k.get("candidates", [])) > 1 and all(c.startswith("th") for c in k["candidates"]),
           f"completions of 'th' ({k.get('candidates')})")
     if wii_look:
+        feedback(wii, check)
         menu_controls(wii, out, check)
         suspend(wii, out, check)
         # The pointed word grows and is drawn after the others, inside only the text area's right edge (lytgx's

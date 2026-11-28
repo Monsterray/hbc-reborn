@@ -25,6 +25,11 @@
 // (kbdui_setting.controls): kbdui's, above, or the Wii Menu's (the D-pad moves
 // the caret, - is backspace, B held is Shift, B steps back on a phone key).
 // Its Eng button opens the dictionary dialog.
+//
+// What the Wii look reports for sounds and rumble (kbdui_feedback_next) is
+// counted in the status ("feedback", by kind, and "rumbles"): the focus coming
+// to a button gives HBC's rumble pulse, as the Wii Menu's does, when the
+// console's rumble setting allows it ("rumble"). HBC plays no sounds.
 
 #include <stdio.h>
 #include <string.h>
@@ -89,6 +94,8 @@ static struct {
 	int field;              // the "wii" look's field: an index in fields
 	kbdui_controls controls;   // the "wii" look's controls (HBCB c switches them)
 	char again[512];        // the text a field opens again with (HBCB c), "" for a new field
+	unsigned fb_count[KBDUI_FB_KINDS];   // the "wii" look's feedback since the test opened, by kind
+	unsigned rumbles;       // the pulses that feedback started
 	kbd k;                  // the widgets' keyboard
 	char text[512];
 	gfx_entity ent;         // the keyboard, drawn under HBC's view
@@ -174,7 +181,7 @@ static const char *type_name(kbdui_preset p) {
 static int status_wii_json(char *buf, int size) {
 	kbdui_preset p = fields[kt->field].preset;
 	kbdui_memo m;
-	int n;
+	int n, i;
 
 	kbdui_memo_get(kt->ui, &m);
 	n = snprintf(buf, size, ",\"preset\":\"%s\",\"controls\":\"%s\",\"suspended\":%d,\"hint\":\"", kbdui_preset_name(p),
@@ -184,8 +191,15 @@ static int status_wii_json(char *buf, int size) {
 	if (n < size)
 		n += snprintf(buf + n, size - n,
 					  "\",\"memo\":{\"dictionary\":%d,\"predict\":%d,\"page\":%d,\"board\":%d,\"mode\":%d},"
-					  "\"memo_file\":\"%s\"",
+					  "\"memo_file\":\"%s\",\"feedback\":{",
 					  m.dictionary, m.predict, m.page, m.board, m.mode, kt->memo_path);
+	// The feedback counted by kind since the test opened, the pulses it started, and the console's setting.
+	for (i = 0; i < KBDUI_FB_KINDS && n < size; ++i)
+		n += snprintf(buf + n, size - n, "%s\"%s\":%u", i ? "," : "", kbdui_feedback_name((kbdui_fb_kind) i),
+					  kt->fb_count[i]);
+	if (n < size)
+		n += snprintf(buf + n, size - n, "},\"rumbles\":%u,\"rumble\":%s", kt->rumbles,
+					  view_rumble_enabled() ? "true" : "false");
 	return n < size ? n : size - 1;
 }
 
@@ -316,6 +330,23 @@ static u32 buttons(u32 bd) {
 	return in;
 }
 
+// What the keyboard reported since the last call (kbdui_feedback_next),
+// after a start, an update and a close: counted for the status, and HBC's own
+// pulse where the Wii Menu rumbles (the focus coming to a button), which keeps
+// to the console's rumble setting as HBC's buttons do. HBC has no sound
+// effects; an app plays the Wii Menu's sound for each kind here (sdk/kbdui's
+// README.md, Feedback).
+static void feedback(void) {
+	kbdui_feedback fb;
+
+	while (kbdui_feedback_next(kt->ui, &fb)) {
+		if ((unsigned) fb.kind < KBDUI_FB_KINDS)
+			kt->fb_count[fb.kind]++;
+		if (kbdui_feedback_rumbles(&fb) && view_rumble())
+			kt->rumbles++;
+	}
+}
+
 // How a field's keyboard went: closed by the user, or by the PC to open the
 // next field (HBCB k) or this one again under the other controls (HBCB c).
 typedef enum { FIELD_DONE, FIELD_NEXT, FIELD_AGAIN } field_end;
@@ -363,6 +394,7 @@ static field_end run_type(view *v) {
 			in.y = (py - view_height / 2.0f) * (KBDUI_H / 480.0f);
 		}
 		kbdui_update(kt->ui, &in, now_ms());
+		feedback();   // the update's, and a close's above
 		status_take();
 	}
 	if (end == FIELD_AGAIN) {
@@ -386,6 +418,7 @@ static bool run_wii(void) {
 		suspend_asked();   // an s sent while no keyboard was open does not suspend this one
 		if (kbdui_start(kt->ui, &s, now_ms()) != KBDUI_OK)
 			break;
+		feedback();   // its OPEN
 		if (!v) {
 			v = view_new(1, NULL, 0, 0, TEX_LAYER_DIALOGS, 0);   // HBC's frame: the keyboard is drawn under it
 			kt->ent.type = GFXE_DRAW;
