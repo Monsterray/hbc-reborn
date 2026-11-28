@@ -42,6 +42,10 @@ Hit rectangles are the `bnd1` panes (`B_key_00`...): they are never drawn;
 `lg_find` then `lg_hit(pane, x, y)` with a point in layout units (origin in
 the middle, y down).
 
+`lg_visit(&board, fn, ctx)` calls `fn` for each pane `lg_draw` would draw,
+in its order, without GX: a PC test sees what a frame shows (sdk/kbdui's
+`kbdui_scene` is built on it).
+
 ## Animations
 
 The layouts' own BRLAN files (`arc/anim/*.brlan`, read by `sdk/wiifmt`) make

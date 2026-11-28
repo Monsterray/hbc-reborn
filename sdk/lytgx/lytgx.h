@@ -142,6 +142,15 @@ typedef struct {
 
 int lg_window_pieces(const lg_layout *l, const lg_pane *p, lg_wpiece *out, int max);
 
+/* The panes lg_draw draws, in its order: fn for each visible pane (shown,
+ * not hidden by lg_hide or an animation, alpha above 0, under parents that
+ * are too), in file order, then a second time for the panes an animation
+ * raised (a focused key grows over its neighbours). Lays the tree out first
+ * when animations changed it. Bounding panes are visited too (they are
+ * never drawn; check p->p.kind). A PC test sees through it what a frame
+ * shows. */
+void lg_visit(lg_layout *l, void (*fn)(void *ctx, lg_layout *l, lg_pane *p), void *ctx);
+
 /* The pane's rectangle in the world (the bounds, if it is rotated). */
 lg_rect lg_pane_rect(const lg_pane *p);
 

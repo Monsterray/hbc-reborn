@@ -350,6 +350,38 @@ lg_pane *lg_find(const lg_layout *l, const char *name) {
 	return NULL;
 }
 
+/* Pass 0 visits what is not raised, pass 1 (only if any is) what an
+ * animation raised; a hidden pane hides its whole subtree. */
+void lg_visit(lg_layout *l, void (*fn)(void *ctx, lg_layout *l, lg_pane *p), void *ctx) {
+	int i, skip, pass, any = 0;
+
+	if (l->dirty)
+		lg_relayout(l);
+	for (pass = 0; pass < 2; ++pass) {
+		skip = -1;
+		for (i = 0; i < l->count; ++i) {
+			lg_pane *p = &l->pane[i];
+
+			if (skip >= 0) {
+				if (p->p.depth > skip)
+					continue;
+				skip = -1;
+			}
+			if (!(p->p.flags & 1) || p->hide || (p->an && p->an->vis == 0) || p->alpha <= 0) {
+				skip = p->p.depth;
+				continue;
+			}
+			if (pass == 0 && p->raised)
+				any = 1;
+			if (p->raised != pass)
+				continue;
+			fn(ctx, l, p);
+		}
+		if (!any)
+			break;
+	}
+}
+
 lg_rect lg_pane_rect(const lg_pane *p) {
 	float w = p->size[0], h = p->size[1];
 	float x0 = -w * (p->p.origin % 3) / 2, y0 = -h * (p->p.origin / 3) / 2;

@@ -496,41 +496,21 @@ int lg_text_caret(lg_layout *l, lg_font *f, const char *name, int pos, lg_rect *
 
 /* ---- Layouts ---- */
 
-/* The panes in file order; pass 1 draws only what an animation raised (a
- * focused key grows over its neighbours), after the rest. */
+static void draw_one(void *ctx, lg_layout *l, lg_pane *p) {
+	lg_font *font = ctx;
+
+	if (p->p.kind == WF_PIC)
+		draw_pic(l, p);
+	else if (p->p.kind == WF_WND)
+		draw_wnd(l, p);
+	else if (p->p.kind == WF_TXT && font)
+		draw_text(l, p, font);
+}
+
+/* The panes in lg_visit's order (lg_tree.c): file order, then what an
+ * animation raised (a focused key grows over its neighbours). */
 void lg_draw(lg_layout *l, lg_font *font) {
-	int i, skip = -1, pass, any = 0;
-
-	if (l->dirty)
-		lg_relayout(l);
-	for (pass = 0; pass < 2; ++pass) {
-		skip = -1;
-		for (i = 0; i < l->count; ++i) {
-			lg_pane *p = &l->pane[i];
-
-			if (skip >= 0) {
-				if (p->p.depth > skip)
-					continue;
-				skip = -1;
-			}
-			if (!(p->p.flags & 1) || p->hide || (p->an && p->an->vis == 0) || p->alpha <= 0) {
-				skip = p->p.depth;
-				continue;
-			}
-			if (pass == 0 && p->raised)
-				any = 1;
-			if (p->raised != pass)
-				continue;
-			if (p->p.kind == WF_PIC)
-				draw_pic(l, p);
-			else if (p->p.kind == WF_WND)
-				draw_wnd(l, p);
-			else if (p->p.kind == WF_TXT && font)
-				draw_text(l, p, font);
-		}
-		if (!any)
-			break;
-	}
+	lg_visit(l, draw_one, font);
 }
 
 void lg_draw_fill(lg_layout *l, const char *name) {
