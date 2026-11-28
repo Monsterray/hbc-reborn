@@ -49,6 +49,9 @@ PART_QWERTY, PART_TOOLBAR, PART_DICT, PART_NUMBOX = 2, 6, 7, 8   # KBDUI_PART_*
 DICTS = ["US_US", "US_Fre", "US_Spa", "EU_UK", "EU_Ger", "EU_Fre", "EU_Spa", "EU_Ita", "EU_Dut"]
 CAPTIONS = ["English", "Français", "Español", "English", "Deutsch", "Français", "Español", "Italiano", "Nederlands"]
 US_ALL, EU_ALL = 0b111, 0b111111000
+# At 16:9 a location-adjusted pane is this much as wide in the plane as at 4:3 (lytgx's lg_set_aspect: the 4:3
+# projection's width over the 16:9 one's, 608 / 832).
+NARROW = 608 / 832
 # The QWERTY board's Eng button (W_USEU_prdc_lang) in the small layouts, and in the Wii's.
 ENG_XY, REAL_ENG_XY = (-200, 150), (-187, 130)
 
@@ -150,10 +153,11 @@ class KbduiTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return r.stdout
 
-    def run_kbd(self, arc, *tokens):
-        """kbdui_host run: a list of steps, each a dict of the state after a token; scenes under "scene"."""
+    def run_kbd(self, arc, *tokens, wide=False):
+        """kbdui_host run: a list of steps, each a dict of the state after a token; scenes under "scene". wide: a
+        16:9 console (the widescreen rule), else 4:3."""
         steps, items = [], []
-        for line in self.host("run", arc, *tokens).splitlines():
+        for line in self.host("run", arc, *(["aspect:16x9"] if wide else []), *tokens).splitlines():
             m = STATE_RE.match(line)
             if m:
                 g = m.groups()
@@ -261,10 +265,10 @@ class KbduiTest(unittest.TestCase):
 
     # ---- the number entry (NUMERIC, PIN) ----
 
-    def number(self, *tokens, kind="numeric", limit=0, initial="", arc=None):
+    def number(self, *tokens, kind="numeric", limit=0, initial="", arc=None, wide=False):
         """A number entry started on the small layouts (or arc) and shown: the steps after "wait:20"."""
         start = f"start:{TYPES[kind]}:{limit}" + (f":{initial}" if initial else "")
-        return self.run_kbd(arc or self.small, start, "wait:20", *tokens)[1:]
+        return self.run_kbd(arc or self.small, start, "wait:20", *tokens, wide=wide)[1:]
 
     @staticmethod
     def digits(text):
@@ -341,7 +345,8 @@ class KbduiTest(unittest.TestCase):
     @REAL
     def test_real_number_entry(self):
         """On the Wii's files: the parts the number entry draws, in order (background, number box, toolbar, phone
-        pad); the separator bars and the box narrowed about the middle (KU_NUMBOX_SX); no tabs, Eng, More, Enter,
+        pad); the box and its separator bars as the file has them at 4:3, narrowed about the middle at 16:9 by the
+        widescreen rule alone (they are location adjusted; no factor of kbdui's own); no tabs, Eng, More, Enter,
         keys 9 and 11 or board switch; "Quit" and "OK"; the D-pad and the pointer on the places
         tests/wii/wii_kbdtest.py steers to; the PIN's mask."""
         def parts(scene):
@@ -364,11 +369,15 @@ class KbduiTest(unittest.TestCase):
         self.assertEqual((panes["T_BT_cancel"]["text"], panes["T_BT_confirm"]["text"]), ("Quit", "OK"))
         self.assertEqual([panes[f"T_CPkey_{i:02d}"]["text"] for i in (0, 1, 2, 3, 4, 5, 6, 7, 8, 10)],
                          list("1234567890"))
-        box = panes["W_TextBox_00"]["rect"]
-        self.assertAlmostEqual(box[2], 504 * 0.73, 1)           # the file's 504, narrowed
-        self.assertAlmostEqual(box[0] + box[2] / 2, 0.0, 1)     # about the middle
-        bars = [panes[f"P_sprtBar_{i:02d}"]["rect"] for i in range(3)]
-        self.assertAlmostEqual(bars[1][0] - bars[0][0], 117.0 * 0.73, 1)
+        for wide, sx in ((False, 1.0), (True, NARROW)):
+            boxed = {it["pane"]: it for it in self.number("scene", arc=MENU_U8, wide=wide)[-1]["scene"]}
+            box = boxed["W_TextBox_00"]["rect"]
+            self.assertAlmostEqual(box[2], 504 * sx, 1, wide)          # the file's 504
+            self.assertAlmostEqual(box[0] + box[2] / 2, 0.0, 1, wide)  # about the middle
+            bars = [boxed[f"P_sprtBar_{i:02d}"]["rect"] for i in range(3)]
+            self.assertAlmostEqual(bars[1][0] - bars[0][0], 117.0 * sx, 1, wide)
+            key = boxed["W_CPkey_04"]["rect"]
+            self.assertAlmostEqual(key[2], 116.0, 1, "the keys are not adjusted: as wide at 16:9")
         # the D-pad down the right column to the 0; the pointer on each key types its digit
         s = self.number("r", "d", "d", "d", "l", "d", *self.digits("1234567890"), arc=MENU_U8)
         self.assertEqual([x["focus"] for x in s[1:7]],
@@ -385,13 +394,13 @@ class KbduiTest(unittest.TestCase):
 
     # ---- the dictionary dialog ----
 
-    def dialog(self, *tokens, dicts=f"0:{0b011}:-1", initial="", arc=None, wait=20):
+    def dialog(self, *tokens, dicts=f"0:{0b011}:-1", initial="", arc=None, wait=20, wide=False):
         """A letter keyboard with the dictionaries `dicts` (group:mask:saved; by default English and French have word
         lists, Spanish not), its Eng button pressed: the steps from the press on. `wait` lets the fade in end."""
         eng = REAL_ENG_XY if arc else ENG_XY
         start = f"start:{TYPES['normal']}:0" + (f":{initial}" if initial else "")
         s = self.run_kbd(arc or self.small, f"dicts:{dicts}", start, "wait:20", f"p:{eng[0]}:{eng[1]}", "a",
-                         f"wait:{wait}", *tokens)
+                         f"wait:{wait}", *tokens, wide=wide)
         self.assertEqual(s[2]["focus"], "W_USEU_prdc_lang")
         return s[3:]
 
@@ -455,24 +464,76 @@ class KbduiTest(unittest.TestCase):
 
     # ---- the real keyboard ----
 
-    def real(self, *tokens):
-        return self.run_kbd(MENU_U8, f"start:{TYPES['normal']}", "wait:20", *tokens)
+    def real(self, *tokens, wide=False):
+        return self.run_kbd(MENU_U8, f"start:{TYPES['normal']}", "wait:20", *tokens, wide=wide)
 
     @REAL
     def test_real_steering_targets_do_what_the_wii_test_expects(self):
-        """The panes tests/wii/wii_kbdtest.py steers to, by their places in its docstrings, and what A on each does."""
-        s = self.real("p:186:129", "a", "wait:1000", "p:160:168", "a", "p:32:184", "a", "p:-235:65", "a", "p:-235:118",
-                      "a", "p:-235:-41", "a", "p:123:118", "a", "wait:1000", "p:-107:168", "a", "p:160:168", "a",
-                      "p:-32:184", "a", "p:-187:130", "a")
+        """The panes tests/wii/wii_kbdtest.py steers to, by their places in its docstrings, and what A on each does;
+        at 4:3 and at 16:9 alike, since the pointer is in the plane and the hit panes follow the widescreen rule."""
         want = [("W_USEU_Chng_sign", "board", 1), ("P_SGNkey_close", "board", 0), ("P_kyChng_CP", "board", 2),
                 ("W_ChngTag_02", "mode", 2), ("W_ChngTag_03", "mode", 3), ("W_ChngTag_00", "mode", 0),
                 ("W_othersBT_EU", "board", 1), ("P_SGNkey_next", "page", 1), ("P_SGNkey_close", "board", 2),
                 ("P_kyChng_QWERTY", "board", 0), ("W_USEU_prdc_lang", "modal", PART_DICT)]
-        presses = [x for x in s if x["token"] == "a"]
-        points = [x for x in s if x["token"].startswith("p:")]
-        for (name, field, value), at, pressed in zip(want, points, presses):
-            self.assertEqual(at["focus"], name, at["token"])
-            self.assertEqual(pressed[field], value, name)
+        for wide in (False, True):
+            s = self.real("p:186:129", "a", "wait:1000", "p:160:168", "a", "p:32:184", "a", "p:-235:65", "a",
+                          "p:-235:118", "a", "p:-235:-41", "a", "p:123:118", "a", "wait:1000", "p:-107:168", "a",
+                          "p:160:168", "a", "p:-32:184", "a", "p:-187:130", "a", wide=wide)
+            presses = [x for x in s if x["token"] == "a"]
+            points = [x for x in s if x["token"].startswith("p:")]
+            self.assertEqual(len(points), len(want))
+            for (name, field, value), at, pressed in zip(want, points, presses):
+                self.assertEqual(at["focus"], name, (wide, at["token"]))
+                self.assertEqual(pressed[field], value, (wide, name))
+
+    # ---- the widescreen rule (lytgx's lg_set_aspect) ----
+
+    def widths(self, scene):
+        return {it["pane"]: it["rect"] for it in scene}
+
+    @REAL
+    def test_real_widescreen_keeps_the_flagged_panes_width(self):
+        """At 16:9 the panes the files flag (location adjust) are NARROW as wide in the plane as at 4:3, and keep
+        their centres: the letters on the keys, the toolbar's plates and labels, the text box; the key plates, the
+        toolbar's back and the background are as wide at both. The dictionary dialog's title and captions too."""
+        rects = {}
+        for wide in (False, True):
+            s = self.real("scene", wide=wide)
+            rects[wide] = self.widths(s[-1]["scene"])
+            fill = s[-1]["scene"][0]
+            self.assertEqual((fill["fill"], fill["rect"]), (1, (-304.0, -228.0, 608.0, 456.0)), "the whole plane")
+            d = self.dialog("scene", dicts=f"0:{US_ALL}:-1", arc=MENU_U8, wait=400, wide=wide)
+            rects[wide].update(self.widths([it for it in d[1]["scene"] if it["part"] == "dict"]))
+        narrow = ["T_key_11", "T_key_SPACE", "T_USEU_prdc_lang", "P_BT_cancel", "P_BT_confirm", "T_BT_cancel",
+                  "T_BT_confirm", "W_TextBox_00", "T_PRDC_title", "T_PRDC_US_US", "T_PRDC_US_Fre"]
+        same = ["P_key_11", "P_key_SPACE", "W_USEU_prdc_lang", "P_toolbar_back", "P_PRDC_US_US", "W_PRDCkeytop_all"]
+        # A pane inside an adjusted group: its offset from the group narrows too (W_TextBox_00 is 8 right of
+        # N_TextBox, the flagged one).
+        offset_in_group = {"W_TextBox_00": 8}
+        for name in narrow + same:
+            r4, r16 = rects[False][name], rects[True][name]
+            want = NARROW if name in narrow else 1.0
+            self.assertAlmostEqual(r16[2] / r4[2], want, 3, name)
+            self.assertAlmostEqual(r16[3], r4[3], 3, f"{name}: the height is not adjusted")
+            # The centre stays (a label 1 off its plate's centre moves by 1 - NARROW with the plate).
+            shift = offset_in_group.get(name, 0) * (NARROW - 1)
+            self.assertAlmostEqual(r16[0] + r16[2] / 2, r4[0] + r4[2] / 2 + shift, delta=0.5, msg=f"{name}: the centre")
+        self.assertAlmostEqual(rects[True]["P_BT_cancel"][2], 172 * NARROW, 1, "the toolbar's plates: the file's 172")
+
+    @REAL
+    def test_real_widescreen_hit_panes(self):
+        """The pointer tests the hit panes after the rule: the toolbar's Back (B_BT_cancel, 172 wide in the file,
+        adjusted) takes a point 75 right of its centre at 4:3 but not at 16:9, and its centre at both; a key's plate
+        (not adjusted) takes the same points at both. A point off the picture is no pointer: the focus stays."""
+        quit_x, quit_y = QUIT_XY
+        for wide in (False, True):
+            # t's plate, then right of Back's centre (a miss leaves the focus on t), Back's centre, t's plate at
+            # its centre and 8 right of it, then off the picture to the right and the left.
+            s = self.real("p:-60:-15", f"p:{quit_x + 75}:{quit_y}", f"p:{quit_x}:{quit_y}", "p:-60:-15", "p:-52:-15",
+                          "p:400:0", "p:-310:0", wide=wide)[2:]   # from the first point
+            self.assertEqual([x["focus"] for x in s],
+                             ["P_key_15", "P_key_15" if wide else "P_BT_cancel", "P_BT_cancel"] + ["P_key_15"] * 4,
+                             wide)
 
     @REAL
     def test_real_symbols_window_is_modal(self):
@@ -536,6 +597,16 @@ class KbduiTest(unittest.TestCase):
         caret = [it for it in last["scene"] if it["pane"] == "(caret)"]
         self.assertEqual(len(caret), 1)
         self.assertEqual(caret[0]["tint"], "c8203cff")
+        # Each word's box is its text (10 a code point here) and 4 more; the Menu's margin between two words (20 at
+        # 4:3, 10 at 16:9) less the box's extra. At 16:9 the words keep their width on the screen (NARROW in the
+        # plane) and the margin is the area's own, in its frame that stretches with the window.
+        for wide, k, margin in ((False, 1.0, 20.0), (True, NARROW, 10.0)):
+            last = self.real("2", "p:-60:-15", "a", "p:48:20", "a", "wait:1000", "scene", wide=wide)[-1]
+            words = [it for it in last["scene"] if it["pane"].startswith("T_prdc_Text_") and it["text"]]
+            for w in words:
+                self.assertAlmostEqual(w["rect"][2], (10 * len(w["text"]) + 4) * k, 1, (wide, w["text"]))
+            for a, b in zip(words, words[1:]):
+                self.assertAlmostEqual(b["rect"][0] - (a["rect"][0] + a["rect"][2]), margin - 4 * k, 1, wide)
         # the arrow (B_prdc_scrl_Rght) with the strip's Predict-ON pose, 34 up from the file's place
         s = self.real("2", "p:-60:-15", "a", "p:48:20", "a", "wait:1000", "p:180:-88")
         self.assertEqual(s[-1]["focus"], "P_prdc_scrl_Rght")

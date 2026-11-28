@@ -60,42 +60,52 @@ static void play(kbdui *ui, lg_layout *l, int rest) {
 	ui->strip.last_predict = on;
 }
 
-/* A word's width as the font draws it, by the text's own caret. */
-static float word_width(kbdui *ui, lg_layout *l, const char *pane) {
+/* A word's width as the font draws it, by the text's own caret, in the word
+ * pane's own units (the caret is on the screen: its X scale divided out). */
+static float word_width(kbdui *ui, lg_layout *l, const lg_pane *p) {
 	lg_rect r0, r1;
 
-	if (ui->art->caret && !ui->art->caret(ui->art->caret_ctx, l, pane, 0, &r0) &&
-			!ui->art->caret(ui->art->caret_ctx, l, pane, WORD_END, &r1) && r1.x - r0.x > WORD_W_MIN)
-		return r1.x - r0.x;
+	if (ui->art->caret && p->m[0] > 0 && !ui->art->caret(ui->art->caret_ctx, l, p->p.name, 0, &r0) &&
+			!ui->art->caret(ui->art->caret_ctx, l, p->p.name, WORD_END, &r1) && (r1.x - r0.x) / p->m[0] > WORD_W_MIN)
+		return (r1.x - r0.x) / p->m[0];
 	return WORD_W_DEFAULT;
 }
 
-/* The candidates on one line from strip.first, a space between them, as
- * many as the text area holds. */
+/* The candidates on one line from strip.first, the Menu's margin between
+ * them, as many as the text area holds. The area (KU_STRIP_LEFT, KU_STRIP_W)
+ * is in the words' parent's frame, which stretches with the window at 16:9;
+ * the words keep their width on the screen (their panes are location
+ * adjusted, lg_set_aspect), so a word's width is put in the parent's frame by
+ * the ratio of their X scales, `k`: 1 at 4:3, 608 / 832 at 16:9, the Menu's
+ * widthScale (textinput::UITextArea). More words fit the line at 16:9. */
 static void words(kbdui *ui, lg_layout *l) {
 	float x = KU_STRIP_LEFT;
+	float margin = l->aspect == LG_ASPECT_16X9 ? KU_STRIP_MARGIN_16X9 : KU_STRIP_MARGIN_4X3;
 	int i;
 
 	for (i = 0; i < KU_STRIP_WORDS; ++i) {
 		char nm[KU_NAME];
 		int c = ui->strip.first + i;
-		float w;
+		const lg_pane *p, *parent;
+		float w, k;
 
 		snprintf(nm, sizeof(nm), "T_prdc_Text_%02d", i);
-		if (c >= ui->k.cands || (i && x > KU_STRIP_LEFT + KU_STRIP_W)) {
+		if (c >= ui->k.cands || (i && x > KU_STRIP_LEFT + KU_STRIP_W) || !(p = lg_find(l, nm)) || p->p.parent < 0) {
 			lg_text(l, nm, "");
 			continue;
 		}
 		lg_text(l, nm, ui->k.cand[c].word);
 		lg_relayout(l);
-		w = word_width(ui, l, nm);
-		if (i && x + w > KU_STRIP_LEFT + KU_STRIP_W) {
+		parent = &l->pane[p->p.parent];
+		k = parent->m[0] > 0 ? p->m[0] / parent->m[0] : 1.0f;
+		w = word_width(ui, l, p);
+		if (i && x + w * k > KU_STRIP_LEFT + KU_STRIP_W) {
 			lg_text(l, nm, "");
 			x = KU_STRIP_LEFT + KU_STRIP_W + 1;   // the line is full
 			continue;
 		}
-		lg_place(l, nm, x + w / 2, 0, w + WORD_BOX_PAD);
-		x += w + KU_STRIP_GAP;
+		lg_place(l, nm, x + w * k / 2, 0, w + WORD_BOX_PAD);
+		x += w * k + margin;
 		if (ui->modal >= 0 || strcmp(ui->focus_name, nm))
 			lg_tint(l, nm, i == 0 ? CHOSEN_RGBA : WORD_RGBA);
 		ku_button_add(ui, P, nm, KU_K_STRIP_WORD, KU_PRESS_CANDIDATE, c);

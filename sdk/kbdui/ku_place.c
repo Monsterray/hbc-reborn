@@ -25,10 +25,6 @@ void ku_place_toolbar(lg_layout *bar) {
 	lg_scale(bar, "P_BT_cancel", 1.0f, 1.0f);
 }
 
-void ku_place_numbox(lg_layout *box) {
-	lg_scale(box, KU_NUMBOX_GROUP, KU_NUMBOX_SX, 1.0f);
-}
-
 void ku_place_strip(lg_layout *prd) {
 	int i;
 

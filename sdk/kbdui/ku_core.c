@@ -81,6 +81,10 @@ void ku_textf(lg_layout *l, const char *fmt, int i, const char *s) {
 	lg_text(l, nm, s);
 }
 
+lg_rect ku_plane_rect(const lg_layout *l, lg_rect r) {
+	return (lg_rect) { r.x / l->stretch, r.y, r.w / l->stretch, r.h };
+}
+
 void ku_hide_all(lg_layout *l, const char *const *names, int count) {
 	int i;
 
@@ -106,6 +110,8 @@ kbdui *kbdui_new(const kbdui_art *art) {
 			return NULL;
 		}
 		ui->open[i] = 1;
+		// The Wii Menu's widescreen rule, for every layout alike (Manager::changeAspectRatio).
+		lg_set_aspect(&ui->lay[i], art->aspect);
 		if (parts[i]->place)
 			parts[i]->place(&ui->lay[i]);
 	}
@@ -345,6 +351,12 @@ void kbdui_stop(kbdui *ui) {
 	ui->state = KBDUI_HIDDEN;
 }
 
+/* A point of the plane on the picture: the projection rect, which is the
+ * plane at either aspect. */
+static int on_picture(float x, float y) {
+	return x >= -KBDUI_W / 2 && x <= KBDUI_W / 2 && y >= -KBDUI_H / 2 && y <= KBDUI_H / 2;
+}
+
 int kbdui_update(kbdui *ui, const kbdui_input *in, uint32_t now) {
 	static const struct {
 		uint32_t in;
@@ -382,8 +394,11 @@ int kbdui_update(kbdui *ui, const kbdui_input *in, uint32_t now) {
 	}
 	dialog = ui->modal >= 0 && parts[ui->modal]->cancel ? parts[ui->modal] : NULL;
 
-	// The pointer moves the focus when it moves.
-	if (in && in->pointer && (!ui->pointer_seen || in->x != ui->last_x || in->y != ui->last_y)) {
+	// The pointer moves the focus when it moves. Off the picture there is none, and the focus stays (the
+	// Wii Menu drops a point outside its projection rect: ipl::keyboard::Manager's input).
+	if (in && in->pointer && !on_picture(in->x, in->y)) {
+		ui->pointer_seen = 0;
+	} else if (in && in->pointer && (!ui->pointer_seen || in->x != ui->last_x || in->y != ui->last_y)) {
 		ui->pointer_seen = 1;
 		ui->last_x = in->x;
 		ui->last_y = in->y;
@@ -516,7 +531,7 @@ static void scene_pane(void *ctx, lg_layout *l, lg_pane *p) {
 	it.part = s->part;
 	it.pane = p->p.name;
 	it.kind = p->p.kind;
-	it.r = lg_pane_rect(p);
+	it.r = ku_plane_rect(l, lg_pane_rect(p));
 	it.alpha = p->alpha;
 	it.vtx = p->vtx[0];
 	it.tint = p->tint;
@@ -566,7 +581,7 @@ int kbdui_scene(kbdui *ui, void (*fn)(void *ctx, const kbdui_scene_item *it), vo
 		} else {
 			it.pane = ops[i].pane;
 			it.kind = -1;
-			it.r = ops[i].r;
+			it.r = ku_plane_rect(l, ops[i].r);
 			it.tint = ops[i].rgba;
 		}
 		fn(ctx, &it);

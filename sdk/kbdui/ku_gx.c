@@ -8,10 +8,13 @@
 void kbdui_draw(kbdui *ui, const lg_view *v) {
 	ku_op ops[KU_OPS];
 	int n = ku_draw_list(ui, ops, KU_OPS), i;
+	lg_view screen = *v;
 
 	if (!n)
 		return;
-	lg_begin(v);
+	// The caller's window is in the plane; the layouts are laid out on the screen (lg_set_aspect).
+	screen.win_w *= lg_stretch(ui->art->aspect);
+	lg_begin(&screen);
 	for (i = 0; i < n; ++i) {
 		lg_layout *l = ku_layout(ui, ops[i].part);
 

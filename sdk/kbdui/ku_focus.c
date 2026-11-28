@@ -50,7 +50,7 @@ void ku_button_centre(const ku_button *b, lg_layout *l, float *x, float *y) {
 	lg_rect r;
 
 	lg_relayout(l);
-	r = lg_pane_rect(b->vis);
+	r = ku_plane_rect(l, lg_pane_rect(b->vis));
 	*x = r.x + r.w / 2;
 	*y = r.y + r.h / 2;
 }
@@ -94,7 +94,8 @@ void ku_focus_resolve(kbdui *ui, const char *first) {
 }
 
 /* The D-pad: among the buttons that way (more than a unit along it), the
- * one with the least distance along plus distance across. */
+ * one with the least distance along plus distance across, in the plane, so
+ * it moves the same at 4:3 and 16:9. */
 int ku_focus_step(kbdui *ui, int dx, int dy) {
 	float fx, fy, best = 1e9f;
 	int i, pick = -1;
@@ -132,7 +133,7 @@ int ku_focus_hit(kbdui *ui, float x, float y) {
 		if (ui->open[i])
 			lg_relayout(&ui->lay[i]);
 	for (i = ui->n - 1; i >= 0; --i)
-		if (lg_hit(ui->b[i].hit, x, y))
+		if (lg_hit(ui->b[i].hit, x * ui->lay[ui->b[i].part].stretch, y))
 			return i;
 	return -1;
 }

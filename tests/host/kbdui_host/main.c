@@ -1,7 +1,8 @@
 // A command-line front end to sdk/kbdui's logic for tests/host/test_kbdui.py.
 //   kbdui_host config                 each type's config: "type parts boards first linefeed digits secret rows switch"
 //   kbdui_host kinds                  each kind and event: "kind event file|- settle|play"
-//   kbdui_host run ARC TOKEN...       a keyboard on ARC (an unpacked U8 archive), one update per token:
+//   kbdui_host run ARC [aspect:16x9] TOKEN...   a keyboard on ARC (an unpacked U8 archive), for a 4:3 console
+//                 or (aspect:16x9 first) a 16:9 one (kbdui_art.aspect), one update per token:
 //     start:T[:LIMIT[:INITIAL]]   kbdui_start with type T, a limit of LIMIT characters and the initial
 //                 text INITIAL (the learned words "the then there they" predict)
 //     dicts:G:MASK:SAVED   the next start's dictionaries: group G (kbdui_group), a word list (an empty
@@ -14,7 +15,8 @@
 //                 pane, so the small layouts' empty panes show what a part writes)
 //   After each token: "state S focus NAME X Y ch CH board B shift S mode M page P predict P anims R D
 //   modal M buttons N ok O dict D text "..." cands W,W,..."
-// Text metrics are a stand-in: every code point is 10 units wide. Exit 2 with no arguments.
+// Text metrics are a stand-in: every code point is 10 of the text pane's own units wide. Exit 2 with no
+// arguments.
 
 #include <stdint.h>
 #include <stdio.h>
@@ -54,7 +56,7 @@ static int fake_caret(void *ctx, lg_layout *l, const char *pane, int pos, lg_rec
 		return -1;
 	n = lg_text_codes(p, codes, 256);
 	r = lg_pane_rect(p);
-	out->x = r.x + CHAR_W * (pos < n ? pos : n);
+	out->x = r.x + CHAR_W * p->m[0] * (pos < n ? pos : n);   // the pane's own units, as the font's advances
 	out->y = r.y;
 	out->w = 0;
 	out->h = r.h;
@@ -97,7 +99,7 @@ int main(int argc, char **argv) {
 	kbdui *ui;
 	uint32_t now = 1000;
 	size_t n;
-	int i, t;
+	int i, t, first = 3;
 
 	if (argc < 2)
 		return 2;
@@ -127,6 +129,11 @@ int main(int argc, char **argv) {
 		return 1;
 	}
 	art.caret = fake_caret;
+	art.aspect = LG_ASPECT_4X3;
+	if (argc > first && !strcmp(argv[first], "aspect:16x9")) {
+		art.aspect = LG_ASPECT_16X9;
+		++first;
+	}
 	if (!(ui = kbdui_new(&art))) {
 		printf("error new\n");
 		return 1;
@@ -143,7 +150,7 @@ int main(int argc, char **argv) {
 		lex[t].learned = &learned;
 		dicts.lex[t] = &lex[t];
 	}
-	for (i = 3; i < argc; ++i) {
+	for (i = first; i < argc; ++i) {
 		const char *a = argv[i];
 		kbdui_input in = { 0, 0, 0, 0 };
 		int r = 0;

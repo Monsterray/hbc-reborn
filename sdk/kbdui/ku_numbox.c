@@ -31,7 +31,6 @@ static int draw(kbdui *ui, ku_op *ops, int max) {
 const ku_part ku_part_numbox = {
 	.name = "numbox",
 	.layout = "fs_VK_textBox_b",
-	.place = ku_place_numbox,
 	.sync = sync,
 	.draw = draw,
 };

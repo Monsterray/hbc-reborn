@@ -272,6 +272,11 @@ struct kbdui {
 
 /* ku_core.c */
 lg_layout *ku_layout(kbdui *ui, int part);
+/* Two units: lytgx's world, the screen (the projection: the plane widened by
+ * the layout's stretch at 16:9, lg_set_aspect), and the layouts' plane
+ * (KBDUI_W x KBDUI_H over the whole picture), which the API speaks. Only x
+ * differs. A world rectangle of layout l in the plane: */
+lg_rect ku_plane_rect(const lg_layout *l, lg_rect r);
 int ku_part_shown(const kbdui *ui, int part);
 /* Board b's keys as the keyboard's shift and page show them: the count. */
 int ku_board_keys(const kbdui *ui, kbd_board b, const kbd_key **keys);
@@ -295,14 +300,15 @@ void ku_hide_all(lg_layout *l, const char *const *names, int count);
  * the pane is missing. */
 void ku_button_add(kbdui *ui, int part, const char *name, int kind, ku_press press, int arg);
 void ku_button_addf(kbdui *ui, int part, const char *fmt, int i, int kind, ku_press press, int arg);
-/* The button's centre (the layout laid out first). */
+/* The button's centre in the plane (the layout laid out first). */
 void ku_button_centre(const ku_button *b, lg_layout *l, float *x, float *y);
 /* After a refresh: the focus found again by name, else `first`, else the
  * first button; Focus-OUT and Focus-IN when it changed, the tint without one. */
 void ku_focus_resolve(kbdui *ui, const char *first);
 /* The nearest button that way from the focused one (dx, dy one of -1, 0, 1), -1 for none. */
 int ku_focus_step(kbdui *ui, int dx, int dy);
-/* The top button under (x, y), -1 for none. */
+/* The top button under (x, y) of the plane, -1 for none: the point is taken
+ * to the screen as the panes are, and tested on the hit panes there. */
 int ku_focus_hit(kbdui *ui, float x, float y);
 /* Forgets the focused pane's animation record if it is in part (its
  * animations were cleared). part -1: always. */

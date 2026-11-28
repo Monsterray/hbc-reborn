@@ -13,8 +13,8 @@
  * since 2026-11-22; the box does not scroll yet). */
 #define TAIL_BYTES 70
 
-/* The caret: the Wii draws a red bar (recording 2026-11-27), 2.5 units wide,
- * a unit left of the glyph cell it stands before. */
+/* The caret: the Wii draws a red bar (recording 2026-11-27), 2.5 units of the
+ * plane wide, a unit left of the glyph cell it stands before. */
 #define CARET_RGBA 0xC8203CFFu
 #define CARET_W 2.5f
 #define CARET_DX -1.0f
@@ -51,6 +51,7 @@ void ku_box_sync(kbdui *ui, int part) {
 }
 
 int ku_box_draw(kbdui *ui, int part, ku_op *ops, int max) {
+	lg_layout *l = ku_layout(ui, part);
 	lg_rect c;
 	int n = 0;
 
@@ -60,11 +61,12 @@ int ku_box_draw(kbdui *ui, int part, ku_op *ops, int max) {
 	ops[n].op = KU_OP_LAYOUT;
 	ops[n++].part = part;
 	if (max >= 2 && ui->box.caret >= 0 && ui->art->caret &&
-			!ui->art->caret(ui->art->caret_ctx, ku_layout(ui, part), KU_BOX_TEXT, ui->box.caret, &c)) {
+			!ui->art->caret(ui->art->caret_ctx, l, KU_BOX_TEXT, ui->box.caret, &c)) {
 		ops[n].op = KU_OP_RECT;
 		ops[n].part = part;
 		ops[n].pane = "(caret)";
-		ops[n].r = (lg_rect) { c.x + CARET_DX, c.y, CARET_W, c.h };
+		// The caret's place is on the screen (the text's); its size is measured in the plane.
+		ops[n].r = (lg_rect) { c.x + CARET_DX * l->stretch, c.y, CARET_W * l->stretch, c.h };
 		ops[n++].rgba = CARET_RGBA;
 	}
 	return n;

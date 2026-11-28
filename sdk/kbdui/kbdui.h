@@ -38,7 +38,12 @@ extern "C" {
 /* The layouts' plane (fs_VK_*.brlyt's lyt1 size): 608 x 456 units, origin in
  * the middle, y down. The Wii Menu stretches it over the whole picture, 4:3
  * or 16:9 (the recording of 2026-11-27: the key block is 57% of the width in
- * both), so a caller maps its screen onto this plane. */
+ * both), so a caller maps its screen onto this plane. Everything the API
+ * gives or takes is in these units, whatever the aspect: the pointer, the
+ * focus's centre, the scene. On a 16:9 console the panes the files flag keep
+ * their width on the TV (lytgx's lg_set_aspect: labels, captions, titles,
+ * the number box, the toolbar's plates), so in the plane they are 608 / 832
+ * as wide as the file has them. */
 #define KBDUI_W 608.0f
 #define KBDUI_H 456.0f
 
@@ -61,6 +66,11 @@ typedef struct {
 	 * font's; a PC test sets its own. */
 	int (*caret)(void *ctx, lg_layout *l, const char *pane, int pos, lg_rect *out);
 	void *caret_ctx;
+	/* The console's aspect, which decides the Wii Menu's widescreen rule for
+	 * every layout (lg_set_aspect) when kbdui_new opens them. kbdui_art_load
+	 * reads it from the console's settings (lg_console_aspect); a PC test
+	 * sets its own. */
+	lg_aspect aspect;
 } kbdui_art;
 
 int kbdui_art_load(kbdui_art *a, const char *ash_path, const char *font_path);
@@ -212,7 +222,10 @@ enum {
 typedef struct {
 	uint32_t down;     /* KBDUI_IN_* */
 	int pointer;       /* x, y hold the pointer */
-	float x, y;        /* in layout units (KBDUI_W x KBDUI_H, origin in the middle, y down) */
+	/* In layout units (KBDUI_W x KBDUI_H, origin in the middle, y down). A
+	 * point off the plane counts as no pointer (the focus stays), as the Wii
+	 * Menu drops a pointer outside its projection. */
+	float x, y;
 } kbdui_input;
 
 /* What an update did (kbdui_update's result, bits). */
@@ -245,8 +258,11 @@ const char *kbdui_text(const kbdui *ui);
  * next start. */
 int kbdui_dictionary(const kbdui *ui);
 
-/* Draws the keyboard (ku_gx.c, libogc): lg_begin(v), then its layouts. The
- * caller puts its own GX state back. Nothing is drawn while HIDDEN. */
+/* Draws the keyboard (ku_gx.c, libogc): lg_begin(v), then its layouts. v's
+ * window is in layout units (KBDUI_W x KBDUI_H for the whole picture); kbdui
+ * widens win_w by the aspect's stretch, so a caller's view does not change
+ * with it. The caller puts its own GX state back. Nothing is drawn while
+ * HIDDEN. */
 void kbdui_draw(kbdui *ui, const lg_view *v);
 
 /* ---- Queries (status reports and tests) ------------------------------------ */
@@ -276,7 +292,7 @@ typedef struct {
 	const char *pane;      /* the pane; "(caret)" for the caret */
 	int kind;              /* WF_PIC, WF_WND, WF_TXT; -1 for a flat fill */
 	int fill;              /* drawn over the whole window (the background) */
-	lg_rect r;             /* world rectangle, layout units */
+	lg_rect r;             /* where it is drawn, in layout units (the plane, as the pointer) */
 	float alpha;           /* 0..1, with every parent's */
 	uint32_t vtx;          /* the top-left vertex colour (RGBA), with the animation's */
 	uint32_t tint;         /* lg_tint, 0 for none; the fill's colour */

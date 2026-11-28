@@ -13,12 +13,14 @@
 /* The candidate strip (fs_VK_predictInput_a): the Wii's text area
  * N_prdcTextArea is 390 units wide from x -477 in W_predictWindow's frame.
  * The words stand side by side in it; KU_STRIP_SLOTS is how many fit a page
- * when each is a slot (the arrows' step), KU_STRIP_GAP the space between
- * two words (a space of the system font at the strip's size, about 14). */
+ * when each is a slot (the arrows' step). Between two words the Menu leaves
+ * a margin in the area's frame, 20 at 4:3 and 10 at 16:9
+ * (textinput::UITextArea's margin, by the screen's width). */
 #define KU_STRIP_SLOTS 4
 #define KU_STRIP_LEFT -477.0f
 #define KU_STRIP_W 390.0f
-#define KU_STRIP_GAP 14.0f
+#define KU_STRIP_MARGIN_4X3 20.0f
+#define KU_STRIP_MARGIN_16X9 10.0f
 #define KU_STRIP_WORDS 20          /* T_prdc_Text_00..19: the file's ring of words */
 #define KU_STRIP_SLOT_PAD 6.0f     /* a slot's text box is this much narrower than its pitch */
 
@@ -48,20 +50,14 @@ void ku_place_strip(lg_layout *prd);
  * fs_VK_toolbar_a_normal holds the rest value, 1. */
 void ku_place_toolbar(lg_layout *bar);
 
-/* The number box (fs_VK_textBox_b): the Wii Menu draws it narrower than the
- * file, about its middle, while the phone pad's keys under it stay as wide
- * as the file has them. Measured on the recording of 2026-11-27 (16:9, the
- * picture 1829 px wide for the plane's 608 units, 3.008 px a unit):
+/* The number box (fs_VK_textBox_b) needs no placing: at 16:9 it is narrower
+ * than the file by the widescreen rule (lytgx's lg_set_aspect), since its
+ * frames, bars and text are location adjusted and the keys under it are not.
+ * That is what the recording of 2026-11-27 shows (16:9, the picture 1829 px
+ * wide for the plane's 608 units, 3.008 px a unit), against 608 / 832 =
+ * 0.731:
  *   the frame W_TextBox_00   1104 px, the file's 504 units:    0.728
  *   the separator bars       259 px apart, the file's 117.5:   0.733
- *   a digit's advance        64 px, the file's 29.4 (47/32 x 20): 0.724
- * The box's group N_TextBox (centred on x 0) gets this scale across, so the
- * frame, the bars and the digits narrow together. It is likely the Menu's
- * widescreen rule (the inverse of the 16:9 stretch, 0.75, on panes it
- * adjusts), 3% narrower as measured; a 4:3 picture is not recorded. */
-#define KU_NUMBOX_GROUP "N_TextBox"
-#define KU_NUMBOX_SX 0.73f
-
-void ku_place_numbox(lg_layout *box);
+ *   a digit's advance        64 px, the file's 29.4 (47/32 x 20): 0.724 */
 
 #endif
