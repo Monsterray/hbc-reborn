@@ -35,7 +35,13 @@ The Wii look opens on a text field (status "preset": "text") with its hint
 typed. `hbc.py buttons s` suspends the keyboard hidden, as under an app's
 dialog (status "suspended": 2, keyboard_suspended.png): a D-pad press then
 moves nothing; s again resumes it with the focus, text, board and page as
-they were.
+they were. Before that, `hbc.py buttons c` opens the field again with its
+"th" under the Wii Menu's controls (status "controls": "menu"): - deletes the
+h, Left and Right move the caret ("cursor") and not the focus
+(keyboard_menu_caret.png), Right at the end types no space in this one-line
+field, B and + change nothing; c again goes back to kbdui's controls and the
+h is typed again. B held as Shift is checked on the PC only (hbc.py's
+presses last one frame), as is B on a phone key (tests/host/test_kbdui.py).
 
 Then `hbc.py buttons k` while the keyboard is open goes on to the next
 field: the number entry (status "type": "numeric"): 2468 and 0 typed by
@@ -307,6 +313,42 @@ def suspend(wii, out, check):
     snap(wii, out, "keyboard_resumed.png")
 
 
+def menu_controls(wii, out, check):
+    """HBCB c: the same field again under the Wii Menu's controls, with "th" typed: - deletes the h, the D-pad
+    moves the caret and not the focus, Right at the end of a one-line field types no space, a B press and +
+    change nothing; c again goes back to kbdui's controls and the h is typed again."""
+    k = press(wii, "c", 2)
+    check(k.get("controls") == "menu" and k.get("preset") == "text" and k.get("text") == "th",
+          f"c opens the field again under the Menu's controls ({k.get('controls')!r}, {k.get('preset')!r}, "
+          f"{k.get('text')!r})")
+    if k.get("controls") != "menu":
+        return
+    focus = k.get("focus", {}).get("name")
+    k = press(wii, "-")
+    check(k.get("text") == "t", f"- deletes a letter ({k.get('text')!r})")
+    k = press(wii, "l")
+    check(k.get("cursor") == 0 and k.get("focus", {}).get("name") == focus,
+          f"Left moves the caret, not the focus (cursor {k.get('cursor')}, focus {k.get('focus', {}).get('name')})")
+    snap(wii, out, "keyboard_menu_caret.png")
+    k = press(wii, "r")
+    check(k.get("cursor") == 1, f"Right moves it back (cursor {k.get('cursor')})")
+    k = press(wii, "r")
+    check(k.get("text") == "t" and k.get("cursor") == 1,
+          f"Right at the end of a one-line field types no space ({k.get('text')!r}, cursor {k.get('cursor')})")
+    k = press(wii, "b")
+    check(k.get("text") == "t", f"B is not backspace ({k.get('text')!r})")
+    k = press(wii, "+")
+    check(k.get("shift") == 0 and k.get("text") == "t", f"+ is not shift (shift {k.get('shift')})")
+    k = press(wii, "c", 2)
+    check(k.get("controls") == "kbdui" and k.get("text") == "t",
+          f"c goes back to kbdui's controls ({k.get('controls')!r}, {k.get('text')!r})")
+    if k.get("controls") == "kbdui":
+        check(type_wii(wii, "h"), "steered to h")
+        time.sleep(1.5)
+        k = keyboard(wii)
+        check(k.get("text") == "th", f"the h is typed again ({k.get('text')!r})")
+
+
 def files(wii, out, check, last):
     """After the test closed: this Wii's memo file holds what the last keyboard left (8 bytes: revision 1, the
     dictionary, prediction, the page, the board, the mode, two zeros), and its learned file is there when words
@@ -522,6 +564,7 @@ def main():
     check(len(k.get("candidates", [])) > 1 and all(c.startswith("th") for c in k["candidates"]),
           f"completions of 'th' ({k.get('candidates')})")
     if wii_look:
+        menu_controls(wii, out, check)
         suspend(wii, out, check)
         # The pointed word grows and is drawn after the others, inside only the text area's right edge (lytgx's
         # lg_draw_last and lg_clip): it may spread left over the strip's window; the other words stay in the area.
