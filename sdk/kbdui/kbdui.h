@@ -385,7 +385,9 @@ void kbdui_stop(kbdui *ui);
  * it is not drawn either; the text, the caret, the board, the page, the
  * dictionary and the strip stay as they are, and the state machine and the
  * animations go on. Resume takes input again and points the focus again;
- * the pointer takes the focus when it next moves. Only while APPEARING or
+ * the first update with the pointer on the picture gives the focus to what
+ * it points at, moved or not (the Menu's sendRelease sends no point, so its
+ * next frame's point is a new one). Only while APPEARING or
  * VISIBLE; a start, a close and a stop end it. */
 void kbdui_suspend(kbdui *ui, int hidden);
 void kbdui_resume(kbdui *ui);

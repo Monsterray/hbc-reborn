@@ -312,7 +312,11 @@ HOME menu), `kbdui_suspend(ui, hidden)` stops input as the Menu's
 `deactivate` and `sendRelease` do: what was pointed or pressed goes back to
 rest, and with `hidden` nothing is drawn. The text, caret, board, page,
 dictionary and strip stay; the state machine and the animations go on.
-`kbdui_resume` takes input again and points the focus again. Only an open
+`kbdui_resume` takes input again and points the focus again; the first
+update with the pointer on the picture gives the focus to what it points at,
+moved or not (`sendRelease` is an update with no point, so the Menu's next
+frame meets the pointer anew; elsewhere the pointer moves the focus only when
+it moves, so the D-pad can take it). Only an open
 keyboard (APPEARING or VISIBLE) is suspended; start, close and stop end it.
 
 ### The memo

@@ -840,6 +840,17 @@ class KbduiTest(unittest.TestCase):
         self.assertEqual(self.lines(self.small, "suspended", "suspend:0", f"start:{TYPES['normal']}", "wait:20",
                                     "suspend:0", "close", "resume"), ["0", "1", "0"])
 
+    def test_resume_points_at_once(self):
+        """After kbdui_resume the first update with the pointer on the picture gives the focus to what it points at,
+        moved or not (the Menu's sendRelease is an update with no point), where an unmoved pointer otherwise leaves
+        the D-pad's focus alone."""
+        s = self.run_kbd(self.small, f"start:{TYPES['normal']}", "wait:20", "p:200:0", "l", "p:200:0", "suspend:0",
+                         "resume", "p:200:0")
+        self.assertEqual(s[2]["focus"], "P_key_13")
+        self.assertNotEqual(s[3]["focus"], "P_key_13", "the D-pad moved the focus off the pointed key")
+        self.assertEqual(s[4]["focus"], s[3]["focus"], "the pointer, unmoved, leaves it there")
+        self.assertEqual(s[-1]["focus"], "P_key_13", "resumed: the first update points at once")
+
     @REAL
     def test_real_suspend_keeps_the_keyboard(self):
         """On the Wii's files: the pointed key goes back to rest when the keyboard is suspended (the Menu's
