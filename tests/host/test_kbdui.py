@@ -88,7 +88,8 @@ SMALL_W, SMALL_OK = "p:0:0", "p:20:185"
 _W = wii_kbdtest
 STEER_TARGETS = {
     "qwerty": [("P_key_15", _W.key_xy("t")), ("P_key_26", _W.key_xy("h")), ("P_key_13", _W.key_xy("e")),
-               ("W_USEU_Chng_sign", (186, 129)), ("P_kyChng_CP", (32, 184)), (_W.ENG, _W.ENG_XY)],
+               ("W_USEU_Chng_sign", (186, 129)), ("P_kyChng_CP", (32, 184)), (_W.ENG, _W.ENG_XY),
+               (_W.OK_BUTTON, _W.OK_XY)],
     "phone": [("W_ChngTag_02", (-235, 65)), ("W_ChngTag_03", (-235, 118)), ("W_ChngTag_00", (-235, -41)),
               ("W_CPkey_04", _W.DIGIT_XY[5]), ("W_othersBT_EU", (123, 118)), ("P_kyChng_QWERTY", (-32, 184))],
     "words": [(_W.STRIP_WORD, _W.STRIP_WORD_XY)],
@@ -1116,6 +1117,20 @@ class KbduiTest(unittest.TestCase):
             for (name, field, value), at, pressed in zip(want, points, presses):
                 self.assertEqual(at["focus"], name, (wide, at["token"]))
                 self.assertEqual(pressed[field], value, (wide, name))
+
+    @REAL
+    def test_real_ok_learns_the_word(self):
+        """The Wii test's last step on the Wii's files: LEARN_WORD typed on QWERTY and A on the toolbar's OK (at
+        OK_XY) closes the keyboard as OK and learns the word OK ends (the learned words go from four to five)."""
+        taps = [t for ch in _W.LEARN_WORD for t in ("p:%d:%d" % _W.key_xy(ch), "a")]
+        ok = "p:%d:%d" % _W.OK_XY
+        for wide in (False, True):
+            s = self.real(*taps, ok, "a", wide=wide)
+            self.assertEqual(s[-3]["text"], _W.LEARN_WORD, wide)
+            self.assertEqual(s[-2]["focus"], _W.OK_BUTTON, wide)
+            self.assertEqual((s[-1]["state"], s[-1]["ok"]), ("disappearing", 1), wide)
+        self.assertEqual(self.lines(MENU_U8, "learned", f"start:{TYPES['normal']}", "wait:20", *taps, ok, "a",
+                                    "learned"), ["5"])
 
     # ---- the D-pad on the real keyboard (ku_focus_step) ----
 

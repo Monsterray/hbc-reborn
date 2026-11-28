@@ -56,9 +56,13 @@ five digits give the limit's four (keyboard_pin.png, masked); then a Mii's
 name ("mii_name": its hint, no strip, keyboard_mii_name.png), where the
 phone pad and its ABC tab are picked; k goes back to the letters, which open
 on the phone pad's ABC as the memo kept it (status "memo"), and are set back
-to Abc and QWERTY. After 1 closes the test, the Wii's own files (status
-"memo_file", "learned_file", named by its console ID) are read back: the
-memo's 8 bytes say what the last keyboard left.
+to Abc and QWERTY. There "hbc" (LEARN_WORD) is typed and OK pressed: OK
+ends the word, so the keyboard learns it, and closes the test (else 1 closes
+it). Then the Wii's own files (status "memo_file", "learned_file", named by
+its console ID) are read back: the memo's 8 bytes say what the last keyboard
+left, and the learned file, read before OK and after, holds "hbc" used once
+more (the first time on a Wii, its words come from the shared learned.txt
+older HBCs wrote, which stays as it was), with no .part left.
 
 Every press first checks the status shows the keyboard open; A only with
 the focus on the button meant. The memo makes a run start where the last
@@ -395,13 +399,64 @@ def menu_controls(wii, out, check):
         check(k.get("text") == "th", f"the h is typed again ({k.get('text')!r})")
 
 
-def files(wii, out, check, last):
+KEYBOARD_DIR = "sd:/wiimenu/keyboard"
+LEARNED_SHARED = "learned.txt"   # the learned words of older HBCs, shared by every Wii: this Wii's file starts from it
+# The word the last field learns: typed, then OK (kbd learns the word OK ends, two letters or more). The toolbar's OK
+# (status units; tests/host/test_kbdui.py checks the steering reaches it).
+LEARN_WORD = "hbc"
+OK_BUTTON, OK_XY = "P_BT_confirm", (198, 185)
+
+
+def keyboard_files(wii):
+    """The files in the keyboard's folder on the card: {name: bytes} of the learned words' (this Wii's, its .part and
+    the shared one), read while nothing writes them (the test writes them only as it closes)."""
+    names = {name for _, _, name in hbc.list_dir(wii, KEYBOARD_DIR)[0]}
+    return {n: hbc.get_file(wii, f"{KEYBOARD_DIR}/{n}") for n in sorted(names)
+            if n == LEARNED_SHARED or (n.startswith("learned-") and n.endswith((".txt", ".txt.part")))}
+
+
+def learned_uses(blob):
+    """kbd_learned's text ("uses last word" a line) as {word, lower case: (uses, last)}."""
+    words = {}
+    for line in (blob or b"").decode("utf-8", "replace").splitlines():
+        parts = line.split(" ", 2)
+        if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit():
+            words[parts[2].lower()] = (int(parts[0]), int(parts[1]))
+    return words
+
+
+def learn_and_ok(wii, check):
+    """The letters field the test ends on (after the number entry, a Mii's name and k): LEARN_WORD typed, and OK,
+    which ends the word, so the keyboard learns it, and closes the keyboard and with it the test. The status before
+    OK, or None when the field is not the empty letters on QWERTY or the word did not get typed (1 closes it then)."""
+    k = keyboard(wii)
+    if (k.get("preset"), k.get("board"), k.get("text")) != ("text", 0, ""):
+        check(False, f"learn: not the empty letters field on QWERTY ({k.get('preset')}, board {k.get('board')}, "
+                     f"{k.get('text')!r}): nothing typed")
+        return None
+    check(type_wii(wii, LEARN_WORD), f"steered to the letters of {LEARN_WORD!r}")
+    time.sleep(1.5)
+    k = keyboard(wii)
+    check(k.get("text") == LEARN_WORD, f"{LEARN_WORD!r} typed ({k.get('text')!r})")
+    ok = k.get("text") == LEARN_WORD and steer(wii, OK_BUTTON, OK_XY, None)
+    check(ok, "steered to OK")
+    if not ok:
+        return None
+    last = keyboard(wii)
+    k = press(wii, "a", 2, want=OK_BUTTON)
+    check(k.get("open") is False, f"OK closes the keyboard and the test (open {k.get('open')})")
+    return last if k.get("open") is False else None
+
+
+def files(wii, out, check, last, before):
     """After the test closed: this Wii's memo file holds what the last keyboard left (8 bytes: revision 1, the
-    dictionary, prediction, the page, the board, the mode, two zeros), and its learned file is there when words
-    are learned."""
+    dictionary, prediction, the page, the board, the mode, two zeros). With `before` (the learned files as the test
+    had them, LEARN_WORD learned at its close): this Wii's learned file is in place, LEARN_WORD used once more than
+    before (in this Wii's file, else in the shared one it starts from) and the last word used, no .part is left,
+    and the shared file is as it was."""
     memo_file, learned_file = last.get("memo_file", ""), last.get("learned_file", "")
-    check(memo_file.startswith("sd:/wiimenu/keyboard/memo-") and learned_file.startswith(
-        "sd:/wiimenu/keyboard/learned-"), f"the status names this Wii's files ({memo_file!r}, {learned_file!r})")
+    check(memo_file.startswith(f"{KEYBOARD_DIR}/memo-") and learned_file.startswith(f"{KEYBOARD_DIR}/learned-"),
+          f"the status names this Wii's files ({memo_file!r}, {learned_file!r})")
     if not memo_file:
         return
     blob = hbc.get_file(wii, memo_file)
@@ -411,9 +466,24 @@ def files(wii, out, check, last):
     if len(blob) == 8:
         check((blob[3], blob[4], blob[5]) == (last.get("page"), 0, 0),
               f"it keeps the page, QWERTY and Abc ({blob[3]}, {blob[4]}, {blob[5]}; page was {last.get('page')})")
-    names = {name for _, _, name in hbc.list_dir(wii, "sd:/wiimenu/keyboard")[0]}
-    if last.get("learned", 0):
-        check(learned_file.rsplit("/", 1)[-1] in names, f"the learned words are in {learned_file} ({sorted(names)})")
+    if before is None:
+        return
+    name = learned_file.rsplit("/", 1)[-1]
+    after = keyboard_files(wii)
+    print(f"learned files before: {sorted(before)}, after: {sorted(after)}", flush=True)
+    check(name in after and f"{name}.part" not in after,
+          f"this Wii's learned file is in place, no .part left ({sorted(after)})")
+    if name not in after:
+        return
+    (out / "learned.txt").write_bytes(after[name])
+    was = learned_uses(before.get(name, before.get(f"{name}.part", before.get(LEARNED_SHARED))))
+    now = learned_uses(after[name])
+    uses = now.get(LEARN_WORD, (0, 0))[0]
+    want = was.get(LEARN_WORD, (0, 0))[0] + 1
+    check(uses == want, f"{LEARN_WORD!r} learned: used {uses} times, {want} wanted ({name})")
+    check(LEARN_WORD in now and now[LEARN_WORD][1] == max(last for _, last in now.values()),
+          f"and the last word used ({now.get(LEARN_WORD)})")
+    check(after.get(LEARNED_SHARED) == before.get(LEARNED_SHARED), "the shared learned.txt is as it was")
 
 
 # The dictionary dialog (fs_prdicSelWidw_a), opened by the QWERTY board's Eng button: status "modal" is
@@ -740,14 +810,20 @@ def main():
         check(k.get("board") == 0, f"the QWERTY button goes back to QWERTY ({k.get('board')})")
         dictionary(wii, out, check)
         break
+    before = last = None
     if wii_look:
         number_entry(wii, out, check)
-    # Last: 1 goes back (only while the keyboard is open); then nothing more is pressed.
-    last = keyboard(wii)
-    k = press(wii, "1", 2)
-    check(k.get("open") is False, "1 goes back to the app list")
+        before = keyboard_files(wii)   # the learned files the test read: it writes them only as it closes
+        last = learn_and_ok(wii, check)
+    if last:
+        k = keyboard(wii)
+    else:
+        # Else 1 goes back (only while the keyboard is open); then nothing more is pressed.
+        before, last = None, keyboard(wii)
+        k = press(wii, "1", 2)
+        check(k.get("open") is False, "1 goes back to the app list")
     if wii_look and k.get("open") is False:
-        files(wii, out, check, last)
+        files(wii, out, check, last, before)
     for f in failed:
         print("FAIL", f)
     if failed:
