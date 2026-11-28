@@ -231,6 +231,16 @@ def main():
             break
         k = press(wii, "a", 1.5, want="W_ChngTag_00")
         check(k.get("mode") == 0, f"the Abc tab is mode 0 ({k.get('mode')})")
+        # A key's Pushed animation (the file's: 20 frames, 1/3 s) turns it lime at its
+        # peak, frame 7 (the material's blue 255 -> 128 -> 255): the picture is taken
+        # straight after the press. W_CPkey_04 is the middle row's first key (JKL).
+        ok = steer(wii, "W_CPkey_04", (-167, 15), None)
+        check(ok, "steered to the JKL key")
+        if not ok:
+            break
+        send(wii, "a", want="W_CPkey_04")
+        snap(wii, out, "keyboard_phone_pressed.png")
+        time.sleep(1.5)
         # Button 2 is the strip's toggle: predict flips and back (the pad's Eng
         # key is the dictionary dialog's and changes nothing yet).
         was = k.get("predict")

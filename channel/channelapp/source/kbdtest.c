@@ -773,14 +773,17 @@ static int wl_tab(void) {
 	return kt->k.mode;
 }
 
-// The phone pad's tabs: the lit one slid out (its toggle-ON pose), the rest in.
+// The phone pad's tabs: the lit one slid out and white (its toggle-ON pose: x -8,
+// material white (251, 253, 254) as the recording shows), the rest in and teal.
+// Not "..._normal_toggle-ON": that file slides the tab out but keeps the teal
+// (144, 220, 232) of the others.
 static void wl_rest_tabs(void) {
 	char nm[28];
 	int i;
 
 	for (i = 0; i < 4; ++i) {
 		snprintf(nm, sizeof(nm), "W_ChngTag_%02d", i);
-		wl_rest(&wl->cp, i == wl_tab() ? "fs_VK_cellPhone_a_normal_toggle-ON" : "fs_VK_cellPhone_a_normal", nm);
+		wl_rest(&wl->cp, i == wl_tab() ? "fs_VK_cellPhone_a_toggle-ON" : "fs_VK_cellPhone_a_normal", nm);
 	}
 	wl->tab_last = wl_tab();
 }
