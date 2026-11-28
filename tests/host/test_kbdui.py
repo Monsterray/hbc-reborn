@@ -6,7 +6,12 @@ draws, in drawing order, with their colours), and the number entry (NUMERIC,
 PIN): digits only, the limit, backspace, its parts, its focus grid, Quit and
 OK, and the PIN's mask; the dictionary dialog behind the Eng button: its
 fades, the lit toggle, greyed dictionaries with no word list, a pick, B and
-the buttons it ignores.
+the buttons it ignores; and the Wii Menu's widescreen rule (lytgx's
+lg_set_aspect, kbdui_host's aspect:16x9): at 16:9 the flagged panes (labels,
+captions, titles, the number box, the toolbar's plates) are 608 / 832 as
+wide in the plane as at 4:3 while the keys are not, the pointer and the
+focus stay in the plane at both aspects, and the strip's margin follows the
+screen's width.
 
 Everything but the pixels runs here (tests/host/kbdui_host/main.c on the
 library's pure files, lytgx's tree and sdk/kbd). Small layouts made here

@@ -45,7 +45,18 @@ kbdui_free(ui);
 
 The pointer is given in layout units (`KBDUI_W` x `KBDUI_H`, origin in the
 middle, y down); the caller maps its screen to them, since only it knows how
-the layout is placed on its picture.
+the layout is placed on its picture. The plane is the same at 4:3 and 16:9:
+the Menu stretches it over the whole picture either way, so the pointer, the
+focus's centre, the scene and the view's window (`kbdui_draw`) stay in these
+units and the caller's mapping does not change with the TV. A point off the
+plane (outside `KBDUI_W` x `KBDUI_H`) counts as no pointer.
+
+`art.aspect` is the console's TV shape (`lg_console_aspect`, read by
+`kbdui_art_load`; a PC test sets its own). At 16:9 every layout follows the
+Wii Menu's widescreen rule (lytgx's `lg_set_aspect`): the panes the files
+flag (labels, captions, titles, the number box, the toolbar's plates) keep
+their width on the TV, so in the plane they are 608 / 832 (0.731) of the
+file's width, while the keys keep the file's width.
 
 ## The caller contract
 
@@ -123,9 +134,10 @@ phone pad's plates. The phone part shows one *face* per board: on
 `KBD_DIGITS` the keys `W_CPkey_00-08` are 1-9, `W_CPkey_10` the 0 and
 `W_CPkey_DELETE` backspace, and Enter, the tabs, Eng and More are hidden; on
 `KBD_PHONE` the pad as before. The toolbar hides its board switch and its
-tray. The Menu draws the number box narrower than its file, about the
-middle (`KU_NUMBOX_SX`, 0.73, measured on the 16:9 recording; see
-`ku_place.h`), while the keys keep the file's width.
+tray. At 16:9 the number box is narrower than its file by the widescreen
+rule (its panes are location adjusted, 0.731; the 16:9 recording measured
+0.724 to 0.733, see `ku_place.h`), while the keys keep the file's width; at
+4:3 it has the file's width.
 
 The symbols window is modal: while it is open, only its own buttons can be
 focused or pointed at (`ku_button_add` drops the others' buttons). The
@@ -222,7 +234,7 @@ reference values without a Wii.
 | `ku_config.c` | the types and their configs | yes |
 | `ku_anim.c` | the animation player and the per-pane state machine with its kinds | yes |
 | `ku_focus.c` | buttons, B_ pairing, focus, the D-pad and the pointer | yes |
-| `ku_place.c`, `ku_place.h` | where the panes the files lay out for another region or off the picture go | yes |
+| `ku_place.c`, `ku_place.h` | where the panes the files lay out for another region or off the picture go (the phone pad's tabs, the strip's slots, the toolbar's Cancel plate); the widescreen rule itself is lytgx's | yes |
 | `ku_bg.c`, `ku_textbox.c`, `ku_numbox.c`, `ku_qwerty.c`, `ku_phone.c`, `ku_symbols.c`, `ku_strip.c`, `ku_toolbar.c`, `ku_dict.c` | the parts | yes |
 | `ku_gx.c` | carries out the draw list with GX; the font's text metrics | no (libogc) |
 | `ku_files.c` | loads sofkeybd.ash, the font and the dictionaries from the SD card | no (libogc) |
@@ -241,11 +253,13 @@ checked on a Wii with `tests/wii/wii_kbdtest.py`.
       part's keys `W_CPkey_00-08`, `10` and `DELETE` on the `KBD_DIGITS`
       board, the toolbar without the board switch, "Quit" and "OK".
 - [x] Secret text for `KBDUI_PIN`: an asterisk a digit (`KU_SECRET_CHAR`).
-- [ ] The Menu's widescreen rule as one rule: on the 16:9 recording the
+- [x] The Menu's widescreen rule as one rule: lytgx's `lg_set_aspect`
+      (NW4R's location adjust) from `art.aspect`. On the 16:9 recording the
       number box (0.73) and the toolbar's Back/Quit and OK plates (about
       0.7 of the file's width) are drawn narrower about their centres, the
-      keys are not. `KU_NUMBOX_SX` is the measured case; the toolbar is not
-      done yet, and a 4:3 picture of the Menu is not recorded.
+      keys are not; both now follow from the files' flags.
+- [ ] A 4:3 picture of the Menu's keyboard is not recorded: the 4:3 widths
+      (the file's) are the rule's, not measured.
 - [x] Dictionary dialog (`fs_prdicSelWidw_a`): a modal part opened by the
       Eng button (`KBD_LANGUAGE`), one `P_PRDC_*` toggle per dictionary,
       `PRDC_FADE-IN`/`FADE-OUT`.
