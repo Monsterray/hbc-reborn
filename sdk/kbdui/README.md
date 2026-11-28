@@ -290,6 +290,10 @@ checked on a Wii with `tests/wii/wii_kbdtest.py`.
       (`ku_next`) for buttons and toggles, every kind's `*_Roll_over`, the
       phone tabs and dictionary plates as toggles, CLOSE as
       `cancelStateFocusIn`.
+- [x] Grey specks above the candidate words: wiifmt's `wf_font_cell` gave
+      the glyph's block, not its cell one texel in (NW4R's gap), so
+      GX_LINEAR drew the bottom row of the cell above (a 'p' descender over
+      't').
 - [ ] Appear and disappear animations (`Fade_IN`/`Fade_OUT`) in the configs.
 - [ ] Shift and Caps lit by the file's toggle animations instead of a tint.
 - [ ] Sounds through one observer (the Menu's `onSE`).

@@ -164,7 +164,10 @@ int wf_font_glyph(const wf_font *f, uint32_t code, int *found);
 
 int wf_font_width(const wf_font *f, int glyph, wf_glyph_width *w);
 
-/* Where a glyph is: its sheet and its cell's top-left pixel. */
+/* Where a glyph is: its sheet and its cell's top-left texel (cell_w x cell_h
+ * from there). The cells sit in (cell_w + 1) x (cell_h + 1) blocks, each
+ * with a one-texel gap at its top and left, so this is the block's origin
+ * plus one in x and y, as NW4R's ResFontBase::GetGlyphFromIndex. */
 int wf_font_cell(const wf_font *f, int glyph, int *sheet, int *x, int *y);
 
 /* Sheet i, ready for GX (fmt sheet_fmt, sheet_w x sheet_h): for a BRFNT a

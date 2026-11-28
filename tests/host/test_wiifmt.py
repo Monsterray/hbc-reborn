@@ -9,7 +9,9 @@ outside the buffer (built with AddressSanitizer where the compiler has it).
 
 Set WIIFMT_SHARED1 to a dump of a Wii's /shared1 to also read its archives,
 fonts, layouts and the globe (the reference check against our Python readers
-lives with those files, outside the repository)."""
+lives with those files, outside the repository), or WIIFMT_FONT to the Wii's
+wbf1.brfna alone to check its glyph cells: each starts one texel into its
+block, with a blank ring around it."""
 
 import os
 import pathlib
@@ -273,17 +275,33 @@ def tpl(images):
     return bytes(out + datas)
 
 
+def untile_i4(data, w, h):
+    """An I4 sheet's texels, tile()'s inverse: t[y][x]."""
+    t = [[0] * w for _ in range(h)]
+    i = 0
+    for by in range(0, h, 8):
+        for bx in range(0, w, 8):
+            for y in range(8):
+                for x in range(0, 8, 2):
+                    t[by + y][bx + x], t[by + y][bx + x + 1] = data[i] >> 4, data[i] & 15
+                    i += 1
+    return t
+
+
 def font(packed=False):
-    """A 2-sheet I4 font, 8x8 cells in a 2x2 grid per 32x32... (cells sit one
-    pixel apart): glyph g's texels all have value g + 1. Maps: 'A'-'D' direct
-    (glyphs 0-3), 'a','c' by table ('b' none), U+E042 -> 4 and U+3042 -> 7 as pairs."""
+    """A 2-sheet I4 font, 8x8 cells in a 2x2 grid per 24x24 sheet, laid out as
+    NW4R's: each cell in a 9x9 block whose top row and left column are a blank
+    gap, so the cell starts one texel in. Glyph g's texels all have value g + 1.
+    Maps: 'A'-'D' direct (glyphs 0-3), 'a','c' by table ('b' none), U+E042 -> 4
+    and U+3042 -> 7 as pairs."""
     cw, ch, cols, rows, sw, sh, sheets = 8, 8, 2, 2, 24, 24, 2
     sheet_size = sw * sh // 2
     sheet_data = []
     for s in range(sheets):
         def texel(x, y, s=s):
             c, r = x // (cw + 1), y // (ch + 1)
-            return (s * 4 + r * cols + c + 1) & 15 if c < cols and r < rows else 0
+            ink = x % (cw + 1) and y % (ch + 1) and c < cols and r < rows
+            return (s * 4 + r * cols + c + 1) & 15 if ink else 0
         sheet_data.append(tile(sw, sh, 0, texel))
     sections = []
 
@@ -540,13 +558,62 @@ class WiifmtTest(unittest.TestCase):
                 got = [ln.split()[:3] for ln in lines[1:]]
                 self.assertEqual(got, [["0041", "0", "1"], ["0044", "3", "1"], ["0045", "3", "0"], ["0061", "5", "1"],
                                        ["0062", "3", "0"], ["0063", "6", "1"], ["E042", "4", "1"], ["3042", "7", "1"]])
-                # glyph 7: sheet 1, cell (1, 1): pixels (9, 9); widths from CWDH
-                self.assertEqual(lines[-1].split()[3:], ["0", "6", "14", "1", "9", "9"])
+                # glyph 7: sheet 1, cell (1, 1): its block at (9, 9), the glyph one texel in; widths from CWDH
+                self.assertEqual(lines[-1].split()[3:], ["0", "6", "14", "1", "10", "10"])
                 for i in range(2):
                     out = self.dir / f"sheet{i}"
                     self.run_host("fontsheet", path, i, out)
                     self.assertEqual(out.read_bytes(), sheets[i])
                 self.assertIn("error sheet -4", self.run_host("fontsheet", path, 2, out, ok=False))
+
+    def glyph_cells(self, path, codes):
+        """wf_font_cell for each code, on the font's sheets: {glyph: (texels of its cell, of the one-texel ring
+        around it)}. Nothing outside the cell may be in the ring: GX_LINEAR samples it at the quad's edge."""
+        lines = self.run_host("font", path, *codes).splitlines()
+        head = lines[0].split()
+        cw, ch = int(head[2]), int(head[3])
+        sheets, cells = {}, {}
+        for ln in lines[1:]:
+            g, (s, x0, y0) = int(ln.split()[1]), map(int, ln.split()[6:9])
+            if s not in sheets:
+                out = self.dir / f"cells{s}"
+                w, h, fmt, _ = map(int, self.run_host("fontsheet", path, s, out).split())
+                self.assertEqual(fmt, 0, "I4 sheets")
+                sheets[s] = untile_i4(out.read_bytes(), w, h)
+            t = sheets[s]
+            self.assertTrue(x0 >= 1 and y0 >= 1 and x0 + cw <= len(t[0]) and y0 + ch <= len(t), (g, x0, y0))
+            ring = [(x, y) for x in range(x0 - 1, x0 + cw + 1) for y in (y0 - 1, y0 + ch)] + \
+                   [(x, y) for y in range(y0, y0 + ch) for x in (x0 - 1, x0 + cw)]
+            cells[g] = ([t[y][x] for y in range(y0, y0 + ch) for x in range(x0, x0 + cw)],
+                        [t[y][x] for x, y in ring if x < len(t[0]) and y < len(t)])
+        return cells
+
+    def test_font_cells(self):
+        """Every glyph's cell (wf_font_cell's corner, cell_w x cell_h) holds only that glyph's texels, and the
+        one-texel ring around it is blank: the cell starts after its block's gap, as NW4R's GetGlyphFromIndex
+        (the corner on the gap drew the bottom row of the cell above as specks over the text)."""
+        path = self.put("cells.brfn", font()[0])
+        cells = self.glyph_cells(path, ["41", "42", "43", "44", "E042", "61", "63", "3042"])
+        self.assertEqual(sorted(cells), list(range(8)))
+        for g, (inside, ring) in cells.items():
+            self.assertEqual(set(inside), {g + 1}, g)
+            self.assertEqual(set(ring), {0}, g)
+
+    def test_real_font_cells(self):
+        """The same on the Wii's own font: WIIFMT_FONT names wbf1.brfna (or WIIFMT_SHARED1 a /shared1 dump, whose
+        00000003.app holds it). In wbf1 't' (glyph 7535) sits right under 'p' (7531), whose descender reaches the
+        last row of p's cell."""
+        wbf1 = os.environ.get("WIIFMT_FONT")
+        if not wbf1 and os.environ.get("WIIFMT_SHARED1"):
+            wbf1 = self.dir / "wbf1_cells.brfna"
+            self.run_host("u8get", pathlib.Path(os.environ["WIIFMT_SHARED1"]) / "00000003.app", "wbf1.brfna", wbf1)
+        if not wbf1 or not pathlib.Path(wbf1).is_file():
+            self.skipTest("set WIIFMT_FONT to the Wii's wbf1.brfna (or WIIFMT_SHARED1)")
+        cells = self.glyph_cells(wbf1, [f"{c:X}" for c in range(0x21, 0x7F)])
+        for g, (inside, ring) in cells.items():
+            self.assertTrue(any(inside), g)
+            self.assertEqual(set(ring), {0}, g)
+        self.assertTrue(any(cells[7531][0][-30:]), "p's descender reaches its cell's last row")
 
     def test_layout(self):
         out = self.run_host("lyt", self.put("l.brlyt", brlyt())).splitlines()

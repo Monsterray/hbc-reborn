@@ -164,8 +164,12 @@ int wf_font_cell(const wf_font *f, int glyph, int *sheet, int *x, int *y) {
 		return WF_E_NOTFOUND;
 	*sheet = (int) ((uint32_t) glyph / per);
 	k = (uint32_t) glyph % per;
-	*x = (int) (k % f->cols * (f->cell_w + 1u));
-	*y = (int) (k / f->cols * (f->cell_h + 1u));
+	/* Each block is the cell plus a one-texel gap at its top and left: the
+	 * glyph starts one texel in (NW4R's ResFontBase::GetGlyphFromIndex adds 1
+	 * to the block's x and y). A quad on the gap row would sample, with
+	 * GX_LINEAR, the bottom row of the cell above. */
+	*x = (int) (k % f->cols * (f->cell_w + 1u) + 1u);
+	*y = (int) (k / f->cols * (f->cell_h + 1u) + 1u);
 	return WF_OK;
 }
 
