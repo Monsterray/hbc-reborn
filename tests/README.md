@@ -13,6 +13,7 @@ test's own docstring: edit the docstring, then run the script.
 | [`bootlog_host/`](host/bootlog_host/) | HBC's start-up call log (channel/channelapp/source/bootlog.c) on the host: a poll repeated before the first frame takes one row, the kept calls leave room for later ones, and a thread id that a new thread reuses names each call by the thread that made it. |
 | [`host_bounds.sh`](host/host_bounds.sh) | WiiPAX and wiiload refuse malformed input: a section name outside .shstrtab, and arguments that leave no room for the terminator. |
 | [`kbd_host/`](host/kbd_host/) | kbd_host - sdk/kbd on a PC, for tests/host/test_kbd.py. |
+| [`kbdui_host/`](host/kbdui_host/) | A command-line front end to sdk/kbdui's logic for tests/host/test_kbdui.py. |
 | [`keyboard_host/`](host/keyboard_host/) | Host test for channel/channelapp/source/keyboard.c against a fake USB: prints one line per check, "ok NAME" or "FAIL NAME: why". |
 | [`keymap_host/`](host/keymap_host/) | Host test for channel/channelapp/source/keymap.c: prints the buttons for the keys given as USB usage codes (hex) on the command line, as hex. |
 | [`lytgx_host/`](host/lytgx_host/) | A command-line front end to sdk/lytgx's tree (lg_tree.c) for tests/host/test_lytgx.py. |
@@ -38,6 +39,7 @@ test's own docstring: edit the docstring, then run the script.
 | [`test_hbc_find.py`](host/test_hbc_find.py) | hbc.py find and the HBCU discovery query, against fake Wiis on localhost. |
 | [`test_hbc_tool.py`](host/test_hbc_tool.py) | Check tools/hbc.py against a fake HBC that follows docs/devnet.md. |
 | [`test_kbd.py`](host/test_kbd.py) | The keyboard SDK's core (sdk/kbd) on a PC: dictionaries, prediction, learned words, text editing and the keyboard's state. |
+| [`test_kbdui.py`](host/test_kbdui.py) | sdk/kbdui, the Wii Menu's software keyboard as a library, on a PC: the keyboard types' configs, which animation each pane event plays, the five-state caller contract, the D-pad and the pointer (B_ hit panes paired with their visuals), the parts' buttons and a scene of each board (the panes a frame draws, in drawing order, with their colours). |
 | [`test_keyboard.py`](host/test_keyboard.py) | Build channel/channelapp/source/keyboard.c on the host against a fake USB (tests/host/keyboard_host) and run its checks: a rollover report keeps the keys held and is not replayed, a keyboard whose open failed is tried again, a device that is not a keyboard is opened once, an unplugged device's ID is forgotten, a read IOS never gave back after shutdown is reported, and a shutdown during a device's set-up leaves no slot filled and no handle open. |
 | [`test_keymap.py`](host/test_keymap.py) | Build channel/channelapp/source/keymap.c on the host and check how a USB keyboard's keys (by HID usage code) read as a Wii Remote's buttons: each key of the table in keymap.h gives its button alone, a chord gives the union, and every other key gives nothing. |
 | [`test_line_endings.py`](host/test_line_endings.py) | Line endings: text is LF in the repository and in the checkout, on every platform (.gitattributes, whatever core.autocrlf says). |

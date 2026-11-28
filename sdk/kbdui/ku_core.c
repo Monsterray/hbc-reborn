@@ -1,0 +1,514 @@
+/*
+ * ku_core.c - kbdui's keyboard: the caller contract (start, update, the five
+ * states, the result), the refresh pass over the parts, presses, the draw
+ * list, the queries and the scene. Plain C on lytgx's tree and sdk/kbd.
+ * Public domain.
+ */
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "ku_int.h"
+
+/* The parts by KBDUI_PART_*; NULL for those not built yet. */
+static const ku_part *const parts[KBDUI_PARTS] = {
+	[KBDUI_PART_BG] = &ku_part_bg,
+	[KBDUI_PART_TEXTBOX] = &ku_part_textbox,
+	[KBDUI_PART_QWERTY] = &ku_part_qwerty,
+	[KBDUI_PART_PHONE] = &ku_part_phone,
+	[KBDUI_PART_SYMBOLS] = &ku_part_symbols,
+	[KBDUI_PART_STRIP] = &ku_part_strip,
+	[KBDUI_PART_TOOLBAR] = &ku_part_toolbar,
+};
+
+/* The refresh order: the order of the buttons. The first is the focus when
+ * nothing else is; the pointer tries the last first. */
+static const int sync_order[] = {
+	KBDUI_PART_TEXTBOX, KBDUI_PART_QWERTY, KBDUI_PART_PHONE, KBDUI_PART_SYMBOLS, KBDUI_PART_STRIP,
+	KBDUI_PART_TOOLBAR,
+};
+
+/* The drawing order. The toolbar's back panes (612 x 342 at alpha 180, and
+ * 612 x 78) reach up behind the keys, so the toolbar goes before the board, as
+ * on the Wii; drawn over it they washed the key plates out to about 20%
+ * (lrwii, 2026-11-27). The symbols window stands over everything: its Close
+ * row is over the toolbar's OK button. */
+static const int draw_order[] = {
+	KBDUI_PART_BG, KBDUI_PART_TEXTBOX, KBDUI_PART_TOOLBAR, KBDUI_PART_QWERTY, KBDUI_PART_PHONE,
+	KBDUI_PART_STRIP, KBDUI_PART_SYMBOLS,
+};
+
+#define COUNT(a) ((int) (sizeof(a) / sizeof((a)[0])))
+
+/* ---- Helpers the parts share ---- */
+
+lg_layout *ku_layout(kbdui *ui, int part) {
+	return part >= 0 && part < KBDUI_PARTS && ui->open[part] ? &ui->lay[part] : NULL;
+}
+
+int ku_part_shown(const kbdui *ui, int part) {
+	if (part < 0 || part >= KBDUI_PARTS || !ui->open[part] || !ui->cfg || !(ui->cfg->parts & (1u << part)))
+		return 0;
+	return !parts[part]->shown || parts[part]->shown(ui);
+}
+
+int ku_board_keys(const kbdui *ui, kbd_board b, const kbd_key **keys) {
+	return kbd_board_keys(b, ui->k.shift != KBD_CASE_LOWER, ui->k.page, keys);
+}
+
+const char *ku_lang_label(const kbdui *ui) {
+	static const struct {
+		const char *dict, *label;
+	} names[] = {
+		{ "EN", "Eng" }, { "DE", "Deu" }, { "FR", "Fra" }, { "ES", "Esp" }, { "IT", "Ita" }, { "NL", "Nld" },
+	};
+	int i;
+
+	for (i = 0; i < COUNT(names); ++i)
+		if (!strncmp(ui->language, names[i].dict, 2))
+			return names[i].label;
+	return "---";
+}
+
+void ku_textf(lg_layout *l, const char *fmt, int i, const char *s) {
+	char nm[KU_NAME];
+
+	snprintf(nm, sizeof(nm), fmt, i);
+	lg_text(l, nm, s);
+}
+
+void ku_hide_all(lg_layout *l, const char *const *names, int count) {
+	int i;
+
+	for (i = 0; i < count; ++i)
+		lg_hide(l, names[i], 1);
+}
+
+/* ---- Making and freeing ---- */
+
+kbdui *kbdui_new(const kbdui_art *art) {
+	kbdui *ui = calloc(1, sizeof(*ui));
+	int i;
+
+	if (!ui)
+		return NULL;
+	ui->art = art;
+	ui->pl.arc = &art->arc;
+	for (i = 0; i < KBDUI_PARTS; ++i) {
+		if (!parts[i])
+			continue;
+		if (lg_open(&ui->lay[i], &art->arc, parts[i]->layout, parts[i]->opaque) != WF_OK) {
+			kbdui_free(ui);
+			return NULL;
+		}
+		ui->open[i] = 1;
+		if (parts[i]->place)
+			parts[i]->place(&ui->lay[i]);
+	}
+	ui->state = KBDUI_HIDDEN;
+	ui->focus = -1;
+	ui->fa_part = -1;
+	ui->modal = -1;
+	ui->last_board = -1;
+	return ui;
+}
+
+void kbdui_free(kbdui *ui) {
+	int i;
+
+	if (!ui)
+		return;
+	ku_stop_all(&ui->pl);
+	for (i = 0; i < KBDUI_PARTS; ++i)
+		if (ui->open[i])
+			lg_close(&ui->lay[i]);
+	free(ui);
+}
+
+/* ---- The refresh pass ---- */
+
+/* Every part's overrides and buttons for what the keyboard shows now, then
+ * the focus found again. A new board starts its parts from rest. */
+static void refresh(kbdui *ui) {
+	int board = ui->k.board, fresh, i;
+	const char *first = NULL;
+
+	if (board != KBD_SYMBOLS)
+		ui->under = board;
+	for (i = 0; i < KBDUI_PARTS; ++i)
+		if (ui->open[i])
+			lg_reset(&ui->lay[i]);
+	ui->n = 0;
+	ui->modal = -1;
+	for (i = 0; i < COUNT(sync_order); ++i)
+		if (parts[sync_order[i]]->modal && ku_part_shown(ui, sync_order[i]))
+			ui->modal = sync_order[i];
+	fresh = board != ui->last_board;
+	if (fresh) {
+		// A new board: every animation stops and every pane is the file's again.
+		ku_stop_all(&ui->pl);
+		for (i = 0; i < KBDUI_PARTS; ++i)
+			if (ui->open[i])
+				lg_anim_clear(&ui->lay[i]);
+		ku_focus_forget(ui, -1);
+		ui->last_board = board;
+	}
+	for (i = 0; i < COUNT(sync_order); ++i) {
+		int p = sync_order[i];
+
+		if (!ku_part_shown(ui, p))
+			continue;
+		parts[p]->sync(ui, fresh);
+		if (!first && parts[p]->focus && (ui->modal < 0 || ui->modal == p))
+			first = parts[p]->focus;
+	}
+	ku_focus_resolve(ui, first);
+}
+
+static int set_focus(kbdui *ui, int i) {
+	if (i < 0 || i >= ui->n || i == ui->focus)
+		return 0;
+	snprintf(ui->focus_name, sizeof(ui->focus_name), "%s", ui->b[i].name);
+	refresh(ui);
+	return KBDUI_EV_FOCUS;
+}
+
+/* ---- Presses ---- */
+
+/* kbd's events of one frame: OK or Cancel win over a change, a change over nothing. */
+static int merge(int a, int b) {
+	if (b == KBD_EV_OK || b == KBD_EV_CANCEL)
+		return b;
+	if (a == KBD_EV_OK || a == KBD_EV_CANCEL)
+		return a;
+	return a == KBD_EV_CHANGED || b == KBD_EV_CHANGED ? KBD_EV_CHANGED : KBD_EV_NONE;
+}
+
+static unsigned lines(const kbd_text *t) {
+	unsigned n = 1;
+	size_t i;
+
+	for (i = 0; i < t->len; ++i)
+		n += t->buf[i] == '\n';
+	return n;
+}
+
+/* An action, within what the config allows: the boards it has, the rows. */
+static int act(kbdui *ui, kbd_action a) {
+	static const struct {
+		kbd_action a;
+		kbd_board b;
+	} to[] = { { KBD_TO_QWERTY, KBD_QWERTY }, { KBD_TO_SYMBOLS, KBD_SYMBOLS }, { KBD_TO_PHONE, KBD_PHONE },
+			   { KBD_TO_DIGITS, KBD_DIGITS } };
+	int i;
+
+	for (i = 0; i < COUNT(to); ++i)
+		if (a == to[i].a && !(ui->cfg->boards & (1u << to[i].b)))
+			return KBD_EV_NONE;
+	if (a == KBD_ENTER && ui->k.multiline && ui->rows && lines(&ui->k.text) >= ui->rows)
+		return KBD_EV_NONE;
+	// KBD_LANGUAGE (the Eng button) will open the dictionary dialog part; kbd does nothing with it.
+	return kbd_do(&ui->k, a, ui->now);
+}
+
+static int press(kbdui *ui, int i) {
+	const ku_button *b;
+
+	if (i < 0 || i >= ui->n)
+		return KBD_EV_NONE;
+	b = &ui->b[i];
+	ku_pane_event(&ui->pl, ku_layout(ui, b->part), b->kind, b->name, KU_EV_PUSHED, ui->now);
+	switch (b->press) {
+	case KU_PRESS_KEY:
+		return kbd_press(&ui->k, b->arg, ui->now);
+	case KU_PRESS_CANDIDATE:
+		return kbd_pick(&ui->k, b->arg);
+	case KU_PRESS_CAND_PAGE:
+		ku_strip_page(ui, b->arg);
+		return KBD_EV_CHANGED;
+	case KU_PRESS_PHONE_MODE:
+		return kbd_set_phone_mode(&ui->k, b->arg);
+	default:
+		return act(ui, (kbd_action) b->arg);
+	}
+}
+
+/* ---- The caller contract ---- */
+
+/* Starts a config's appear or disappear animations: 1 if any runs. */
+static int transition(kbdui *ui, const kbdui_part_anim *list) {
+	int any = 0;
+
+	for (; list && list->part >= 0; ++list)
+		if (ku_layout(ui, list->part) && ku_play(&ui->pl, &ui->lay[list->part], list->file, NULL, NULL, ui->now)) {
+			ku_tag_last(&ui->pl, KU_TAG_TRANSITION);
+			any = 1;
+		}
+	return any;
+}
+
+int kbdui_start(kbdui *ui, const kbdui_setting *s, uint32_t now) {
+	static const kbd_action to[] = { [KBD_QWERTY] = KBD_TO_QWERTY, [KBD_SYMBOLS] = KBD_TO_SYMBOLS,
+		[KBD_PHONE] = KBD_TO_PHONE, [KBD_DIGITS] = KBD_TO_DIGITS };
+	const kbdui_config *c = kbdui_config_of(s->type);
+	int i;
+
+	if (ui->state != KBDUI_HIDDEN && ui->state != KBDUI_HIDDEN_AFTER_DISAPPEAR)
+		return KBDUI_E_STATE;
+	if (!c)
+		return KBDUI_E_UNSUPPORTED;
+	for (i = 0; i < KBDUI_PARTS; ++i)
+		if ((c->parts & (1u << i)) && !ui->open[i])
+			return KBDUI_E_UNSUPPORTED;
+	ui->cfg = c;
+	ui->set = *s;
+	snprintf(ui->language, sizeof(ui->language), "%s", s->language ? s->language : "");
+	ui->rows = s->rows ? s->rows : c->rows;
+	ui->now = now;
+	kbd_init(&ui->k, ui->text, sizeof(ui->text), s->initial ? s->initial : "", s->lexicon);
+	ui->k.learned = c->secret ? NULL : s->learned;
+	ui->k.learn = !c->secret;
+	ui->k.multiline = c->linefeed;
+	ui->k.text.max_chars = s->limit;
+	if (c->first != KBD_QWERTY)
+		kbd_do(&ui->k, to[c->first], now);
+
+	// Every run starts from rest: no animation, the first focus, the strip at its first word.
+	ku_stop_all(&ui->pl);
+	for (i = 0; i < KBDUI_PARTS; ++i)
+		if (ui->open[i])
+			lg_anim_clear(&ui->lay[i]);
+	ui->under = c->first;
+	ui->last_board = -1;
+	ui->focus = -1;
+	ui->focus_name[0] = 0;
+	ku_focus_forget(ui, -1);
+	ui->pointer_seen = 0;
+	ui->box.caret = -1;
+	ui->phone.tab_last = -1;
+	memset(&ui->strip, 0, sizeof(ui->strip));
+	ui->ok = 0;
+	refresh(ui);
+	ui->state = KBDUI_APPEARING;
+	transition(ui, c->appear);
+	return KBDUI_OK;
+}
+
+void kbdui_close(kbdui *ui, int ok) {
+	if (ui->state != KBDUI_APPEARING && ui->state != KBDUI_VISIBLE)
+		return;
+	ui->ok = ok;
+	ui->state = KBDUI_DISAPPEARING;
+	transition(ui, ui->cfg->disappear);
+}
+
+void kbdui_stop(kbdui *ui) {
+	ku_stop_all(&ui->pl);
+	ui->state = KBDUI_HIDDEN;
+}
+
+int kbdui_update(kbdui *ui, const kbdui_input *in, uint32_t now) {
+	static const struct {
+		uint32_t in;
+		int dx, dy;
+	} dpad[] = { { KBDUI_IN_UP, 0, -1 }, { KBDUI_IN_DOWN, 0, 1 }, { KBDUI_IN_LEFT, -1, 0 }, { KBDUI_IN_RIGHT, 1, 0 } };
+	int out = 0, ev, i;
+
+	ui->now = now;
+	if (ui->state == KBDUI_HIDDEN || ui->state == KBDUI_HIDDEN_AFTER_DISAPPEAR)
+		return 0;
+	ev = kbd_tick(&ui->k, now);
+	ku_tick(&ui->pl, now);
+	// The five states: a transition ends when its animations have.
+	if (ui->state == KBDUI_APPEARING && !ku_running(&ui->pl, KU_TAG_TRANSITION)) {
+		ui->state = KBDUI_VISIBLE;
+		out |= KBDUI_EV_STATE;
+	} else if (ui->state == KBDUI_DISAPPEARING && !ku_running(&ui->pl, KU_TAG_TRANSITION)) {
+		ui->state = KBDUI_HIDDEN_AFTER_DISAPPEAR;
+		return out | KBDUI_EV_STATE;
+	}
+	if (ui->state != KBDUI_VISIBLE) {
+		if (ev == KBD_EV_CHANGED)
+			refresh(ui);
+		return out;
+	}
+
+	// The pointer moves the focus when it moves.
+	if (in && in->pointer && (!ui->pointer_seen || in->x != ui->last_x || in->y != ui->last_y)) {
+		ui->pointer_seen = 1;
+		ui->last_x = in->x;
+		ui->last_y = in->y;
+		out |= set_focus(ui, ku_focus_hit(ui, in->x, in->y));
+	}
+	for (i = 0; in && i < COUNT(dpad); ++i)
+		if (in->down & dpad[i].in)
+			out |= set_focus(ui, ku_focus_step(ui, dpad[i].dx, dpad[i].dy));
+	if (in && (in->down & KBDUI_IN_B))
+		ev = merge(ev, act(ui, KBD_BACKSPACE));
+	if (in && (in->down & KBDUI_IN_PLUS)) {
+		// Our addition: on the phone pad + goes round Abc, abc, ABC (the tabs do it on the Wii).
+		if (ui->k.board == KBD_PHONE)
+			ev = merge(ev, kbd_set_phone_mode(&ui->k, ui->k.mode < KBD_MODE_UPPER ? ui->k.mode + 1 : KBD_MODE_INITIAL));
+		else
+			ev = merge(ev, act(ui, KBD_SHIFT));
+	}
+	if (in && (in->down & KBDUI_IN_TWO))
+		ev = merge(ev, act(ui, KBD_PREDICT));
+	if (in && (in->down & KBDUI_IN_MINUS))
+		ev = merge(ev, act(ui, KBD_NEXT_WORD));
+	if (in && (in->down & KBDUI_IN_A) && ui->focus >= 0) {
+		ev = merge(ev, press(ui, ui->focus));
+		out |= KBDUI_EV_PRESSED;
+	}
+	if (ev == KBD_EV_OK || ev == KBD_EV_CANCEL) {
+		kbdui_close(ui, ev == KBD_EV_OK);
+		out |= KBDUI_EV_STATE;
+	} else if (ev == KBD_EV_CHANGED) {
+		refresh(ui);
+		out |= KBDUI_EV_CHANGED;
+	}
+	return out;
+}
+
+kbdui_state_t kbdui_state(const kbdui *ui) {
+	return ui->state;
+}
+
+int kbdui_pressed_ok(const kbdui *ui) {
+	return ui->ok;
+}
+
+const char *kbdui_text(const kbdui *ui) {
+	return ui->text;
+}
+
+/* ---- Queries ---- */
+
+const kbd *kbdui_kbd(const kbdui *ui) {
+	return &ui->k;
+}
+
+int kbdui_focus(kbdui *ui, kbdui_focus_info *out) {
+	const ku_button *b;
+	const kbd_key *keys;
+	int count;
+
+	memset(out, 0, sizeof(*out));
+	if (ui->state == KBDUI_HIDDEN || ui->focus < 0 || ui->focus >= ui->n)
+		return -1;
+	b = &ui->b[ui->focus];
+	snprintf(out->name, sizeof(out->name), "%s", b->name);
+	ku_button_centre(b, ku_layout(ui, b->part), &out->x, &out->y);
+	count = ku_board_keys(ui, ui->k.board, &keys);
+	if (b->press == KU_PRESS_KEY && b->arg < count && keys[b->arg].ch)
+		out->ch[kbd_utf8_put(keys[b->arg].ch, out->ch)] = 0;
+	return 0;
+}
+
+void kbdui_anims(const kbdui *ui, int *running, int *done) {
+	*running = ui->pl.n;
+	*done = ui->pl.done;
+}
+
+/* ---- The draw list and the scene ---- */
+
+/* What a frame draws, in order (ku_gx.c carries it out). */
+int ku_draw_list(kbdui *ui, ku_op *ops, int max) {
+	int i, n = 0;
+
+	if (ui->state == KBDUI_HIDDEN || ui->state == KBDUI_HIDDEN_AFTER_DISAPPEAR)
+		return 0;
+	for (i = 0; i < COUNT(draw_order) && n < max; ++i) {
+		int p = draw_order[i];
+
+		if (!ku_part_shown(ui, p))
+			continue;
+		if (parts[p]->draw) {
+			n += parts[p]->draw(ui, ops + n, max - n);
+		} else {
+			memset(&ops[n], 0, sizeof(ops[n]));
+			ops[n].op = KU_OP_LAYOUT;
+			ops[n++].part = p;
+		}
+	}
+	return n;
+}
+
+typedef struct {
+	void (*fn)(void *ctx, const kbdui_scene_item *it);
+	void *ctx;
+	const char *part;
+	int count;
+} scene_ctx;
+
+static void scene_pane(void *ctx, lg_layout *l, lg_pane *p) {
+	scene_ctx *s = ctx;
+	kbdui_scene_item it;
+	int mat = p->material >= 0 ? p->material : p->p.material, k;
+	int16_t c0[4];
+
+	if (p->p.kind != WF_PIC && p->p.kind != WF_WND && p->p.kind != WF_TXT)
+		return;   // what lg_draw draws
+	memset(&it, 0, sizeof(it));
+	it.part = s->part;
+	it.pane = p->p.name;
+	it.kind = p->p.kind;
+	it.r = lg_pane_rect(p);
+	it.alpha = p->alpha;
+	it.vtx = p->vtx[0];
+	it.tint = p->tint;
+	if (mat < 0 || lg_material_colours(l, p, mat, c0, it.white) < 0)
+		it.white[0] = it.white[1] = it.white[2] = it.white[3] = -1;
+	if (p->p.kind == WF_TXT) {
+		uint32_t codes[64];
+		int c = lg_text_codes(p, codes, 64), at = 0;
+
+		for (k = 0; k < c && at + 4 < (int) sizeof(it.text); ++k)
+			at += lg_utf8_put(codes[k], it.text + at);
+		it.text[at] = 0;
+	}
+	s->fn(s->ctx, &it);
+	++s->count;
+}
+
+int kbdui_scene(kbdui *ui, void (*fn)(void *ctx, const kbdui_scene_item *it), void *ctx) {
+	ku_op ops[KU_OPS];
+	scene_ctx s = { fn, ctx, NULL, 0 };
+	int n = ku_draw_list(ui, ops, KU_OPS), i;
+
+	for (i = 0; i < n; ++i) {
+		lg_layout *l = ku_layout(ui, ops[i].part);
+		kbdui_scene_item it;
+
+		s.part = parts[ops[i].part]->name;
+		if (ops[i].op == KU_OP_LAYOUT) {
+			lg_visit(l, scene_pane, &s);
+			continue;
+		}
+		memset(&it, 0, sizeof(it));
+		it.part = s.part;
+		it.white[0] = it.white[1] = it.white[2] = it.white[3] = -1;
+		it.alpha = 1;
+		if (ops[i].op == KU_OP_FILL) {
+			lg_pane *p = lg_find(l, ops[i].pane);
+
+			if (!p)
+				continue;
+			it.pane = ops[i].pane;
+			it.kind = p->p.kind;
+			it.fill = 1;
+			it.r = (lg_rect) { -KBDUI_W / 2, -KBDUI_H / 2, KBDUI_W, KBDUI_H };
+			it.vtx = p->vtx[0];
+			lg_material_colours(l, p, p->p.material, (int16_t[4]) { 0 }, it.white);
+		} else {
+			it.pane = ops[i].pane;
+			it.kind = -1;
+			it.r = ops[i].r;
+			it.tint = ops[i].rgba;
+		}
+		fn(ctx, &it);
+		++s.count;
+	}
+	return s.count;
+}

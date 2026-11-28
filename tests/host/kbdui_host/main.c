@@ -1,0 +1,177 @@
+// A command-line front end to sdk/kbdui's logic for tests/host/test_kbdui.py.
+//   kbdui_host config                 each type's config: "type parts boards first linefeed digits secret rows switch"
+//   kbdui_host kinds                  each kind and event: "kind event file|- settle|play"
+//   kbdui_host run ARC TOKEN...       a keyboard on ARC (an unpacked U8 archive), one update per token:
+//     start:T     kbdui_start with type T (the learned words "the then there they" predict)
+//     u d l r a b + - 2   a button          p:X:Y   the pointer at (X, Y), layout units
+//     wait:MS     the clock MS on, one update   close   kbdui_close as Cancel   stop   kbdui_stop
+//     scene       the frame's draw steps:  "item PART PANE kind fill x y w h alpha vtx tint white text"
+//   After each token: "state S focus NAME X Y ch CH board B shift S mode M page P predict P anims R D
+//   modal M buttons N ok O text "..." cands W,W,..."
+// Text metrics are a stand-in: every code point is 10 units wide. Exit 2 with no arguments.
+
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "../../../sdk/kbdui/ku_int.h"
+
+#define CHAR_W 10.0f
+
+static uint8_t *slurp(const char *path, size_t *n) {
+	FILE *f = fopen(path, "rb");
+	uint8_t *d;
+	long len;
+
+	if (!f)
+		return NULL;
+	fseek(f, 0, SEEK_END);
+	len = ftell(f);
+	fseek(f, 0, SEEK_SET);
+	d = malloc(len + 1);
+	if (!d || fread(d, 1, len, f) != (size_t) len)
+		exit(3);
+	fclose(f);
+	*n = len;
+	return d;
+}
+
+static int fake_caret(void *ctx, lg_layout *l, const char *pane, int pos, lg_rect *out) {
+	lg_pane *p = lg_find(l, pane);
+	uint32_t codes[256];
+	int n;
+	lg_rect r;
+
+	(void) ctx;
+	if (!p)
+		return -1;
+	n = lg_text_codes(p, codes, 256);
+	r = lg_pane_rect(p);
+	out->x = r.x + CHAR_W * (pos < n ? pos : n);
+	out->y = r.y;
+	out->w = 0;
+	out->h = r.h;
+	return 0;
+}
+
+static void print_state(kbdui *ui) {
+	const kbd *k = kbdui_kbd(ui);
+	kbdui_focus_info f;
+	int run, done, i;
+
+	kbdui_anims(ui, &run, &done);
+	if (kbdui_focus(ui, &f))
+		snprintf(f.name, sizeof(f.name), "-");
+	printf("state %d focus %s %.1f %.1f ch %s board %d shift %d mode %d page %d predict %d anims %d %d modal %d "
+		   "buttons %d ok %d text \"%s\" cands ",
+		   kbdui_state(ui), f.name, f.x, f.y, f.ch[0] ? f.ch : "-", k->board, k->shift, k->mode, k->page, k->predict,
+		   run, done, ui->modal, ui->n, kbdui_pressed_ok(ui), kbdui_text(ui));
+	for (i = 0; i < k->cands; ++i)
+		printf("%s%s", i ? "," : "", k->cand[i].word);
+	printf("%s\n", k->cands ? "" : "-");
+}
+
+static void scene_item(void *ctx, const kbdui_scene_item *it) {
+	(void) ctx;
+	printf("item %s %s %d %d %.2f %.2f %.2f %.2f %.3f %08x %08x %d,%d,%d,%d \"%s\"\n", it->part, it->pane, it->kind,
+		   it->fill, it->r.x, it->r.y, it->r.w, it->r.h, it->alpha, (unsigned) it->vtx, (unsigned) it->tint,
+		   it->white[0], it->white[1], it->white[2], it->white[3], it->text);
+}
+
+int main(int argc, char **argv) {
+	static const char *const events[KU_EVENTS] = { "normal", "focus_in", "focus_out", "pushed", "toggle_on",
+		"toggle_off" };
+	kbdui_art art;
+	kbd_learned learned;
+	kbd_lexicon lex;
+	kbdui *ui;
+	uint32_t now = 1000;
+	size_t n;
+	int i, t;
+
+	if (argc < 2)
+		return 2;
+	if (!strcmp(argv[1], "config")) {
+		for (t = 0; t < KBDUI_TYPES; ++t) {
+			const kbdui_config *c = kbdui_config_of((kbdui_type) t);
+
+			printf("%d %x %x %d %d %d %d %d %d\n", t, (unsigned) c->parts, (unsigned) c->boards, c->first, c->linefeed,
+				   c->digits, c->secret, c->rows, c->board_switch);
+		}
+		return kbdui_config_of(KBDUI_TYPES) ? 1 : 0;
+	}
+	if (!strcmp(argv[1], "kinds")) {
+		for (t = 0; t < KU_KINDS; ++t)
+			for (i = 0; i < KU_EVENTS; ++i) {
+				const char *f = ku_event_file(t, (ku_event) i);
+
+				printf("%s %s %s %s\n", ku_kinds[t].name, events[i], f ? f : "-", ku_settles((ku_event) i) ? "settle" : "play");
+			}
+		return 0;
+	}
+	if (strcmp(argv[1], "run") || argc < 3)
+		return 2;
+	memset(&art, 0, sizeof(art));
+	if (!(art.arc_data = slurp(argv[2], &n)) || wf_u8_open(&art.arc, art.arc_data, n) != WF_OK) {
+		printf("error open\n");
+		return 1;
+	}
+	art.caret = fake_caret;
+	if (!(ui = kbdui_new(&art))) {
+		printf("error new\n");
+		return 1;
+	}
+	kbd_learned_init(&learned);
+	kbd_learn(&learned, "the");
+	kbd_learn(&learned, "then");
+	kbd_learn(&learned, "there");
+	kbd_learn(&learned, "they");
+	memset(&lex, 0, sizeof(lex));
+	lex.learned = &learned;
+	for (i = 3; i < argc; ++i) {
+		const char *a = argv[i];
+		kbdui_input in = { 0, 0, 0, 0 };
+		int r = 0;
+
+		if (!strncmp(a, "start:", 6)) {
+			kbdui_setting s = { (kbdui_type) atoi(a + 6), "", 0, 0, &lex, NULL, "ENAM" };
+
+			r = kbdui_start(ui, &s, now);
+			printf("start %d\n", r);
+		} else if (!strcmp(a, "scene")) {
+			printf("scene %d\n", kbdui_scene(ui, scene_item, NULL));
+			continue;
+		} else if (!strcmp(a, "close")) {
+			kbdui_close(ui, 0);
+		} else if (!strcmp(a, "stop")) {
+			kbdui_stop(ui);
+		} else {
+			if (!strncmp(a, "wait:", 5)) {
+				now += (uint32_t) atoi(a + 5);
+			} else if (!strncmp(a, "p:", 2)) {
+				in.pointer = 1;
+				in.x = (float) atof(a + 2);
+				in.y = (float) atof(strchr(a + 2, ':') + 1);
+			} else {
+				static const char keys[] = "udlrab+-2";
+				static const uint32_t bits[] = { KBDUI_IN_UP, KBDUI_IN_DOWN, KBDUI_IN_LEFT, KBDUI_IN_RIGHT, KBDUI_IN_A,
+					KBDUI_IN_B, KBDUI_IN_PLUS, KBDUI_IN_MINUS, KBDUI_IN_TWO };
+				const char *at = strchr(keys, a[0]);
+
+				if (!at || a[1]) {
+					printf("error token %s\n", a);
+					return 2;
+				}
+				in.down = bits[at - keys];
+			}
+			r = kbdui_update(ui, &in, now);
+			now += 20;   // a frame and a bit: the next token is a later frame
+		}
+		printf("%s -> %d ", a, r);
+		print_state(ui);
+	}
+	kbdui_free(ui);
+	free(art.arc_data);
+	return 0;
+}

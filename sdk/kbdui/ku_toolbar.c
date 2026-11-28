@@ -1,0 +1,41 @@
+/*
+ * ku_toolbar.c - kbdui's toolbar (fs_VK_toolbar_a): Back, OK, and the
+ * QWERTY / phone pad switch between them. Public domain.
+ */
+
+#include "ku_int.h"
+
+#define P KBDUI_PART_TOOLBAR
+
+/* The QWERTY / phone pad switch's panes. */
+static const char *const switches[] = { "P_kyChng_QWERTY", "P_kyChng_CP" };
+
+static void sync(kbdui *ui, int fresh) {
+	lg_layout *l = ku_layout(ui, P);
+	const lg_pane *qwerty = lg_find(l, switches[0]), *phone = lg_find(l, switches[1]);
+
+	(void) fresh;
+	// The US Wii's labels (recording 2026-11-27).
+	lg_text(l, "T_BT_cancel", "Back");
+	lg_text(l, "T_BT_confirm", "OK");
+	ku_button_add(ui, P, "P_BT_cancel", KU_K_TOOL_BUTTON, KU_PRESS_ACTION, KBD_DISMISS);
+	ku_button_add(ui, P, "P_BT_confirm", KU_K_TOOL_BUTTON, KU_PRESS_ACTION, KBD_ACCEPT);
+	if (!ui->cfg->board_switch) {
+		ku_hide_all(l, switches, 2);
+		return;
+	}
+	if (ui->under == KBD_PHONE && qwerty && phone) {
+		// The file's lit icon is the QWERTY one: the two swap for the phone pad.
+		lg_material(l, switches[0], phone->p.material);
+		lg_material(l, switches[1], qwerty->p.material);
+	}
+	ku_button_add(ui, P, switches[0], KU_K_TOOL_SWITCH, KU_PRESS_ACTION, KBD_TO_QWERTY);
+	ku_button_add(ui, P, switches[1], KU_K_TOOL_SWITCH, KU_PRESS_ACTION, KBD_TO_PHONE);
+}
+
+const ku_part ku_part_toolbar = {
+	.name = "toolbar",
+	.layout = "fs_VK_toolbar_a",
+	.place = ku_place_toolbar,
+	.sync = sync,
+};

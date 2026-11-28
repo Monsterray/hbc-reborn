@@ -1,0 +1,197 @@
+# kbdui: the Wii Menu's software keyboard as a library
+
+kbdui is the on-screen keyboard of the Wii Menu, built from the Menu's own
+layouts (`sofkeybd.ash`, drawn by [lytgx](../lytgx/README.md)) on the
+keyboard logic of [kbd](../kbd/kbd.h): the QWERTY board, the phone pad with
+its Abc/abc/ABC/123 tabs, the symbols window, the prediction strip and the
+toolbar. An app asks for a text the way the Wii Menu's own scenes do: it
+starts the keyboard with a setting, polls its state each frame, and reads
+the text and "pressed OK" when it has gone.
+
+Public domain, like the other SDK libraries. The art and the font belong to
+Nintendo: the library reads the user's own copies (HBC's "Save Wii Menu art"
+puts them in `sd:/wiimenu`), never ship them.
+
+The design follows the Wii Menu's own keyboard (`textinput`, read from the
+wii-ipl decomp; see `system_menu_keyboard.md` in the keyboard research
+notes): one part per layout, each with its logic apart from its drawing, a
+caller contract of a setting, a five-state poll and a result, and one
+animation state machine for every pane.
+
+## Use
+
+```c
+kbdui_art art;                          // sofkeybd.ash and the system font, from the SD card
+kbdui_lexicon lex;                      // the console's dictionary (may be empty)
+kbdui_art_load(&art, "sd:/wiimenu/keyboard/sofkeybd.ash", "sd:/wiimenu/font/wbf1.brfna");
+kbdui_lexicon_load(&lex, "sd:/wiimenu/keyboard/dict");
+
+kbdui *ui = kbdui_new(&art);
+kbdui_setting s = { .type = KBDUI_NORMAL_WITHOUT_LINEFEED, .initial = "", .limit = 0,
+                    .lexicon = &lex.lex, .language = lex.name };
+kbdui_start(ui, &s, now_ms);
+while (kbdui_state(ui) != KBDUI_HIDDEN_AFTER_DISAPPEAR) {
+	kbdui_input in = { .down = my_buttons_as_KBDUI_IN(), .pointer = ir_ok, .x = lx, .y = ly };
+	kbdui_update(ui, &in, now_ms);
+	// in the frame's draw: kbdui_draw(ui, &view), then put your GX state back
+}
+if (kbdui_pressed_ok(ui))
+	use(kbdui_text(ui));
+kbdui_stop(ui);                         // back to KBDUI_HIDDEN
+kbdui_free(ui);
+```
+
+The pointer is given in layout units (`KBDUI_W` x `KBDUI_H`, origin in the
+middle, y down); the caller maps its screen to them, since only it knows how
+the layout is placed on its picture.
+
+## The caller contract
+
+| Wii Menu (`ipl::keyboard`) | kbdui |
+|---|---|
+| `KeyboardSetting` { type, initial text, stringLimit, rowLimit } | `kbdui_setting` { type, initial, limit, rows } plus the word sources |
+| `start(chan, setting)` | `kbdui_start` |
+| `getState()`: HIDDEN, APPEARING, VISIBLE, DISAPPEARING, HIDDEN_AFTER_DISAPPEAR | `kbdui_state` |
+| `State.pressOK`, the result string | `kbdui_pressed_ok`, `kbdui_text` |
+| 14 `KeyboardType`s, each a config | `kbdui_type` -> `kbdui_config` (`kbdui_config_of`) |
+
+No callbacks: like the Menu's callers, the app polls. Sound is not played yet;
+`kbdui_update` returns the events of the frame (`KBDUI_EV_*`) so an app can
+click.
+
+### States
+
+```
+HIDDEN --start--> APPEARING --appear animations done--> VISIBLE
+VISIBLE --OK / Cancel / kbdui_close--> DISAPPEARING --disappear animations done--> HIDDEN_AFTER_DISAPPEAR
+HIDDEN_AFTER_DISAPPEAR --stop--> HIDDEN
+```
+
+Input is read only while VISIBLE. Each state lasts at least one update.
+The appear and disappear animations are those the config names; the
+current configs name none (the keyboard test has always opened at once), so
+APPEARING and DISAPPEARING last one update. The files' `Fade_IN`/`Fade_OUT`
+(`fs_VK_textBox_a`, `fs_VK_predictInput_a`) are the candidates for later.
+
+### Types and configs
+
+A type is a config: which parts show, which boards may be used, the board it
+opens on, whether Enter types a line feed, digits only, secret (nothing
+learned, text hidden), the row limit. Only the parts a config names are
+opened and drawn. A type whose parts are not built yet is refused with
+`KBDUI_E_UNSUPPORTED`:
+
+| Type | Parts | Boards | Enter | Status |
+|---|---|---|---|---|
+| `KBDUI_LETTER` | bg, text box, QWERTY, phone, symbols, strip, toolbar | all three | line feed | built |
+| `KBDUI_NORMAL_WITHOUT_LINEFEED` | the same | all three | OK | built (the keyboard test) |
+| `KBDUI_NUMERIC` | bg, number box, digit keys, toolbar without the board switch | digits | OK | number box part to come (step 3) |
+| `KBDUI_PIN` | as NUMERIC, secret | digits | OK | number box part to come |
+
+## Parts
+
+Each part is one file: its logic (what it shows: overrides on its layout,
+the buttons it adds, its animations) is pure C on lytgx's tree and kbd, and
+it describes what to draw as a list of drawing steps (`ku_op`). Only
+`ku_gx.c` touches GX, and it only carries out those steps. So everything
+but the pixels runs on a PC.
+
+| Part | Layout | File | Shows when |
+|---|---|---|---|
+| background | `fs_VK_bg_a` | `ku_bg.c` | always |
+| text box | `fs_VK_textBox_a` | `ku_textbox.c` | always |
+| QWERTY board | `fs_VK_ascii_keytop_a` | `ku_qwerty.c` | the board under is QWERTY |
+| phone board | `fs_VK_cellPhone_a` | `ku_phone.c` | the board under is the phone pad |
+| symbols window | `fs_signWindow_a` | `ku_symbols.c` | the symbols board is open (modal) |
+| candidate strip | `fs_VK_predictInput_a` | `ku_strip.c` | always |
+| toolbar | `fs_VK_toolbar_a` | `ku_toolbar.c` | always |
+| dictionary dialog | `fs_prdicSelWidw_a` | (to come) | the Eng button; modal |
+| number box | `fs_VK_textBox_b` | (to come) | numeric types |
+
+The symbols window is modal: while it is open, only its own buttons can be
+focused or pointed at (`ku_button_add` drops the others' buttons). The
+dictionary dialog will be modal the same way.
+
+Each update that changes something runs one refresh pass: overrides are
+cleared, then each shown part, in a fixed order, sets its overrides and adds
+its buttons; then the focus is found again by name. The order of the buttons
+is the order of the parts (board, symbols, strip, toolbar): the first is the
+fallback focus, and the pointer tries them last to first.
+
+The drawing order is separate: background, text box (and its caret),
+toolbar, board, strip, symbols window. The toolbar's back panes (612 x 342,
+alpha 180) reach up behind the keys, so the toolbar is drawn before the
+board, as on the Wii.
+
+## Buttons and hit panes
+
+A button is a pane the user can focus and press: a key, a tab, a candidate
+word, a toolbar button. As in the Menu, hit areas are the layout's `B_`
+panes, each paired with its visual by swapping the first letter (`B_key_00`
+with `P_key_00`, `B_CPkey_00` with `W_CPkey_00`). A button is added by its
+visual's name; the pointer tests its `B_` pane when the layout has one, the
+D-pad and the status use the visual's centre, and the animations play on the
+visual.
+
+## Animations: one state machine for every pane
+
+Every pane animation goes through `ku_pane_event(pane, kind, event)`. The
+events are the Menu's: NORMAL, FOCUS_IN, FOCUS_OUT, PUSHED, TOGGLE_ON and
+TOGGLE_OFF. A *kind* (a letter key, a phone key, a tab, a toolbar button,
+...) is one row of a table (`ku_anim.c`): the file each event plays, and the
+pane whose entries stand for the whole family (the files animate `P_key_00`
+for every letter key). NORMAL and the toggles *settle*: the file's last
+frame is put on the pane at once, as the Menu settles a toggle. FOCUS_IN,
+FOCUS_OUT and PUSHED *play* on the caller's clock (60 frames a second); a
+finished one keeps its last values. A kind with no file for an event does
+nothing for it (a candidate word has no Pushed). A focused pane whose kind
+has no Focus-IN animation gets a flat focus tint instead.
+
+## Status for tests
+
+`kbdui_kbd` (the keyboard's state: board, shift, mode, page, text,
+candidates), `kbdui_focus` (the focused button's name, centre and
+character) and `kbdui_anims` (running and finished animations) are all an
+app needs to report what the keyboard shows; HBC's HBCS status is built from
+them.
+
+`kbdui_scene` lists what a frame draws, in drawing order: each visible pane
+with its rectangle, alpha, colours and text, and the extra steps (the
+background fill, the caret). A PC test can then check the look against
+reference values without a Wii.
+
+## Files
+
+| File | What | Runs on a PC |
+|---|---|---|
+| `kbdui.h` | the whole public API | |
+| `ku_int.h` | the parts, buttons, animation kinds and the keyboard's state, shared by the files below | |
+| `ku_core.c` | start, update, the state machine, the refresh pass, presses, the draw list, the queries and the scene | yes |
+| `ku_config.c` | the types and their configs | yes |
+| `ku_anim.c` | the animation player and the per-pane state machine with its kinds | yes |
+| `ku_focus.c` | buttons, B_ pairing, focus, the D-pad and the pointer | yes |
+| `ku_place.c`, `ku_place.h` | where the panes the files lay out for another region or off the picture go | yes |
+| `ku_bg.c`, `ku_textbox.c`, `ku_qwerty.c`, `ku_phone.c`, `ku_symbols.c`, `ku_strip.c`, `ku_toolbar.c` | the parts | yes |
+| `ku_gx.c` | carries out the draw list with GX; the font's text metrics | no (libogc) |
+| `ku_files.c` | loads sofkeybd.ash, the font and the dictionaries from the SD card | no (libogc) |
+| `Makefile` | `libkbdui.a` (with liblytgx, libkbd and libwiifmt); HBC builds the files into its own link instead | |
+
+Tests: `tests/host/test_kbdui.py` (with `tests/host/kbdui_host/main.c`):
+configs, the state machine, which animation each event plays, the focus
+moves, the parts' placement and a scene of each board; the real layouts when
+`LYTGX_MENU_U8` names the unpacked `sofkeybd.ash`. The look itself is
+checked on a Wii with `tests/wii/wii_kbdtest.py`.
+
+## To do
+
+- [ ] Number entry (`KBDUI_NUMERIC`, `KBDUI_PIN`): a number box part on
+      `fs_VK_textBox_b` (`N_separateBarAll`, `P_sprtBar_00..02`), the phone
+      part's keys `W_CPkey_00-08`, `10` and `DELETE` on the `KBD_DIGITS`
+      board, the toolbar without the board switch, "Quit" and "OK".
+- [ ] Dictionary dialog (`fs_prdicSelWidw_a`): a modal part opened by the
+      Eng button (`KBD_LANGUAGE`), one `P_PRDC_*` toggle per dictionary,
+      `PRDC_FADE-IN`/`FADE-OUT`.
+- [ ] Appear and disappear animations (`Fade_IN`/`Fade_OUT`) in the configs.
+- [ ] Shift and Caps lit by the file's toggle animations instead of a tint.
+- [ ] Sounds through one observer (the Menu's `onSE`).
+- [ ] Secret text (dots) for `KBDUI_PIN`.

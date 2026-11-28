@@ -1,0 +1,272 @@
+/*
+ * ku_int.h - what kbdui's files share: the parts, the buttons, the animation
+ * player and kinds, and the keyboard's state. Not part of the API; the PC
+ * tests (tests/host/kbdui_host) read it too. Public domain.
+ */
+
+#ifndef KU_INT_H
+#define KU_INT_H
+
+#include "kbdui.h"
+#include "ku_place.h"
+
+/* A pane name with room for ours: NW4R stores 16 bytes (wf_pane.name). */
+#define KU_NAME 28
+
+/* The most buttons one refresh adds: the QWERTY board's 47 keys and 7 own
+ * buttons, 20 candidate words, 3 strip buttons and the toolbar's 4 make 81;
+ * the symbols window (modal) has 23. */
+#define KU_BUTTONS 96
+
+/* Animations running at once: a focus move plays Focus-OUT and Focus-IN, a
+ * press Pushed, and the strip and the symbols window one each. */
+#define KU_RUNNING 24
+
+/* The Wii plays its BRLANs at 60 frames a second: frames per millisecond. */
+#define KU_FRAMES_PER_MS 0.06f
+
+/* The text buffer (bytes of UTF-8, with the NUL). */
+#define KU_TEXT_BYTES 512
+
+/* ---- Animations (ku_anim.c) ------------------------------------------------- */
+
+/* The Wii Menu's pane events (tiNw4rManager: press -> Pushed, hover -> FocusIn,
+ * leave -> FocusOut; toggles settle to ToggleOn or ToggleOff). */
+typedef enum {
+	KU_EV_NORMAL,
+	KU_EV_FOCUS_IN,
+	KU_EV_FOCUS_OUT,
+	KU_EV_PUSHED,
+	KU_EV_TOGGLE_ON,
+	KU_EV_TOGGLE_OFF,
+	KU_EVENTS
+} ku_event;
+
+/* The kinds of pane, each a row of ku_kinds. */
+enum {
+	KU_K_QWERTY_KEY,     /* P_key_00..49 */
+	KU_K_QWERTY_FN,      /* P_key_DELETE, _LF, _SHIFT, _CAPS, _SPACE, W_USEU_* */
+	KU_K_PHONE_KEY,      /* W_CPkey_00..11, _DELETE, _LF */
+	KU_K_PHONE_FN,       /* W_prdcModeBT_EU, W_othersBT_EU */
+	KU_K_PHONE_TAB,      /* W_ChngTag_00..03 */
+	KU_K_SIGN_KEY,       /* P_SGNkey_00..19, _close, _prev, _next */
+	KU_K_STRIP_WORD,     /* T_prdc_Text_00..19 */
+	KU_K_STRIP_BUTTON,   /* B_prdc_scrl_Left/_Rght, W_OnOff_Area */
+	KU_K_TOOL_BUTTON,    /* P_BT_cancel, P_BT_confirm */
+	KU_K_TOOL_SWITCH,    /* P_kyChng_QWERTY, P_kyChng_CP */
+	KU_KINDS
+};
+
+typedef struct {
+	const char *name;                 /* for tests: "qwerty_key" */
+	const char *file[KU_EVENTS];      /* the BRLAN each event plays, NULL for none */
+	/* The pane whose entries animate the whole family when a pane has none
+	 * of its own (the files animate P_key_00 for every letter key); NULL
+	 * when each pane has its own. */
+	const char *family;
+} ku_kind;
+
+extern const ku_kind ku_kinds[KU_KINDS];
+
+typedef struct {
+	lg_anim *a;
+	lg_layout *l;
+	uint32_t t0;            /* the clock when it started */
+	int frames;
+	char only[KU_NAME];     /* the one pane it plays on, "" for the whole layout */
+	int tag;                /* KU_TAG_*: what waits for it */
+} ku_run;
+
+enum { KU_TAG_NONE, KU_TAG_TRANSITION };   /* TRANSITION: APPEARING or DISAPPEARING waits for it */
+
+typedef struct {
+	const wf_u8 *arc;
+	ku_run run[KU_RUNNING];
+	int n;
+	int done;               /* finished since the player was made */
+} ku_player;
+
+/* NORMAL and the toggles settle (the last frame at once); the others play. */
+int ku_settles(ku_event ev);
+/* The file an event plays on a kind, NULL for none. */
+const char *ku_event_file(int kind, ku_event ev);
+
+/* Starts file on l for pane `only` (NULL: the whole layout), replacing what
+ * runs on the same pane; frame 0 shows at once. entry: another pane's
+ * entries played on it. 1 if the file had something for the pane. */
+int ku_play(ku_player *pl, lg_layout *l, const char *file, const char *only, const char *entry, uint32_t now);
+/* The file's last frame put on pane (or its family's entries), for good. */
+int ku_settle(ku_player *pl, lg_layout *l, const char *file, const char *pane, const char *family);
+/* Every running animation to the clock's frame; finished ones drop. */
+void ku_tick(ku_player *pl, uint32_t now);
+void ku_stop_all(ku_player *pl);
+/* Tags the animation ku_play started last; how many with a tag run. */
+void ku_tag_last(ku_player *pl, int tag);
+int ku_running(const ku_player *pl, int tag);
+/* Event ev on pane (of kind) in l: plays or settles the kind's file for it,
+ * the pane's own entries first, else its family's. 1 if it animated. */
+int ku_pane_event(ku_player *pl, lg_layout *l, int kind, const char *pane, ku_event ev, uint32_t now);
+
+/* ---- Buttons and focus (ku_focus.c) ----------------------------------------- */
+
+/* What pressing a button does. */
+typedef enum {
+	KU_PRESS_KEY,          /* kbd_press(arg): key arg of the board shown */
+	KU_PRESS_ACTION,       /* kbd_do(arg) */
+	KU_PRESS_CANDIDATE,    /* kbd_pick(arg) */
+	KU_PRESS_CAND_PAGE,    /* the strip's arrows: arg -1 or 1 */
+	KU_PRESS_PHONE_MODE    /* kbd_set_phone_mode(arg): a phone tab */
+} ku_press;
+
+typedef struct {
+	int part;              /* KBDUI_PART_* */
+	lg_pane *vis;          /* the pane added: what is focused and animated */
+	lg_pane *hit;          /* its B_ pane, else vis */
+	char name[KU_NAME];
+	int kind;              /* KU_K_* */
+	ku_press press;
+	int arg;
+} ku_button;
+
+/* ---- Drawing steps ------------------------------------------------------------- */
+
+typedef enum {
+	KU_OP_FILL,            /* pane stretched over the whole window (lg_draw_fill) */
+	KU_OP_LAYOUT,          /* the part's layout (lg_draw) */
+	KU_OP_RECT             /* a flat rectangle (lg_fill) */
+} ku_op_kind;
+
+typedef struct {
+	ku_op_kind op;
+	int part;
+	const char *pane;      /* KU_OP_FILL's pane; KU_OP_RECT's name for the scene */
+	lg_rect r;             /* KU_OP_RECT */
+	uint32_t rgba;         /* KU_OP_RECT */
+	int relayout;          /* KU_OP_LAYOUT: lay the tree out again first */
+} ku_op;
+
+#define KU_OPS 16
+
+/* What a frame draws, in order: the count (ku_core.c). */
+int ku_draw_list(kbdui *ui, ku_op *ops, int max);
+
+/* kbdui_art.caret for the system font (ku_gx.c): lg_text_caret. */
+int ku_font_caret(void *font, lg_layout *l, const char *pane, int pos, lg_rect *out);
+
+/* ---- Parts -------------------------------------------------------------------- */
+
+typedef struct ku_part {
+	const char *name;          /* "qwerty" */
+	const char *layout;        /* "fs_VK_ascii_keytop_a" */
+	int opaque;                /* lg_open's: drawn as if faded in */
+	int modal;                 /* while shown, the other parts' buttons are left out */
+	const char *focus;         /* the first focus when this part is on top */
+	void (*place)(lg_layout *l);              /* fixes at open (ku_place.c), or NULL */
+	int (*shown)(const kbdui *ui);            /* NULL: whenever the config has it */
+	void (*sync)(kbdui *ui, int fresh);       /* overrides, buttons; fresh: a new board */
+	int (*draw)(kbdui *ui, ku_op *ops, int max);   /* NULL: the layout */
+} ku_part;
+
+extern const ku_part ku_part_bg, ku_part_textbox, ku_part_qwerty, ku_part_phone, ku_part_symbols,
+	ku_part_strip, ku_part_toolbar;
+
+/* ---- The keyboard --------------------------------------------------------------- */
+
+struct kbdui {
+	const kbdui_art *art;
+	lg_layout lay[KBDUI_PARTS];
+	uint8_t open[KBDUI_PARTS];
+	const kbdui_config *cfg;
+	kbdui_setting set;
+	char language[24];
+	unsigned rows;               /* the row limit in force, 0 for none */
+
+	kbdui_state_t state;
+	int ok;                      /* pressed OK */
+	char text[KU_TEXT_BYTES];
+	kbd k;
+	uint32_t now;                /* the clock of this update */
+
+	/* The refresh pass. */
+	int under;                   /* the board the symbols window opens over */
+	int last_board;              /* -1 until the first refresh */
+	int modal;                   /* the modal part shown, -1 for none */
+	ku_button b[KU_BUTTONS];
+	int n;
+	int focus;                   /* index in b, -1 for none */
+	char focus_name[KU_NAME];    /* kept across refreshes: the focus is found again by name */
+
+	/* The pane whose Focus-IN ran last (the per-pane machine's focused pane). */
+	int fa_part;                 /* -1 for none */
+	int fa_kind;
+	char fa_name[KU_NAME];
+	int fa_ok;                   /* it had an animation (else it is tinted) */
+
+	int pointer_seen;
+	float last_x, last_y;        /* the pointer: the focus follows it when it moves */
+
+	ku_player pl;
+
+	/* The parts' own state. */
+	struct {
+		int caret;               /* code points into what the box shows, -1 for none */
+	} box;
+	struct {
+		int tab_last;            /* the lit tab whose pose was settled, -1 for none */
+	} phone;
+	struct {
+		int first;               /* the first candidate on the line */
+		int count;               /* kbd.cands when the line was laid out */
+		int shown;               /* the words on the line now (at least 1) */
+		int last_predict;
+		char w0[KBD_WORD_BYTES]; /* the first candidate: a new list starts again at the first */
+	} strip;
+};
+
+/* ku_core.c */
+lg_layout *ku_layout(kbdui *ui, int part);
+int ku_part_shown(const kbdui *ui, int part);
+/* Board b's keys as the keyboard's shift and page show them: the count. */
+int ku_board_keys(const kbdui *ui, kbd_board b, const kbd_key **keys);
+/* The prediction button's language label ("Eng" for an English dictionary,
+ * as the US Wii writes it; "---" without one). */
+const char *ku_lang_label(const kbdui *ui);
+/* Text pane `fmt` % i of a layout. */
+void ku_textf(lg_layout *l, const char *fmt, int i, const char *s);
+/* Hides each pane of a list. */
+void ku_hide_all(lg_layout *l, const char *const *names, int count);
+
+/* What the US Wii writes on the symbols button (recording 2026-11-27). */
+#define KU_LABEL_OTHERS "More"
+/* Shift and Caps while lit, and the lit tab before the files' toggle poses:
+ * green as the Wii's (a guess from the reference frames, 2026-11-23). */
+#define KU_LIT_TINT 0x9CE0B8FFu
+
+/* ku_focus.c */
+/* Adds the button `name` of part's layout, unless another part is modal or
+ * the pane is missing. */
+void ku_button_add(kbdui *ui, int part, const char *name, int kind, ku_press press, int arg);
+void ku_button_addf(kbdui *ui, int part, const char *fmt, int i, int kind, ku_press press, int arg);
+/* The button's centre (the layout laid out first). */
+void ku_button_centre(const ku_button *b, lg_layout *l, float *x, float *y);
+/* After a refresh: the focus found again by name, else `first`, else the
+ * first button; Focus-OUT and Focus-IN when it changed, the tint without one. */
+void ku_focus_resolve(kbdui *ui, const char *first);
+/* The nearest button that way from the focused one (dx, dy one of -1, 0, 1), -1 for none. */
+int ku_focus_step(kbdui *ui, int dx, int dy);
+/* The top button under (x, y), -1 for none. */
+int ku_focus_hit(kbdui *ui, float x, float y);
+/* Forgets the focused pane's animation record if it is in part (its
+ * animations were cleared). part -1: always. */
+void ku_focus_forget(kbdui *ui, int part);
+
+/* ku_textbox.c: what the box shows of the text (its end), and where the caret is in it. */
+int ku_textbox_tail(const kbd_text *t, char *s, size_t size, int *caret);
+
+/* ku_strip.c: the strip's arrows. */
+void ku_strip_page(kbdui *ui, int dir);
+
+/* The Wii's colours the files do not hold (the Menu sets them in code). */
+#define KU_FOCUS_TINT 0x8CC0FFFFu   /* a focused pane with no Focus-IN animation: light blue */
+
+#endif
