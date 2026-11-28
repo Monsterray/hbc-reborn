@@ -12,7 +12,9 @@ widgets, so the same path of D-pad presses does not land on the same keys:
 the test steers by the status's "focus" (the focused button's name and
 centre, in layout units) toward each key's known place, and also saves
 keyboard_shift.png, keyboard_symbols.png and keyboard_phone.png, each after
-checking the status shows that state.
+checking the status shows that state. The status's "aspect" ("4:3" or
+"16:9", the console's TV shape) must be there: at 16:9 the layouts follow
+the Wii Menu's widescreen rule, while the focus stays in layout units.
 
 Back on QWERTY, the Eng button opens the dictionary dialog (status "modal":
 7) on English (keyboard_dict.png); Français focused (keyboard_dict_focus.png)
@@ -303,7 +305,9 @@ def main():
     check(k.get("open") is True, "the keyboard test opens")
     check(bool(k.get("dictionary")), f"a dictionary is loaded ({k.get('dictionary')!r})")
     wii_look = k.get("look") == "wii"
-    print(f"look: {k.get('look')}", flush=True)
+    print(f"look: {k.get('look')}, aspect: {k.get('aspect')}", flush=True)
+    # The console's TV shape (Wii Settings), which sets the Wii Menu's widescreen rule.
+    check(k.get("aspect") in ("4:3", "16:9"), f"the status names the aspect ({k.get('aspect')!r})")
     if wii_look:
         check(type_wii(wii, "the"), "steered to t, h and e")
         time.sleep(1.5)
@@ -384,8 +388,9 @@ def main():
         check(k.get("mode") == 0, f"the Abc tab is mode 0 ({k.get('mode')})")
         # A key's Pushed animation (the file's: 20 frames, 1/3 s) turns it lime at its
         # peak, frame 7 (the material's blue 255 -> 128 -> 255): the picture is taken
-        # straight after the press. W_CPkey_04 is the middle row's first key (JKL).
-        ok = steer(wii, "W_CPkey_04", (-167, 15), None)
+        # straight after the press. W_CPkey_04 is the middle row's middle key (JKL), the 5 of the number
+        # entry (DIGIT_XY[5]); a point left of the keys sent the steering back and forth over the tabs at 16:9.
+        ok = steer(wii, "W_CPkey_04", DIGIT_XY[5], None)
         check(ok, "steered to the JKL key")
         if not ok:
             break

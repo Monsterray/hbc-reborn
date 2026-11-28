@@ -143,9 +143,12 @@ static int status_json(char *buf, int size) {
 	if (kt->ui)
 		kbdui_anims(kt->ui, &run, &done);
 	if (n < size)
-		n += snprintf(buf + n, size - n, "],\"look\":\"%s\",\"type\":\"%s\",\"anims\":%d,\"anims_done\":%d,\"modal\":%d",
+		n += snprintf(buf + n, size - n,
+					  "],\"look\":\"%s\",\"type\":\"%s\",\"anims\":%d,\"anims_done\":%d,\"modal\":%d,\"aspect\":\"%s\"",
 					  kt->ui ? "wii" : "widgets", kt->ui ? types[kt->type].name : "normal", run, done,
-					  kt->ui ? kbdui_modal(kt->ui) : -1);
+					  kt->ui ? kbdui_modal(kt->ui) : -1,
+					  // the aspect the layouts were opened at (kbdui_art_load reads the console's)
+					  (kt->ui ? kt->art.aspect : lg_console_aspect()) == LG_ASPECT_16X9 ? "16:9" : "4:3");
 	if (kt->ui && n < size) {
 		kbdui_focus_info f;
 
