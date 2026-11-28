@@ -4,7 +4,9 @@ caller contract, the D-pad and the pointer (B_ hit panes paired with their
 visuals), the parts' buttons and a scene of each board (the panes a frame
 draws, in drawing order, with their colours), and the number entry (NUMERIC,
 PIN): digits only, the limit, backspace, its parts, its focus grid, Quit and
-OK, and the PIN's mask.
+OK, and the PIN's mask; the dictionary dialog behind the Eng button: its
+fades, the lit toggle, greyed dictionaries with no word list, a pick, B and
+the buttons it ignores.
 
 Everything but the pixels runs here (tests/host/kbdui_host/main.c on the
 library's pure files, lytgx's tree and sdk/kbd). Small layouts made here

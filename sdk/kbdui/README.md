@@ -22,13 +22,14 @@ animation state machine for every pane.
 
 ```c
 kbdui_art art;                          // sofkeybd.ash and the system font, from the SD card
-kbdui_lexicon lex;                      // the console's dictionary (may be empty)
+kbdui_lexicon lex;                      // the console's group of dictionaries (any may be missing)
+static kbd_learned learned;             // the user's words (kbd.h), kbd_learned_load_file
 kbdui_art_load(&art, "sd:/wiimenu/keyboard/sofkeybd.ash", "sd:/wiimenu/font/wbf1.brfna");
-kbdui_lexicon_load(&lex, "sd:/wiimenu/keyboard/dict");
+kbdui_lexicon_load(&lex, "sd:/wiimenu/keyboard/dict", &learned);
 
 kbdui *ui = kbdui_new(&art);
 kbdui_setting s = { .type = KBDUI_NORMAL_WITHOUT_LINEFEED, .initial = "", .limit = 0,
-                    .lexicon = &lex.lex, .language = lex.name };
+                    .dicts = &lex.set, .dictionary = saved };   // saved: last kbdui_dictionary, or KBDUI_DICT_DEFAULT
 kbdui_start(ui, &s, now_ms);
 while (kbdui_state(ui) != KBDUI_HIDDEN_AFTER_DISAPPEAR) {
 	kbdui_input in = { .down = my_buttons_as_KBDUI_IN(), .pointer = ir_ok, .x = lx, .y = ly };
@@ -37,6 +38,7 @@ while (kbdui_state(ui) != KBDUI_HIDDEN_AFTER_DISAPPEAR) {
 }
 if (kbdui_pressed_ok(ui))
 	use(kbdui_text(ui));
+saved = kbdui_dictionary(ui);           // the user's pick (Eng), for the next keyboard
 kbdui_stop(ui);                         // back to KBDUI_HIDDEN
 kbdui_free(ui);
 ```
@@ -53,6 +55,7 @@ the layout is placed on its picture.
 | `start(chan, setting)` | `kbdui_start` |
 | `getState()`: HIDDEN, APPEARING, VISIBLE, DISAPPEARING, HIDDEN_AFTER_DISAPPEAR | `kbdui_state` |
 | `State.pressOK`, the result string | `kbdui_pressed_ok`, `kbdui_text` |
+| the dictionary picked (`MemoSetting`'s byte in iplsave.bin) | `kbdui_dictionary`, given back as `kbdui_setting.dictionary` |
 | 14 `KeyboardType`s, each a config | `kbdui_type` -> `kbdui_config` (`kbdui_config_of`) |
 
 No callbacks: like the Menu's callers, the app polls. Sound is not played yet;
@@ -111,7 +114,7 @@ but the pixels runs on a PC.
 | symbols window | `fs_signWindow_a` | `ku_symbols.c` | the symbols board is open (modal) |
 | candidate strip | `fs_VK_predictInput_a` | `ku_strip.c` | always |
 | toolbar | `fs_VK_toolbar_a` | `ku_toolbar.c` | always |
-| dictionary dialog | `fs_prdicSelWidw_a` | (to come) | the Eng button; modal |
+| dictionary dialog | `fs_prdicSelWidw_a` | `ku_dict.c` | the Eng button; modal |
 | number box | `fs_VK_textBox_b` | `ku_numbox.c` | numeric types |
 
 The number entry has no layout of its own (no ten-key layout is in
@@ -126,7 +129,40 @@ middle (`KU_NUMBOX_SX`, 0.73, measured on the 16:9 recording; see
 
 The symbols window is modal: while it is open, only its own buttons can be
 focused or pointed at (`ku_button_add` drops the others' buttons). The
-dictionary dialog will be modal the same way.
+dictionary dialog is modal the same way (`kbdui_modal` names the one open).
+
+### The dictionary dialog
+
+The QWERTY board's Eng button (`W_USEU_prdc_lang`, `KBD_LANGUAGE`) opens
+"Dictionary", the Wii Menu's `fs_prdicSelWidw_a`, with the Menu's sequence
+(`tiPredictLang`; the US Menu recorded 2026-11-27):
+
+1. The window fades in (`PRDC_FADE-IN`, 18 frames: it grows from 0.75 and
+   its alpha goes 0 to 255); the toggle of the dictionary in use settles on
+   (lime) and has the focus.
+2. The user picks a toggle with A, or closes the dialog with B, which changes
+   nothing. +, 2 and - do nothing while it is open.
+3. The window fades out (`PRDC_FADE-OUT`, 13 frames), the keyboard predicts
+   from the pick, and the Eng button reads the pick's label ("Fra").
+
+The dialog shows the console's region's group: the US group (`N_PRDCkey_US`)
+or the EU group (`N_PRDCkey_EU`); the other is hidden. A dictionary of the
+group whose word list was not on the card still shows, greyed, and cannot be
+focused or picked: a dictionary is more than prediction (its multi-tap
+letters and the Eng label are the language's too), so picking one without
+its words would change the label and nothing else. If the dictionary in use
+has no word list, the Eng button reads "---".
+
+`kbdui_dictionary` gives the pick as a `KBDUI_DICT_*` number for the app to
+save; the next keyboard takes it as `kbdui_setting.dictionary`
+(`KBDUI_DICT_DEFAULT`, -1, for the console's language's). The Menu keeps its
+choice as one byte in iplsave.bin whose encoding is not known, so the numbers
+are kbdui's own, in the file's order:
+
+| Group | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|---|---|---|---|---|---|---|---|---|---|
+| US | ENAM | FRCA | ESSA | | | | | | |
+| EU | | | | ENUK | DE | FREU | ESEU | IT | NL |
 
 Each update that changes something runs one refresh pass: overrides are
 cleared, then each shown part, in a fixed order, sets its overrides and adds
@@ -187,7 +223,7 @@ reference values without a Wii.
 | `ku_anim.c` | the animation player and the per-pane state machine with its kinds | yes |
 | `ku_focus.c` | buttons, B_ pairing, focus, the D-pad and the pointer | yes |
 | `ku_place.c`, `ku_place.h` | where the panes the files lay out for another region or off the picture go | yes |
-| `ku_bg.c`, `ku_textbox.c`, `ku_numbox.c`, `ku_qwerty.c`, `ku_phone.c`, `ku_symbols.c`, `ku_strip.c`, `ku_toolbar.c` | the parts | yes |
+| `ku_bg.c`, `ku_textbox.c`, `ku_numbox.c`, `ku_qwerty.c`, `ku_phone.c`, `ku_symbols.c`, `ku_strip.c`, `ku_toolbar.c`, `ku_dict.c` | the parts | yes |
 | `ku_gx.c` | carries out the draw list with GX; the font's text metrics | no (libogc) |
 | `ku_files.c` | loads sofkeybd.ash, the font and the dictionaries from the SD card | no (libogc) |
 | `Makefile` | `libkbdui.a` (with liblytgx, libkbd and libwiifmt); HBC builds the files into its own link instead | |
@@ -210,7 +246,7 @@ checked on a Wii with `tests/wii/wii_kbdtest.py`.
       0.7 of the file's width) are drawn narrower about their centres, the
       keys are not. `KU_NUMBOX_SX` is the measured case; the toolbar is not
       done yet, and a 4:3 picture of the Menu is not recorded.
-- [ ] Dictionary dialog (`fs_prdicSelWidw_a`): a modal part opened by the
+- [x] Dictionary dialog (`fs_prdicSelWidw_a`): a modal part opened by the
       Eng button (`KBD_LANGUAGE`), one `P_PRDC_*` toggle per dictionary,
       `PRDC_FADE-IN`/`FADE-OUT`.
 - [ ] Appear and disappear animations (`Fade_IN`/`Fade_OUT`) in the configs.
