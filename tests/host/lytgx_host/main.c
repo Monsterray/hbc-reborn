@@ -14,7 +14,7 @@
 #include <string.h>
 
 #include "lytgx.h"
-#include "../../../channel/channelapp/source/kbdtest_layout.h"
+#include "../../../sdk/kbdui/ku_place.h"
 
 static uint8_t *slurp(const char *path, size_t *n) {
 	FILE *f = fopen(path, "rb");
@@ -59,10 +59,10 @@ int main(int argc, char **argv) {
 			       rc.w, rc.h, l.pane[i].alpha);
 		}
 	} else if (!strcmp(argv[1], "rect") || !strcmp(argv[1], "krect")) {
-		if (argv[1][0] == 'k') {   // with the placements kbdtest.c makes
-			kbdl_phone(&l);
-			kbdl_strip(&l);
-			kbdl_toolbar(&l);
+		if (argv[1][0] == 'k') {   // with the placements sdk/kbdui makes
+			ku_place_phone(&l);
+			ku_place_strip(&l);
+			ku_place_toolbar(&l);
 		}
 		for (i = 4; i < argc; ++i) {
 			lg_pane *p = lg_find(&l, argv[i]);

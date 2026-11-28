@@ -42,7 +42,7 @@ class LytgxTest(unittest.TestCase):
         cls.dir = pathlib.Path(cls.tmp.name)
         cls.exe = cls.dir / "lytgx_host"
         srcs = [str(root / "tests/host/lytgx_host/main.c"), str(SDK / "lg_tree.c"), str(SDK / "lg_anim.c"),
-                str(root / "channel/channelapp/source/kbdtest_layout.c")] + \
+                str(root / "sdk/kbdui/ku_place.c")] + \
             [str(p) for p in sorted(WIIFMT.glob("*.c"))]
         base = [CC, "-std=c99", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-D_CRT_SECURE_NO_WARNINGS",
                 "-I", str(SDK), "-I", str(WIIFMT), *srcs, "-o", str(cls.exe)]
@@ -199,7 +199,7 @@ class LytgxTest(unittest.TestCase):
                         self.assertLessEqual(y + h, 228, line)
 
     def krect(self, lay, *names):
-        """Rectangles (x, y, w, h) with kbdtest.c's placements (kbdtest_layout.c)."""
+        """Rectangles (x, y, w, h) with sdk/kbdui's placements (ku_place.c)."""
         out = self.run_host("krect", MENU_U8, lay, *names)
         rects = {}
         for line in out.splitlines():
@@ -341,8 +341,8 @@ class LytgxTest(unittest.TestCase):
     @unittest.skipUnless(MENU_U8 and os.path.exists(MENU_U8), "LYTGX_MENU_U8 not set")
     def test_toolbar_back_is_under_the_keys(self):
         """The toolbar's back panes (alpha 180 and 216, blue) are 612x342 and 612x78 and reach up behind the
-        key block, so kbdtest.c draws the toolbar before the board; drawn after it they cover the keys and
-        wash their plates out to about 20% (found on lrwii, 2026-11-27)."""
+        key block, so sdk/kbdui draws the toolbar before the board (test_kbdui.py, test_real_drawing_order);
+        drawn after it they cover the keys and wash their plates out to about 20% (found on lrwii, 2026-11-27)."""
         bar = {}
         for line in self.run_host("all", MENU_U8, "fs_VK_toolbar_a").splitlines():
             _, _kind, name, x, y, w, h, a = line.split()
@@ -355,9 +355,6 @@ class LytgxTest(unittest.TestCase):
             if y <= key[1] and key[1] + key[3] <= y + h:
                 covered += 1
         self.assertGreaterEqual(covered, 1)
-        src = (root / "channel/channelapp/source/kbdtest.c").read_text(encoding="utf-8")
-        draw = src[src.index("static void wl_draw"):]
-        self.assertLess(draw.index("lg_draw(&wl->bar"), draw.index("lg_draw(wl->under"))
 
     @unittest.skipUnless(MENU_U8 and os.path.exists(MENU_U8), "LYTGX_MENU_U8 not set")
     def test_real_toolbar_and_textures(self):
@@ -375,18 +372,23 @@ class LytgxTest(unittest.TestCase):
     def test_lit_phone_tab_is_white(self):
         """The lit tab is white and slid out to x -8 (the recording: about (232, 230, 231) at its middle). That is
         fs_VK_cellPhone_a_toggle-ON's last frame: white (251, 254, 254). Its neighbour fs_..._normal_toggle-ON
-        slides the tab out too but keeps the teal (144, 220, 232) of the unlit ones: kbdtest.c used that one
-        and the lit tab stayed teal."""
+        slides the tab out too but keeps the teal (144, 220, 232) of the unlit ones: the keyboard test used that
+        one and the lit tab stayed teal. Which file sdk/kbdui settles is checked in test_kbdui.py
+        (test_events_play_the_files_animations, test_real_lit_tab_is_white)."""
         _, c0, c1, _, _ = self.shade("fs_VK_cellPhone_a", "W_ChngTag_00", "fs_VK_cellPhone_a_toggle-ON", 1, 20, 20)
         self.assertGreaterEqual(min(c1[:3]), 250)
         self.assertLessEqual(max(c0[:3]), 5)
         for unlit in ("fs_VK_cellPhone_a_normal", "fs_VK_cellPhone_a_normal_toggle-ON"):
             self.assertEqual(self.shade("fs_VK_cellPhone_a", "W_ChngTag_00", unlit, 1, 20, 20)[2], (144, 220, 232, 255))
-        src = (root / "channel/channelapp/source/kbdtest.c").read_text(encoding="utf-8")
-        rest = src[src.index("static void wl_rest_tabs"):]
-        rest = rest[:rest.index("\n}\n")]
-        self.assertIn('"fs_VK_cellPhone_a_toggle-ON"', rest)
-        self.assertNotIn("normal_toggle-ON\"", rest)
+
+    @unittest.skipUnless(MENU_U8 and os.path.exists(MENU_U8), "LYTGX_MENU_U8 not set")
+    def test_phone_tab_hit_panes_cover_their_tabs(self):
+        """sdk/kbdui (ku_place_phone) brings the tabs inside the picture; each hit pane B_ChngTag_NN is the tab's
+        child and is laid over it, so the pointer hits the tab it sees."""
+        names = [f"{p}_ChngTag_{i:02d}" for i in range(4) for p in ("W", "B")]
+        rects = self.krect("fs_VK_cellPhone_a", *names)
+        for i in range(4):
+            self.assertEqual(rects[f"B_ChngTag_{i:02d}"], rects[f"W_ChngTag_{i:02d}"], i)
 
     @unittest.skipUnless(MENU_U8 and os.path.exists(MENU_U8), "LYTGX_MENU_U8 not set")
     def test_pressed_key_turns_lime(self):

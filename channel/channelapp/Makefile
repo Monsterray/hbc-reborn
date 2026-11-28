@@ -41,6 +41,9 @@ WIIFMT_OBJ = $(patsubst $(WIIFMT)/%.c,$(DIR_BUILD)/%.o,$(wildcard $(WIIFMT)/*.c)
 # The Wii Menu's layouts drawn with GX (the keyboard test's look).
 LYTGX = ../../sdk/lytgx
 LYTGX_OBJ = $(patsubst $(LYTGX)/%.c,$(DIR_BUILD)/%.o,$(wildcard $(LYTGX)/*.c))
+# The Wii Menu's software keyboard on those layouts (the keyboard test).
+KBDUI = ../../sdk/kbdui
+KBDUI_OBJ = $(patsubst $(KBDUI)/%.c,$(DIR_BUILD)/%.o,$(wildcard $(KBDUI)/*.c))
 
 DIR_INCLUDES = $(DIR_BUILD) \
 		$(MBOARD) \
@@ -106,7 +109,7 @@ FILES_PO_MRG = $(FILES_PO:$(DIR_I18N)/%.po=$(DIR_I18N)/merge/%.po)
 FILES_SRC = $(wildcard $(DIR_SRC)/*.c)
 FILES_SRC_OBJ = $(FILES_SRC:$(DIR_SRC)/%.c=$(DIR_BUILD)/%.o) $(DIR_BUILD)/mboard.o \
 		$(DIR_BUILD)/mii.o $(DIR_BUILD)/miidraw.o $(DIR_BUILD)/miibody.o $(DIR_BUILD)/miifx.o \
-		$(DIR_BUILD)/usbguard.o $(KBD_OBJ) $(WIIFMT_OBJ) $(LYTGX_OBJ) $(DIR_BUILD)/$(TARGET_STUB)_bin.o $(BANNER_OBJ) \
+		$(DIR_BUILD)/usbguard.o $(KBD_OBJ) $(WIIFMT_OBJ) $(LYTGX_OBJ) $(KBDUI_OBJ) $(DIR_BUILD)/$(TARGET_STUB)_bin.o $(BANNER_OBJ) \
 		$(FILES_PNG_OBJ) $(FILES_MO_OBJ) $(FILES_TTF_OBJ)
 
 FILES_CHAN = $(DIR_CHAN)/nandloader.S
@@ -284,6 +287,10 @@ $(DIR_BUILD)/%.o: $(WIIFMT)/%.c
 	@$(CC) $(CFLAGS) -O2 -MMD -MP -MF $(@:%.o=%.d) -c $< -o $@
 
 $(DIR_BUILD)/%.o: $(LYTGX)/%.c
+	@echo $(@F)
+	@$(CC) $(CFLAGS) -O2 -MMD -MP -MF $(@:%.o=%.d) -c $< -o $@
+
+$(DIR_BUILD)/%.o: $(KBDUI)/%.c
 	@echo $(@F)
 	@$(CC) $(CFLAGS) -O2 -MMD -MP -MF $(@:%.o=%.d) -c $< -o $@
 
