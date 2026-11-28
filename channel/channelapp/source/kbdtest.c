@@ -15,7 +15,8 @@
 // sd:/wiimenu/keyboard/learned-<id>.txt (the first time, from the shared
 // learned.txt older HBCs wrote), and the Wii look's memo (kbdui_memo: the
 // dictionary, prediction, the symbols page, the board, the phone pad's tab)
-// in memo-<id>.bin, as an app keeps them for its next keyboard.
+// in memo-<id>.bin, as an app keeps them for its next keyboard (kbdui_user:
+// each is written at the close, and only when it changed).
 //
 // The Wii look opens a letter field first; the PC's HBCB k while it is open
 // goes on to the next of `fields`, each one of kbdui's presets with its hint:
@@ -83,12 +84,7 @@ static const kbdtest_field fields[] = {
 // What the test reads and runs, kept for as long as it is open.
 static struct {
 	kbdui_lexicon lex;      // the dictionaries of the console's group (lex.set)
-	kbd_learned learned;
-	u32 learned_clock;      // learned.clock as loaded: the words are saved when it moved
-	bool learned_moved;     // the words came from the shared file: saved to this Wii's at the close
-	kbdui_memo memo;        // the "wii" look's memo: the card's, then each keyboard's (kbdui_memo_get)
-	u8 memo_saved[KBDUI_MEMO_BYTES];   // the memo as on the card (packed): saved when it changed
-	char learned_path[64], memo_path[64];
+	kbdui_user user;        // this Wii's learned words and memo (the "wii" look's: each keyboard's, kbdui_memo_get)
 	kbdui_art art;
 	kbdui *ui;              // the "wii" look; NULL for the widgets
 	int field;              // the "wii" look's field: an index in fields
@@ -136,6 +132,14 @@ static bool controls_asked(void) {
 
 	ask_controls = false;
 	return r;
+}
+
+// The PC's asks (HBCB k, s, c) are for the keyboard open when they come: one
+// sent while none was open (before a field's start, to the widgets' look,
+// after the test) is dropped, so it never acts on a later keyboard's first
+// frame or opens the test again.
+static void asks_clear(void) {
+	ask = ask_suspend = ask_controls = false;
 }
 
 static u32 now_ms(void) {
@@ -192,7 +196,7 @@ static int status_wii_json(char *buf, int size) {
 		n += snprintf(buf + n, size - n,
 					  "\",\"memo\":{\"dictionary\":%d,\"predict\":%d,\"page\":%d,\"board\":%d,\"mode\":%d},"
 					  "\"memo_file\":\"%s\",\"feedback\":{",
-					  m.dictionary, m.predict, m.page, m.board, m.mode, kt->memo_path);
+					  m.dictionary, m.predict, m.page, m.board, m.mode, kt->user.memo_path);
 	// The feedback counted by kind since the test opened, the pulses it started, and the console's setting.
 	for (i = 0; i < KBDUI_FB_KINDS && n < size; ++i)
 		n += snprintf(buf + n, size - n, "%s\"%s\":%u", i ? "," : "", kbdui_feedback_name((kbdui_fb_kind) i),
@@ -212,7 +216,7 @@ static int status_json(char *buf, int size) {
 				 "\"predict\":%d,\"dictionary\":\"%s\",\"learned\":%d,\"learned_file\":\"%s\",\"cursor\":%u,\"text\":\"",
 				 k->board, k->shift, k->caps, k->mode, k->page,
 				 k->predict, dict_name(kt->ui ? kbdui_dictionary(kt->ui) : kt->lex.set.first),
-				 kt->learned.count, kt->learned_path, (unsigned) k->text.cursor);
+				 kt->user.learned.count, kt->user.learned_path, (unsigned) k->text.cursor);
 	if (n < size)
 		n += json_str(buf + n, size - n, k->text.buf);
 	if (n < size)
@@ -412,10 +416,10 @@ static bool run_wii(void) {
 
 	while (end != FIELD_DONE) {
 		kbdui_setting s = { .controls = kt->controls, .initial = kt->again, .hint = fields[kt->field].hint,
-							.dicts = &kt->lex.set, .memo = &kt->memo, .learned = &kt->learned };
+							.dicts = &kt->lex.set, .memo = &kt->user.memo, .learned = &kt->user.learned };
 
 		kbdui_preset_set(&s, fields[kt->field].preset);
-		suspend_asked();   // an s sent while no keyboard was open does not suspend this one
+		asks_clear();   // a k, s or c sent while no keyboard was open does not act on this one
 		if (kbdui_start(kt->ui, &s, now_ms()) != KBDUI_OK)
 			break;
 		feedback();   // its OPEN
@@ -431,7 +435,7 @@ static bool run_wii(void) {
 		}
 		status_take();
 		end = run_type(v);
-		kbdui_memo_get(kt->ui, &kt->memo);   // what the user left, for the next keyboard (saved when the test closes)
+		kbdui_memo_get(kt->ui, &kt->user.memo);   // what the user left, for the next keyboard (saved when the test closes)
 		if (end == FIELD_NEXT) {
 			kt->field = (kt->field + 1) % FIELDS;
 			kt->again[0] = 0;
@@ -454,73 +458,17 @@ static void drop_wii(void) {
 
 // ---- This Wii's files ----
 
-// The memo's bytes from the card (at most KBDUI_MEMO_BYTES; 0 without a
-// file). A save cut off between its two steps left only "<memo>.part": that
-// is read instead.
-static size_t memo_read(u8 *b) {
-	char part[sizeof(kt->memo_path) + 5];
-	FILE *f = fopen(kt->memo_path, "rb");
-	size_t n = 0;
-
-	snprintf(part, sizeof(part), "%s.part", kt->memo_path);
-	if (!f)
-		f = fopen(part, "rb");
-	if (f) {
-		n = fread(b, 1, KBDUI_MEMO_BYTES, f);
-		fclose(f);
-	}
-	return n;
-}
-
-// Written whole to the .part, then put in place, so a power cut leaves the
-// old memo or the new one (or, between the two steps, only the .part).
-static void memo_write(const u8 *b) {
-	char part[sizeof(kt->memo_path) + 5];
-	FILE *f;
-	bool ok;
-
-	snprintf(part, sizeof(part), "%s.part", kt->memo_path);
-	if (!(f = fopen(part, "wb")))
-		return;
-	ok = fwrite(b, 1, KBDUI_MEMO_BYTES, f) == KBDUI_MEMO_BYTES;
-	ok = !fclose(f) && ok;
-	if (!ok) {
-		remove(part);
-		return;
-	}
-	remove(kt->memo_path);   // FAT's rename does not replace a file
-	rename(part, kt->memo_path);
-}
-
-// The learned words and the memo, from this Wii's files. Without a learned
-// file of its own, the shared one older HBCs wrote: its words go to this
-// Wii's file at the close (once; the shared file stays for the other Wiis).
+// This Wii's learned words and memo (kbdui_user: each written back only when
+// it changed). Without a learned file of its own, the shared one older HBCs
+// wrote: its words go to this Wii's file at the close (once; the shared file
+// stays for the other Wiis).
 static void files_load(void) {
 	unsigned long id = title_get_device_id();
-	u8 b[KBDUI_MEMO_BYTES];
-	size_t n;
+	char learned[64], memo[64];
 
-	snprintf(kt->learned_path, sizeof(kt->learned_path), LEARNED_FMT, id);
-	snprintf(kt->memo_path, sizeof(kt->memo_path), MEMO_FMT, id);
-	if (kbd_learned_load_file(&kt->learned, kt->learned_path) != KBD_OK)
-		kt->learned_moved = kbd_learned_load_file(&kt->learned, LEARNED_SHARED) == KBD_OK && kt->learned.count;
-	kt->learned_clock = kt->learned.clock;
-	n = memo_read(b);
-	kbdui_memo_unpack(&kt->memo, b, n);   // the defaults without a file, or for one it cannot read
-	memcpy(kt->memo_saved, b, n);
-}
-
-// What changed, back to the card: the learned words when a word was learned
-// (or they came from the shared file), the memo when it is not the card's.
-// Both are written whole beside the file, then put in its place.
-static void files_save(void) {
-	u8 b[KBDUI_MEMO_BYTES];
-
-	if (kt->learned_moved || kt->learned.clock != kt->learned_clock)
-		kbd_learned_save_file(&kt->learned, kt->learned_path);
-	kbdui_memo_pack(&kt->memo, b);
-	if (memcmp(b, kt->memo_saved, sizeof(b)))
-		memo_write(b);
+	snprintf(learned, sizeof(learned), LEARNED_FMT, id);
+	snprintf(memo, sizeof(memo), MEMO_FMT, id);
+	kbdui_user_load(&kt->user, learned, memo, LEARNED_SHARED);
 }
 
 // ---- The test ----
@@ -532,7 +480,7 @@ void show_keyboard_test(void) {
 	if (!kt)
 		return;
 	files_load();
-	kbdui_lexicon_load(&kt->lex, DICT_DIR, &kt->learned);
+	kbdui_lexicon_load(&kt->lex, DICT_DIR, &kt->user.learned);
 	if (kbdui_art_load(&kt->art, ASH_PATH, FONT_PATH) == KBDUI_OK && !(kt->ui = kbdui_new(&kt->art)))
 		kbdui_art_free(&kt->art);   // the art loaded, a layout did not open
 
@@ -542,15 +490,17 @@ void show_keyboard_test(void) {
 		drop_wii();   // no art, or it did not start: HBC's own look
 		// The widgets have no dictionary dialog: the console's language's.
 		kbd_init(&kt->k, kt->text, sizeof(kt->text), "", kt->lex.set.lex[kt->lex.set.first]);
-		kt->k.learned = &kt->learned;
+		kt->k.learned = &kt->user.learned;
 		status_take();
-		kbdtest_widgets_run(&kt->k, dict_name(kt->lex.set.first), &kt->learned, status_take);
+		kbdtest_widgets_run(&kt->k, dict_name(kt->lex.set.first), &kt->user.learned, status_take);
 	}
-	status_set(closed, sizeof(closed) - 1);
 	view_show_logo(true);
 	view_show_avatar(true);
 
-	files_save();
+	kbdui_user_save(&kt->user);   // what changed: a word learned, the memo the Wii look left
+	asks_clear();   // what the PC asked of a keyboard that did not take it ends with the test
+	// Last: the PC sees the test closed once its files are on the card, and an HBCB k from then on opens it again.
+	status_set(closed, sizeof(closed) - 1);
 	drop_wii();
 	kbdui_lexicon_free(&kt->lex);
 	free(kt);
