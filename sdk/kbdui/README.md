@@ -65,8 +65,11 @@ units and the caller's mapping does not change with the TV. A point off the
 plane (outside `KBDUI_W` x `KBDUI_H`) counts as no pointer.
 
 `down` holds the buttons that went down this frame, `held` those held down
-(those that went down too). Only the strip's arrows use `held` (A held on
-one scrolls on, as in the Menu); a caller that leaves it 0 loses only that.
+(those that went down too). What the buttons do is the setting's `controls`
+([Controls](#controls)). `held` serves what goes on while a button stays
+down: A on a strip arrow scrolls on, as in the Menu, and under the Menu's
+controls the D-pad and - repeat and B is Shift. A caller that leaves it 0
+loses only those.
 
 `art.aspect` is the console's TV shape (`lg_console_aspect`, read by
 `kbdui_art_load`; a PC test sets its own). At 16:9 every layout follows the
@@ -84,6 +87,7 @@ file's width, while the keys keep the file's width.
 | `getState()`: HIDDEN, APPEARING, VISIBLE, DISAPPEARING, HIDDEN_AFTER_DISAPPEAR | `kbdui_state` |
 | `State.pressOK`, the result string | `kbdui_pressed_ok`, `kbdui_text` |
 | the Wii Remote's buttons down and held, the pointer | `kbdui_input` { down, held, pointer, x, y } to `kbdui_update` |
+| what the buttons do (the D-pad moves the caret, - is backspace, B held is Shift) | `kbdui_setting.controls`: `KBDUI_CONTROLS_MENU`, or kbdui's own (0) |
 | the title text a caller sets while the text is empty (the parental PIN's) | `kbdui_setting.hint`; `kbdui_hint` says what shows |
 | `deactivate` and `sendRelease` while the caller shows its own dialog | `kbdui_suspend` (shown or hidden), `kbdui_resume`, `kbdui_suspended` |
 | `MemoSetting` (8 bytes in iplsave.bin: the dictionary, prediction, the sign page, the input modes), saved by `doSave` at OK and Cancel | `kbdui_memo` in `kbdui_setting.memo`, `kbdui_memo_get` after the close; `kbdui_memo_pack`/`unpack` for the app's file |
@@ -93,6 +97,47 @@ file's width, while the keys keep the file's width.
 No callbacks: like the Menu's callers, the app polls. Sound is not played yet;
 `kbdui_update` returns the events of the frame (`KBDUI_EV_*`) so an app can
 click.
+
+### Controls
+
+`kbdui_setting.controls` picks what the Wii Remote's buttons do; the pointer
+and A are the same under both. Each is a table of rows (button, when it
+acts, command) in `ku_controls.c`, run in order each frame.
+
+| Button | kbdui's own (`KBDUI_CONTROLS_KBDUI`, 0) | The Wii Menu's (`KBDUI_CONTROLS_MENU`) |
+|---|---|---|
+| Pointer | the focus | the focus (with no window open, the only way to move it) |
+| A | press the focused button; held on a strip arrow, it scrolls on | the same |
+| D-pad | the focus, to the nearest button that way | the caret, repeating while held; Up and Down a line of the text, in the same column; Right at the end of a letter (`KBDUI_LETTER`'s `space_by_right`, with nothing being formed) types a space |
+| - | T9: the next candidate | backspace, repeating while held |
+| B | backspace | held on QWERTY: Shift while held (the Shift key lit), off when let go; on a phone pad key: its characters backward |
+| + | Shift; on the phone pad Abc, abc, ABC in turn | nothing |
+| 2 | prediction on or off | nothing |
+
+A repeat acts when the button goes down, again 29 frames later (483 ms),
+then every 9 frames (150 ms), as the Menu's `updateRepeatInput`. A button
+counts as held only while it stays down from a press the same table took:
+one held when a dialog opens or closes acts again only after it is let go.
+
+B on a phone key starts, on a new key, at the last entry of its cycle, which
+includes the digit: key 2 ("ABC2") gives 2, then C, then B; on the key it is
+on, it steps back one, wrapping to the last. This is the Menu's rule ("the
+last non-zero entry", `cellphonetype::Base::onKey`); A steps forward from the
+first.
+
+A dialog takes its own table under both controls: the D-pad moves its
+focus, A presses, B is its cancel, and nothing repeats. Under the Menu's
+controls the symbols window takes the dialog's table too (its B cancels
+nothing): the Menu feeds the text only with no window open over the board
+(`EditMemoState::updateInput`), so the D-pad moves the focus in the window and
+- deletes nothing. A suspend lets go of every held button and of B's Shift.
+
+The Menu's controls come from the 4.3U Menu's code: `inputform::
+LayoutByNW4R::updateInput` and `updateInputCommon` (the D-pad, Minus),
+`Base::enableSpaceByRight` (set by `configLetter`, cleared by the other
+configs), `pctype::LayoutByNW4R::updateInput` (B held) and
+`cellphonetype::EventHandler::onTiEvent` (B on a phone key). Its Classic
+Controller adds only A, the D-pad and Minus, so a caller maps those the same.
 
 ### States
 
@@ -400,6 +445,7 @@ reference values without a Wii.
 | `ku_memo.c` | the memo: its defaults, checks and bytes, what a close takes | yes |
 | `ku_anim.c` | the animation player and the per-pane state machine with its kinds | yes |
 | `ku_focus.c` | buttons, B_ pairing, focus, the D-pad and the pointer | yes |
+| `ku_controls.c` | what the buttons do: kbdui's, the Menu's and a dialog's tables, repeat and held | yes |
 | `ku_place.c`, `ku_place.h` | where the panes the files lay out for another region or off the picture go (the phone pad's tabs, the toolbar's Cancel plate) and the strip's text area; the widescreen rule itself is lytgx's | yes |
 | `ku_bg.c`, `ku_textbox.c`, `ku_numbox.c`, `ku_qwerty.c`, `ku_phone.c`, `ku_symbols.c`, `ku_strip.c`, `ku_toolbar.c`, `ku_dict.c` | the parts | yes |
 | `ku_gx.c` | carries out the draw list with GX; the font's text metrics | no (libogc) |
@@ -453,8 +499,9 @@ checked on a Wii with `tests/wii/wii_kbdtest.py`.
       `getValue` is 8 instructions); a frame-by-frame recording of a page
       scroll would settle it.
 - [ ] Scroll the strip to the chosen word when the T9 `-` moves the choice
-      off the line. The decomp has `ScrollToSelectedText`, but nothing calls
-      it, so what the Menu does here is not known yet.
+      off the line. The Menu's `ScrollToSelectedText` is called only by
+      `onPressUp`/`onPressDown` on the Japanese (ATOK) path (4.3U 0x81422afc,
+      0x81422b84), so what the Menu does for the US boards is not known yet.
 - [ ] The pointed word as a provisional choice: the Menu's `changeSelect`
       (tiCandidateBox.cpp:513) sets the input form's cursor-select flag and
       sends it the word (command 0x16); what the text box then shows is not
@@ -472,6 +519,24 @@ checked on a Wii with `tests/wii/wii_kbdtest.py`.
       decoded, so whether the Menu starts with prediction on is not known.
 - [ ] The memo's dictionary numbers are kbdui's own; the Menu's
       `MemoSetting` byte encoding would let an app share the Menu's choice.
+- [x] The Wii Menu's controls (kbdui 0.6.0, `kbdui_setting.controls`): the
+      D-pad moves the caret, - is backspace, both repeating; B held is Shift
+      on QWERTY, B on a phone key goes backward; Right at a letter's end
+      types a space.
+- [ ] Up and Down move the caret by the text's lines (`'\n'`); the Menu's
+      `moveCursorUp` goes by displayed rows, so in a line that wraps the
+      Menu moves one row where kbdui moves the whole line.
+- [ ] The text box shows only the text's tail (`ku_textbox.c`'s
+      `TAIL_BYTES`, 70): a caret moved back past it is not shown. What the
+      Menu's box shows then is not recorded yet.
+- [ ] A held on a phone key repeats in the Menu (its drag time from 30
+      frames, every 9: `cellphonetype::EventHandler::onTiEvent`); kbdui
+      presses once.
+- [ ] B on a phone key in T9 is not traced in the Menu: kbdui takes the
+      key as A does (T9 has no cycle to step back through).
+- [ ] Right while a phone key's letter or a T9 word is being formed goes to
+      the Menu's `onHKBCtrlCode(32)`, not traced; kbdui settles the letter
+      or word.
 - [ ] Appear and disappear animations (`Fade_IN`/`Fade_OUT`) in the configs.
 - [ ] Shift and Caps lit by the file's toggle animations instead of a tint.
 - [ ] Sounds through one observer (the Menu's `onSE`), the strip's scroll and
