@@ -17,7 +17,8 @@ Everything but the pixels runs here (tests/host/kbdui_host/main.c on the
 library's pure files, lytgx's tree and sdk/kbd). Small layouts made here
 stand in for the Wii's; set LYTGX_MENU_U8 to the unpacked sofkeybd archive
 (the Wii Menu's layout/common/sofkeybd.ash after ASH0, a U8 file) to also run
-the real keyboard: the places tests/wii/wii_kbdtest.py steers to, the
+the real keyboard: the places tests/wii/wii_kbdtest.py steers to, its
+steer_key run on the D-pad's moves from every button to each of them, the
 symbols window's modality, the lit tab, the strip and the drawing order. The
 file belongs to Nintendo and stays outside the repository. The look itself
 is checked on a Wii with tests/wii/wii_kbdtest.py."""
@@ -36,6 +37,7 @@ sys.path.insert(0, str(root / "tests" / "lib"))
 import testenv  # noqa: E402,F401
 import test_cdblog  # noqa: E402
 import test_wiifmt  # noqa: E402
+import wii_kbdtest  # noqa: E402
 
 CC = test_cdblog.CC
 SDK = root / "sdk"
@@ -68,6 +70,19 @@ DELETE_XY, QUIT_XY, OK_XY = (264, -41), (-195, 185), (198, 185)
 DIGIT_PANE = {d: f"W_CPkey_{d - 1:02d}" for d in range(1, 10)}
 DIGIT_PANE[0] = "W_CPkey_10"
 TYPES = {"letter": 0, "normal": 1, "numeric": 2, "pin": 3}
+
+# The buttons tests/wii/wii_kbdtest.py steers to on each screen, with the point it steers toward (status units,
+# y down): its constants where it names them, else the places its main() gives inline.
+_W = wii_kbdtest
+STEER_TARGETS = {
+    "qwerty": [("P_key_15", _W.key_xy("t")), ("P_key_26", _W.key_xy("h")), ("P_key_13", _W.key_xy("e")),
+               ("W_USEU_Chng_sign", (186, 129)), ("P_kyChng_CP", (32, 184)), (_W.ENG, _W.ENG_XY)],
+    "phone": [("W_ChngTag_02", (-235, 65)), ("W_ChngTag_03", (-235, 118)), ("W_ChngTag_00", (-235, -41)),
+              ("W_CPkey_04", _W.DIGIT_XY[5]), ("W_othersBT_EU", (123, 118)), ("P_kyChng_QWERTY", (-32, 184))],
+    "symbols": [("P_SGNkey_close", (160, 105)), ("P_SGNkey_next", (-107, 168))],
+    "dict": [(_W.US_FRENCH, _W.US_FRENCH_XY), (_W.US_ENGLISH, _W.US_ENGLISH_XY)],
+    "digits": [(_W.DIGIT_PANE[d], _W.DIGIT_XY[d]) for d in range(10)],
+}
 STATES = ["hidden", "appearing", "visible", "disappearing", "hidden_after"]
 
 STATE_RE = re.compile(r"^(\S+) -> (-?\d+) state (\d) focus (\S+) (\S+) (\S+) ch (\S+) board (\d) shift (\d) mode (\d) "
@@ -608,6 +623,53 @@ class KbduiTest(unittest.TestCase):
                              f"p:{REAL_ENG_XY[0]}:{REAL_ENG_XY[1]}", "a", "wait:1000", wide=wide)
             self.assertEqual(({b["part"] for b in graph.values()}, len(graph)), ({PART_DICT}, 6), wide)
             self.assert_reaches_all(graph, "P_PRDC_EU_UK", wide)
+
+    # ---- tests/wii/wii_kbdtest.py's steering on the real keyboard's D-pad ----
+
+    # Each screen the Wii test steers on: the type started, the tokens that show it, and the buttons it steers to
+    # there (STEER_TARGETS).
+    STEER_SCENES = {
+        "qwerty": ("normal", (), "qwerty"),
+        "qwerty, words": ("normal", ("p:-60:-15", "a", "wait:1500"), "qwerty"),
+        "qwerty, strip button": ("normal", BOARDS["qwerty, words"], "qwerty"),
+        "phone": ("normal", BOARDS["phone"], "phone"),
+        "phone, words": ("normal", BOARDS["phone, words"], "phone"),
+        "symbols": ("normal", BOARDS["symbols"], "symbols"),
+        "symbols from the phone": ("normal", ("p:32:184", "a", "wait:20", "p:123:118", "a", "wait:1000"), "symbols"),
+        "dictionaries": ("normal", (f"p:{REAL_ENG_XY[0]}:{REAL_ENG_XY[1]}", "a", "wait:1000"), "dict"),
+        "numeric": ("numeric", (), "digits"),
+        "pin": ("pin", (), "digits"),
+    }
+
+    @staticmethod
+    def steer_walk(graph, start, want, xy):
+        """wii_kbdtest.steer on a nav graph: the presses it takes from `start` to `want`, None if it gives up
+        after STEER_STEPS. The focus's place is its button's centre, as HBC's status gives it."""
+        at, visits = start, {}
+        for step in range(wii_kbdtest.STEER_STEPS):
+            if at == want:
+                return step
+            x, y, w, h = graph[at]["rect"]
+            visits[at] = visits.get(at, 0) + 1
+            at = graph[at][wii_kbdtest.steer_key({"x": x + w / 2, "y": y + h / 2}, xy, visits[at])] or at
+        return None
+
+    @REAL
+    def test_real_wii_test_steers_from_every_button(self):
+        """tests/wii/wii_kbdtest.py's steer() (steer_key's choice of D-pad way, the same tries) reaches each button
+        it steers to from every button of that screen within STEER_STEPS, at 4:3 and 16:9: a Wii run then never
+        gives up on a steer whatever the focus it starts from. The dictionary dialog with English and French only
+        (the word lists a card may hold), and with all three."""
+        for wide in (False, True):
+            for scene, (kind, tokens, targets) in self.STEER_SCENES.items():
+                for dicts in ((0b011, US_ALL) if targets == "dict" else (US_ALL,)):
+                    graph = self.nav(MENU_U8, f"dicts:0:{dicts}:-1", f"start:{TYPES[kind]}", "wait:20", *tokens,
+                                     wide=wide)
+                    for want, xy in STEER_TARGETS[targets]:
+                        self.assertIn(want, graph, (scene, wide))
+                        for start in graph:
+                            self.assertIsNotNone(self.steer_walk(graph, start, want, xy),
+                                                 (scene, wide, dicts, start, want))
 
     # ---- the widescreen rule (lytgx's lg_set_aspect) ----
 
