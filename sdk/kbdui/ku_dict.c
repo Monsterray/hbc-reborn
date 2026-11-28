@@ -136,7 +136,7 @@ int ku_dict_pick(kbdui *ui, int d) {
 		return KBD_EV_NONE;
 	if (d != ui->dict.cur) {
 		// The old toggle goes off (the Menu does it as the pick's Pushed starts, tiPredictLang.cpp:462-511);
-		// the picked one's Pushed (ku_core.c's press) ends lit.
+		// the picked one's Pushed (ku_press_button) ends lit.
 		ku_pane_set(&ui->pl, ku_layout(ui, P), KU_K_DICT_PLATE, ku_dicts[ui->dict.cur].pane, KU_ST_TOGGLE_OFF, 0,
 					ui->now);
 		ui->dict.cur = d;
