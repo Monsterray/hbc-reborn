@@ -41,6 +41,7 @@ while (kbdui_state(ui) != KBDUI_HIDDEN_AFTER_DISAPPEAR) {
 	if (my_dialog_opens)
 		kbdui_suspend(ui, 1);           // hidden, no input; kbdui_resume(ui) when it closes
 	kbdui_update(ui, &in, now_ms);
+	play_feedback(ui);                  // its sounds and rumble: see Feedback (after kbdui_start and kbdui_close too)
 	// in the frame's draw: kbdui_draw(ui, &view), then put your GX state back
 }
 if (kbdui_pressed_ok(ui))
@@ -93,10 +94,88 @@ file's width, while the keys keep the file's width.
 | `MemoSetting` (8 bytes in iplsave.bin: the dictionary, prediction, the sign page, the input modes), saved by `doSave` at OK and Cancel | `kbdui_memo` in `kbdui_setting.memo`, `kbdui_memo_get` after the close; `kbdui_memo_pack`/`unpack` for the app's file |
 | 14 `KeyboardType`s, each a config | `kbdui_type` -> `kbdui_config` (`kbdui_config_of`), narrowed by a field's `boards` and `rules` (`KBDUI_RULE_*`) |
 | the settings each of the Menu's callers gives (a Mii's name, the Address Book, the parental PIN) | `kbdui_preset_set` (`KBDUI_PRESET_*`), `kbdui_preset_name` |
+| `textinput::EventObserver::onSE`: the keyboard's sound events; the Menu's observer plays them and rumbles | `kbdui_feedback_next` after each start, update and close; `kbdui_feedback_rumbles` ([Feedback](#feedback-sounds-and-rumble)) |
 
-No callbacks: like the Menu's callers, the app polls. Sound is not played yet;
-`kbdui_update` returns the events of the frame (`KBDUI_EV_*`) so an app can
-click.
+No callbacks: like the Menu's callers, the app polls. `kbdui_update` returns
+what the frame did as bits (`KBDUI_EV_*`); what happened, one event at a
+time, is the feedback.
+
+### Feedback: sounds and rumble
+
+The Menu's keyboard reports each thing the user does to one observer
+(`textinput::EventObserver::onSE`, with an `SE` id), and the Menu's own
+observer (`ipl::keyboard::EventObserver::onSE`) plays the sound for it and,
+for the focus, rumbles the Wii Remote. kbdui plays nothing and ships no
+sounds (the Menu's are Nintendo's): it keeps the same events in a queue,
+and the app takes them out after each `kbdui_start`, `kbdui_update` and
+`kbdui_close` and plays its own:
+
+```c
+static void play_feedback(kbdui *ui) {
+	kbdui_feedback fb;
+
+	while (kbdui_feedback_next(ui, &fb)) {
+		play(my_sounds[fb.kind]);       // fb.arg says more: the way a scroll went, prediction on or off
+		if (kbdui_feedback_rumbles(&fb) && console_rumble_on && !my_pulse_running)
+			my_pulse();                 // the Menu's: 58 ms on, at most one per 300 ms
+	}
+}
+```
+
+A queue rather than a callback in the setting: the API is polled, a
+callback could close or start the keyboard from inside its own update, and a
+PC test just prints the list (`kbdui_host`'s `fb`). It holds
+`KBDUI_FEEDBACK_MAX` (16) events, the oldest going when it is full; one
+update makes a few at most. `kbdui_start` empties it before its OPEN.
+`kbdui_feedback_name` names each kind for logs and status reports.
+
+The events come from one place: each command of the controls tables
+(`ku_controls.c`) takes a snapshot of what the user can see change (the
+text, the caret, the board, the Shift layer, the phone pad's tab, the
+symbols page, prediction, the strip's scroll, the dictionary dialog), runs,
+and `ku_feedback_after` reads what changed in the light of what the command
+asked for: a backspace that deleted is DELETE, one that changed nothing
+REFUSED. So a key, a toolbar button, the D-pad and B held give the same
+event for the same thing, and the parts report nothing themselves. The
+focus, the start and the close push theirs directly.
+
+| Kind (`KBDUI_FB_*`) | arg | When | The Wii Menu's SE (id): its sound (`WIPL_SE_*`) |
+|---|---|---|---|
+| OPEN | 0 | `kbdui_start` | `Manager::start` plays `SK_OPEN` |
+| FOCUS | 1 by the pointer, 0 by the D-pad | the focus moves to a button | `SE_SELECT` (4): `CHAR_FOCUS`, and the rumble |
+| TYPE | 0 | the text took a character, a space, a line feed, or a phone key's next letter | `SE_CHAR_INPUT` (10): `CHAR_INPUT` |
+| DELETE | 0 | a backspace deleted | `SE_CHAR_DELETE` (7): `CHAR_DELETE` |
+| REFUSED | `KBDUI_REFUSED_DELETE` (0) | a backspace with nothing before the caret | `SE_CHAR_DELETE_ERROR` (8): `CHAR_DELETE_ERROR` |
+| REFUSED | `KBDUI_REFUSED_INPUT` (1) | a key the text did not take: the limit, the row limit, a non-digit | SE 8 too, by inference (to-do) |
+| CARET | 0 | the caret moved | `SE_CHAR_CURSOR` (5): `CHAR_CURSOR` |
+| CARET_EDGE | 0 | the caret was asked to move and could not | `SE_CHAR_CURSOR_FIX` (6): `CHAR_CURSOR_FIX` |
+| SHIFT | the QWERTY layer now (`KBD_LAYER_*` bits; 0 off) | Shift or Caps on or off, B held and let go | `SE_KETAI_MODE_SWITCHING` (13): `SK_SWITCHING_02`; nothing when B is let go |
+| MODE | the tab (`KBD_MODE_*`) | the phone pad's tab | 13, or `SE_CHAR_LARGER` (20) / `SE_CHAR_LOWER` (21) by the way the case went |
+| BOARD | the `kbd_board` now | QWERTY and the phone pad switched | `SE_SWITCH_TO_KEYBOARD` (22): `SK_SWITCHING_01`; `SE_SWITCH_TO_KETAI` (23): `SK_SWITCH_TO_KETAI` |
+| WINDOW_OPEN | `KBDUI_PART_SYMBOLS` or `KBDUI_PART_DICT` | the symbols window or the dictionary dialog opens | `SE_SYMBOL_PAGE_OPEN` (14), `SE_LANGUAGE_PAGE_OPEN` (19): both `SYMBOL_PAGE_OPEN` |
+| WINDOW_CLOSE | its part | it closes with nothing picked | none found |
+| PAGE | the page now | the symbols window's arrows | SE 15: `WSD_SELECT` |
+| SCROLL | -1 left, 1 right | the candidate strip scrolls a page | `SE_LINE_SCROLL` (11): `LINE_SCROLL` |
+| WORD | 0 | a candidate taken (picked, or T9's next) | `SE_CHAR_DECIDE` (9): `CHAR_DECIDE` |
+| PREDICT | 1 on, 0 off | prediction switched | `SE_PREDICT_ON` (16) / `OFF` (17): `SK_PREDICT_ON` / `OFF` |
+| DICT | the `KBDUI_DICT_*` now in use | a dictionary picked in its dialog, which closes | `SE_LANGUAGE_SWITCHING` (3): `SK_SWITCHING_02` |
+| OK | 0 | closing as OK (`kbdui_close` too) | `SE_CHAR_DECIDE` (9), then `SK_DECIDE_CLOSE` |
+| CANCEL | 0 | closing as Cancel (`kbdui_close` too) | `SE_CHAR_DECIDE` (9), then `SK_CANCEL_CLOSE` |
+
+Where the last column repeats a sound (SHIFT and DICT; WORD, OK and
+CANCEL), an app that wants the Menu's feel can share one too. The rumble: the Menu rumbles only for `SE_SELECT` (and a pointer
+targeting event that is not the keyboard's), through `Manager::doRumble` and
+`controller::Base::rumble`: only when the console's rumble setting is on
+(`WPADIsMotorEnabled`) and no pulse runs, the motor on for 7/120 s (58 ms),
+then off until 0.3 s have passed, so one pulse per 300 ms at most; A pressed
+during a pulse stops it. `kbdui_feedback_rumbles` is true for FOCUS only;
+the setting and the pacing are the app's. HBC's keyboard test gives HBC's
+own pointer pulse (`view_rumble`: 3 frames on, 12 resting) and counts the
+events in its status.
+
+The table comes from the 4.3U Wii Menu's code: each part's call to its
+observer (`onSE`, the observer's vtable slot 0x14), and the observer's
+switch from `SE` id to sound (`ipl::keyboard::EventObserver::onSE`).
 
 ### Controls
 
@@ -446,6 +525,7 @@ reference values without a Wii.
 | `ku_anim.c` | the animation player and the per-pane state machine with its kinds | yes |
 | `ku_focus.c` | buttons, B_ pairing, focus, the D-pad and the pointer | yes |
 | `ku_controls.c` | what the buttons do: kbdui's, the Menu's and a dialog's tables, repeat and held | yes |
+| `ku_feedback.c` | the feedback: its queue and names, what a command asked for, the events from what it changed | yes |
 | `ku_place.c`, `ku_place.h` | where the panes the files lay out for another region or off the picture go (the phone pad's tabs, the toolbar's Cancel plate) and the strip's text area; the widescreen rule itself is lytgx's | yes |
 | `ku_bg.c`, `ku_textbox.c`, `ku_numbox.c`, `ku_qwerty.c`, `ku_phone.c`, `ku_symbols.c`, `ku_strip.c`, `ku_toolbar.c`, `ku_dict.c` | the parts | yes |
 | `ku_gx.c` | carries out the draw list with GX; the font's text metrics | no (libogc) |
@@ -454,7 +534,7 @@ reference values without a Wii.
 
 Tests: `tests/host/test_kbdui.py` (with `tests/host/kbdui_host/main.c`):
 configs, the state machine, which animation each event plays, the focus
-moves, the parts' placement and a scene of each board; the real layouts when
+moves, the parts' placement, a scene of each board and the feedback; the real layouts when
 `LYTGX_MENU_U8` names the unpacked `sofkeybd.ash`. The look itself is
 checked on a Wii with `tests/wii/wii_kbdtest.py`.
 
@@ -539,5 +619,24 @@ checked on a Wii with `tests/wii/wii_kbdtest.py`.
       or word.
 - [ ] Appear and disappear animations (`Fade_IN`/`Fade_OUT`) in the configs.
 - [ ] Shift and Caps lit by the file's toggle animations instead of a tint.
-- [ ] Sounds through one observer (the Menu's `onSE`), the strip's scroll and
-      arrows too.
+- [x] Sounds and rumble through one observer (kbdui 0.7.0): the Menu's `onSE`
+      events as `kbdui_feedback_next`'s queue, the strip's scroll and the
+      symbols window's arrows too; HBC's keyboard test rumbles for the focus.
+- [ ] REFUSED for input is inferred: after each command the Menu's
+      `inputform::LayoutByNW4R::onCommand` (4.3U 0x81426d68) plays SE 8 when a
+      count reaches its field +440, taken as the length limit. If so, the
+      Menu buzzes on the key that reaches the limit, where kbdui reports the
+      key the limit refuses. A recording at the limit would settle it.
+- [ ] WINDOW_CLOSE has no Menu sound found: no call to the observer was
+      found where the symbols window or the dictionary dialog closes with
+      nothing picked.
+- [ ] The phone pad's tab: the Menu plays `CHAR_LARGER` or `CHAR_LOWER` by the
+      way the case went, and `SK_SWITCHING_02` otherwise
+      (`cellphonetype::Base::onKey`); kbdui gives MODE with the tab and
+      leaves the sound to the app.
+- [ ] A symbol key: the Menu's symbols window plays SE 9 (`CHAR_DECIDE`,
+      `signwindow::onKey`, 0x81431420); kbdui gives TYPE, the text's change.
+- [ ] FOCUS by the D-pad: the Menu's `SE_SELECT` comes from each part's
+      point-in event; whether a D-pad move of the focus (a dialog's, or
+      under kbdui's controls) plays it and rumbles is not traced. kbdui
+      rumbles for both (`kbdui_feedback_rumbles`); the arg tells them apart.
