@@ -14,7 +14,13 @@ centre, in layout units) toward each key's known place, and also saves
 keyboard_shift.png, keyboard_symbols.png and keyboard_phone.png, each after
 checking the status shows that state, and keyboard_strip_word.png with the
 strip's first word pointed (grown, drawn over the rest, cut only at the
-text area's right). The status's "aspect" ("4:3" or
+text area's right). Then "erm..." typed after "th" until the candidates do
+not fit the strip's text area (status "strip": "right"): A on the right arrow
+scrolls a page (keyboard_strip_scroll.png straight after the press,
+keyboard_strip_page2.png at rest: "first" past 0, the left arrow shown), the
+left arrow scrolls back to the first word, and B takes the letters away;
+holding A on an arrow is checked on the PC only (tests/host/test_kbdui.py).
+The status's "aspect" ("4:3" or
 "16:9", the console's TV shape) must be there: at 16:9 the layouts follow
 the Wii Menu's widescreen rule, while the focus stays in layout units.
 
@@ -58,6 +64,10 @@ ROWS = [(-232, -15, "qwertyuiop"), (-167, 20, "asdfghjkl'"), (-154, 55, "zxcvbnm
 STEP = 43
 # The candidate strip's first word (fs_VK_predictInput_a), at the text area's left edge.
 STRIP_WORD, STRIP_WORD_XY = "T_prdc_Text_00", (-250, -88)
+# The strip's arrows, both right of the text area (layout units, the same at 4:3 and 16:9; tests/host/test_kbdui.py
+# finds them on the Wii's files).
+STRIP_RIGHT, STRIP_RIGHT_XY = "P_prdc_scrl_Rght", (180, -88)
+STRIP_LEFT, STRIP_LEFT_XY = "P_prdc_scrl_Left", (138, -88)
 
 
 def key_xy(ch):
@@ -283,6 +293,66 @@ def dictionary(wii, out, check):
           f"B closes it with nothing changed (modal {k.get('modal')}, {k.get('dictionary')!r}, {k.get('text')!r})")
 
 
+# Typed after "th" a letter at a time until the strip's words no longer fit its text area: "therm..." has long
+# completions (the words of "th" fit at 16:9 on lrwii, 2026-11-28).
+STRIP_MORE = "ermostat"
+
+
+def strip_scroll(wii, out, check):
+    """The strip's arrows (the Menu's candidate box). Letters of STRIP_MORE are typed until the candidates do not
+    fit the text area (the status's strip shows the right arrow); then the right arrow scrolls a page (15 frames:
+    keyboard_strip_scroll.png is taken straight after the press, keyboard_strip_page2.png at rest) and shows the
+    left arrow, which scrolls back to the first word; B takes the letters away again."""
+    k = keyboard(wii)
+    st = k.get("strip")
+    check(st is not None, f"the status has the strip ({st})")
+    if not st:
+        return
+    text, typed = k.get("text"), 0
+    for ch in STRIP_MORE:
+        if st.get("right"):
+            break
+        if not type_wii(wii, ch):
+            check(False, f"steered to {ch!r} for a longer list")
+            break
+        typed += 1
+        time.sleep(1)
+        st = keyboard(wii).get("strip", {})
+    if st.get("right"):
+        scroll_pages(wii, out, check)
+    else:
+        check(False, f"a list the strip cannot hold shows the right arrow ({st})")
+    if typed:
+        k = press(wii, "b" * typed, 1.5)
+        check(k.get("text") == text, f"B takes the {typed} letters away ({k.get('text')!r})")
+
+
+def scroll_pages(wii, out, check):
+    """The right arrow, pressed, scrolls a page and shows the left arrow, which scrolls back."""
+    ok = steer(wii, STRIP_RIGHT, STRIP_RIGHT_XY, None)
+    check(ok, "steered to the strip's right arrow")
+    if not ok:
+        return
+    send(wii, "a", want=STRIP_RIGHT)
+    snap(wii, out, "keyboard_strip_scroll.png")
+    time.sleep(1.5)
+    st = keyboard(wii).get("strip", {})
+    check(st.get("first", 0) > 0 and st.get("left") == 1 and st.get("scrolling") == 0,
+          f"the right arrow scrolls a page and shows the left one (first {st.get('first')}, left {st.get('left')}, "
+          f"scrolling {st.get('scrolling')})")
+    snap(wii, out, "keyboard_strip_page2.png")
+    if not st.get("left"):
+        return
+    ok = steer(wii, STRIP_LEFT, STRIP_LEFT_XY, None)
+    check(ok, "steered to the strip's left arrow")
+    if not ok:
+        return
+    k = press(wii, "a", 1.5, want=STRIP_LEFT)
+    st = k.get("strip", {})
+    check(st.get("first") == 0 and st.get("left") == 0,
+          f"the left arrow scrolls back to the first word (first {st.get('first')}, left {st.get('left')})")
+
+
 def snap(wii, out, name):
     width, height, data = hbc.screen(wii)
     (out / name).write_bytes(hbc.yuyv_png(width, height, data))
@@ -349,6 +419,7 @@ def main():
         if ok:
             time.sleep(1.5)
             snap(wii, out, "keyboard_strip_word.png")
+        strip_scroll(wii, out, check)
     while wii_look:
         done = k.get("anims_done", 0)
         send(wii, "r")   # a focus move starts Focus-OUT and Focus-IN: picture in the middle

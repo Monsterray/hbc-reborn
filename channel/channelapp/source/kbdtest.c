@@ -151,6 +151,15 @@ static int status_json(char *buf, int size) {
 					  // the aspect the layouts were opened at (kbdui_art_load reads the console's)
 					  (kt->ui ? kt->art.aspect : lg_console_aspect()) == LG_ASPECT_16X9 ? "16:9" : "4:3");
 	if (kt->ui && n < size) {
+		kbdui_strip_info s;
+
+		// The candidate strip's line: the first and last candidates on it, the arrows, a scroll running.
+		if (!kbdui_strip(kt->ui, &s))
+			n += snprintf(buf + n, size - n,
+						  ",\"strip\":{\"count\":%d,\"first\":%d,\"last\":%d,\"whole\":%d,\"left\":%d,\"right\":%d,"
+						  "\"scrolling\":%d}", s.count, s.first, s.last, s.whole, s.left, s.right, s.scrolling);
+	}
+	if (kt->ui && n < size) {
 		kbdui_focus_info f;
 
 		if (!kbdui_focus(kt->ui, &f)) {
@@ -241,7 +250,7 @@ static u32 buttons(u32 bd) {
 static void run_type(view *v, bool *next) {
 	*next = false;
 	while (kbdui_state(kt->ui) != KBDUI_HIDDEN_AFTER_DISAPPEAR) {
-		kbdui_input in = { 0, 0, 0, 0 };
+		kbdui_input in = { 0 };
 		u32 bd, bh, bu;
 		s32 px, py;
 		f32 roll;
@@ -257,6 +266,7 @@ static void run_type(view *v, bool *next) {
 			kbdui_close(kt->ui, 0);
 		}
 		in.down = buttons(bd);
+		in.held = buttons(bh);   // A held on a strip arrow scrolls on
 		// The pointer in the layouts' units: the plane fills the picture.
 		if (controls_ir(&px, &py, &roll)) {
 			in.pointer = 1;
