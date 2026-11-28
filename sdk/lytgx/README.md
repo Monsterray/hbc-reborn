@@ -46,6 +46,27 @@ the middle, y down).
 in its order, without GX: a PC test sees what a frame shows (sdk/kbdui's
 `kbdui_scene` is built on it).
 
+## Widescreen
+
+The Wii Menu draws a 608-wide layout over the whole picture at 4:3 and at
+16:9, with one rule (NW4R's location adjust, as the Menu sets it): at 16:9
+the root pane is stretched 832 / 608 across, and each pane that carries
+`LG_PANE_LOCATION_ADJUST` in the file is scaled back by the inverse, so it
+and everything under it keep their width on the TV. On the keyboard those
+are the labels, captions and titles, the number box and the toolbar's
+plates; the key plates are not flagged and widen.
+
+```c
+lg_aspect a = lg_console_aspect();            // the Wii's TV setting (CONF), 4:3 or 16:9
+lg_set_aspect(&board, a);                     // once, after lg_open; 4:3 is the file as it is
+lg_view v = { r->x, r->y, r->w, r->h, r->z_far, lg_screen_width(a), 456 };   // 608 or 832
+```
+
+After `lg_set_aspect` the world (`lg_pane_rect`, `lg_hit`, `lg_text_caret`)
+is in the screen's units, x -416..416 at 16:9; divide x by `lg_stretch(a)`
+to put a point back in the file's 608-wide plane (sdk/kbdui keeps its API
+there that way). `tests/host/lytgx_host` takes `--16x9`.
+
 ## Animations
 
 The layouts' own BRLAN files (`arc/anim/*.brlan`, read by `sdk/wiifmt`) make
