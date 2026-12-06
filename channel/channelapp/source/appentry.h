@@ -76,9 +76,10 @@ bool app_entry_get_path(char *buf);
 void app_entry_mount_for(const char *path);
 // Mounts a second, uncached volume of the mounted device that path names
 // and writes path's name on it to out, so a read gets every sector from the
-// card, none from the FAT cache (devfile.c's op H). false if the device is
-// not mounted or the name does not fit. Close it with app_entry_card_close.
-bool app_entry_card_open(const char *path, char *out, size_t size);
+// card, none from the FAT cache (devfile.c's op H). 0, or -ENOTSUP for the
+// SD Gecko slots (carda, cardb), -ENODEV if the device is not mounted or
+// the name does not fit. Close it with app_entry_card_close after a 0.
+s32 app_entry_card_open(const char *path, char *out, size_t size);
 void app_entry_card_close(void);
 // The device was there but held no file system HBC can mount: what its
 // first sector says instead; NULL otherwise.

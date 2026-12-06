@@ -38,9 +38,10 @@ extern void (*devfile_mount_hook)(const char *path);
 
 // Set by a host that can read a card past its FAT cache (HBC, for op H):
 // card_open mounts a second, uncached volume of the device path names and
-// writes path's name on it to out (false when it cannot); card_close
-// unmounts it. Without them op H answers ENOSYS.
-extern bool (*devfile_card_open)(const char *path, char *out, size_t size);
+// writes path's name on it to out, returning 0 or the negative errno op H
+// answers (ENOTSUP, ENODEV); card_close unmounts it after a 0. Without
+// them op H answers ENOSYS.
+extern s32 (*devfile_card_open)(const char *path, char *out, size_t size);
 extern void (*devfile_card_close)(void);
 
 // Runs the HBCF request whose 16-byte header is hdr on socket s. The calling

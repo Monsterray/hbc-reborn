@@ -90,7 +90,7 @@ bool devfile_reply(s32 s, s32 status, const void *data, u32 len) {
 // Accept only "<device>:/<path>" on a known device, without "..", "//",
 // backslashes, or control characters.
 void (*devfile_mount_hook)(const char *path);
-bool (*devfile_card_open)(const char *path, char *out, size_t size);
+s32 (*devfile_card_open)(const char *path, char *out, size_t size);
 void (*devfile_card_close)(void);
 
 static bool valid_path(const char *path) {
@@ -1027,10 +1027,11 @@ static void file_hash(s32 s, const char *path) {
 		devfile_reply(s, -ENOMEM, NULL, 0);
 		return;
 	}
-	if (!devfile_card_open(path, hash_path, sizeof(hash_path))) {
+	err = devfile_card_open(path, hash_path, sizeof(hash_path));
+	if (err) {
 		free(hash_buf);
 		hash_buf = NULL;
-		devfile_reply(s, -ENODEV, NULL, 0);
+		devfile_reply(s, err, NULL, 0);
 		return;
 	}
 	hash_top = strlen(hash_path);

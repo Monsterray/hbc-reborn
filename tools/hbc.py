@@ -42,7 +42,7 @@ CHECKSUM_BYTES_PER_S = 1 << 20
 PUT_ATTEMPTS = 3
 
 # newlib errno values the client acts on
-ENOENT, EACCES, EEXIST, EXDEV, EISDIR, ENOSYS, ELOOP = 2, 13, 17, 18, 21, 88, 92
+ENOENT, EACCES, EEXIST, EXDEV, EISDIR, ENOSYS, ELOOP, ENOTSUP = 2, 13, 17, 18, 21, 88, 92, 134
 
 
 class HBCError(Exception):
@@ -1307,8 +1307,9 @@ def move_off(wii, src, localdir, dry_run=False, out=print):
     the PC copy is read back from disk for its size, CRC-32 and SHA-256.
     The check is op H: HBC reads every file again through a volume without
     a cache, so from the card, and its sizes and CRC-32s, and the tree's
-    files and folders, must match the PC copy exactly. An HBC without op H
-    (or an agent app) gets each file downloaded a second time instead, its
+    files and folders, must match the PC copy exactly. An HBC without op H,
+    an agent app (ENOSYS) or a device op H refuses (ENOTSUP: the SD Gecko
+    slots) gets each file downloaded a second time instead, its
     SHA-256 compared. Anything that differs, or any error, deletes nothing
     on the Wii and raises HBCError, the partial copy left for a look.
     A failed delete after the check raises MoveDeleteError: the copy is
@@ -1375,7 +1376,17 @@ def move_off(wii, src, localdir, dry_run=False, out=print):
                                f"not {files[rel]['size']}")
         t1 = time.monotonic()
         if method == "card":
-            got, got_dirs, truncated = card_hash(wii, src, total)
+            try:
+                got, got_dirs, truncated = card_hash(wii, src, total)
+            except HBCError as exc:
+                # An agent app (ENOSYS) or a device op H refuses (ENOTSUP:
+                # the SD Gecko slots): check by a second download instead.
+                if exc.code not in (ENOSYS, ENOTSUP):
+                    raise
+                method = summary["check"] = "download"
+                out(f"move: no card hash for {src} ({wii_error(exc.code)}): every file is "
+                    f"downloaded a second time and its SHA-256 must match")
+        if method == "card":
             if truncated:
                 # The reply reached its limit: ask for the rest file by file.
                 for rel in sorted(set(files) - set(got)):
@@ -2033,9 +2044,10 @@ on the Wii only once the copy is proven the same as the card:
   3. Checks the copy against the card. HBC (protocol 10) reads every file
      again through a volume with no cache, so from the card itself, and
      answers its size and CRC-32 in one request; the files, the folders and
-     every size and CRC-32 must match the copy. An older HBC, or an agent
-     app, has each file downloaded a second time instead and its SHA-256
-     compared (as slow as the copy).
+     every size and CRC-32 must match the copy. An older HBC, an agent
+     app, or a path on an SD Gecko (carda:, cardb:) has each file
+     downloaded a second time instead and its SHA-256 compared (as slow as
+     the copy).
   4. Writes LOCALDIR/NAME.SHA256SUMS (one "SHA-256  path" line per file, the
      paths inside NAME) and renames NAME.part to NAME.
   5. Deletes PATH on the Wii (a folder in one request), and prints the

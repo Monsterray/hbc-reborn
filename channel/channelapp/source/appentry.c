@@ -1060,19 +1060,23 @@ void app_entry_mount_for(const char *path) {
 // volume (seen on the bench Wii, 2026-12-06).
 #define CARD_VOLUME "hbccard"
 
-bool app_entry_card_open(const char *path, char *out, size_t size) {
+s32 app_entry_card_open(const char *path, char *out, size_t size) {
 	const char *colon = strchr(path, ':');
 	bool ok = false;
 	int i;
 
 	if (!colon)
-		return false;
+		return -ENODEV;
 	for (i = 0; i < DEVICE_COUNT; ++i)
 		if (strlen(devices[i].name) == (size_t) (colon - path) &&
 				!strncmp(path, devices[i].name, colon - path))
 			break;
 	if (i == DEVICE_COUNT)
-		return false;
+		return -ENODEV;
+	// The SD Gecko slots: a second volume there was never tried on a Wii,
+	// so op H refuses them and hbc.py move checks by a second download.
+	if (!strncmp(devices[i].name, "card", 4))
+		return -ENOTSUP;
 	LWP_MutexLock(extra_lock);
 	// Only a device that is mounted now, at the sector its volume used.
 	if (i == device_active || extra_mounted[i])
@@ -1082,7 +1086,7 @@ bool app_entry_card_open(const char *path, char *out, size_t size) {
 		fatUnmount(CARD_VOLUME ":");
 		ok = false;
 	}
-	return ok;
+	return ok ? 0 : -ENODEV;
 }
 
 void app_entry_card_close(void) {

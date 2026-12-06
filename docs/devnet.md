@@ -301,12 +301,15 @@ the requested one, `d <rel>`, with `rel` relative to the requested folder
 (a requested file is listed by its own name). A tree nested more than 16
 levels is `ELOOP`; a reply that reaches 256 KiB ends with `! truncated`,
 and the client asks for the files it misses one by one. A device root is
-`EINVAL`, a device that is not mounted `ENODEV`. HBC reads the whole tree
+`EINVAL`, a device that is not mounted `ENODEV`. The SD Gecko slots
+(`carda`, `cardb`) are `ENOTSUP`: a second volume there was never tried on
+a Wii. HBC reads the whole tree
 before it answers (about 10 MiB/s from the bench Wii's SD card, fact
 `sd.appio.run-2026-10-03.2026-11-18-22` in wii-bench), so a client allows
 for that. An agent app, or an HBC before protocol 10, answers `ENOSYS`.
 `hbc.py move` uses it to check a copy on the PC against the card before it
-deletes anything.
+deletes anything; where op H answers `ENOSYS` or `ENOTSUP` it downloads
+every file a second time instead.
 
 An entry line's `mtime` is the time the entry last changed, in seconds since
 1970 by the Wii's clock: FAT keeps local time with no zone, and HBCS `time`

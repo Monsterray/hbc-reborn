@@ -171,6 +171,8 @@ class FakeHBC:
         def line(p, rel):
             data = self.card.get(p, self.files[p])
             return f"f {len(data)} {zlib.crc32(data):08x} {rel}\n"
+        if path.startswith(("carda:", "cardb:")):
+            return self.reply(conn, -134)   # newlib ENOTSUP: HBC refuses the SD Gecko
         if path in self.files:
             lines = [line(path, path.rsplit("/", 1)[1])]
         elif path in self.dirs and path.partition(":/")[2]:
@@ -1520,6 +1522,25 @@ class HBCToolTest(unittest.TestCase):
         self.assertIn("second download", text)
         self.assertFalse(self.remote("sd:/mo/data"))
         self.assertNotIn("sd:/mo/data", self.fake.dirs)
+
+    def test_move_on_an_sd_gecko_falls_back_to_two_downloads(self):
+        # Op H answers ENOTSUP for carda:/cardb:; move checks by a second download.
+        self.move_setup()
+        files = {"carda:/mo/g/one.bin": os.urandom(5000), "carda:/mo/g/sub/b.bin": b"b"}
+        self.put(files)
+        out = self.tmp / "out"
+        start = len(self.fake.requests)
+        code, text, err = self.move_cli("carda:/mo/g", str(out))
+        self.assertEqual(code, 0, err)
+        ops = self.ops_since(start)
+        self.assertEqual(ops.count("H"), 1)
+        self.assertEqual(ops.count("g"), 2 * len(files))
+        self.assertLess(ops.index("H"), ops.index("E"))
+        self.assertIn("no card hash for carda:/mo/g (ENOTSUP", text)
+        self.assertIn("a second download (SHA-256)", text)
+        self.assertEqual((out / "g" / "one.bin").read_bytes(), files["carda:/mo/g/one.bin"])
+        self.assertFalse(self.remote("carda:/mo/g"))
+        self.assertTrue(self.remote("sd:/mo/data"))   # the SD card's files stay
 
     def test_move_dry_run_changes_nothing(self):
         out = self.move_setup()
