@@ -35,8 +35,8 @@ and picked closes it with "dictionary": "FRCA" and the focus on Eng, which
 reads "Fra" (keyboard_dict_fra.png); English is picked back, and B closes the
 dialog with the dictionary and the text unchanged.
 
-The Wii look opens on a text field (status "preset": "text") with its hint
-"Type here" in the empty box (keyboard_hint.png), gone once a letter is
+The Wii look opens on a text field (status "preset": "predict", on the board
+the memo says) with its hint "Type here" in the empty box (keyboard_hint.png), gone once a letter is
 typed. `hbc.py buttons s` suspends the keyboard hidden, as under an app's
 dialog (status "suspended": 2, keyboard_suspended.png): a D-pad press then
 moves nothing; s again resumes it with the focus, text, board and page as
@@ -288,9 +288,9 @@ def mii_name(wii, out, check):
         return
     if not steer_press(wii, check, "W_ChngTag_02", (-235, 65), "the ABC tab", "mode", 2):
         return
-    k = next_type(wii, "text")
+    k = next_type(wii, "predict")
     memo = k.get("memo", {})
-    check(k.get("preset") == "text" and k.get("board") == 2 and k.get("mode") == 2,
+    check(k.get("preset") == "predict" and k.get("board") == 2 and k.get("mode") == 2,
           f"k goes back to the letters, on the phone pad's ABC ({k.get('preset')}, board {k.get('board')}, "
           f"mode {k.get('mode')})")
     check(memo.get("board") == 2 and memo.get("mode") == 2, f"the memo says so ({memo})")
@@ -368,7 +368,7 @@ def menu_controls(wii, out, check):
     moves the caret and not the focus, Right at the end of a one-line field types no space, a B press and +
     change nothing; c again goes back to kbdui's controls and the h is typed again."""
     k = press(wii, "c", 2)
-    check(k.get("controls") == "menu" and k.get("preset") == "text" and k.get("text") == "th",
+    check(k.get("controls") == "menu" and k.get("preset") == "predict" and k.get("text") == "th",
           f"c opens the field again under the Menu's controls ({k.get('controls')!r}, {k.get('preset')!r}, "
           f"{k.get('text')!r})")
     if k.get("controls") != "menu":
@@ -430,7 +430,7 @@ def learn_and_ok(wii, check):
     which ends the word, so the keyboard learns it, and closes the keyboard and with it the test. The status before
     OK, or None when the field is not the empty letters on QWERTY or the word did not get typed (1 closes it then)."""
     k = keyboard(wii)
-    if (k.get("preset"), k.get("board"), k.get("text")) != ("text", 0, ""):
+    if (k.get("preset"), k.get("board"), k.get("text")) != ("predict", 0, ""):
         check(False, f"learn: not the empty letters field on QWERTY ({k.get('preset')}, board {k.get('board')}, "
                      f"{k.get('text')!r}): nothing typed")
         return None
@@ -651,7 +651,7 @@ def main():
     # The console's TV shape (Wii Settings), which sets the Wii Menu's widescreen rule.
     check(k.get("aspect") in ("4:3", "16:9"), f"the status names the aspect ({k.get('aspect')!r})")
     if wii_look:
-        check(k.get("preset") == "text" and k.get("hint") == "Type here",
+        check(k.get("preset") == "predict" and k.get("hint") == "Type here",
               f"it opens a text field with its hint ({k.get('preset')!r}, {k.get('hint')!r})")
         snap(wii, out, "keyboard_hint.png")
         # The memo opens the keyboard where the last run left it: the steps below start from QWERTY.

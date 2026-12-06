@@ -65,19 +65,22 @@
 // changes or draws it.
 #define STATUS_MAX 3072
 
-// The fields the test opens in turn, each a preset (the rules a Wii Menu
-// caller gives it) with its hint. HBCB k while the test is open closes the
-// keyboard and opens the next; the status's "preset" names the one open.
+// The fields the test opens in turn, each a preset (the options of a Wii
+// Menu config or caller) with its hint. HBCB k while the test is open closes
+// the keyboard and opens the next; the status's "preset" names the one open.
+// The text field opens on the board the user left (KBDUI_FIRST_SAVED), so the
+// test shows the memo taking the board too.
 typedef struct {
 	kbdui_preset preset;
 	const char *hint;
+	bool saved_board;
 } kbdtest_field;
 
 static const kbdtest_field fields[] = {
-	{ KBDUI_PRESET_TEXT, "Type here" },
-	{ KBDUI_PRESET_WII_NUMBER, "Wii Number" },
-	{ KBDUI_PRESET_PIN, "Enter the PIN" },
-	{ KBDUI_PRESET_MII_NAME, "Mii name" },
+	{ KBDUI_PRESET_PREDICT, "Type here", true },
+	{ KBDUI_PRESET_WII_NUMBER, "Wii Number", false },
+	{ KBDUI_PRESET_PIN, "Enter the PIN", false },
+	{ KBDUI_PRESET_MII_NAME, "Mii name", false },
 };
 #define FIELDS ((int) (sizeof(fields) / sizeof(fields[0])))
 
@@ -171,12 +174,13 @@ static int json_str(char *buf, int size, const char *s) {
 	return n;
 }
 
-// The status's "type": the field's kbdui_type ("normal" for the letters).
-static const char *type_name(kbdui_preset p) {
-	kbdui_setting s = { 0 };
+// The status's "type": the open keyboard's base, "numeric" or "pin" (a
+// secret number pad) for the number pad, "normal" for the text keyboard.
+static const char *type_name(void) {
+	kbdui_options o;
 
-	kbdui_preset_set(&s, p);
-	return s.type == KBDUI_NUMERIC ? "numeric" : s.type == KBDUI_PIN ? "pin" : "normal";
+	kbdui_options_get(kt->ui, &o);
+	return o.base != KBDUI_BASE_NUMBER ? "normal" : o.secret ? "pin" : "numeric";
 }
 
 // The Wii look's own members: the field's preset, controls and hint,
@@ -233,7 +237,7 @@ static int status_json(char *buf, int size) {
 	if (n < size)
 		n += snprintf(buf + n, size - n,
 					  "],\"look\":\"%s\",\"type\":\"%s\",\"anims\":%d,\"anims_done\":%d,\"modal\":%d,\"aspect\":\"%s\"",
-					  kt->ui ? "wii" : "widgets", kt->ui ? type_name(fields[kt->field].preset) : "normal", run, done,
+					  kt->ui ? "wii" : "widgets", kt->ui ? type_name() : "normal", run, done,
 					  kt->ui ? kbdui_modal(kt->ui) : -1,
 					  // the aspect the layouts were opened at (kbdui_art_load reads the console's)
 					  (kt->ui ? kt->art.aspect : lg_console_aspect()) == LG_ASPECT_16X9 ? "16:9" : "4:3");
@@ -419,6 +423,8 @@ static bool run_wii(void) {
 							.dicts = &kt->lex.set, .memo = &kt->user.memo, .learned = &kt->user.learned };
 
 		kbdui_preset_set(&s, fields[kt->field].preset);
+		if (fields[kt->field].saved_board)
+			s.opt.first = KBDUI_FIRST_SAVED;
 		asks_clear();   // a k, s or c sent while no keyboard was open does not act on this one
 		if (kbdui_start(kt->ui, &s, now_ms()) != KBDUI_OK)
 			break;
