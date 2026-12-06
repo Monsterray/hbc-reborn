@@ -129,6 +129,16 @@ static bool dev_inserted(int i) {
 static void dev_shutdown(int i) {
 	BOOTLOG_VOID(dev_call(i, DEV_SHUTDOWN), devices[i].device->shutdown());
 }
+
+// Unmounts device i's volume by "name:": newlib's FindDevice takes a name
+// without a colon as the default device, so fatUnmount("usb") unmounted
+// whichever volume was the default (the active one, normally sd:).
+static void dev_unmount(int i) {
+	char root[8];
+
+	snprintf(root, sizeof(root), "%s:", devices[i].name);
+	fatUnmount(root);
+}
 static app_filter current_filter = APP_FILTER_ALL;
 static app_sort current_sort = APP_SORT_NAME;
 static bool cmp_descending = false;
@@ -633,7 +643,7 @@ static void drop_removed_extras(bool *status) {
 			continue;
 		if (extra_mounted[i] && !dev_inserted(i)) {
 			hlog("Device lost: %s (mounted for file requests)\n", devices[i].name);
-			fatUnmount(devices[i].name);
+			dev_unmount(i);
 			dev_shutdown(i);
 			extra_mounted[i] = false;
 			status[i] = false;
@@ -730,7 +740,7 @@ static void *ae_func (void *arg) {
 
 				ta->umount = false;
 
-				fatUnmount(devices[device_active].name);
+				dev_unmount(device_active);
 				dev_shutdown(device_active);
 				devices[device_active].last_status = false;
 				ta->status[device_active] = false;   // else status keeps saying inserted
@@ -914,13 +924,13 @@ void app_entry_deinit (void) {
 		}
 
 		if (device_active >= 0) {
-			fatUnmount(devices[device_active].name);
+			dev_unmount(device_active);
 			dev_shutdown(device_active);
 		}
 		LWP_MutexLock(extra_lock);
 		for (i = 0; i < DEVICE_COUNT; ++i)
 			if (extra_mounted[i]) {
-				fatUnmount(devices[i].name);
+				dev_unmount(i);
 				dev_shutdown(i);
 				extra_mounted[i] = false;
 			}
@@ -1025,7 +1035,7 @@ void app_entry_mount_for(const char *path) {
 		return;
 	LWP_MutexLock(extra_lock);
 	if (extra_mounted[i] && !dev_inserted(i)) {
-		fatUnmount(devices[i].name);
+		dev_unmount(i);
 		dev_shutdown(i);
 		extra_mounted[i] = false;
 	}
