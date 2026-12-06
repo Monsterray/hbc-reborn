@@ -11,18 +11,21 @@ SHA-256, then delete), on the same data:
              checked by one op H, deleted; the copy matches what was put
   old way    the same folder: get -r twice, compare, rm -r
   one file   moved, and its undo (put) puts it back
+  carda      op H refuses an SD Gecko slot (ENOTSUP), once per job
 
-Every move works only on sd:/hbc-move-test, made by this job and marked
-with a token file (saved to $WII_BENCH_OUT/token.txt); the job refuses to
-start if the folder is there already, and checks the token before each
-move. --clean-leftover first removes a folder an earlier run left, only if
-it holds a token and h/ with the seed-1 test data, every name, size and
-CRC-32 matching (op C); otherwise it stops and changes nothing. Rounds
-alternate old and new (Wi-Fi speed varies by 30%). Results are in
-$WII_BENCH_OUT/move_times.json. Ends in the installed HBC
-(tests/apps/agent_app exits through its reload stub).
+Each device in --device (sd, usb, usb2; default sd) gets every check in
+turn. Every move works only on <device>:/hbc-move-test, made by this job
+and marked with a token file (saved to $WII_BENCH_OUT/token.txt); a device
+whose folder is there already is skipped as failed, and the token is
+checked before each move. --clean-leftover first removes a folder an
+earlier run left, only if it holds a token and h/ with the seed-1 test
+data, every name, size and CRC-32 matching (op C); otherwise that device
+is skipped and nothing changes. Rounds alternate old and new (Wi-Fi speed
+varies by 30%). Results, per device, are in $WII_BENCH_OUT/move_times.json.
+Ends in the installed HBC (tests/apps/agent_app exits through its reload
+stub).
 
-queue: wiibench.py add --wii devwii --name hbc-move --cwd REPO --timeout 1200 -- <python> tests/wii/wii_move.py [--rounds 2] [--no-send] [--clean-leftover]
+queue: wiibench.py add --wii devwii --name hbc-move --cwd REPO --timeout 1500 -- <python> tests/wii/wii_move.py [--rounds 2] [--device sd,usb] [--no-send] [--clean-leftover]
 """
 
 import argparse
@@ -35,6 +38,7 @@ import shutil
 import sys
 import tempfile
 import time
+import traceback
 import zlib
 
 root = pathlib.Path(__file__).resolve().parents[2]
@@ -67,55 +71,63 @@ def tree_hashes(base):
             for p in sorted(base.rglob("*")) if p.is_file()}
 
 
-def clean_leftover(wii, data, out=print):
+def clean_leftover(wii, data, out=print, top=TOP):
     """Remove a TOP an earlier run left, only if it holds exactly what that
     run puts there before its first check: the token file (16 hex digits)
     and h/ with make_data(seed=1) (data, made here). Every name, size and
     CRC-32 (op C, so any HBC) must match; anything else changes nothing and
     returns False. True when TOP is gone (or was never there)."""
-    if not hbc.remote_exists(wii, TOP):
-        out(f"{TOP} is not on the card; nothing to clean")
+    if not hbc.remote_exists(wii, top):
+        out(f"{top} is not on the card; nothing to clean")
         return True
     dirs, files = hbc.local_tree(str(data))
     want_dirs = {"h"} | {f"h/{d}" for d in dirs}
     want = {f"h/{rel}": (os.path.getsize(p), hbc.file_crc(p)) for rel, p in files.items()}
-    got_dirs, got_files = hbc.remote_tree_entries(wii, TOP)
-    token = hbc.get_file(wii, f"{TOP}/{MARK}") if MARK in got_files else b""
+    got_dirs, got_files = hbc.remote_tree_entries(wii, top)
+    token = hbc.get_file(wii, f"{top}/{MARK}") if MARK in got_files else b""
     if len(token) != 16 or any(c not in b"0123456789abcdef" for c in token):
-        out(f"leftover: {TOP}/{MARK} is missing or not a token; {TOP} left alone")
+        out(f"leftover: {top}/{MARK} is missing or not a token; {top} left alone")
         return False
     want[MARK] = (16, zlib.crc32(token))
     if set(got_dirs) != want_dirs or set(got_files) != set(want):
         odd = sorted((set(got_dirs) ^ want_dirs) | (set(got_files) ^ set(want)))
-        out(f"leftover: {TOP} differs from a run's test data ({', '.join(odd[:5])}); left alone")
+        out(f"leftover: {top} differs from a run's test data ({', '.join(odd[:5])}); left alone")
         return False
     for rel in sorted(want):
-        got = hbc.checksum(wii, f"{TOP}/{rel}", want[rel][0])
+        got = hbc.checksum(wii, f"{top}/{rel}", want[rel][0])
         if tuple(got) != want[rel]:
-            out(f"leftover: {TOP}/{rel} is {got[0]} bytes, CRC-32 {got[1]:08x}, not the test "
-                f"data's {want[rel][0]}, {want[rel][1]:08x}; {TOP} left alone")
+            out(f"leftover: {top}/{rel} is {got[0]} bytes, CRC-32 {got[1]:08x}, not the test "
+                f"data's {want[rel][0]}, {want[rel][1]:08x}; {top} left alone")
             return False
-    out(f"leftover: {len(want)} files match the token and seed-1 test data; removing {TOP}")
-    hbc.remove_tree(wii, TOP, out=out)
-    gone = not hbc.remote_exists(wii, TOP)
-    out(f"leftover: {TOP} {'removed' if gone else 'is still there'}")
+    out(f"leftover: {len(want)} files match the token and seed-1 test data; removing {top}")
+    hbc.remove_tree(wii, top, out=out)
+    gone = not hbc.remote_exists(wii, top)
+    out(f"leftover: {top} {'removed' if gone else 'is still there'}")
     return gone
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--rounds", type=int, default=2)
+    parser.add_argument("--device", default="sd",
+                        help="the devices to test, comma-separated, in order (sd, usb, usb2): "
+                             "each gets its own <device>:/hbc-move-test (default sd)")
     parser.add_argument("--no-send", action="store_true",
                         help="test the HBC that is running (it must have protocol 10)")
     parser.add_argument("--clean-leftover", action="store_true",
-                        help=f"first remove a {TOP} an earlier run left, only if it holds "
-                             "that run's token and test data file by file; else stop")
+                        help="first remove a <device>:/hbc-move-test an earlier run left, only "
+                             "if it holds that run's token and test data file by file; else that "
+                             "device is skipped, unchanged")
     opts = parser.parse_args()
+    devices = [d.strip() for d in opts.device.split(",") if d.strip()]
+    for dev in devices:
+        if dev not in ("sd", "usb", "usb2"):
+            parser.error(f"--device {dev}: one of sd, usb, usb2 (op H refuses carda and cardb)")
     wii = wm.bench_wii()
     out_dir = pathlib.Path(os.environ.get("WII_BENCH_OUT") or tempfile.mkdtemp())
     tmp = pathlib.Path(tempfile.mkdtemp(prefix="hbc-move-"))
     token = os.urandom(8).hex()
-    failed, times = [], {"old": [], "new": []}
+    failed, times = [], {}
     quiet = lambda *a: None  # noqa: E731
 
     def check(ok, what):
@@ -123,11 +135,106 @@ def main():
         if not ok:
             failed.append(what)
 
-    def ours():
-        """The test folder is the one this job made."""
-        return hbc.get_file(wii, f"{TOP}/{MARK}") == token.encode()
+    def run_device(dev, data, want, total):
+        """Every check on dev:/hbc-move-test; removes only what it made."""
+        top = f"{dev}:/hbc-move-test"
+        tag = f"{dev}: "
+        dev_times = times[dev] = {"old": [], "new": []}
+        work = tmp / dev
+        work.mkdir()
 
-    made, total = False, None
+        def ours():
+            """The test folder is the one this job made."""
+            return hbc.get_file(wii, f"{top}/{MARK}") == token.encode()
+
+        made = False
+        t_dev = time.monotonic()
+        try:
+            if opts.clean_leftover and not clean_leftover(wii, data, out=print, top=top):
+                raise hbc.HBCError(f"{top} is not a leftover of this test; left alone")
+            if hbc.remote_exists(wii, top):
+                raise hbc.HBCError(f"{top} is already there; not ours, left alone")
+            hbc.put_file(wii, f"{top}/{MARK}", token.encode())
+            made = True
+
+            # Op H on a file and a folder.
+            t0 = time.monotonic()
+            hbc.put_tree(wii, str(data), f"{top}/h", out=quiet)
+            put_s = time.monotonic() - t0
+            t0 = time.monotonic()
+            files, dirs, truncated = hbc.card_hash(wii, f"{top}/h", total)
+            hash_s = time.monotonic() - t0
+            crcs = {rel: (len(b), zlib.crc32(b))
+                    for rel, b in ((r, (data / r).read_bytes()) for r in want)}
+            check(files == crcs and not truncated,
+                  f"{tag}op H: {len(files)} files match their CRC-32 ({hash_s:.1f} s; "
+                  f"the put took {put_s:.1f} s)")
+            check({"mid", "small", "small/s0", "empty"} <= dirs,
+                  f"{tag}op H: folders listed ({len(dirs)})")
+            one, _, _ = hbc.card_hash(wii, f"{top}/h/big.bin", 8 << 20)
+            check(one == {"big.bin": crcs["big.bin"]}, f"{tag}op H on one file")
+            hbc.remove_tree(wii, f"{top}/h", out=quiet)
+
+            # Dry run.
+            hbc.put_tree(wii, str(data), f"{top}/x", out=quiet)
+            plan = hbc.move_off(wii, f"{top}/x", str(work / "dry"), dry_run=True, out=print)
+            check(plan["files"] == len(want) and plan["check"] == "card"
+                  and not (work / "dry").exists() and hbc.remote_exists(wii, f"{top}/x"),
+                  f"{tag}dry run changes nothing ({plan})")
+            hbc.remove_tree(wii, f"{top}/x", out=quiet)
+
+            for n in range(opts.rounds):
+                order = ("old", "new") if n % 2 == 0 else ("new", "old")
+                for way in order:
+                    remote = f"{top}/{way}{n}"
+                    hbc.put_tree(wii, str(data), remote, out=quiet)
+                    if not ours():
+                        raise hbc.HBCError(f"{top} lost its token; stopping before any move")
+                    dest = work / f"{way}{n}"
+                    dest.mkdir()
+                    t0 = time.monotonic()
+                    if way == "new":
+                        summary = hbc.move_off(wii, remote, str(dest), out=print)
+                        took = time.monotonic() - t0
+                        got = tree_hashes(dest / f"new{n}")
+                        check(got == want and summary["check"] == "card"
+                              and not hbc.remote_exists(wii, remote),
+                              f"{tag}move round {n}: {took:.1f} s ({summary})")
+                    else:
+                        a, b = dest / "a", dest / "b"
+                        hbc.get_tree(wii, remote, str(a), out=quiet)
+                        hbc.get_tree(wii, remote, str(b), out=quiet)
+                        same = tree_hashes(a) == tree_hashes(b) == want
+                        if same:
+                            hbc.remove_tree(wii, remote, out=quiet)
+                        took = time.monotonic() - t0
+                        check(same and not hbc.remote_exists(wii, remote),
+                              f"{tag}old way round {n}: {took:.1f} s")
+                    dev_times[way].append(round(took, 2))
+
+            # One file, and its undo.
+            hbc.put_file(wii, f"{top}/one.bin", (data / "big.bin").read_bytes())
+            if ours():
+                hbc.move_off(wii, f"{top}/one.bin", str(work / "onefile"), out=print)
+                check(tree_hashes(work / "onefile").get("one.bin") == want["big.bin"]
+                      and not hbc.remote_exists(wii, f"{top}/one.bin"), f"{tag}one file moved")
+                hbc.upload(wii, str(work / "onefile" / "one.bin"), f"{top}/one.bin", out=quiet)
+                check(hbc.checksum(wii, f"{top}/one.bin", 8 << 20)[1] == crcs["big.bin"][1],
+                      f"{tag}undo (put) puts it back")
+        except (OSError, hbc.HBCError) as exc:
+            traceback.print_exc()   # which request: a reset says nothing by itself
+            check(False, f"{tag}error: {exc!r}")
+        finally:
+            try:
+                if made and ours():
+                    hbc.remove_tree(wii, top, out=quiet)
+                    print(f"{top} removed", flush=True)
+            except (OSError, hbc.HBCError) as exc:
+                check(False, f"removing {top}: {exc!r}")
+            dev_times["device_s"] = round(time.monotonic() - t_dev, 1)
+            print(f"{tag}{dev_times['device_s']} s in all", flush=True)
+
+    total = None
     try:
         if not opts.no_send:
             expected = dolphin_smoke.expected
@@ -138,84 +245,23 @@ def main():
             print(f"HBC {expected} is running (this tree's DOL)", flush=True)
         st = hbc.status(wii)
         check(st.get("proto", 0) >= 10, f"HBC {st.get('version')} has protocol {st.get('proto')}")
+        # The SD Gecko slots are refused before HBC looks for a card there.
+        try:
+            hbc.card_hash(wii, "carda:/hbc-move-test")
+            check(False, "op H on carda: answered; it should refuse")
+        except hbc.HBCError as exc:
+            check(exc.code == hbc.ENOTSUP, f"op H on carda: refused ({exc})")
         data = tmp / "data"
         make_data(data, 1)
-        if opts.clean_leftover and not clean_leftover(wii, data):
-            raise SystemExit(f"FAIL: {TOP} is not a leftover of this test; left alone")
-        if hbc.remote_exists(wii, TOP):
-            raise SystemExit(f"FAIL: {TOP} is already on the card; not ours, left alone")
         (out_dir / "token.txt").write_bytes(token.encode() + b"\n")
-        hbc.put_file(wii, f"{TOP}/{MARK}", token.encode())
-        made = True
-
         want = tree_hashes(data)
         total = sum((data / rel).stat().st_size for rel in want)
         print(f"test folder: {len(want)} files, {total} bytes", flush=True)
-
-        # Op H on a file and a folder.
-        hbc.put_tree(wii, str(data), f"{TOP}/h", out=quiet)
-        files, dirs, truncated = hbc.card_hash(wii, f"{TOP}/h", total)
-        crcs = {rel: (len(b), zlib.crc32(b))
-                for rel, b in ((r, (data / r).read_bytes()) for r in want)}
-        check(files == crcs and not truncated, f"op H: {len(files)} files match their CRC-32")
-        check({"mid", "small", "small/s0", "empty"} <= dirs, f"op H: folders listed ({len(dirs)})")
-        one, _, _ = hbc.card_hash(wii, f"{TOP}/h/big.bin", 8 << 20)
-        check(one == {"big.bin": crcs["big.bin"]}, "op H on one file")
-        hbc.remove_tree(wii, f"{TOP}/h", out=quiet)
-
-        # Dry run.
-        hbc.put_tree(wii, str(data), f"{TOP}/x", out=quiet)
-        plan = hbc.move_off(wii, f"{TOP}/x", str(tmp / "dry"), dry_run=True, out=print)
-        check(plan["files"] == len(want) and plan["check"] == "card" and not (tmp / "dry").exists()
-              and hbc.remote_exists(wii, f"{TOP}/x"), f"dry run changes nothing ({plan})")
-        hbc.remove_tree(wii, f"{TOP}/x", out=quiet)
-
-        for n in range(opts.rounds):
-            order = ("old", "new") if n % 2 == 0 else ("new", "old")
-            for way in order:
-                remote = f"{TOP}/{way}{n}"
-                hbc.put_tree(wii, str(data), remote, out=quiet)
-                if not ours():
-                    raise SystemExit(f"FAIL: {TOP} lost its token; stopping before any move")
-                dest = tmp / f"{way}{n}"
-                dest.mkdir()
-                t0 = time.monotonic()
-                if way == "new":
-                    summary = hbc.move_off(wii, remote, str(dest), out=print)
-                    took = time.monotonic() - t0
-                    got = tree_hashes(dest / f"new{n}")
-                    check(got == want and not hbc.remote_exists(wii, remote),
-                          f"move round {n}: {took:.1f} s ({summary})")
-                else:
-                    a, b = dest / "a", dest / "b"
-                    hbc.get_tree(wii, remote, str(a), out=quiet)
-                    hbc.get_tree(wii, remote, str(b), out=quiet)
-                    same = tree_hashes(a) == tree_hashes(b) == want
-                    if same:
-                        hbc.remove_tree(wii, remote, out=quiet)
-                    took = time.monotonic() - t0
-                    check(same and not hbc.remote_exists(wii, remote),
-                          f"old way round {n}: {took:.1f} s")
-                times[way].append(round(took, 2))
-
-        # One file, and its undo.
-        hbc.put_file(wii, f"{TOP}/one.bin", (data / "big.bin").read_bytes())
-        if ours():
-            hbc.move_off(wii, f"{TOP}/one.bin", str(tmp / "onefile"), out=print)
-            check(tree_hashes(tmp / "onefile").get("one.bin") == want["big.bin"]
-                  and not hbc.remote_exists(wii, f"{TOP}/one.bin"), "one file moved")
-            hbc.upload(wii, str(tmp / "onefile" / "one.bin"), f"{TOP}/one.bin", out=quiet)
-            check(hbc.checksum(wii, f"{TOP}/one.bin", 8 << 20)[1] == crcs["big.bin"][1],
-                  "undo (put) puts it back")
+        for dev in devices:
+            run_device(dev, data, want, total)
     except (OSError, hbc.HBCError) as exc:
         check(False, f"error: {exc!r}")
     finally:
-        try:
-            if made and ours():
-                hbc.remove_tree(wii, TOP, out=quiet)
-                print(f"{TOP} removed", flush=True)
-        except (OSError, hbc.HBCError) as exc:
-            check(False, f"removing {TOP}: {exc!r}")
         result = {"bytes": total, "times_s": times, "failed": failed}
         (out_dir / "move_times.json").write_text(json.dumps(result, indent=1))
         print("times:", json.dumps(times), flush=True)
