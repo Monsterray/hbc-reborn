@@ -139,6 +139,7 @@ Through the bench queue (see [CONTRIBUTING.md](../CONTRIBUTING.md#testing)). Tes
 | [`wii_mii_picker.py`](wii/wii_mii_picker.py) | HBC's Mii picker on a Wii, as a queue job: this tree's HBC (channel DOL, through the installed HBC), with the Wii's own Mii database and the faces on its SD card (sd:/wiimenu/mii/RFL_Res.dat; `hbc.py mii-faces` first when they are missing). |
 | [`wii_mii_playground.py`](wii/wii_mii_playground.py) | HBC's Mii playground on a Wii, as a queue job: this tree's HBC (channel DOL, through the installed HBC), with the Wii's own Mii database and the faces and bodies on its SD card (`hbc.py mii-faces` first when they are missing). |
 | [`wii_mii_res.py`](wii/wii_mii_res.py) | Where the bench Wii keeps its Mii face resource (RFL_Res.dat), and whether an app reaches it through ES without NAND rights: tests/apps/mii_res_probe, as a queue job. |
+| [`wii_move.py`](wii/wii_move.py) | hbc.py move (op H, protocol 10) on a Wii, as a queue job: this tree's HBC (channel DOL, sent through the installed HBC; nothing is written to NAND), timed against the old way of moving a folder (download it twice, compare SHA-256, then delete), on the same data: |
 | [`wii_mplus.py`](wii/wii_mplus.py) | The agent's overlay with a MotionPlus remote, on a Wii. |
 | [`wii_net_restart.py`](wii/wii_net_restart.py) | HOME > HBC > Restart network, on a Wii or in Dolphin. |
 | [`wii_netbench.py`](wii/wii_netbench.py) | Measure developer-network throughput on a real Wii (or Dolphin). |
