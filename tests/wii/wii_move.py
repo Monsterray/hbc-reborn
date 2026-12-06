@@ -13,12 +13,16 @@ SHA-256, then delete), on the same data:
   one file   moved, and its undo (put) puts it back
 
 Every move works only on sd:/hbc-move-test, made by this job and marked
-with a token file; the job refuses to start if the folder is there already,
-and checks the token before each move. Rounds alternate old and new (Wi-Fi
-speed varies by 30%). Results are in $WII_BENCH_OUT/move_times.json. Ends
-in the installed HBC (tests/apps/agent_app exits through its reload stub).
+with a token file (saved to $WII_BENCH_OUT/token.txt); the job refuses to
+start if the folder is there already, and checks the token before each
+move. --clean-leftover first removes a folder an earlier run left, only if
+it holds a token and h/ with the seed-1 test data, every name, size and
+CRC-32 matching (op C); otherwise it stops and changes nothing. Rounds
+alternate old and new (Wi-Fi speed varies by 30%). Results are in
+$WII_BENCH_OUT/move_times.json. Ends in the installed HBC
+(tests/apps/agent_app exits through its reload stub).
 
-queue: wiibench.py add --wii devwii --name hbc-move --cwd REPO --timeout 1200 -- <python> tests/wii/wii_move.py [--rounds 2] [--no-send]
+queue: wiibench.py add --wii devwii --name hbc-move --cwd REPO --timeout 1200 -- <python> tests/wii/wii_move.py [--rounds 2] [--no-send] [--clean-leftover]
 """
 
 import argparse
@@ -63,11 +67,49 @@ def tree_hashes(base):
             for p in sorted(base.rglob("*")) if p.is_file()}
 
 
+def clean_leftover(wii, data, out=print):
+    """Remove a TOP an earlier run left, only if it holds exactly what that
+    run puts there before its first check: the token file (16 hex digits)
+    and h/ with make_data(seed=1) (data, made here). Every name, size and
+    CRC-32 (op C, so any HBC) must match; anything else changes nothing and
+    returns False. True when TOP is gone (or was never there)."""
+    if not hbc.remote_exists(wii, TOP):
+        out(f"{TOP} is not on the card; nothing to clean")
+        return True
+    dirs, files = hbc.local_tree(str(data))
+    want_dirs = {"h"} | {f"h/{d}" for d in dirs}
+    want = {f"h/{rel}": (os.path.getsize(p), hbc.file_crc(p)) for rel, p in files.items()}
+    got_dirs, got_files = hbc.remote_tree_entries(wii, TOP)
+    token = hbc.get_file(wii, f"{TOP}/{MARK}") if MARK in got_files else b""
+    if len(token) != 16 or any(c not in b"0123456789abcdef" for c in token):
+        out(f"leftover: {TOP}/{MARK} is missing or not a token; {TOP} left alone")
+        return False
+    want[MARK] = (16, zlib.crc32(token))
+    if set(got_dirs) != want_dirs or set(got_files) != set(want):
+        odd = sorted((set(got_dirs) ^ want_dirs) | (set(got_files) ^ set(want)))
+        out(f"leftover: {TOP} differs from a run's test data ({', '.join(odd[:5])}); left alone")
+        return False
+    for rel in sorted(want):
+        got = hbc.checksum(wii, f"{TOP}/{rel}", want[rel][0])
+        if tuple(got) != want[rel]:
+            out(f"leftover: {TOP}/{rel} is {got[0]} bytes, CRC-32 {got[1]:08x}, not the test "
+                f"data's {want[rel][0]}, {want[rel][1]:08x}; {TOP} left alone")
+            return False
+    out(f"leftover: {len(want)} files match the token and seed-1 test data; removing {TOP}")
+    hbc.remove_tree(wii, TOP, out=out)
+    gone = not hbc.remote_exists(wii, TOP)
+    out(f"leftover: {TOP} {'removed' if gone else 'is still there'}")
+    return gone
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--rounds", type=int, default=2)
     parser.add_argument("--no-send", action="store_true",
                         help="test the HBC that is running (it must have protocol 10)")
+    parser.add_argument("--clean-leftover", action="store_true",
+                        help=f"first remove a {TOP} an earlier run left, only if it holds "
+                             "that run's token and test data file by file; else stop")
     opts = parser.parse_args()
     wii = wm.bench_wii()
     out_dir = pathlib.Path(os.environ.get("WII_BENCH_OUT") or tempfile.mkdtemp())
@@ -96,13 +138,16 @@ def main():
             print(f"HBC {expected} is running (this tree's DOL)", flush=True)
         st = hbc.status(wii)
         check(st.get("proto", 0) >= 10, f"HBC {st.get('version')} has protocol {st.get('proto')}")
+        data = tmp / "data"
+        make_data(data, 1)
+        if opts.clean_leftover and not clean_leftover(wii, data):
+            raise SystemExit(f"FAIL: {TOP} is not a leftover of this test; left alone")
         if hbc.remote_exists(wii, TOP):
             raise SystemExit(f"FAIL: {TOP} is already on the card; not ours, left alone")
+        (out_dir / "token.txt").write_bytes(token.encode() + b"\n")
         hbc.put_file(wii, f"{TOP}/{MARK}", token.encode())
         made = True
 
-        data = tmp / "data"
-        make_data(data, 1)
         want = tree_hashes(data)
         total = sum((data / rel).stat().st_size for rel in want)
         print(f"test folder: {len(want)} files, {total} bytes", flush=True)
