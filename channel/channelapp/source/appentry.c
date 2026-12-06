@@ -1051,7 +1051,10 @@ void app_entry_mount_for(const char *path) {
 
 // The second volume app_entry_card_open mounts: no cache of its own, and
 // none shared with the device's own volume, so every sector it reads comes
-// from the card. Only read: nothing is ever written through it.
+// from the card. Only read: nothing is ever written through it. Unmount it
+// by CARD_VOLUME ":": newlib's FindDevice takes a name without a colon as
+// the default device, so fatUnmount("hbccard") unmounted the SD card's own
+// volume (seen on the bench Wii, 2026-12-06).
 #define CARD_VOLUME "hbccard"
 
 bool app_entry_card_open(const char *path, char *out, size_t size) {
@@ -1073,14 +1076,14 @@ bool app_entry_card_open(const char *path, char *out, size_t size) {
 		ok = fatMount(CARD_VOLUME, devices[i].device, mount_start[i], 0, 0);
 	LWP_MutexUnlock(extra_lock);
 	if (ok && snprintf(out, size, CARD_VOLUME ":%s", colon + 1) >= (int) size) {
-		fatUnmount(CARD_VOLUME);
+		fatUnmount(CARD_VOLUME ":");
 		ok = false;
 	}
 	return ok;
 }
 
 void app_entry_card_close(void) {
-	fatUnmount(CARD_VOLUME);
+	fatUnmount(CARD_VOLUME ":");
 }
 
 bool app_entry_get_path(char *buf) {
