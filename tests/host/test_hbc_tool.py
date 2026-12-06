@@ -1,6 +1,7 @@
 """Check tools/hbc.py against a fake HBC that follows docs/devnet.md."""
 
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -68,6 +69,10 @@ class FakeHBC:
         self.version = "1.2.0"   # what HBCV answers
         self.attrs = {}          # path -> FAT attribute bits (op A, listings)
         self.full = set()        # paths whose put fails with ENOSPC
+        self.card_hash = False   # protocol 10: op H; else ENOSYS as an older HBC
+        self.card = {}           # path -> what op H reads from the card instead of the file
+        self.card_extra = []     # op H lines added to every reply (a file new on the card)
+        self.hash_limit = None   # op H lists this many files, then "! truncated"
         self.mii_faces = (0, b"sd:/wiimenu: saved faces, bodies, pointers, keyboard, font")  # HBCM's reply
         self.lock = threading.Lock()
         threading.Thread(target=self.serve, daemon=True).start()
@@ -160,6 +165,27 @@ class FakeHBC:
             self.dirs.discard(e)
         self.reply(conn, 0, struct.pack(">I", len(entries)))
 
+    def hash_tree(self, conn, path):
+        """Op H as devfile.c's file_hash() does it: each file's size and
+        CRC-32 as the card holds it (self.card overrides the file)."""
+        def line(p, rel):
+            data = self.card.get(p, self.files[p])
+            return f"f {len(data)} {zlib.crc32(data):08x} {rel}\n"
+        if path in self.files:
+            lines = [line(path, path.rsplit("/", 1)[1])]
+        elif path in self.dirs and path.partition(":/")[2]:
+            dirs, files = self.subtree(path)
+            n = len(path) + 1
+            lines = [f"d {d[n:]}\n" for d in sorted(dirs)] + \
+                    [line(f, f[n:]) for f in sorted(files)]
+        else:
+            return self.reply(conn, -(ENOENT if path not in self.dirs else EINVAL))
+        lines += self.card_extra
+        if self.hash_limit is not None:
+            files = [l for l in lines if l.startswith("f ")][:self.hash_limit]
+            lines = [l for l in lines if l.startswith("d ")] + files + ["! truncated\n"]
+        self.reply(conn, 0, ("#hash 1\n" + "".join(lines)).encode())
+
     def send_log(self, text):
         addr, port = self.log.rsplit(":", 1)
         with socket.create_connection((addr, int(port)), timeout=5) as log:
@@ -175,6 +201,8 @@ class FakeHBC:
                   "time": int(time.time()) + self.clock}
             if self.next_result is not None:
                 st.update(proto=6, upload=self.upload)
+            if self.card_hash:
+                st["proto"] = 10
             if getattr(self, "uptime_ms", None) is not None:
                 st["uptime_ms"] = self.uptime_ms
             if self.agent:
@@ -341,6 +369,8 @@ class FakeHBC:
                 self.reply(conn, 0)
             elif op == "E" and self.tree_delete:
                 self.tree_remove(conn, path, hdr[5])
+            elif op == "H" and self.card_hash:
+                self.hash_tree(conn, path)
             elif op == "R" and not self.no_rename:
                 self.rename(conn, path, self.recv(conn, size).decode(), hdr[5])
             elif op == "R":
@@ -413,6 +443,11 @@ class HBCToolTest(unittest.TestCase):
         self.fake.version = "1.2.0"
         self.fake.attrs = {}
         self.fake.full = set()
+        self.fake.card_hash = False
+        self.fake.card = {}
+        self.fake.card_extra = []
+        self.fake.hash_limit = None
+        hbc._proto.clear()
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = pathlib.Path(tmp.name)
@@ -1386,6 +1421,162 @@ class HBCToolTest(unittest.TestCase):
                 hbc.move(WII, "sd:/au/big.bin", "usb:/au/", out=quiet)
         finally:
             self.fake.entry = orig
+
+    # ---- hbc.py move: off the Wii, checked, then deleted --------------------
+
+    MOVE_FILES = {"sd:/mo/data/one.bin": os.urandom(70_000), "sd:/mo/data/a.txt": b"a" * 100,
+                  "sd:/mo/data/sub/deep/b.bin": b"b"}
+
+    def move_setup(self, card_hash=True):
+        self.put(self.MOVE_FILES)
+        self.fake.make_dirs("sd:/mo/data/empty")
+        self.fake.card_hash = card_hash
+        self.fake.tree_delete = True
+        hbc._proto.clear()   # put() asked for the protocol before card_hash was set
+        return self.tmp / "out"
+
+    def move_cli(self, *argv):
+        """(exit code, stdout, stderr) of hbc.py move."""
+        out, err = io.StringIO(), io.StringIO()
+        code = 0
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                hbc.main(["--wii", WII, "move", *argv])
+            except SystemExit as exc:
+                code = exc.code if isinstance(exc.code, int) else 1
+                err.write(str(exc.code))
+        return code, out.getvalue(), err.getvalue()
+
+    def ops_since(self, start):
+        return [op for op, _ in self.fake.requests[start:]]
+
+    def test_move_folder_checks_the_card_once_then_deletes(self):
+        out = self.move_setup()
+        start = len(self.fake.requests)
+        code, text, err = self.move_cli("sd:/mo/data", str(out))
+        self.assertEqual(code, 0, err)
+        copy = out / "data"
+        for path, data in self.MOVE_FILES.items():
+            self.assertEqual((copy / path[len("sd:/mo/data/"):]).read_bytes(), data)
+        self.assertTrue((copy / "empty").is_dir())
+        self.assertFalse((out / "data.part").exists())
+        sums = (out / "data.SHA256SUMS").read_text()
+        want = "".join(f"{hashlib.sha256(d).hexdigest()}  {p[len('sd:/mo/data/'):]}\n"
+                       for p, d in sorted(self.MOVE_FILES.items(), key=lambda kv: kv[0]))
+        self.assertEqual(sums, want)
+        self.assertFalse([p for p in self.fake.files if p.startswith("sd:/mo/data")])
+        self.assertNotIn("sd:/mo/data", self.fake.dirs)
+        ops = self.ops_since(start)
+        # Each file crosses the network once; one H checks them all, before the delete.
+        self.assertEqual(ops.count("g"), len(self.MOVE_FILES))
+        self.assertEqual(ops.count("H"), 1)
+        self.assertLess(ops.index("H"), ops.index("E"))
+        self.assertIn(f"undo: hbc.py put -r {copy} sd:/mo/data", text)
+        self.assertIn("op H", text)
+
+    def test_move_a_card_that_differs_deletes_nothing(self):
+        out = self.move_setup()
+        self.fake.card["sd:/mo/data/a.txt"] = b"a" * 99 + b"b"   # same size, other bytes
+        start = len(self.fake.requests)
+        code, _, err = self.move_cli("sd:/mo/data", str(out))
+        self.assertEqual(code, 1)
+        self.assertIn("a.txt: the card holds", err)
+        self.assertIn("nothing was deleted on the Wii", err)
+        self.assertFalse([op for op in self.ops_since(start) if op in "DE"])
+        self.assertEqual(self.remote("sd:/mo/data"), self.MOVE_FILES)
+        self.assertTrue((out / "data.part").is_dir())
+        self.assertFalse((out / "data").exists())
+        self.assertFalse((out / "data.SHA256SUMS").exists())
+        # The partial copy blocks a second try until it is looked at.
+        code, _, err = self.move_cli("sd:/mo/data", str(out))
+        self.assertEqual(code, 1)
+        self.assertIn("already there", err)
+
+    def test_move_a_folder_that_changed_deletes_nothing(self):
+        out = self.move_setup()
+        self.fake.card_extra = ["f 3 00000000 late.txt\n"]
+        code, _, err = self.move_cli("sd:/mo/data", str(out))
+        self.assertEqual(code, 1)
+        self.assertIn("changed on the Wii during the copy: new late.txt", err)
+        self.assertEqual(self.remote("sd:/mo/data"), self.MOVE_FILES)
+
+    def test_move_a_truncated_card_hash_asks_file_by_file(self):
+        out = self.move_setup()
+        self.fake.hash_limit = 1
+        start = len(self.fake.requests)
+        code, _, err = self.move_cli("sd:/mo/data", str(out))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.ops_since(start).count("H"), len(self.MOVE_FILES))
+        self.assertFalse(self.remote("sd:/mo/data"))
+
+    def test_move_without_card_hash_downloads_twice(self):
+        out = self.move_setup(card_hash=False)
+        self.fake.tree_delete = False   # an older HBC: entry by entry
+        start = len(self.fake.requests)
+        code, text, err = self.move_cli("sd:/mo/data", str(out))
+        self.assertEqual(code, 0, err)
+        ops = self.ops_since(start)
+        self.assertEqual(ops.count("g"), 2 * len(self.MOVE_FILES))
+        self.assertIn("second download", text)
+        self.assertFalse(self.remote("sd:/mo/data"))
+        self.assertNotIn("sd:/mo/data", self.fake.dirs)
+
+    def test_move_dry_run_changes_nothing(self):
+        out = self.move_setup()
+        start = len(self.fake.requests)
+        code, text, err = self.move_cli("--dry-run", "sd:/mo/data", str(out))
+        self.assertEqual(code, 0, err)
+        self.assertIn("would copy 3 files", text)
+        self.assertFalse([op for op in self.ops_since(start) if op in "gGHDE"])
+        self.assertFalse(out.exists())
+        self.assertEqual(self.remote("sd:/mo/data"), self.MOVE_FILES)
+
+    def test_move_one_file(self):
+        out = self.move_setup()
+        code, text, err = self.move_cli("sd:/mo/data/one.bin", str(out))
+        self.assertEqual(code, 0, err)
+        self.assertEqual((out / "one.bin").read_bytes(), self.MOVE_FILES["sd:/mo/data/one.bin"])
+        digest = hashlib.sha256(self.MOVE_FILES["sd:/mo/data/one.bin"]).hexdigest()
+        self.assertEqual((out / "one.bin.SHA256SUMS").read_text(), f"{digest}  one.bin\n")
+        self.assertNotIn("sd:/mo/data/one.bin", self.fake.files)
+        self.assertIn("sd:/mo/data/a.txt", self.fake.files)
+        self.assertIn(f"undo: hbc.py put {out / 'one.bin'} sd:/mo/data/one.bin", text)
+
+    def test_move_refusals_delete_and_copy_nothing(self):
+        out = self.move_setup()
+        start = len(self.fake.requests)
+        for args, why in ((("sd:/", str(out)), "refusing to move"),
+                          (("sd:/apps", str(out)), "refusing to move"),
+                          (("sd:/mo/nothing", str(out)), "ENOENT"),
+                          (("sd:/mo/data",), "usage")):
+            code, _, err = self.move_cli(*args)
+            self.assertEqual(code, 1, args)
+            self.assertIn(why, err)
+        self.fake.attrs["sd:/mo/data/sub/deep/b.bin"] = 1
+        code, _, err = self.move_cli("sd:/mo/data", str(out))
+        self.assertIn("read-only", err)
+        self.fake.attrs.clear()
+        (out / "data").mkdir(parents=True)
+        code, _, err = self.move_cli("sd:/mo/data", str(out))
+        self.assertIn("already there", err)
+        self.assertFalse([op for op in self.ops_since(start) if op in "gGHDE"])
+        self.assertEqual(self.remote("sd:/mo/data"), self.MOVE_FILES)
+
+    def test_move_a_failed_delete_exits_4_with_the_copy_complete(self):
+        out = self.move_setup()
+        self.fake.rm_fail_after = 1
+        code, _, err = self.move_cli("sd:/mo/data", str(out))
+        self.assertEqual(code, 4)
+        self.assertIn("complete, checked copy", err)
+        self.assertTrue((out / "data" / "one.bin").is_file())
+        self.assertTrue((out / "data.SHA256SUMS").is_file())
+
+    def test_move_help(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            hbc.main(["move", "--help"])
+        for word in ("--dry-run", "Exit codes", "hbc.py move sd:/", "put -r"):
+            self.assertIn(word, out.getvalue())
 
     def test_mv_replace_keeps_read_only_and_json(self):
         self.put({"sd:/aj/a.bin": b"a", "sd:/aj/b.bin": b"b"})

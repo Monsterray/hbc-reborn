@@ -8,6 +8,7 @@ details of one command. docs/devnet.md describes the protocol underneath.
 import argparse
 import datetime
 import errno
+import hashlib
 import json
 import os
 import select
@@ -52,7 +53,8 @@ class HBCError(Exception):
 
 # The Wii reports newlib errno values, which differ from the host's.
 WII_ERRNO = {1: "EPERM", 2: "ENOENT", 5: "EIO", 6: "ENXIO", 9: "EBADF", 11: "EAGAIN",
-             12: "ENOMEM", 13: "EACCES", 16: "EBUSY", 17: "EEXIST", 18: "EXDEV", 20: "ENOTDIR",
+             12: "ENOMEM", 13: "EACCES", 16: "EBUSY", 17: "EEXIST", 18: "EXDEV", 19: "ENODEV",
+             20: "ENOTDIR",
              21: "EISDIR", 22: "EINVAL", 23: "ENFILE", 24: "EMFILE", 27: "EFBIG",
              28: "ENOSPC", 30: "EROFS", 71: "EPROTO", 77: "EBADMSG", 88: "ENOSYS",
              90: "ENOTEMPTY", 91: "ENAMETOOLONG", 92: "ELOOP", 104: "ECONNRESET", 116: "ETIMEDOUT",
@@ -829,11 +831,11 @@ def clear_order(wii, apps_dir, out=print):
             out(f"cleared {folder}")
 
 
-def remote_tree(wii, top):
+def remote_tree_entries(wii, top):
     """List a whole remote tree before anything acts on it. Returns
-    (dirs, parents first; {file: (size, mtime)}), paths relative to top
-    joined by "/"."""
-    dirs, files, pending = [], {}, [""]
+    ({dir: entry dict}, parents first; {file: entry dict}), paths relative
+    to top joined by "/" (entry dicts as parse_entry gives them)."""
+    dirs, files, pending = {}, {}, [""]
     while pending:
         rel = pending.pop()
         path = remote_join(top, rel)
@@ -844,11 +846,17 @@ def remote_tree(wii, top):
         for e in entries:
             sub = f"{rel}/{e['name']}" if rel else e["name"]
             if e["type"] == "d":
-                dirs.append(sub)
+                dirs[sub] = e
                 pending.append(sub)
             else:
-                files[sub] = (e["size"], e["mtime"])
+                files[sub] = e
     return dirs, files
+
+
+def remote_tree(wii, top):
+    """remote_tree_entries as (dirs, parents first; {file: (size, mtime)})."""
+    dirs, files = remote_tree_entries(wii, top)
+    return list(dirs), {rel: (e["size"], e["mtime"]) for rel, e in files.items()}
 
 
 def bottom_up(dirs):
@@ -1233,6 +1241,204 @@ def move_across(wii, src, dst, replace):
     return dst
 
 
+# ---- move: off the Wii, verified, then deleted ---------------------------
+
+HASH_VERSION = "#hash 1"
+CARD_HASH_SINCE = 10   # the HBCS proto with op H
+
+
+class MoveDeleteError(HBCError):
+    """move copied and verified everything, but the delete on the Wii failed."""
+
+
+def safe_rel(rel):
+    """A relative path from the Wii, checked as parse_entry checks a name."""
+    for part in rel.split("/"):
+        if part in ("", ".", "..") or any(c in part for c in "\\:\0"):
+            raise HBCError(f"the Wii named an unsafe path {rel!r}; refusing to use it")
+    return rel
+
+
+def card_hash(wii, remote, total=0):
+    """Op H (protocol 10): the size and CRC-32 of a file, or of every file
+    under a folder, as the card holds them (HBC reads them through a second
+    volume with no cache). Returns ({rel: (size, crc)}, {folder rel},
+    truncated); a file is listed by its own name. total, the bytes to read,
+    gives the Wii time to read them all before it answers. An HBC without
+    op H, or an agent app, raises with code ENOSYS."""
+    reply = file_request(wii, "H", remote, timeout=TIMEOUT + total / CHECKSUM_BYTES_PER_S)
+    lines = reply.decode("utf-8", "replace").split("\n")
+    if not lines or lines[0] != HASH_VERSION:
+        raise HBCError(f"{remote}: malformed card hash reply")
+    files, dirs, truncated = {}, set(), False
+    for line in lines[1:]:
+        if line == "! truncated":
+            truncated = True
+        elif line.startswith("f "):
+            parts = line.split(" ", 3)
+            if len(parts) != 4:
+                raise HBCError(f"{remote}: malformed card hash line {line!r}")
+            files[safe_rel(parts[3])] = (int(parts[1]), int(parts[2], 16))
+        elif line.startswith("d "):
+            dirs.add(safe_rel(line[2:]))
+        elif line:
+            raise HBCError(f"{remote}: malformed card hash line {line!r}")
+    return files, dirs, truncated
+
+
+def local_hashes(path):
+    """(size, CRC-32, SHA-256 hex) of a local file, read back from disk."""
+    sha, crc, size = hashlib.sha256(), 0, 0
+    with open(path, "rb") as f:
+        while chunk := f.read(1 << 20):
+            sha.update(chunk)
+            crc = zlib.crc32(chunk, crc)
+            size += len(chunk)
+    return size, crc, sha.hexdigest()
+
+
+def move_off(wii, src, localdir, dry_run=False, out=print):
+    """hbc.py move: copy a file or folder off the Wii into localdir, check
+    every file against the card, write <name>.SHA256SUMS beside the copy,
+    and only then delete it on the Wii.
+
+    The copy goes to <name>.part and is renamed when checked. Each file
+    crosses the network once (protocol 2 checks every 64 KiB frame's CRC);
+    the PC copy is read back from disk for its size, CRC-32 and SHA-256.
+    The check is op H: HBC reads every file again through a volume without
+    a cache, so from the card, and its sizes and CRC-32s, and the tree's
+    files and folders, must match the PC copy exactly. An HBC without op H
+    (or an agent app) gets each file downloaded a second time instead, its
+    SHA-256 compared. Anything that differs, or any error, deletes nothing
+    on the Wii and raises HBCError, the partial copy left for a look.
+    A failed delete after the check raises MoveDeleteError: the copy is
+    complete either way. Returns a summary dict."""
+    src = remote_norm(src)
+    refuse_protected(src, "move")
+    top = stat_remote(wii, src)
+    name = remote_base(src)
+    dest = os.path.join(localdir, name)
+    part, sums = dest + ".part", dest + ".SHA256SUMS"
+    for path in (dest, part, sums):
+        if os.path.lexists(path):
+            raise HBCError(f"{path} is already there; nothing was copied or deleted")
+    is_dir = top["type"] == "d"
+    if is_dir:
+        dirs, files = remote_tree_entries(wii, src)
+    else:
+        dirs, files = {}, {name: top}
+    for rel, e in [("", top)] + list(dirs.items()) + list(files.items()):
+        if e["readonly"]:
+            path = remote_join(src, rel) if is_dir else src
+            raise HBCError(f"{path} is read-only, so the move could not delete it after "
+                           f"copying; nothing was copied (hbc.py attrib --recursive -r {src})",
+                           EACCES)
+    total = sum(e["size"] for e in files.values())
+    method = "card" if proto(wii) >= CARD_HASH_SINCE else "download"
+    summary = {"from": src, "to": dest, "files": len(files), "folders": len(dirs),
+               "bytes": total, "check": method}
+    check_text = ("HBC reads every file again from the card (op H) and its size and "
+                  "CRC-32 must match" if method == "card" else
+                  "this HBC has no card hash (op H): every file is downloaded a second "
+                  "time and its SHA-256 must match")
+    if dry_run:
+        out(f"move: would copy {len(files)} files ({total} bytes) in {len(dirs)} folders "
+            f"from {src} to {dest}")
+        out(f"move: then {check_text}, write {sums}, and only then delete {src} on the Wii")
+        return summary
+
+    def remote_of(rel):
+        return remote_join(src, rel) if is_dir else src
+
+    def local_of(rel):
+        return os.path.join(part, *rel.split("/")) if is_dir else part
+
+    t0 = time.monotonic()
+    pc = {}
+    try:
+        os.makedirs(localdir, exist_ok=True)
+        if is_dir:
+            os.makedirs(part)
+            for rel in dirs:
+                os.makedirs(local_of(rel), exist_ok=True)
+        for rel in sorted(files):
+            data = get_file(wii, remote_of(rel), progress=Progress(remote_of(rel)))
+            if len(data) != files[rel]["size"]:
+                raise HBCError(f"{remote_of(rel)}: listed as {files[rel]['size']} bytes, "
+                               f"downloaded {len(data)}")
+            with open(local_of(rel), "xb") as f:
+                f.write(data)
+            del data
+            pc[rel] = local_hashes(local_of(rel))
+            if pc[rel][0] != files[rel]["size"]:
+                raise HBCError(f"{local_of(rel)}: {pc[rel][0]} bytes on this PC, "
+                               f"not {files[rel]['size']}")
+        t1 = time.monotonic()
+        if method == "card":
+            got, got_dirs, truncated = card_hash(wii, src, total)
+            if truncated:
+                # The reply reached its limit: ask for the rest file by file.
+                for rel in sorted(set(files) - set(got)):
+                    one, _, _ = card_hash(wii, remote_of(rel), files[rel]["size"])
+                    if len(one) != 1:
+                        raise HBCError(f"{remote_of(rel)}: the card hash listed {len(one)} files")
+                    got[rel] = next(iter(one.values()))
+                got_dirs = set(remote_tree_entries(wii, src)[0]) if is_dir else set()
+            want = {rel: (size, crc) for rel, (size, crc, _) in pc.items()}
+            if set(got) != set(want) or got_dirs != set(dirs):
+                extra = sorted(set(got) - set(want)) + sorted(got_dirs - set(dirs))
+                gone = sorted(set(want) - set(got)) + sorted(set(dirs) - got_dirs)
+                raise HBCError(f"{src} changed on the Wii during the copy"
+                               + (f": new {', '.join(extra[:5])}" if extra else "")
+                               + (f": gone {', '.join(gone[:5])}" if gone else ""))
+            for rel in sorted(want):
+                if got[rel] != want[rel]:
+                    raise HBCError(f"{remote_of(rel)}: the card holds {got[rel][0]} bytes, "
+                                   f"CRC-32 {got[rel][1]:08x}; the copy has {want[rel][0]} "
+                                   f"bytes, {want[rel][1]:08x}")
+        else:
+            for rel in sorted(files):
+                again = get_file(wii, remote_of(rel), progress=Progress(remote_of(rel)))
+                if (len(again), hashlib.sha256(again).hexdigest()) != (pc[rel][0], pc[rel][2]):
+                    raise HBCError(f"{remote_of(rel)}: a second download differs from the copy")
+            if is_dir:
+                now_dirs, now_files = remote_tree_entries(wii, src)
+                if set(now_dirs) != set(dirs) or set(now_files) != set(files):
+                    raise HBCError(f"{src} changed on the Wii during the copy")
+        t2 = time.monotonic()
+        with open(sums, "xb") as f:
+            f.write("".join(f"{pc[rel][2]}  {rel}\n" for rel in sorted(pc)).encode("utf-8"))
+        os.rename(part, dest)
+    except (OSError, HBCError) as exc:
+        left = f"; the partial copy is in {part}" if os.path.lexists(part) else ""
+        raise HBCError(f"{exc}; nothing was deleted on the Wii{left}",
+                       getattr(exc, "code", None)) from None
+    try:
+        if is_dir:
+            if remote_delete(wii, src, True) is None:
+                remove_tree_entries(wii, src)
+        else:
+            remove_one(wii, src)
+    except (OSError, HBCError) as exc:
+        raise MoveDeleteError(f"{dest} is a complete, checked copy, but deleting {src} on the "
+                              f"Wii failed: {exc}", getattr(exc, "code", None)) from None
+    t3 = time.monotonic()
+    summary.update(copy_s=round(t1 - t0, 2), check_s=round(t2 - t1, 2),
+                   delete_s=round(t3 - t2, 2))
+    out(f"move: {len(files)} files ({total} bytes) {src} -> {dest} in {t3 - t0:.1f} s "
+        f"(copy {t1 - t0:.1f} s, check {t2 - t1:.1f} s, delete {t3 - t2:.1f} s)")
+    out(f"move: checked against the card by "
+        + ("op H (size and CRC-32 of every file, read from the card)" if method == "card"
+           else "a second download (SHA-256)") + f"; SHA-256 of each file in {sums}")
+    out(f"undo: hbc.py put{' -r' if is_dir else ''} {quote_arg(dest)} {src}")
+    return summary
+
+
+def quote_arg(arg):
+    """A local path as a shell argument, quoted only when it needs it."""
+    return arg if re.fullmatch(r"[\w./:\\-][\w./:\\~-]*", arg) else '"' + arg.replace('"', '\\"') + '"'
+
+
 # FAT keeps file times in 2 s steps.
 FAT_TIME_STEP = 2
 
@@ -1606,6 +1812,8 @@ Commands
                         --force read-only ones too; * ? match)
     mkdir PATH          make a folder
     mv FROM TO          rename or move a file or folder (also between devices)
+    move PATH LOCALDIR  move a file or folder to this PC: copy, check against
+                        the card, then delete it on the Wii (--dry-run)
     order DIR [APP...]  HBC's Custom app order: show it, or set it (meta.xml)
   Apps built with the in-app agent (sdk/hbc_agent/hbc_agent.h)
     exit                ask the running app to go back to HBC
@@ -1811,6 +2019,45 @@ removed again, and the copies get new times and only the archive
 attribute. Device roots and <device>:/apps itself
 are refused. An app renamed under sd:/apps shows in HBC's list at once.
 Also "rename". HBC 1.10.14 on, and agent apps built with it.""",
+    "move": """\
+hbc.py move [--dry-run] PATH LOCALDIR
+
+Moves a file or folder off the Wii into LOCALDIR on this PC, and deletes it
+on the Wii only once the copy is proven the same as the card:
+
+  1. Lists PATH. A read-only entry in it is refused before anything is
+     copied (it could not be deleted after).
+  2. Downloads each file once into LOCALDIR/NAME.part (every 64 KiB checked
+     with a CRC-32 on the way) and reads the copy back from this PC's disk:
+     its size must match the listing.
+  3. Checks the copy against the card. HBC (protocol 10) reads every file
+     again through a volume with no cache, so from the card itself, and
+     answers its size and CRC-32 in one request; the files, the folders and
+     every size and CRC-32 must match the copy. An older HBC, or an agent
+     app, has each file downloaded a second time instead and its SHA-256
+     compared (as slow as the copy).
+  4. Writes LOCALDIR/NAME.SHA256SUMS (one "SHA-256  path" line per file, the
+     paths inside NAME) and renames NAME.part to NAME.
+  5. Deletes PATH on the Wii (a folder in one request), and prints the
+     command that puts it back.
+
+Any difference or error before step 5 deletes nothing on the Wii and leaves
+NAME.part for a look. NAME, NAME.part or NAME.SHA256SUMS already in LOCALDIR
+is refused. Device roots and <device>:/apps itself are refused. The check
+and the delete are separate requests: something written into PATH between
+them (by another PC) would go with it. --dry-run lists PATH and says what
+would happen, changing nothing.
+
+    hbc.py move --dry-run sd:/myapp-logs backup
+    hbc.py move sd:/myapp-logs backup
+    hbc.py put -r backup/myapp-logs sd:/myapp-logs       (undo)
+
+Check a copy later: cd backup/myapp-logs && sha256sum -c ../myapp-logs.SHA256SUMS
+
+Exit codes: 0 moved (or the dry run's plan printed); 1 failed, a bad
+argument included, and nothing was deleted on the Wii; 4 the copy is
+complete and checked but the delete on the Wii failed part way (what is
+left on the card is also in the copy).""",
     "order": """\
 hbc.py order [--clear] APPS [FOLDER ...]
 
@@ -1962,7 +2209,9 @@ COMMAND_FLAGS = {"-r": ("recursive", ("get", "put", "rm")),
                  "--replace": ("replace", ("mv", "rename")),
                  "--force": ("force", ("rm",)),
                  "--yes": ("yes", ("send", "run")),
-                 "--no-wait": ("no_wait", ("send",))}
+                 "--no-wait": ("no_wait", ("send",)),
+                 "--dry-run": ("dry_run", ("move",)),
+                 "-n": ("dry_run", ("move",))}
 VALUE_FLAGS = {"--elf": ("elf", ("crash",)),
                "--name": ("name", ("send", "run"))}
 
@@ -2297,6 +2546,20 @@ def main(argv=None):
                          out=(lambda *a: None) if opts.json else print)
             if opts.json:
                 print(json.dumps({"from": args[0], "to": final}))
+        elif cmd == "move":
+            if len(args) != 2:
+                raise SystemExit("usage: hbc.py move [--dry-run] PATH LOCALDIR")
+            try:
+                summary = move_off(wii, args[0], args[1], bool(flags.get("dry_run")),
+                                   out=(lambda *a: None) if opts.json else print)
+            except MoveDeleteError as exc:
+                print(f"hbc.py: {exc}", file=sys.stderr)
+                raise SystemExit(4)
+            except KeyboardInterrupt:
+                raise SystemExit("hbc.py: move interrupted; if it was not yet deleting, "
+                                 "nothing was deleted on the Wii (check with hbc.py ls)")
+            if opts.json:
+                print(json.dumps(summary))
         elif cmd == "order":
             need(1, "[--clear] APPS [FOLDER ...]")
             if flags.get("clear"):
