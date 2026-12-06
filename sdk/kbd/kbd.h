@@ -192,6 +192,7 @@ typedef struct {
 	size_t cursor;      /* a byte offset on a character boundary */
 	size_t max_chars;   /* 0: only the buffer limits it */
 	int digits;         /* a number field: only the digits 0-9 go in */
+	int dot;            /* with digits: '.' goes in too (an IP address) */
 } kbd_text;
 
 int kbd_text_init(kbd_text *t, char *buf, size_t cap, const char *initial);
@@ -217,7 +218,7 @@ size_t kbd_text_word_start(const kbd_text *t);
 
 typedef enum {
 	KBD_QWERTY, KBD_SYMBOLS, KBD_PHONE,
-	KBD_DIGITS        /* the number entry (Address Book): 1-9, 0, backspace */
+	KBD_DIGITS        /* the number entry (Address Book): 1-9, 0, backspace, '.' */
 } kbd_board;
 
 #define KBD_SYMBOL_PAGES 10   /* the symbols window: 10 pages of 5 x 4, "n/10" */

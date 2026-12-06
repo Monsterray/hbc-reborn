@@ -130,9 +130,11 @@ static const kbd_key phone[12] = {
 	P(1), P(2), P(3), P(4), P(5), P(6), P(7), P(8), P(9), A(KBD_LANGUAGE), P(0), A(KBD_TO_SYMBOLS),
 };
 
-/* The number entry (Address Book): W_CPkey_00-08 are 1-9, W_CPkey_10 the 0, then the delete key. */
-static const kbd_key digits[11] = {
-	C('1'), C('2'), C('3'), C('4'), C('5'), C('6'), C('7'), C('8'), C('9'), C('0'), A(KBD_BACKSPACE),
+/* The number entry (Address Book): W_CPkey_00-08 are 1-9, W_CPkey_10 the 0, then the delete key, then
+ * the Wii Menu's dot key (W_CPkey_11, an IP address's): a number field without kbd_text.dot refuses
+ * it, and a UI shows it only for a field that takes it. */
+static const kbd_key digits[12] = {
+	C('1'), C('2'), C('3'), C('4'), C('5'), C('6'), C('7'), C('8'), C('9'), C('0'), A(KBD_BACKSPACE), C('.'),
 };
 
 int kbd_board_keys(kbd_board b, int layer, int page, const kbd_key **keys) {
@@ -148,7 +150,7 @@ int kbd_board_keys(kbd_board b, int layer, int page, const kbd_key **keys) {
 		return 12;
 	case KBD_DIGITS:
 		*keys = digits;
-		return 11;
+		return 12;
 	}
 	*keys = NULL;
 	return 0;

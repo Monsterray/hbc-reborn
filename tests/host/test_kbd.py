@@ -457,9 +457,16 @@ class KbdTest(unittest.TestCase):
         keys = self.board(3)
         self.assertEqual("".join(chr(c) for c, _, _ in keys[:10]), "1234567890")
         self.assertEqual((keys[10][0], keys[10][1]), (0, 1))     # KBD_BACKSPACE
-        s = self.script("do digits", "press 0", "press 9", "press 8", "press 10", "press 2", "press 11")
+        self.assertEqual((len(keys), chr(keys[11][0])), (12, "."))   # W_CPkey_11, the IP address dot
+        s = self.script("do digits", "press 0", "press 9", "press 8", "press 10", "press 2", "press 12")
         self.assertEqual([x[1] for x in s[1:]], ["1|", "10|", "109|", "10|", "103|", "103|"])
         self.assertEqual(s[-1][0], EV_NONE)
+
+    def test_digits_field_takes_a_dot_only_when_asked(self):
+        """kbd_text.digits refuses the dot key's '.' unless kbd_text.dot is set too (an IP address)."""
+        typed = ("do digits", "press 0", "press 11", "press 1")
+        self.assertEqual(self.script(*typed, args=("--digits",))[-1][1], "12|")
+        self.assertEqual(self.script(*typed, args=("--digits", "--dot"))[-1][1], "1.2|")
 
     # ---- the phone pad's tabs ----
 

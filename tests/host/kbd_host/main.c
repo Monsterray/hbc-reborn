@@ -17,7 +17,8 @@
  *
  * OPTIONS: --dict FILE.zsd  --extra FILE.znd (up to 4)  --learned FILE
  *          --blocked  --keys  --max N  --cap BYTES  --max-chars N
- *          --no-learn  --multiline  --digits  --save FILE (learned words, at the end)
+ *          --no-learn  --multiline  --digits  --dot (with --digits: '.' too)
+ *          --save FILE (learned words, at the end)
  */
 
 #include <stdio.h>
@@ -51,7 +52,7 @@ typedef struct {
 	kbd_words extra[KBD_EXTRA_MAX];
 	kbd_learned learned;
 	kbd_lexicon lx;
-	int keys, max, learn, multiline, digits;
+	int keys, max, learn, multiline, digits, dot;
 	size_t cap, max_chars;
 	const char *save;
 } setup;
@@ -105,6 +106,8 @@ static int options(setup *s, int argc, char **argv, int i) {
 			s->multiline = 1;
 		} else if (!strcmp(o, "--digits")) {
 			s->digits = 1;
+		} else if (!strcmp(o, "--dot")) {
+			s->dot = 1;
 		} else {
 			fprintf(stderr, "unknown option %s\n", o);
 			exit(2);
@@ -201,6 +204,7 @@ static int script(setup *s) {
 	k.multiline = s->multiline;
 	k.text.max_chars = s->max_chars;
 	k.text.digits = s->digits;
+	k.text.dot = s->dot;
 	while (fgets(line, sizeof(line), stdin)) {
 		char cmd[32], arg[64];
 		unsigned long t = 0;
