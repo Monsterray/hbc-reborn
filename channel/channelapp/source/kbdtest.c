@@ -31,38 +31,28 @@
 // counted in the status ("feedback", by kind, and "rumbles"): the focus coming
 // to a button gives HBC's rumble pulse, as the Wii Menu's does, when the
 // console's rumble setting allows it ("rumble"). HBC plays no sounds.
+//
+// The keyboard's hosting (the files, the drawing, the input, the feedback) is
+// kbdhost.c's, shared with the keyboard playground (kbdplay.c).
 
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 
 #include <ogcsys.h>
-#include <ogc/machine/processor.h>
-#include <ogc/lwp_watchdog.h>
 
 #include "../config.h"
-#include "../../../sdk/kbdui/kbdui.h"
 #include "controls.h"
 #include "gfx.h"
 #include "view.h"
 #include "loader.h"
-#include "title.h"
+#include "kbdhost.h"
 #include "kbdtest.h"
 #include "kbdtest_widgets.h"
 
-#define ASH_PATH "sd:/wiimenu/keyboard/sofkeybd.ash"
-#define FONT_PATH "sd:/wiimenu/font/wbf1.brfna"
-#define DICT_DIR "sd:/wiimenu/keyboard/dict"
-// This Wii's files (%08lx: its console ID), and the learned words of HBCs
-// before them, shared by every Wii that used the card.
-#define LEARNED_FMT "sd:/wiimenu/keyboard/learned-%08lx.txt"
-#define MEMO_FMT "sd:/wiimenu/keyboard/memo-%08lx.bin"
-#define LEARNED_SHARED "sd:/wiimenu/keyboard/learned.txt"
-
 // The status (kbdtest_status_json) is asked for on the network thread. The
 // main thread writes it once a frame, after the input; the network thread
-// only copies it, so it never reads the keyboard while the main thread
-// changes or draws it.
+// only copies it (kbdhost_status_put and _get).
 #define STATUS_MAX 3072
 
 // The fields the test opens in turn, each a preset (the options of a Wii
@@ -86,19 +76,12 @@ static const kbdtest_field fields[] = {
 
 // What the test reads and runs, kept for as long as it is open.
 static struct {
-	kbdui_lexicon lex;      // the dictionaries of the console's group (lex.set)
-	kbdui_user user;        // this Wii's learned words and memo (the "wii" look's: each keyboard's, kbdui_memo_get)
-	kbdui_art art;
-	kbdui *ui;              // the "wii" look; NULL for the widgets
+	kbdhost h;              // the files, the dictionaries and the "wii" look (h.ui; NULL for the widgets)
 	int field;              // the "wii" look's field: an index in fields
 	kbdui_controls controls;   // the "wii" look's controls (HBCB c switches them)
 	char again[512];        // the text a field opens again with (HBCB c), "" for a new field
-	unsigned fb_count[KBDUI_FB_KINDS];   // the "wii" look's feedback since the test opened, by kind
-	unsigned rumbles;       // the pulses that feedback started
 	kbd k;                  // the widgets' keyboard
 	char text[512];
-	gfx_entity ent;         // the keyboard, drawn under HBC's view
-	gfx_queue_entry qe;
 } *kt;
 
 static char status[STATUS_MAX] = ",\"keyboard\":{\"open\":false}";
@@ -145,43 +128,7 @@ static void asks_clear(void) {
 	ask = ask_suspend = ask_controls = false;
 }
 
-static u32 now_ms(void) {
-	return (u32) ticks_to_millisecs(gettime());
-}
-
 // ---- Status for the PC ----
-
-// Dictionary d's name ("ENAM") when it has a word list on the card, else "".
-static const char *dict_name(int d) {
-	return d >= 0 && d < KBDUI_DICTS && kt->lex.set.lex[d] && kt->lex.set.lex[d]->dict ? kbdui_dict_name(d) : "";
-}
-
-// s as a JSON string's contents (quotes, backslashes and controls escaped).
-static int json_str(char *buf, int size, const char *s) {
-	int n = 0;
-
-	for (; *s && n + 7 < size; ++s) {
-		u8 c = (u8) *s;
-
-		if (c == '"' || c == '\\')
-			n += snprintf(buf + n, size - n, "\\%c", c);
-		else if (c < 0x20)
-			n += snprintf(buf + n, size - n, "\\u%04x", c);
-		else
-			buf[n++] = c;
-	}
-	buf[n < size ? n : size - 1] = 0;
-	return n;
-}
-
-// The status's "type": the open keyboard's base, "numeric" or "pin" (a
-// secret number pad) for the number pad, "normal" for the text keyboard.
-static const char *type_name(void) {
-	kbdui_options o;
-
-	kbdui_options_get(kt->ui, &o);
-	return o.base != KBDUI_BASE_NUMBER ? "normal" : o.secret ? "pin" : "numeric";
-}
 
 // The Wii look's own members: the field's preset, controls and hint,
 // suspended, the memo (the one the keyboard opened with, until it closes) and
@@ -191,169 +138,86 @@ static int status_wii_json(char *buf, int size) {
 	kbdui_memo m;
 	int n, i;
 
-	kbdui_memo_get(kt->ui, &m);
+	kbdui_memo_get(kt->h.ui, &m);
 	n = snprintf(buf, size, ",\"preset\":\"%s\",\"controls\":\"%s\",\"suspended\":%d,\"hint\":\"", kbdui_preset_name(p),
-				 kt->controls == KBDUI_CONTROLS_MENU ? "menu" : "kbdui", kbdui_suspended(kt->ui));
+				 kt->controls == KBDUI_CONTROLS_MENU ? "menu" : "kbdui", kbdui_suspended(kt->h.ui));
 	if (n < size)
-		n += json_str(buf + n, size - n, kbdui_hint(kt->ui));
+		n += kbdhost_json_str(buf + n, size - n, kbdui_hint(kt->h.ui));
 	if (n < size)
 		n += snprintf(buf + n, size - n,
 					  "\",\"memo\":{\"dictionary\":%d,\"predict\":%d,\"page\":%d,\"board\":%d,\"mode\":%d},"
 					  "\"memo_file\":\"%s\",\"feedback\":{",
-					  m.dictionary, m.predict, m.page, m.board, m.mode, kt->user.memo_path);
+					  m.dictionary, m.predict, m.page, m.board, m.mode, kt->h.user.memo_path);
 	// The feedback counted by kind since the test opened, the pulses it started, and the console's setting.
 	for (i = 0; i < KBDUI_FB_KINDS && n < size; ++i)
 		n += snprintf(buf + n, size - n, "%s\"%s\":%u", i ? "," : "", kbdui_feedback_name((kbdui_fb_kind) i),
-					  kt->fb_count[i]);
+					  kt->h.fb_count[i]);
 	if (n < size)
-		n += snprintf(buf + n, size - n, "},\"rumbles\":%u,\"rumble\":%s", kt->rumbles,
+		n += snprintf(buf + n, size - n, "},\"rumbles\":%u,\"rumble\":%s", kt->h.rumbles,
 					  view_rumble_enabled() ? "true" : "false");
 	return n < size ? n : size - 1;
 }
 
 // The keyboard's state as HBCS's "keyboard" member.
 static int status_json(char *buf, int size) {
-	const kbd *k = kt->ui ? kbdui_kbd(kt->ui) : &kt->k;
+	kbdui *ui = kt->h.ui;
+	const kbd *k = ui ? kbdui_kbd(ui) : &kt->k;
 	int n, i, run = 0, done = 0;
 
 	n = snprintf(buf, size, ",\"keyboard\":{\"open\":true,\"board\":%d,\"shift\":%d,\"caps\":%d,\"mode\":%d,\"page\":%d,"
 				 "\"predict\":%d,\"dictionary\":\"%s\",\"learned\":%d,\"learned_file\":\"%s\",\"cursor\":%u,\"text\":\"",
 				 k->board, k->shift, k->caps, k->mode, k->page,
-				 k->predict, dict_name(kt->ui ? kbdui_dictionary(kt->ui) : kt->lex.set.first),
-				 kt->user.learned.count, kt->user.learned_path, (unsigned) k->text.cursor);
+				 k->predict, kbdhost_dict_name(&kt->h, ui ? kbdui_dictionary(ui) : kt->h.lex.set.first),
+				 kt->h.user.learned.count, kt->h.user.learned_path, (unsigned) k->text.cursor);
 	if (n < size)
-		n += json_str(buf + n, size - n, k->text.buf);
+		n += kbdhost_json_str(buf + n, size - n, k->text.buf);
 	if (n < size)
 		n += snprintf(buf + n, size - n, "\",\"candidates\":[");
 	for (i = 0; i < k->cands && n < size; ++i) {
 		n += snprintf(buf + n, size - n, "%s\"", i ? "," : "");
 		if (n < size)
-			n += json_str(buf + n, size - n, k->cand[i].word);
+			n += kbdhost_json_str(buf + n, size - n, k->cand[i].word);
 		if (n < size)
 			n += snprintf(buf + n, size - n, "\"");
 	}
-	if (kt->ui)
-		kbdui_anims(kt->ui, &run, &done);
+	if (ui)
+		kbdui_anims(ui, &run, &done);
 	if (n < size)
 		n += snprintf(buf + n, size - n,
 					  "],\"look\":\"%s\",\"type\":\"%s\",\"anims\":%d,\"anims_done\":%d,\"modal\":%d,\"aspect\":\"%s\"",
-					  kt->ui ? "wii" : "widgets", kt->ui ? type_name() : "normal", run, done,
-					  kt->ui ? kbdui_modal(kt->ui) : -1,
+					  ui ? "wii" : "widgets", ui ? kbdhost_type_name(&kt->h) : "normal", run, done,
+					  ui ? kbdui_modal(ui) : -1,
 					  // the aspect the layouts were opened at (kbdui_art_load reads the console's)
-					  (kt->ui ? kt->art.aspect : lg_console_aspect()) == LG_ASPECT_16X9 ? "16:9" : "4:3");
-	if (kt->ui && n < size)
+					  (ui ? kt->h.art.aspect : lg_console_aspect()) == LG_ASPECT_16X9 ? "16:9" : "4:3");
+	if (ui && n < size)
 		n += status_wii_json(buf + n, size - n);
-	if (kt->ui && n < size) {
+	if (ui && n < size) {
 		kbdui_strip_info s;
 
 		// The candidate strip's line: the first and last candidates on it, the arrows, a scroll running.
-		if (!kbdui_strip(kt->ui, &s))
+		if (!kbdui_strip(ui, &s))
 			n += snprintf(buf + n, size - n,
 						  ",\"strip\":{\"count\":%d,\"first\":%d,\"last\":%d,\"whole\":%d,\"left\":%d,\"right\":%d,"
 						  "\"scrolling\":%d}", s.count, s.first, s.last, s.whole, s.left, s.right, s.scrolling);
 	}
-	if (kt->ui && n < size) {
-		kbdui_focus_info f;
-
-		if (!kbdui_focus(kt->ui, &f)) {
-			n += snprintf(buf + n, size - n, ",\"focus\":{\"name\":\"%s\",\"x\":%d,\"y\":%d,\"ch\":\"", f.name,
-						  (int) f.x, (int) f.y);
-			if (n < size)
-				n += json_str(buf + n, size - n, f.ch);
-			if (n < size)
-				n += snprintf(buf + n, size - n, "\"}");
-		}
-	}
+	if (ui && n < size)
+		n += kbdhost_focus_json(&kt->h, buf + n, size - n);
 	if (n < size)
 		n += snprintf(buf + n, size - n, "}");
 	return n < size ? n : size - 1;
 }
 
-// The status as the network thread will read it.
-static void status_set(const char *s, int n) {
-	u32 level;
-
-	_CPU_ISR_Disable(level);
-	memcpy(status, s, n);
-	status[n] = 0;
-	_CPU_ISR_Restore(level);
-}
-
 static void status_take(void) {
 	static char s[STATUS_MAX];
 
-	status_set(s, status_json(s, sizeof(s)));
+	kbdhost_status_put(status, sizeof(status), s, status_json(s, sizeof(s)));
 }
 
 int kbdtest_status_json(char *buf, int size) {
-	u32 level;
-	int n;
-
-	if (size <= 0)
-		return 0;
-	_CPU_ISR_Disable(level);
-	n = strlen(status);
-	if (n >= size)
-		n = size - 1;
-	memcpy(buf, status, n);
-	buf[n] = 0;
-	_CPU_ISR_Restore(level);
-	return n;
+	return kbdhost_status_get(status, buf, size);
 }
 
 // ---- The Wii Menu's look ----
-
-// The keyboard, drawn in HBC's frame in the rectangle of the entity: the
-// layouts' plane stretched over the whole picture, as the Wii Menu does.
-static void draw(void *ctx, const gfx_rect *r) {
-	lg_view v;
-
-	(void) ctx;
-	if (!kt || !kt->ui)
-		return;
-	v.x = r->x;
-	v.y = r->y;
-	v.w = r->w;
-	v.h = r->h;
-	v.z = r->z_far;
-	v.win_w = KBDUI_W;
-	v.win_h = KBDUI_H;
-	kbdui_draw(kt->ui, &v);
-	gfx_depth_fill(r);
-}
-
-// The pads as kbdui's buttons; 1 is the caller's (it closes the keyboard).
-static u32 buttons(u32 bd) {
-	static const struct {
-		u32 pad, in;
-	} map[] = { { PADS_A, KBDUI_IN_A }, { PADS_B, KBDUI_IN_B }, { PADS_PLUS, KBDUI_IN_PLUS },
-				{ PADS_MINUS, KBDUI_IN_MINUS }, { PADS_2, KBDUI_IN_TWO }, { PADS_UP, KBDUI_IN_UP },
-				{ PADS_DOWN, KBDUI_IN_DOWN }, { PADS_LEFT, KBDUI_IN_LEFT }, { PADS_RIGHT, KBDUI_IN_RIGHT } };
-	u32 in = 0;
-	size_t i;
-
-	for (i = 0; i < sizeof(map) / sizeof(map[0]); ++i)
-		if (bd & map[i].pad)
-			in |= map[i].in;
-	return in;
-}
-
-// What the keyboard reported since the last call (kbdui_feedback_next),
-// after a start, an update and a close: counted for the status, and HBC's own
-// pulse where the Wii Menu rumbles (the focus coming to a button), which keeps
-// to the console's rumble setting as HBC's buttons do. HBC has no sound
-// effects; an app plays the Wii Menu's sound for each kind here (sdk/kbdui's
-// README.md, Feedback).
-static void feedback(void) {
-	kbdui_feedback fb;
-
-	while (kbdui_feedback_next(kt->ui, &fb)) {
-		if ((unsigned) fb.kind < KBDUI_FB_KINDS)
-			kt->fb_count[fb.kind]++;
-		if (kbdui_feedback_rumbles(&fb) && view_rumble())
-			kt->rumbles++;
-	}
-}
 
 // How a field's keyboard went: closed by the user, or by the PC to open the
 // next field (HBCB k) or this one again under the other controls (HBCB c).
@@ -364,11 +228,9 @@ typedef enum { FIELD_DONE, FIELD_NEXT, FIELD_AGAIN } field_end;
 static field_end run_type(view *v) {
 	field_end end = FIELD_DONE;
 
-	while (kbdui_state(kt->ui) != KBDUI_HIDDEN_AFTER_DISAPPEAR) {
-		kbdui_input in = { 0 };
+	while (kbdui_state(kt->h.ui) != KBDUI_HIDDEN_AFTER_DISAPPEAR) {
+		kbdui_input in;
 		u32 bd, bh, bu;
-		s32 px, py;
-		f32 roll;
 
 		view_plot(v, 0, &bd, &bh, &bu);
 		loader_signal_threads();
@@ -377,39 +239,32 @@ static field_end run_type(view *v) {
 			break;
 		}
 		if (bd & PADS_1)
-			kbdui_close(kt->ui, 0);
+			kbdui_close(kt->h.ui, 0);
 		if (kbdtest_asked()) {
 			end = FIELD_NEXT;
-			kbdui_close(kt->ui, 0);
+			kbdui_close(kt->h.ui, 0);
 		}
 		if (controls_asked()) {
 			end = FIELD_AGAIN;
-			kbdui_close(kt->ui, 0);
+			kbdui_close(kt->h.ui, 0);
 		}
 		// As an app does while it shows a dialog of its own over the keyboard.
 		if (suspend_asked()) {
-			if (kbdui_suspended(kt->ui))
-				kbdui_resume(kt->ui);
+			if (kbdui_suspended(kt->h.ui))
+				kbdui_resume(kt->h.ui);
 			else
-				kbdui_suspend(kt->ui, 1);
+				kbdui_suspend(kt->h.ui, 1);
 		}
-		in.down = buttons(bd);
-		in.held = buttons(bh);   // A held on a strip arrow scrolls on
-		// The pointer in the layouts' units: the plane fills the picture.
-		if (controls_ir(&px, &py, &roll)) {
-			in.pointer = 1;
-			in.x = (px - view_width / 2.0f) * (KBDUI_W / view_width);
-			in.y = (py - view_height / 2.0f) * (KBDUI_H / 480.0f);
-		}
-		kbdui_update(kt->ui, &in, now_ms());
-		feedback();   // the update's, and a close's above
+		kbdhost_input(&in, bd, bh);
+		kbdui_update(kt->h.ui, &in, kbdhost_now_ms());
+		kbdhost_feedback(&kt->h);   // the update's, and a close's above
 		status_take();
 	}
 	if (end == FIELD_AGAIN) {
-		snprintf(kt->again, sizeof(kt->again), "%s", kbdui_text(kt->ui));
+		snprintf(kt->again, sizeof(kt->again), "%s", kbdui_text(kt->h.ui));
 		kt->controls = kt->controls == KBDUI_CONTROLS_MENU ? KBDUI_CONTROLS_KBDUI : KBDUI_CONTROLS_MENU;
 	}
-	kbdui_stop(kt->ui);
+	kbdui_stop(kt->h.ui);
 	return end;
 }
 
@@ -420,28 +275,22 @@ static bool run_wii(void) {
 
 	while (end != FIELD_DONE) {
 		kbdui_setting s = { .controls = kt->controls, .initial = kt->again, .hint = fields[kt->field].hint,
-							.dicts = &kt->lex.set, .memo = &kt->user.memo, .learned = &kt->user.learned };
+							.dicts = &kt->h.lex.set, .memo = &kt->h.user.memo, .learned = &kt->h.user.learned };
 
 		kbdui_preset_set(&s, fields[kt->field].preset);
 		if (fields[kt->field].saved_board)
 			s.opt.first = KBDUI_FIRST_SAVED;
 		asks_clear();   // a k, s or c sent while no keyboard was open does not act on this one
-		if (kbdui_start(kt->ui, &s, now_ms()) != KBDUI_OK)
+		if (kbdui_start(kt->h.ui, &s, kbdhost_now_ms()) != KBDUI_OK)
 			break;
-		feedback();   // its OPEN
+		kbdhost_feedback(&kt->h);   // its OPEN
 		if (!v) {
 			v = view_new(1, NULL, 0, 0, TEX_LAYER_DIALOGS, 0);   // HBC's frame: the keyboard is drawn under it
-			kt->ent.type = GFXE_DRAW;
-			kt->ent.draw.fn = draw;
-			kt->ent.draw.ctx = NULL;
-			kt->ent.w = view_width;
-			kt->ent.h = view_height;
-			gfx_qe_entity(&kt->qe, &kt->ent, 0, 0, -2, COL_DEFAULT);
-			view_set_under(&kt->qe);
+			kbdhost_under(&kt->h, true);
 		}
 		status_take();
 		end = run_type(v);
-		kbdui_memo_get(kt->ui, &kt->user.memo);   // what the user left, for the next keyboard (saved when the test closes)
+		kbdui_memo_get(kt->h.ui, &kt->h.user.memo);   // what the user left, for the next keyboard (saved when the test closes)
 		if (end == FIELD_NEXT) {
 			kt->field = (kt->field + 1) % FIELDS;
 			kt->again[0] = 0;
@@ -449,32 +298,9 @@ static bool run_wii(void) {
 	}
 	if (!v)
 		return false;
-	view_set_under(NULL);
+	kbdhost_under(&kt->h, false);
 	view_free(v);
 	return true;
-}
-
-static void drop_wii(void) {
-	if (kt->ui) {
-		kbdui_free(kt->ui);
-		kbdui_art_free(&kt->art);
-		kt->ui = NULL;
-	}
-}
-
-// ---- This Wii's files ----
-
-// This Wii's learned words and memo (kbdui_user: each written back only when
-// it changed). Without a learned file of its own, the shared one older HBCs
-// wrote: its words go to this Wii's file at the close (once; the shared file
-// stays for the other Wiis).
-static void files_load(void) {
-	unsigned long id = title_get_device_id();
-	char learned[64], memo[64];
-
-	snprintf(learned, sizeof(learned), LEARNED_FMT, id);
-	snprintf(memo, sizeof(memo), MEMO_FMT, id);
-	kbdui_user_load(&kt->user, learned, memo, LEARNED_SHARED);
 }
 
 // ---- The test ----
@@ -485,30 +311,26 @@ void show_keyboard_test(void) {
 	kt = calloc(1, sizeof(*kt));
 	if (!kt)
 		return;
-	files_load();
-	kbdui_lexicon_load(&kt->lex, DICT_DIR, &kt->user.learned);
-	if (kbdui_art_load(&kt->art, ASH_PATH, FONT_PATH) == KBDUI_OK && !(kt->ui = kbdui_new(&kt->art)))
-		kbdui_art_free(&kt->art);   // the art loaded, a layout did not open
+	kbdhost_load(&kt->h);   // this Wii's files, the dictionaries, and the art when it is on the card
 
 	view_show_logo(false);
 	view_show_avatar(false);
-	if (!kt->ui || !run_wii()) {
-		drop_wii();   // no art, or it did not start: HBC's own look
+	if (!kt->h.ui || !run_wii()) {
+		kbdhost_drop_ui(&kt->h);   // no art, or it did not start: HBC's own look
 		// The widgets have no dictionary dialog: the console's language's.
-		kbd_init(&kt->k, kt->text, sizeof(kt->text), "", kt->lex.set.lex[kt->lex.set.first]);
-		kt->k.learned = &kt->user.learned;
+		kbd_init(&kt->k, kt->text, sizeof(kt->text), "", kt->h.lex.set.lex[kt->h.lex.set.first]);
+		kt->k.learned = &kt->h.user.learned;
 		status_take();
-		kbdtest_widgets_run(&kt->k, dict_name(kt->lex.set.first), &kt->user.learned, status_take);
+		kbdtest_widgets_run(&kt->k, kbdhost_dict_name(&kt->h, kt->h.lex.set.first), &kt->h.user.learned,
+							status_take);
 	}
 	view_show_logo(true);
 	view_show_avatar(true);
 
-	kbdui_user_save(&kt->user);   // what changed: a word learned, the memo the Wii look left
+	kbdhost_free(&kt->h);   // what changed to the card (a word learned, the memo the Wii look left), then freed
 	asks_clear();   // what the PC asked of a keyboard that did not take it ends with the test
 	// Last: the PC sees the test closed once its files are on the card, and an HBCB k from then on opens it again.
-	status_set(closed, sizeof(closed) - 1);
-	drop_wii();
-	kbdui_lexicon_free(&kt->lex);
+	kbdhost_status_put(status, sizeof(status), closed, sizeof(closed) - 1);
 	free(kt);
 	kt = NULL;
 }

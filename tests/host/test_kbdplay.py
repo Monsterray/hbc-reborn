@@ -1,0 +1,222 @@
+"""The keyboard playground's fields (channel/channelapp/source/kbdplay_fields.c), on the PC: the table (a preset each,
+the secret fields with no sample, only the PIN masked inside its keyboard), what a box shows (a secret field's "****"
+once it holds text, and never its text), the keyboard's setting for a field (the preset with the field's limits and
+hint, a secret field opening empty), the text OK stores (cut whole characters), and the tabs' pages and the D-pad's
+moves between the boxes and the tabs. The playground itself is checked on a Wii with tests/wii/wii_kbdplay.py."""
+
+import os
+import pathlib
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+CC = os.environ.get("CC") or shutil.which("clang") or shutil.which("gcc") or shutil.which("cc")
+SOURCE = ROOT / "channel/channelapp/source"
+
+CHECK = r"""
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include "kbdplay_fields.h"
+
+static kp_texts t;
+
+static int field(const char *title) {
+    int f;
+    for (f = 0; f < kp_field_count; ++f)
+        if (!strcmp(kp_fields[f].title, title))
+            return f;
+    assert(!"no such field");
+    return -1;
+}
+
+static void table(void) {
+    int f, tab, n = 0, masked = 0;
+    assert(kp_field_count == 13);
+    for (tab = 0; tab < KP_TABS; ++tab) {
+        assert(kp_tab_names[tab][0]);
+        assert(kp_tab_count(tab) > 0);
+        n += kp_tab_count(tab);
+    }
+    assert(n == kp_field_count);   // every field on a tab
+    for (f = 0; f < kp_field_count; ++f) {
+        const kp_field *k = &kp_fields[f];
+        kbdui_options o;
+        assert(k->title[0]);
+        assert(kbdui_preset_name(k->preset)[0]);
+        assert(kbdui_preset_options(k->preset, &o) == KBDUI_OK);
+        assert(!k->secret || !k->sample);   // a secret field starts empty
+        assert(!k->hint || k->hint[0]);
+        masked += o.secret;
+        if (o.secret)
+            assert(!strcmp(k->title, "PIN") && k->secret);   // only the PIN is masked inside its keyboard
+    }
+    assert(masked == 1);
+    assert(kp_fields[field("Wireless key")].secret && kp_fields[field("Secret answer")].secret);
+}
+
+static void shown(void) {
+    int pin = field("PIN"), name = field("Wii name"), key = field("Wireless key");
+    kp_texts_init(&t);
+    assert(!strcmp(kp_shown(&t, name), "Wii"));
+    assert(!strcmp(kp_shown(&t, pin), ""));   // empty: nothing to hide
+    kp_store(&t, pin, "1234");
+    assert(!strcmp(kp_shown(&t, pin), KP_SECRET_SHOWN));
+    kp_store(&t, pin, "12");
+    assert(!strcmp(kp_shown(&t, pin), KP_SECRET_SHOWN));   // the same whatever its length
+    kp_store(&t, key, "a long key of many letters");
+    assert(!strcmp(kp_shown(&t, key), KP_SECRET_SHOWN));
+    kp_store(&t, name, "Den");
+    assert(!strcmp(kp_shown(&t, name), "Den"));
+    assert(!strcmp(kp_shown(&t, -1), "") && !strcmp(kp_shown(&t, kp_field_count), ""));
+}
+
+static void setting(void) {
+    kbdui_setting s;
+    int ip = field("IP address"), pin = field("PIN"), mii = field("Mii name"), wn = field("Wii Number");
+    int letter = field("Message Board letter");
+
+    kp_texts_init(&t);
+    memset(&s, 0, sizeof(s));
+    assert(kp_setting(&t, ip, &s) == KBDUI_OK);
+    assert(s.opt.base == KBDUI_BASE_NUMBER && s.opt.dot && s.opt.box == KBDUI_BOX_BIG);
+    assert(s.opt.limit == 15 && s.opt.rows == 1);
+    assert(!strcmp(s.initial, "192.168.1.10") && !strcmp(s.hint, "Enter your IP Address."));
+
+    memset(&s, 0, sizeof(s));
+    kp_store(&t, pin, "4321");
+    assert(kp_setting(&t, pin, &s) == KBDUI_OK);
+    assert(s.opt.secret && s.opt.limit == 4 && s.opt.base == KBDUI_BASE_NUMBER);
+    assert(!strcmp(s.initial, ""));   // a secret field opens empty
+    assert(!strcmp(s.hint, "Enter your PIN."));
+
+    memset(&s, 0, sizeof(s));
+    assert(kp_setting(&t, mii, &s) == KBDUI_OK);
+    assert(s.hint == NULL && s.opt.limit == 10 && s.opt.rows == 1 && !s.opt.secret);
+
+    memset(&s, 0, sizeof(s));
+    assert(kp_setting(&t, wn, &s) == KBDUI_OK);
+    assert(s.opt.separators && s.opt.limit == 16 && s.hint == NULL);
+
+    memset(&s, 0, sizeof(s));
+    assert(kp_setting(&t, letter, &s) == KBDUI_OK);
+    assert(s.opt.box == KBDUI_BOX_LETTER && s.opt.limit == 256 && s.opt.rows == 16 && s.opt.linefeed);
+    assert(strchr(s.initial, '\n'));   // the letter's sample has two lines
+
+    s.hint = "kept";
+    assert(kp_setting(&t, -1, &s) == KBDUI_E_UNSUPPORTED && !strcmp(s.hint, "kept"));
+    assert(kp_setting(&t, kp_field_count, &s) == KBDUI_E_UNSUPPORTED);
+}
+
+static void store(void) {
+    static char big[1200];
+    int f = field("Photo letter"), i;
+    size_t n;
+
+    for (i = 0; i < 599; ++i)
+        memcpy(big + 2 * i, "\xc3\xa9", 2);   // e acute, two bytes
+    big[1198] = 0;
+    kp_store(&t, f, big);
+    n = strlen(t.text[f]);
+    assert(n < KP_TEXT_BYTES && n % 2 == 0 && n >= KP_TEXT_BYTES - 2);   // whole characters only
+    assert(kp_length(t.text[f]) == (int) n / 2);
+    assert(kp_length("") == 0 && kp_length("abc") == 3 && kp_length("a\xc3\xa9\xe2\x82\xac") == 3);
+    kp_store(&t, -1, "x");   // out of range: nothing
+}
+
+static void pages(void) {
+    assert(kp_pages(KP_TAB_NAMES, 4) == 1);
+    assert(kp_pages(KP_TAB_TEXT, 4) == 2);
+    assert(kp_pages(KP_TAB_NUMBERS, 4) == 1);
+    assert(kp_pages(KP_TAB_TEXT, 1) == 6 && kp_pages(KP_TAB_TEXT, 0) == 1);
+    assert(kp_tab_field(KP_TAB_NAMES, 0) == field("Wii name"));
+    assert(kp_tab_field(KP_TAB_NUMBERS, 3) == field("PIN"));
+    assert(kp_tab_field(KP_TAB_NUMBERS, 4) == -1 && kp_tab_field(KP_TAB_NUMBERS, -1) == -1);
+}
+
+static void nav(void) {
+    kp_nav n = { .per_page = 4 };
+    int i;
+
+    kp_nav_open(&n, KP_TAB_TEXT);
+    assert(n.page == 0 && !n.on_tabs && n.at == 0 && kp_nav_field(&n) == field("Message Board letter"));
+    assert(kp_nav_boxes(&n) == 4);
+    for (i = 0; i < 3; ++i)
+        kp_nav_step(&n, KP_DOWN);
+    assert(!n.on_tabs && n.at == 3 && kp_nav_field(&n) == field("Network name (SSID)"));
+    kp_nav_step(&n, KP_DOWN);   // off the last box: the tabs, on the one shown
+    assert(n.on_tabs && n.at == KP_TAB_TEXT && kp_nav_field(&n) == -1);
+    kp_nav_step(&n, KP_DOWN);   // and round to the first box
+    assert(!n.on_tabs && n.at == 0);
+    kp_nav_step(&n, KP_UP);
+    assert(n.on_tabs && n.at == KP_TAB_TEXT);
+    kp_nav_step(&n, KP_UP);   // up from the tabs: the last box
+    assert(!n.on_tabs && n.at == 3);
+    kp_nav_step(&n, KP_RIGHT);   // the next page has two boxes: the focus on its last
+    assert(n.page == 1 && n.at == 1 && kp_nav_boxes(&n) == 2 && kp_nav_field(&n) == field("Secret answer"));
+    assert(kp_nav_slot_field(&n, 2) == -1);
+    kp_nav_step(&n, KP_RIGHT);   // round to the first page, the slot kept
+    assert(n.page == 0 && n.at == 1);
+    kp_nav_step(&n, KP_LEFT);
+    assert(n.page == 1 && n.at == 1);
+    kp_nav_step(&n, KP_DOWN);
+    kp_nav_step(&n, KP_RIGHT);   // on the tabs, Right goes to the next tab, which is not opened
+    assert(n.on_tabs && n.at == KP_TAB_NUMBERS && n.tab == KP_TAB_TEXT && n.page == 1);
+    kp_nav_step(&n, KP_RIGHT);
+    assert(n.at == KP_TAB_NAMES);
+    kp_nav_step(&n, KP_LEFT);
+    kp_nav_step(&n, KP_LEFT);
+    assert(n.at == KP_TAB_TEXT);
+    kp_nav_open(&n, KP_TAB_NUMBERS);
+    assert(n.tab == KP_TAB_NUMBERS && n.page == 0 && !n.on_tabs && n.at == 0);
+    kp_nav_step(&n, KP_LEFT);   // one page: Left and Right keep it
+    assert(n.page == 0 && n.at == 0);
+    kp_nav_open(&n, 99);
+    assert(n.tab == 0);
+}
+
+int main(void) {
+    table();
+    shown();
+    setting();
+    store();
+    pages();
+    nav();
+    puts("ok");
+    return 0;
+}
+"""
+
+
+@unittest.skipUnless(CC, "no C compiler")
+class KeyboardPlaygroundFieldsTest(unittest.TestCase):
+    def test_fields_masking_and_pages(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = pathlib.Path(tmp)
+            (tmp / "check.c").write_text(CHECK, newline="\n")
+            exe = tmp / ("check.exe" if os.name == "nt" else "check")
+            subprocess.run([CC, "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", str(SOURCE),
+                            str(tmp / "check.c"), str(SOURCE / "kbdplay_fields.c"),
+                            str(ROOT / "sdk/kbdui/ku_config.c"), "-o", str(exe)], check=True)
+            r = subprocess.run([str(exe)], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout.strip(), "ok")
+
+    def test_wired(self):
+        """HOME > HBC lists it, the PC's HBCB y opens it, HBCS carries its status, and hbc.py sends y."""
+        home = (SOURCE / "home.c").read_text(encoding="utf-8")
+        devnet = (SOURCE / "devnet.c").read_text(encoding="utf-8")
+        main = (SOURCE / "main.c").read_text(encoding="utf-8")
+        tool = (ROOT / "tools/hbc.py").read_text(encoding="utf-8")
+        self.assertIn('"Keyboard playground", NULL, pick, (void *) HOME_KBDPLAY', home)
+        self.assertIn("else if (buf[i] == 'y')\n\t\t\t\tkbdplay_ask();", devnet)
+        self.assertIn("kbdplay_status_json(buf + n, size - n)", devnet)
+        self.assertIn("if (kbdplay_asked()) {", main)
+        self.assertIn("case HOME_KBDPLAY:", main)
+        self.assertIn('b"udlrab12+-mpkscy"', tool)
+
+
+if __name__ == "__main__":
+    unittest.main()

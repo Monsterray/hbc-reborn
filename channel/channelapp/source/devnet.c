@@ -31,6 +31,7 @@
 #include "miipick.h"
 #include "miiplay.h"
 #include "kbdtest.h"
+#include "kbdplay.h"
 #include "dialogs.h"
 #include "controls.h"
 #include "tcp.h"
@@ -305,6 +306,7 @@ static s32 status_json(char *buf, size_t size) {
 	n = grow(n, size, miipick_status_json(buf + n, size - n));
 	n = grow(n, size, miiplay_status_json(buf + n, size - n));
 	n = grow(n, size, kbdtest_status_json(buf + n, size - n));
+	n = grow(n, size, kbdplay_status_json(buf + n, size - n));
 	n = grow(n, size, dialogs_options_json(buf + n, size - n));
 	_CPU_ISR_Disable(level);
 	n = grow(n, size, snprintf(buf + n, size - n, ",\"app_list\":{%s,\"slides\":%u,\"reloads\":%u}",
@@ -459,7 +461,8 @@ bool devnet_handle(s32 s, const u8 *hdr, u32 client_ip) {
 	// D-pad), a b 1 2 + -, m for A on the avatar (the Mii picker), p
 	// for the Mii playground, k for the keyboard test (its next field while
 	// it is open), s to suspend or resume its keyboard and c to switch its
-	// keyboard between kbdui's controls and the Wii Menu's.
+	// keyboard between kbdui's controls and the Wii Menu's; y opens the
+	// keyboard playground.
 	if (!memcmp(hdr, "HBCB", 4)) {
 		static const char keys[] = "udlrab12+-";
 		static const u32 pads[] = { PADS_UP, PADS_DOWN, PADS_LEFT, PADS_RIGHT, PADS_A,
@@ -485,6 +488,8 @@ bool devnet_handle(s32 s, const u8 *hdr, u32 client_ip) {
 				kbdtest_ask_suspend();
 			else if (buf[i] == 'c')
 				kbdtest_ask_controls();
+			else if (buf[i] == 'y')
+				kbdplay_ask();
 			else if (!k)
 				res = -EINVAL;
 			else if (!controls_queue_press(pads[k - keys]))

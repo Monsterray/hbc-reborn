@@ -30,6 +30,7 @@
 #include "miipick.h"
 #include "miiplay.h"
 #include "kbdtest.h"
+#include "kbdplay.h"
 #include "view.h"
 #include "bubbles.h"
 #include "dialogs.h"
@@ -649,6 +650,10 @@ void main_real(void) {
 				show_keyboard_test ();
 				break;
 
+			case HOME_KBDPLAY:
+				show_keyboard_playground (v_current);
+				break;
+
 			case HOME_NONE:
 				break;
 			}
@@ -702,6 +707,11 @@ void main_real(void) {
 			// The keyboard test, asked for by the PC (HBCB k).
 			if (kbdtest_asked()) {
 				show_keyboard_test();
+				continue;
+			}
+			// The keyboard playground, asked for by the PC (HBCB y).
+			if (kbdplay_asked()) {
+				show_keyboard_playground(v_current);
 				continue;
 			}
 
