@@ -26,6 +26,8 @@ const kp_field kp_fields[] = {
 	{ KP_TAB_TEXT, N_("Network name (SSID)"), KBDUI_PRESET_ONLY_QWERTY, 32, 2, N_("Enter your SSID."), "MyNetwork",
 	  false },
 	{ KP_TAB_TEXT, N_("Wireless key"), KBDUI_PRESET_ONLY_QWERTY, 64, 4, N_("Enter the key."), NULL, true },
+	{ KP_TAB_TEXT, N_("Proxy server"), KBDUI_PRESET_ONLY_QWERTY, 255, 16, N_("Enter the name of your proxy server."),
+	  "proxy.example.com", false },
 	{ KP_TAB_TEXT, N_("Secret answer"), KBDUI_PRESET_NORMAL_SIGN, 32, 2,
 	  N_("Enter the answer to your secret question."), NULL, true },
 	{ KP_TAB_NUMBERS, N_("Wii Number"), KBDUI_PRESET_WII_NUMBER, 16, 2, NULL, "1234567890123456", false },
@@ -70,7 +72,21 @@ int kp_setting(const kp_texts *t, int f, kbdui_setting *s) {
 		s->opt.rows = k->rows;
 	s->hint = k->hint;
 	s->initial = k->secret ? "" : t->text[f];
+	if (k->secret) {
+		// Nothing typed in a secret field is predicted from or taught to this Wii's learned words, whatever
+		// the preset says (kbdui's own secret option does the same, but only the PIN has it).
+		s->opt.predict = s->opt.dictionary = s->opt.learn = 0;
+		s->learned = NULL;
+	}
 	return KBDUI_OK;
+}
+
+kp_focus_shown kp_focus_show(int f, bool local) {
+	if (!field_ok(f))
+		return KP_FOCUS_NONE;
+	if (!kp_fields[f].secret)
+		return KP_FOCUS_ALL;
+	return local ? KP_FOCUS_NONE : KP_FOCUS_PLACE;
 }
 
 void kp_store(kp_texts *t, int f, const char *s) {

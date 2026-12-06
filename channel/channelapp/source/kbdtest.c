@@ -204,7 +204,7 @@ static int status_json(char *buf, int size) {
 						  "\"scrolling\":%d}", s.count, s.first, s.last, s.whole, s.left, s.right, s.scrolling);
 	}
 	if (ui && n < size)
-		n += kbdhost_focus_json(&kt->h, buf + n, size - n);
+		n += kbdhost_focus_json(&kt->h, buf + n, size - n, true);
 	if (n < size)
 		n += snprintf(buf + n, size - n, "}");
 	return n < size ? n : size - 1;

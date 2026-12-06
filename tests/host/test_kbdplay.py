@@ -1,8 +1,10 @@
 """The keyboard playground's fields (channel/channelapp/source/kbdplay_fields.c), on the PC: the table (a preset each,
 the secret fields with no sample, only the PIN masked inside its keyboard), what a box shows (a secret field's "****"
 once it holds text, and never its text), the keyboard's setting for a field (the preset with the field's limits and
-hint, a secret field opening empty), the text OK stores (cut whole characters), and the tabs' pages and the D-pad's
-moves between the boxes and the tabs. The playground itself is checked on a Wii with tests/wii/wii_kbdplay.py."""
+hint, a secret field opening empty and with prediction and learning off and no learned words), what the status may
+say of a field's focus (a secret field's never its character, and its key only until someone at the Wii uses the
+keyboard), the text OK stores (cut whole characters), and the tabs' pages and the D-pad's moves between the boxes
+and the tabs. The playground itself is checked on a Wii with tests/wii/wii_kbdplay.py."""
 
 import os
 import pathlib
@@ -34,7 +36,7 @@ static int field(const char *title) {
 
 static void table(void) {
     int f, tab, n = 0, masked = 0;
-    assert(kp_field_count == 13);
+    assert(kp_field_count == 14);
     for (tab = 0; tab < KP_TABS; ++tab) {
         assert(kp_tab_names[tab][0]);
         assert(kp_tab_count(tab) > 0);
@@ -105,9 +107,55 @@ static void setting(void) {
     assert(s.opt.box == KBDUI_BOX_LETTER && s.opt.limit == 256 && s.opt.rows == 16 && s.opt.linefeed);
     assert(strchr(s.initial, '\n'));   // the letter's sample has two lines
 
+    memset(&s, 0, sizeof(s));   // the survey's Proxy server: QWERTY alone, 255 / 16, its hint
+    assert(kp_setting(&t, field("Proxy server"), &s) == KBDUI_OK);
+    assert(s.opt.base == KBDUI_BASE_TEXT && s.opt.first == KBD_QWERTY && !s.opt.board_switch);
+    assert(s.opt.limit == 255 && s.opt.rows == 16 && !kp_fields[field("Proxy server")].secret);
+    assert(!strcmp(s.hint, "Enter the name of your proxy server.") && !strcmp(s.initial, "proxy.example.com"));
+    assert(kp_tab_field(KP_TAB_TEXT, 5) == field("Proxy server"));
+
     s.hint = "kept";
     assert(kp_setting(&t, -1, &s) == KBDUI_E_UNSUPPORTED && !strcmp(s.hint, "kept"));
     assert(kp_setting(&t, kp_field_count, &s) == KBDUI_E_UNSUPPORTED);
+}
+
+// A secret field teaches this Wii's learned words nothing: prediction and learning off and the caller's learned
+// words dropped, whatever its preset says; a field that is not secret keeps the caller's.
+static void secret_learns_nothing(void) {
+    static kbd_learned learned;
+    int f;
+
+    kp_texts_init(&t);
+    for (f = 0; f < kp_field_count; ++f) {
+        kbdui_setting s;
+        kbdui_options e;
+
+        memset(&s, 0, sizeof(s));
+        s.learned = &learned;
+        assert(kp_setting(&t, f, &s) == KBDUI_OK);
+        if (!kp_fields[f].secret) {
+            assert(s.learned == &learned);
+            continue;
+        }
+        assert(s.learned == NULL && !s.opt.predict && !s.opt.dictionary && !s.opt.learn);
+        assert(kbdui_options_effective(&s.opt, &e) == KBDUI_OK && !e.predict && !e.learn);
+    }
+}
+
+// The status's focus: a field that is not secret, all of it; a secret one, the key without its character while
+// only the PC has driven it, then nothing; a field out of range, nothing.
+static void focus_shown(void) {
+    int f;
+
+    for (f = 0; f < kp_field_count; ++f) {
+        if (kp_fields[f].secret) {
+            assert(kp_focus_show(f, false) == KP_FOCUS_PLACE);
+            assert(kp_focus_show(f, true) == KP_FOCUS_NONE);
+        } else {
+            assert(kp_focus_show(f, false) == KP_FOCUS_ALL && kp_focus_show(f, true) == KP_FOCUS_ALL);
+        }
+    }
+    assert(kp_focus_show(-1, false) == KP_FOCUS_NONE && kp_focus_show(kp_field_count, false) == KP_FOCUS_NONE);
 }
 
 static void store(void) {
@@ -130,7 +178,7 @@ static void pages(void) {
     assert(kp_pages(KP_TAB_NAMES, 4) == 1);
     assert(kp_pages(KP_TAB_TEXT, 4) == 2);
     assert(kp_pages(KP_TAB_NUMBERS, 4) == 1);
-    assert(kp_pages(KP_TAB_TEXT, 1) == 6 && kp_pages(KP_TAB_TEXT, 0) == 1);
+    assert(kp_pages(KP_TAB_TEXT, 1) == 7 && kp_pages(KP_TAB_TEXT, 0) == 1);
     assert(kp_tab_field(KP_TAB_NAMES, 0) == field("Wii name"));
     assert(kp_tab_field(KP_TAB_NUMBERS, 3) == field("PIN"));
     assert(kp_tab_field(KP_TAB_NUMBERS, 4) == -1 && kp_tab_field(KP_TAB_NUMBERS, -1) == -1);
@@ -154,13 +202,13 @@ static void nav(void) {
     assert(n.on_tabs && n.at == KP_TAB_TEXT);
     kp_nav_step(&n, KP_UP);   // up from the tabs: the last box
     assert(!n.on_tabs && n.at == 3);
-    kp_nav_step(&n, KP_RIGHT);   // the next page has two boxes: the focus on its last
-    assert(n.page == 1 && n.at == 1 && kp_nav_boxes(&n) == 2 && kp_nav_field(&n) == field("Secret answer"));
-    assert(kp_nav_slot_field(&n, 2) == -1);
+    kp_nav_step(&n, KP_RIGHT);   // the next page has three boxes: the focus on its last
+    assert(n.page == 1 && n.at == 2 && kp_nav_boxes(&n) == 3 && kp_nav_field(&n) == field("Secret answer"));
+    assert(kp_nav_slot_field(&n, 1) == field("Proxy server") && kp_nav_slot_field(&n, 3) == -1);
     kp_nav_step(&n, KP_RIGHT);   // round to the first page, the slot kept
-    assert(n.page == 0 && n.at == 1);
+    assert(n.page == 0 && n.at == 2);
     kp_nav_step(&n, KP_LEFT);
-    assert(n.page == 1 && n.at == 1);
+    assert(n.page == 1 && n.at == 2);
     kp_nav_step(&n, KP_DOWN);
     kp_nav_step(&n, KP_RIGHT);   // on the tabs, Right goes to the next tab, which is not opened
     assert(n.on_tabs && n.at == KP_TAB_NUMBERS && n.tab == KP_TAB_TEXT && n.page == 1);
@@ -181,6 +229,8 @@ int main(void) {
     table();
     shown();
     setting();
+    secret_learns_nothing();
+    focus_shown();
     store();
     pages();
     nav();

@@ -23,6 +23,7 @@ static int rumbling = 0;
 static u32 queued[QUEUED_MAX];
 static volatile u32 queued_head, queued_tail;
 static u32 queued_up;
+static bool local;
 
 void controls_init (void) {
 	int i;
@@ -191,6 +192,9 @@ void controls_scan (u32 *down, u32 *held, u32 *up) {
 	if(keyboard_key_down (KEYMAP_PRINT_SCREEN))
 		bd |= PADS_SCREENSHOT;
 
+	// Everything so far is at the Wii; the PC's press below is not.
+	local = (bd | bh) != 0 || pointer_owner >= 0;
+
 	// A press from the PC: down this frame, up the next.
 	if (queued_up) {
 		bu |= queued_up;
@@ -216,6 +220,10 @@ void controls_scan (u32 *down, u32 *held, u32 *up) {
 
 	if (up)
 		*up = bu;
+}
+
+bool controls_local(void) {
+	return local;
 }
 
 bool controls_queue_press(u32 buttons) {

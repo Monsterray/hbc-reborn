@@ -48,8 +48,9 @@ const char *kbdhost_dict_name(const kbdhost *h, int d);
 // The open keyboard's kind for a status: "numeric", "pin" (a secret number
 // pad) or "normal" (the text keyboard).
 const char *kbdhost_type_name(const kbdhost *h);
-// The open keyboard's focus as ,"focus":{"name","x","y","ch"}, or nothing.
-int kbdhost_focus_json(const kbdhost *h, char *buf, int size);
+// The open keyboard's focus as ,"focus":{"name","x","y","ch"} ("ch", the
+// key's character, only with ch), or nothing.
+int kbdhost_focus_json(const kbdhost *h, char *buf, int size, bool ch);
 // s as a JSON string's contents (quotes, backslashes and controls escaped).
 int kbdhost_json_str(char *buf, int size, const char *s);
 

@@ -12,7 +12,12 @@
 // page. Up and Down go along the boxes and the tabs. B, or 1, goes back to
 // the app list. The texts last while the playground is open; the keyboard's
 // own files (this Wii's learned words and memo) are kept as the keyboard
-// test keeps them (kbdhost.c).
+// test keeps them (kbdhost.c); a secret field teaches them nothing.
+//
+// The status (HBCS "kbdplay") never holds a secret field's text, and of its
+// open keyboard's focus never the key's character; the key itself only
+// while the PC alone has driven that keyboard (kp_focus_show), so a PC that
+// reads the status cannot follow someone typing a PIN or a key at the Wii.
 //
 // The fields are a table (kbdplay_fields.c): a field is one row there.
 
@@ -65,6 +70,7 @@ static struct {
 	view *v;                // the list
 	view *kv;               // the keyboard's frame: the keyboard is drawn under it
 	int field;              // the field whose keyboard is open, -1 for none
+	bool local;             // someone at the Wii has used that keyboard (controls_local): kp_focus_show
 	bool leaving;           // HBC is going: no more keyboards
 } *kp;
 
@@ -100,19 +106,24 @@ static int box_json(char *buf, int size, int f) {
 }
 
 // The keyboard open: its field, preset and kind, its text (a secret
-// field's only by its length) and focus.
+// field's only by its length) and focus (a secret field's as kp_focus_show
+// lets it: never its character, and nothing once someone at the Wii has
+// used the keyboard).
 static int keyboard_json(char *buf, int size) {
 	const kp_field *k;
 	const char *text;
+	kp_focus_shown fs;
 	int n;
 
 	if (kp->field < 0)
 		return snprintf(buf, size, ",\"keyboard\":{\"open\":false}");
 	k = &kp_fields[kp->field];
 	text = kbdui_text(kp->h.ui);
+	fs = kp_focus_show(kp->field, kp->local);
 	n = snprintf(buf, size, ",\"keyboard\":{\"open\":true,\"field\":\"%s\",\"preset\":\"%s\",\"type\":\"%s\","
-				 "\"board\":%d,\"length\":%d,\"text\":\"", k->title, kbdui_preset_name(k->preset),
-				 kbdhost_type_name(&kp->h), kbdui_kbd(kp->h.ui)->board, kp_length(text));
+				 "\"secret\":%s,\"board\":%d,\"length\":%d,\"text\":\"", k->title, kbdui_preset_name(k->preset),
+				 kbdhost_type_name(&kp->h), k->secret ? "true" : "false", kbdui_kbd(kp->h.ui)->board,
+				 kp_length(text));
 	if (n < size && !k->secret)
 		n += kbdhost_json_str(buf + n, size - n, text);
 	if (n < size)
@@ -121,8 +132,10 @@ static int keyboard_json(char *buf, int size) {
 		n += kbdhost_json_str(buf + n, size - n, kbdui_hint(kp->h.ui));
 	if (n < size)
 		n += snprintf(buf + n, size - n, "\"");
-	if (n < size)
-		n += kbdhost_focus_json(&kp->h, buf + n, size - n);
+	if (n < size && fs != KP_FOCUS_NONE)
+		n += kbdhost_focus_json(&kp->h, buf + n, size - n, fs == KP_FOCUS_ALL);
+	else if (n < size)
+		n += snprintf(buf + n, size - n, ",\"focus\":{\"hidden\":true}");
 	if (n < size)
 		n += snprintf(buf + n, size - n, "}");
 	return n < size ? n : size - 1;
@@ -245,6 +258,7 @@ static void edit(int f) {
 	if (kp_setting(&kp->texts, f, &s) != KBDUI_OK || kbdui_start(ui, &s, kbdhost_now_ms()) != KBDUI_OK)
 		return;
 	kp->field = f;
+	kp->local = controls_local();   // the frame whose A opened it: at the Wii, or the PC's
 	kbdhost_feedback(&kp->h);   // its OPEN
 	kbdhost_under(&kp->h, true);
 	status_take();
@@ -253,6 +267,7 @@ static void edit(int f) {
 		u32 bd, bh, bu;
 
 		view_plot(kp->kv, 0, &bd, &bh, &bu);
+		kp->local |= controls_local();   // before this frame's status
 		loader_signal_threads();
 		kbdplay_asked();   // the PC's y while the playground is open: dropped
 		if (main_exit_asked() || loader_handshaked()) {

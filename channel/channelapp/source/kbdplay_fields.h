@@ -19,12 +19,14 @@ typedef struct {
 	int tab;                // KP_TAB_*
 	const char *title;      // over its box
 	kbdui_preset preset;    // the keyboard: one of the Wii Menu's configs, or a caller's
-	unsigned limit, rows;   // the field's own limits, as the Menu's callers give them; 0: the preset's
+	unsigned limit, rows;   // the field's own limits, as the Menu's callers give them; 0: the preset's (if any)
 	const char *hint;       // in the keyboard's box while the text is empty (never in the playground's box); NULL: none
 	const char *sample;     // the text it starts with; NULL: empty
 	// The box shows KP_SECRET_SHOWN once the field holds text, and the
 	// keyboard opens empty, as Wii Settings shows a wireless key. Only the
 	// preset's own secret option masks the text inside the keyboard (the PIN).
+	// Nothing is predicted or learned (kp_setting), and the status keeps its
+	// text and focus to itself (kbdplay.c, kp_focus_show).
 	bool secret;
 } kp_field;
 
@@ -49,9 +51,23 @@ void kp_texts_init(kp_texts *t);
 const char *kp_shown(const kp_texts *t, int f);
 // The keyboard's setting for field f: the preset, the field's limits, its
 // hint, and its text to start from ("" for a secret field). The word
-// sources (dicts, memo, learned) and the controls are the caller's.
+// sources (dicts, memo, learned) and the controls are the caller's, but a
+// secret field turns prediction and learning off and drops s->learned, so
+// nothing typed there reaches this Wii's learned words.
 // KBDUI_OK, or KBDUI_E_UNSUPPORTED for a field or preset out of range.
 int kp_setting(const kp_texts *t, int f, kbdui_setting *s);
+
+// What the status may say of the focus on field f's open keyboard. A
+// secret field's focus would spell its text key by key to any PC that reads
+// HBCS while someone types (the key pane, its place and its character as
+// each is pressed), so it says no character ever, and the key and its place
+// (KP_FOCUS_PLACE) only while the PC alone has driven the keyboard: no
+// button of a Wii Remote, GameCube pad or USB keyboard and no pointer on
+// the screen since it opened (local false). That PC typed the text itself;
+// a bench test steers by it. Once anything local was used: nothing
+// (KP_FOCUS_NONE), for the rest of that keyboard. A field out of range: nothing.
+typedef enum { KP_FOCUS_ALL, KP_FOCUS_PLACE, KP_FOCUS_NONE } kp_focus_shown;
+kp_focus_shown kp_focus_show(int f, bool local);
 // The keyboard's OK: field f's text becomes s (cut to fit, at a character).
 void kp_store(kp_texts *t, int f, const char *s);
 // UTF-8 code points in s.

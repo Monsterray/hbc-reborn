@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """HOME > HBC > Keyboard playground on a Wii, as a queue job (lrwii: it writes nothing but the keyboard's own memo
 and learned files, as the keyboard test does): this tree's HBC (channel DOL) opens the playground (`hbc.py buttons
-y`) and checks its status ("kbdplay"): the Names tab on its first page, thirteen fields with their samples, the
+y`) and checks its status ("kbdplay"): the Names tab on its first page, fourteen fields with their samples, the
 secret ones (the PIN, the wireless key, the secret answer) empty, no keyboard open (playground.png). Then, through
 the status alone (each press only with the playground open, the keyboard open or closed as the step needs, and A only
 with the focus on the box, tab or key meant):
@@ -13,7 +13,9 @@ with the focus on the box, tab or key meant):
   "1234567890123457", OK keeps it; the IP address's: B three times, the dot key and a 5 make "192.168.1.5", OK;
 - the PIN: its keyboard opens empty with its hint, four digits typed and only their count in the status
   (playground_pin.png, masked); OK, and the box shows "****" with the digits nowhere in the status
-  (playground_numbers.png);
+  (playground_numbers.png). Every status taken while a secret field's keyboard is open (each step of the steering
+  too) has no text and no focus character: the key the focus is on, which the steering needs, is there only because
+  this PC alone drives the keyboard (kbdplay_fields.h, kp_focus_show);
 - B goes back to the app list.
 
 The pictures come from HBC's own screen grab (`hbc.py screen`), in the run folder."""
@@ -35,6 +37,7 @@ CANCEL_BUTTON, CANCEL_XY = "P_BT_cancel", (-195, 185)   # the toolbar's Quit (te
 DOT_KEY, DOT_XY = "W_CPkey_11", (123, 118)              # the number pad's '.', right of the 0
 PIN = "1357"
 STEER_STEPS = 40
+SECRET = {"statuses": 0, "leaks": []}   # every status with a secret field's keyboard open, and what any of them leaked
 
 
 class Stop(SystemExit):
@@ -44,11 +47,24 @@ class Stop(SystemExit):
 def play(wii):
     """HBCS's "kbdplay". One retry after a transient network error; a second failure raises."""
     try:
-        return hbc.status(wii).get("kbdplay", {})
+        p = hbc.status(wii).get("kbdplay", {})
     except (OSError, hbc.HBCError) as exc:
         print(f"status failed ({exc!r}), retrying once", flush=True)
         time.sleep(2)
-        return hbc.status(wii).get("kbdplay", {})
+        p = hbc.status(wii).get("kbdplay", {})
+    secret_check(p)
+    return p
+
+
+def secret_check(p):
+    """A secret field's open keyboard: no text and no focus character in the status (counted, leaks kept)."""
+    k = p.get("keyboard", {})
+    if k.get("open") is not True or k.get("secret") is not True:
+        return
+    SECRET["statuses"] += 1
+    f = k.get("focus", {})
+    if k.get("text") or "ch" in f:
+        SECRET["leaks"].append(f"{k.get('field')}: text {k.get('text')!r}, focus {f}")
 
 
 def send(wii, keys, keyboard, focus=None):
@@ -219,10 +235,15 @@ def numbers(wii, out, check):
     close(wii, check, "IP address", OK_BUTTON, OK_XY, "192.168.1.5")
 
     k = open_box(wii, check, "PIN")
-    check((k.get("type"), k.get("length"), k.get("text"), k.get("hint")) == ("pin", 0, "", "Enter your PIN."),
+    check((k.get("type"), k.get("secret"), k.get("length"), k.get("text"), k.get("hint")) ==
+          ("pin", True, 0, "", "Enter your PIN."),
           f"the PIN opens empty with its hint ({k.get('type')}, {k.get('length')}, {k.get('hint')!r})")
+    seen = SECRET["statuses"]
     for d in PIN:
         check(tap(wii, DIGIT_PANE[int(d)], DIGIT_XY[int(d)]), f"steered to {d}")
+    check(SECRET["statuses"] - seen >= 2 * len(PIN) and not SECRET["leaks"],
+          f"no status while typing the PIN ({SECRET['statuses'] - seen}) has a focus character or text "
+          f"({SECRET['leaks'][:3]})")
     p = play(wii)
     k = p.get("keyboard", {})
     check(k.get("length") == 4 and k.get("text") == "", f"4 digits, only their count in the status ({k})")
@@ -256,8 +277,8 @@ def main():
     check(p.get("open") is True, "HBCB y opens the playground")
     if p.get("open") is not True:
         raise SystemExit(1)   # no art on the card: HBC shows a message that closes by itself
-    check((p.get("tab"), p.get("page"), len(p.get("fields", []))) == ("Names", 0, 13),
-          f"the Names tab's first page, 13 fields ({p.get('tab')}, {p.get('page')}, {len(p.get('fields', []))})")
+    check((p.get("tab"), p.get("page"), len(p.get("fields", []))) == ("Names", 0, 14),
+          f"the Names tab's first page, 14 fields ({p.get('tab')}, {p.get('page')}, {len(p.get('fields', []))})")
     check(p.get("focus") == {"on": "box", "name": "Wii name"}, f"the focus on the first box ({p.get('focus')})")
     check(p.get("keyboard", {}).get("open") is False, "no keyboard open")
     shown = {f.get("title"): f.get("shown") for f in p.get("fields", [])}
@@ -274,6 +295,7 @@ def main():
     except Stop:
         failed.append("stopped")
     back(wii)   # left open by a failed step: HBC goes back to its app list
+    check(not SECRET["leaks"], f"no status of a secret field's keyboard leaked ({len(SECRET['leaks'])} did)")
     for f in failed:
         print("FAIL", f)
     if failed:

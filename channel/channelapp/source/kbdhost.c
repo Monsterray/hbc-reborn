@@ -154,7 +154,7 @@ const char *kbdhost_type_name(const kbdhost *h) {
 	return o.base != KBDUI_BASE_NUMBER ? "normal" : o.secret ? "pin" : "numeric";
 }
 
-int kbdhost_focus_json(const kbdhost *h, char *buf, int size) {
+int kbdhost_focus_json(const kbdhost *h, char *buf, int size, bool ch) {
 	kbdui_focus_info f;
 	int n;
 
@@ -163,11 +163,15 @@ int kbdhost_focus_json(const kbdhost *h, char *buf, int size) {
 			buf[0] = 0;
 		return 0;
 	}
-	n = snprintf(buf, size, ",\"focus\":{\"name\":\"%s\",\"x\":%d,\"y\":%d,\"ch\":\"", f.name, (int) f.x, (int) f.y);
-	if (n < size)
+	n = snprintf(buf, size, ",\"focus\":{\"name\":\"%s\",\"x\":%d,\"y\":%d", f.name, (int) f.x, (int) f.y);
+	if (ch && n < size)
+		n += snprintf(buf + n, size - n, ",\"ch\":\"");
+	if (ch && n < size)
 		n += kbdhost_json_str(buf + n, size - n, f.ch);
+	if (ch && n < size)
+		n += snprintf(buf + n, size - n, "\"");
 	if (n < size)
-		n += snprintf(buf + n, size - n, "\"}");
+		n += snprintf(buf + n, size - n, "}");
 	return n < size ? n : size - 1;
 }
 
