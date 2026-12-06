@@ -51,10 +51,12 @@ REAL = unittest.skipUnless(MENU_U8 and os.path.exists(MENU_U8), "LYTGX_MENU_U8 n
 
 # The library's pure files: everything but ku_gx.c and ku_files.c (libogc).
 PURE = ["ku_core", "ku_controls", "ku_config", "ku_memo", "ku_anim", "ku_focus", "ku_place", "ku_bg", "ku_textbox", "ku_qwerty", "ku_phone",
-        "ku_symbols", "ku_strip", "ku_toolbar", "ku_numbox", "ku_dict", "ku_feedback", "ku_user"]
+        "ku_symbols", "ku_strip", "ku_toolbar", "ku_bigbox", "ku_dict", "ku_feedback", "ku_user"]
 LAYOUTS = ["fs_VK_bg_a", "fs_VK_textBox_a", "fs_VK_ascii_keytop_a", "fs_VK_cellPhone_a", "fs_signWindow_a",
            "fs_VK_predictInput_a", "fs_VK_toolbar_a", "fs_prdicSelWidw_a", "fs_VK_textBox_b"]
-PART_TEXTBOX, PART_QWERTY, PART_SYMBOLS, PART_TOOLBAR, PART_DICT, PART_NUMBOX = 1, 2, 4, 6, 7, 8   # KBDUI_PART_*
+PART_TEXTBOX, PART_QWERTY, PART_PHONE, PART_SYMBOLS, PART_STRIP, PART_TOOLBAR, PART_DICT, PART_BIGBOX = \
+    1, 2, 3, 4, 5, 6, 7, 8   # KBDUI_PART_*
+PART_BG = 0
 
 # The dictionaries (KBDUI_DICT_*): the US group's three, then the EU group's six; their toggles in
 # fs_prdicSelWidw_a and what the toggles say.
@@ -73,12 +75,22 @@ ENG_XY, REAL_ENG_XY = (-200, 150), (-187, 130)
 # three columns, the 0 under the 8, backspace right of the 3; the toolbar's Quit and OK.
 DIGIT_XY = {d: (-109 + 116 * ((d - 1) % 3), -41 + 53 * ((d - 1) // 3)) for d in range(1, 10)}
 DIGIT_XY[0] = (7, 118)
+DOT_XY = (123, 118)                               # W_CPkey_11, right of the 0 (status units, y down)
+DOT_FILE_XY = (float(DOT_XY[0]), -float(DOT_XY[1]))
 DELETE_XY, QUIT_XY, OK_XY = (264, -41), (-195, 185), (198, 185)
 DIGIT_PANE = {d: f"W_CPkey_{d - 1:02d}" for d in range(1, 10)}
 DIGIT_PANE[0] = "W_CPkey_10"
-TYPES = {"letter": 0, "normal": 1, "numeric": 2, "pin": 3}
-PRESETS = {"text": 0, "mii_name": 1, "wii_number": 2, "pin": 3}   # KBDUI_PRESET_*
-RULE_NO_PREDICT, RULE_NO_LEARN, RULE_SECRET = 1, 2, 4               # KBDUI_RULE_*
+# KBDUI_PRESET_*, in order: the Wii Menu's 14 configs, then kbdui's own.
+PRESET_NAMES = ["default", "letter", "photo_letter", "numeric", "normal", "normal_sign", "big", "only_qwerty",
+                "only_qwerty_big", "numeric_dot", "numeric_dot_big", "big_sign", "wii_number", "predict", "mii_name",
+                "pin"]
+PRESETS = {name: i for i, name in enumerate(PRESET_NAMES)}
+# The presets the tests start most: a full text keyboard with prediction (the Menu's PREDICT_WITHOUT_LINEFEED,
+# kbdui 0.7's TEXT, which "normal" stood for before kbdui 0.8), a letter, and the number pads.
+TYPES = {"letter": PRESETS["letter"], "normal": PRESETS["predict"], "numeric": PRESETS["numeric"],
+         "pin": PRESETS["pin"], "numeric_dot": PRESETS["numeric_dot"], "wii_number": PRESETS["wii_number"],
+         "big": PRESETS["big"]}
+BOX_NORMAL, BOX_BIG, BOX_LETTER, BOX_PHOTO_LETTER = 0, 1, 2, 3   # kbdui_box
 QWERTY, SYMBOLS, PHONE, DIGITS = 0, 1, 2, 3                         # kbd_board
 # The small layouts' keys (status units, y down): w right of the first focus q, the toolbar's OK.
 SMALL_W, SMALL_OK = "p:0:0", "p:20:185"
@@ -106,13 +118,19 @@ ITEM_RE = re.compile(r"^item (\S+) (\S+) (-?\d+) (\d) (\S+) (\S+) (\S+) (\S+) (\
                      r"(-?\d+),(-?\d+),(-?\d+),(-?\d+) clip (\S+) (\S+) (\S+) (\S+) \"(.*)\"$")
 
 
+def text_pane(font_w, font_h):
+    """A txt1 pane's body with no text of its own, centred, at a font size of font_w x font_h."""
+    return struct.pack(">HHHHBBxxI", 0, 0, 0, 0, 4, 1, 116) + struct.pack(">IIffff", 0, 0, font_w, font_h, 0.0, 0.0)
+
+
 def layout(panes):
-    """A layout of null panes under the root: [(name, (x, y) in file units, y up, (w, h))]; a bnd1 for B_ names."""
+    """A layout of null panes under the root: [(name, (x, y) in file units, y up, (w, h))]; a bnd1 for B_ names,
+    and a text pane for an entry with a font size after the size: (name, at, size, font_w, font_h)."""
     secs = [b"lyt1" + struct.pack(">IB3xff", 20, 1, 608.0, 456.0), test_wiifmt.pane(b"pan1", "RootPane"),
             b"pas1" + struct.pack(">I", 8)]
-    for name, at, size in panes:
-        tag = b"bnd1" if name.startswith("B_") else b"pan1"
-        secs.append(test_wiifmt.pane(tag, name, at=at, size=size))
+    for name, at, size, *text in panes:
+        tag = b"bnd1" if name.startswith("B_") else b"txt1" if text else b"pan1"
+        secs.append(test_wiifmt.pane(tag, name, text_pane(*text) if text else b"", at=at, size=size))
     secs.append(b"pae1" + struct.pack(">I", 8))
     out = b"RLYT" + struct.pack(">HHIHH", 0xFEFF, 8, 0, 16, len(secs)) + b"".join(secs)
     return out[:8] + struct.pack(">I", len(out)) + out[12:]
@@ -130,6 +148,8 @@ def small_keyboard():
     keys.append(("B_key_13", (200.0, 0.0), (36.0, 36.0)))
     # The Eng button, down at the left, away from the grid's D-pad walks.
     keys += [("W_USEU_prdc_lang", (ENG_XY[0], -ENG_XY[1]), (60.0, 30.0)), ("T_USEU_prdc_lang", (0.0, 0.0), (10.0, 10.0))]
+    # Enter, down at the right, as far from the grid.
+    keys.append(("P_key_LF", (-ENG_XY[0], -ENG_XY[1]), (60.0, 30.0)))
     files["arc/blyt/fs_VK_ascii_keytop_a.brlyt"] = layout(keys)
     # The dictionary dialog: the title, both groups' toggles where the real file has them (file units, y up), each
     # with its B_ pane and caption, and the group panes.
@@ -146,10 +166,13 @@ def small_keyboard():
     pad = [(f"W_CPkey_{i:02d}", (x, -y), (116.0, 54.0)) for i, (x, y) in
            enumerate(DIGIT_XY[d] for d in (1, 2, 3, 4, 5, 6, 7, 8, 9))]
     pad += [("W_CPkey_10", (7.0, -118.0), (116.0, 54.0)), ("W_CPkey_DELETE", (264.0, 41.0), (116.0, 54.0))]
+    # The dot key right of the 0 (shown only for a field with the dot option).
+    pad += [("W_CPkey_11", DOT_FILE_XY, (116.0, 54.0))]
     pad += [(f"T_CPkey_{i:02d}", (0.0, 0.0), (10.0, 10.0)) for i in range(12)]
     files["arc/blyt/fs_VK_cellPhone_a.brlyt"] = layout(pad)
     files["arc/blyt/fs_VK_textBox_b.brlyt"] = layout([("N_TextBox", (0.0, 180.0), (8.0, 8.0)),
-                                                      ("T_2l_TextBox", (0.0, 126.0), (472.0, 60.0))])
+                                                      ("T_2l_TextBox", (0.0, 126.0), (472.0, 60.0), 47.0, 57.0),
+                                                      ("N_separateBarAll", (0.0, 126.0), (8.0, 8.0))])
     files["arc/blyt/fs_VK_toolbar_a.brlyt"] = layout([("P_BT_cancel", (-60.0, -185.0), (60.0, 52.0)),
                                                       ("T_BT_cancel", (-60.0, -185.0), (60.0, 30.0)),
                                                       ("P_BT_confirm", (20.0, -185.0), (60.0, 52.0)),
@@ -229,20 +252,106 @@ class KbduiTest(unittest.TestCase):
 
     # ---- configs and the animation table ----
 
-    def test_configs(self):
-        rows = {int(r.split()[0]): r.split()[1:] for r in self.host("config").splitlines()}
-        letter, normal, numeric, pin = (rows[TYPES[t]] for t in ("letter", "normal", "numeric", "pin"))
-        eight = (1 << 8) - 1   # bg, text box, QWERTY, phone, symbols, strip, toolbar, the dictionary dialog
-        self.assertEqual(int(letter[0], 16), eight)
-        self.assertEqual(int(numeric[0], 16) & (1 << PART_DICT), 0, "the number entry has no Eng button")
-        self.assertEqual(int(letter[1], 16), 0b111)   # QWERTY, symbols, phone
-        self.assertEqual((letter[3], normal[3]), ("1", "0"), "a letter types line feeds; a normal field's Enter is OK")
-        self.assertEqual(letter[7], "1", "the board switch")
-        self.assertEqual((letter[8], normal[8], numeric[8], pin[8]), ("1", "0", "0", "0"),
-                         "the Menu's Right types a space at the end of a letter only")
-        self.assertEqual(int(numeric[0], 16) & (1 << 8), 1 << 8, "the number box")
-        self.assertEqual((numeric[1], numeric[2], numeric[4]), ("8", "3", "1"), "digits only, on the digits board")
-        self.assertEqual((numeric[5], pin[5], pin[6], pin[7]), ("0", "1", "1", "0"), "the PIN is secret, one row")
+    @staticmethod
+    def options_of(words):
+        """kbdui_host's "KEY=VAL ..." words as a dict of ints (cancel stays a string)."""
+        return {k: (v if k == "cancel" else int(v, 16) if k in ("parts", "boards") else int(v))
+                for k, v in (w.split("=", 1) for w in words)}
+
+    def presets(self):
+        """Every preset's effective options and config (kbdui_host presets): {name: (menu, options)}."""
+        out = {}
+        for line in self.host("presets").splitlines():
+            _, name, menu, *words = line.split()
+            out[name] = (menu, self.options_of(words))
+        return out
+
+    # The Wii Menu's configs, one row each of the table of every member each sets (the keyboard research's
+    # big_text_and_configs_2026-11-30.md, section 3): the box (a, b, the letter boxes), QWERTY first (1) or the
+    # number pad (0), the board switch, the Cancel caption, line feed, the dictionary and symbols buttons, the
+    # strip, the dot key, word wrap (US/EU), Right types a space, the separator bars, and the limits it sets.
+    MENU_CONFIGS = {
+        #                 Menu name                                    box first sw cancel LF dict sym strip dot wrap right bars limit rows
+        "default": ("DEFAULT", BOX_NORMAL, 1, 1, "Quit", 1, 1, 1, 1, 0, 1, 0, 0, 0, 0),
+        "letter": ("LETTER", BOX_LETTER, -1, 1, "Back", 1, 1, 1, 1, 0, 1, 1, 0, 256, 16),
+        "photo_letter": ("PHOTO_LETTER", BOX_PHOTO_LETTER, -1, 1, "Back", 1, 1, 1, 1, 0, 1, 1, 0, 256, 16),
+        "numeric": ("NUMERIC", BOX_BIG, 0, 0, "Quit", 0, 0, 0, 0, 0, 0, 0, 0, 0, 1),
+        "normal": ("NORMAL_WITHOUT_LINEFEED", BOX_NORMAL, 1, 1, "Quit", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+        "normal_sign": ("NORMAL_WITHOUT_LINEFEED_WITH_SIGN", BOX_NORMAL, 1, 1, "Quit", 0, 0, 1, 0, 0, 0, 0, 0, 0, 0),
+        "big": ("NORMAL_BIGTEXT_WITHOUT_LINEFEED", BOX_BIG, 1, 1, "Quit", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+        "only_qwerty": ("ONLY_QWERTY_WITHOUT_LINEFEED_AND_SIGN", BOX_NORMAL, 1, 0, "Quit", 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                        0),
+        "only_qwerty_big": ("ONLY_QWERTY_BIGTEXT_WITHOUT_LINEFEED_AND_SIGN", BOX_BIG, 1, 0, "Quit", 0, 0, 0, 0, 0, 0, 0,
+                            0, 0, 0),
+        "numeric_dot": ("NUMERIC_WITH_DOT", BOX_BIG, 0, 0, "Quit", 0, 0, 0, 0, 1, 0, 0, 0, 0, 1),
+        "numeric_dot_big": ("NUMERIC_BIGTEXT_WITH_DOT", BOX_BIG, 0, 0, "Quit", 0, 0, 0, 0, 1, 0, 0, 0, 0, 1),
+        "big_sign": ("NORMAL_BIGTEXT_WITHOUT_LINEFEED_WITH_SIGN", BOX_BIG, 1, 1, "Quit", 0, 0, 1, 0, 0, 0, 0, 0, 0, 0),
+        "wii_number": ("NUMERIC_WITH_SEPERATOR", BOX_BIG, 0, 0, "Quit", 0, 0, 0, 0, 0, 0, 0, 1, 16, 1),
+        "predict": ("PREDICT_WITHOUT_LINEFEED", BOX_NORMAL, 1, 1, "Quit", 0, 1, 1, 1, 0, 1, 0, 0, 0, 0),
+    }
+
+    def test_presets_mirror_the_menus_configs(self):
+        """Each of the Wii Menu's 14 configs is a preset whose options are that config's row: one check per row."""
+        got = self.presets()
+        self.assertEqual(list(got), PRESET_NAMES, "the presets, in KBDUI_PRESET_* order")
+        for name, (menu, box, qwerty, switch, cancel, lf, dic, sym, strip, dot, wrap, right, bars, limit, rows) in \
+                self.MENU_CONFIGS.items():
+            with self.subTest(preset=name):
+                m, o = got[name]
+                self.assertEqual(m, menu)
+                # QWERTY first: the text base on QWERTY (1), or on the board the user left (-1, the letters'
+                # reflectSaveData); 0: the number pad, on the digits board alone.
+                first = {1: (0, QWERTY), -1: (0, -1), 0: (1, DIGITS)}[qwerty]
+                self.assertEqual((o["base"], o["first"]), first)
+                self.assertEqual((o["box"], o["switch"], o["cancel"], o["linefeed"]), (box, switch, cancel, lf))
+                self.assertEqual((o["dict"], o["symbols"], o["predict"], o["dot"], o["wrap"], o["right"], o["bars"]),
+                                 (dic, sym, strip, dot, wrap, right, bars))
+                self.assertEqual((o["limit"], o["rows"]), (limit, rows))
+                # The config: the box's part, the number pad's digits board alone, the strip and Eng with prediction.
+                self.assertEqual(o["parts"] >> PART_BIGBOX & 1, int(box == BOX_BIG))
+                self.assertEqual(o["parts"] >> PART_TEXTBOX & 1, int(box != BOX_BIG))
+                self.assertEqual((o["parts"] >> PART_STRIP & 1, o["parts"] >> PART_DICT & 1), (strip, dic))
+                self.assertEqual(o["parts"] >> PART_SYMBOLS & 1, sym)
+                boards = 1 << DIGITS if qwerty == 0 else \
+                    1 << QWERTY | (1 << PHONE if switch else 0) | (1 << SYMBOLS if sym else 0)
+                self.assertEqual((o["boards"], o["digits"], o["saved"]), (boards, int(qwerty == 0), int(qwerty == -1)))
+
+    def test_presets_of_our_own(self):
+        """kbdui's own: a Mii's name (the symbols, no prediction, 10 characters on one line) and the parental PIN
+        (NUMERIC, secret, 4 digits); neither names a Menu config."""
+        got = self.presets()
+        menu, mii = got["mii_name"]
+        self.assertEqual((menu, mii["base"], mii["symbols"], mii["predict"], mii["limit"], mii["rows"]),
+                         ("-", 0, 1, 0, 10, 1))
+        menu, pin = got["pin"]
+        self.assertEqual((menu, pin["base"], pin["box"], pin["secret"], pin["predict"], pin["limit"], pin["rows"]),
+                         ("-", 1, BOX_BIG, 1, 0, 4, 1))
+
+    def test_options_override_a_preset(self):
+        """A caller's change after the preset wins where it means something, and the effective options drop what
+        the base or the other options rule out: a number pad has no other board nor prediction; the dot only on a
+        number pad; the bars only in the big box; one row turns wrap off; a secret field predicts nothing; the saved
+        board only with the board switch."""
+        def opts(preset, *kv):
+            words = self.host("options", PRESETS[preset], *kv).split()
+            self.assertEqual(words[0], "options")
+            return self.options_of(words[1:])
+        self.assertEqual(opts("predict", "learn=0")["learn"], 0)
+        self.assertEqual(opts("predict", "linefeed=1")["linefeed"], 1)
+        self.assertEqual(opts("predict", "limit=12", "rows=1")["wrap"], 0, "one row: no wrap")
+        self.assertEqual(opts("numeric", "dot=1")["dot"], 1)
+        self.assertEqual(opts("predict", "dot=1")["dot"], 0, "the dot key is the number pad's")
+        self.assertEqual(opts("numeric", "switch=1", "predict=1", "first=0")["switch"], 0, "a number pad, alone")
+        self.assertEqual(opts("numeric", "switch=1", "predict=1", "first=0")["first"], DIGITS)
+        self.assertEqual(opts("predict", "bars=1")["bars"], 0, "the bars are the big box's")
+        self.assertEqual(opts("predict", "box=1", "bars=1")["bars"], 1)
+        s = opts("predict", "secret=1")
+        self.assertEqual((s["predict"], s["dict"], s["learn"], s["parts"] >> PART_STRIP & 1), (0, 0, 0, 0))
+        self.assertEqual(opts("only_qwerty", "first=-1")["first"], QWERTY, "no switch: nothing saved to open on")
+        self.assertEqual(opts("predict", "first=-1")["saved"], 1)
+        self.assertEqual(opts("predict", "cancel=Back")["cancel"], "Back")
+        self.assertEqual(self.host("options", 0, "base=2"), "options error -2\n", "an unknown base")
+        self.assertEqual(self.host("options", 0, "box=4"), "options error -2\n", "an unknown box")
 
     def test_states_play_the_files_animations(self):
         table, machine = {}, {}
@@ -325,9 +434,13 @@ class KbduiTest(unittest.TestCase):
         self.assertEqual(s[7]["state"], "hidden")
         self.assertEqual([x["state"] for x in s[8:]], ["appearing", "visible"])
 
-    def test_an_unknown_type_is_refused(self):
-        s = self.run_kbd(self.small, "start:9")
-        self.assertEqual((s[0]["ret"], s[0]["state"]), (-2, "hidden"))
+    def test_an_unknown_base_or_box_is_refused(self):
+        """kbdui_start refuses options with a base or a box out of range (KBDUI_E_UNSUPPORTED) and stays hidden;
+        an unknown preset leaves the setting's options as they were (kbdui_preset_set refuses it)."""
+        for bad in ("opt:base=2", "opt:box=4"):
+            s = self.run_kbd(self.small, bad, f"start:{TYPES['normal']}")
+            self.assertEqual((s[0]["ret"], s[0]["state"]), (-2, "hidden"), bad)
+        self.assertIn("preset unknown", self.host("run", self.small, f"start:{len(PRESET_NAMES)}"))
 
     @REAL
     def test_real_ok_and_back_close_it(self):
@@ -444,15 +557,15 @@ class KbduiTest(unittest.TestCase):
     def test_pin_shows_a_mask(self):
         """A secret field (the parental PIN) shows an asterisk for each digit; the text is the digits."""
         tokens = [f"start:{TYPES['pin']}:4", "wait:20", *self.digits("2468")]
-        self.assertEqual(self.text_of(PART_NUMBOX, "T_2l_TextBox", *tokens), "****")
+        self.assertEqual(self.text_of(PART_BIGBOX, "T_2l_TextBox", *tokens), "****")
         self.assertEqual(self.run_kbd(self.small, *tokens)[-1]["text"], "2468")
         tokens[0] = f"start:{TYPES['numeric']}:4"
-        self.assertEqual(self.text_of(PART_NUMBOX, "T_2l_TextBox", *tokens), "2468", "NUMERIC shows the digits")
+        self.assertEqual(self.text_of(PART_BIGBOX, "T_2l_TextBox", *tokens), "2468", "NUMERIC shows the digits")
 
     def test_number_entry_quit_and_ok(self):
-        """The US Wii's toolbar labels: Quit and OK over the number entry, Back and OK over the letters; Quit
-        closes it as Cancel, OK with the digits."""
-        for kind, cancel in (("numeric", "Quit"), ("pin", "Quit"), ("normal", "Back")):
+        """The US Wii's toolbar labels: Back and OK over the letters, Quit and OK over everything else (the number
+        entry, a one-line text field); Quit closes it as Cancel, OK with the digits."""
+        for kind, cancel in (("numeric", "Quit"), ("pin", "Quit"), ("normal", "Quit"), ("letter", "Back")):
             start = [f"start:{TYPES[kind]}", "wait:20"]
             self.assertEqual(self.text_of(PART_TOOLBAR, "T_BT_cancel", *start), cancel, kind)
             self.assertEqual(self.text_of(PART_TOOLBAR, "T_BT_confirm", *start), "OK", kind)
@@ -473,10 +586,105 @@ class KbduiTest(unittest.TestCase):
                          ["W_CPkey_00", "W_CPkey_01", "W_CPkey_02", "W_CPkey_DELETE", "W_CPkey_02", "W_CPkey_05",
                           "W_CPkey_08", "W_CPkey_10", "W_CPkey_07", "W_CPkey_04", "W_CPkey_01", "W_CPkey_01"])
 
+    def shown(self, part, pane, *tokens):
+        """Whether `part` leaves `pane` shown after the tokens, on the small layouts: "1", "0" or "-"."""
+        out = self.host("run", self.small, *tokens, f"shown:{part}:{pane}")
+        return re.search(r"^shown \S+ (\S+)$", out, re.M).group(1)
+
+    def test_number_pad_dot_key(self):
+        """The dot option (the Menu's NUMERIC_WITH_DOT, an IP address): the '.' key right of the 0 is shown and
+        types '.', and the initial text keeps its dots; without it the key is hidden and not a button, and the
+        initial text keeps only the digits."""
+        x, y = DOT_XY
+        s = self.number(*self.digits("1"), f"p:{x}:{y}", "a", *self.digits("2"), kind="numeric_dot")
+        self.assertEqual((s[0]["buttons"], s[-1]["text"]), (14, "1.2"))
+        self.assertEqual([t["focus"] for t in s if t["token"] == f"p:{x}:{y}"], ["W_CPkey_11"])
+        self.assertEqual(self.number(kind="numeric_dot", initial="192.168.0.1")[0]["text"], "192.168.0.1")
+        self.assertEqual(self.number(initial="192.168.0.1")[0]["text"], "19216801")
+        start = [f"start:{TYPES['numeric_dot']}", "wait:20"]
+        self.assertEqual(self.shown(PART_PHONE, "W_CPkey_11", *start), "1")
+        self.assertEqual(self.text_of(PART_PHONE, "T_CPkey_11", *start), ".")
+        self.assertEqual(self.shown(PART_PHONE, "W_CPkey_11", f"start:{TYPES['numeric']}", "wait:20"), "0")
+        s = self.number(f"p:{x}:{y}", "a")
+        self.assertNotEqual(s[-1]["focus"], "W_CPkey_11", "the pointer on its place points at nothing")
+        self.assertEqual(s[0]["buttons"], 13)
+        self.assertNotIn(".", s[-1]["text"])
+
+    def test_separator_bars_only_for_a_wii_number(self):
+        """The big box's separator bars (N_separateBarAll) show for the Wii Number (NUMERIC_WITH_SEPERATOR) alone,
+        not for another number field nor a big text field."""
+        for kind, shown in (("wii_number", "1"), ("numeric", "0"), ("numeric_dot", "0"), ("big", "0")):
+            self.assertEqual(self.shown(PART_BIGBOX, "N_separateBarAll", f"start:{TYPES[kind]}", "wait:20"), shown, kind)
+
+    def test_big_box_keeps_the_files_size(self):
+        """The big box draws at the file's size, as the Wii Menu does (its limits make the text fit): a line that
+        fits shows whole. One wider than the text pane (472 units here; the stand-in metrics are 10 a character)
+        shows its end that fits, never shrunk; deleting brings the whole line back."""
+        box = (PART_BIGBOX, "T_2l_TextBox")
+        self.assertEqual(self.text_of(*box, f"start:{TYPES['wii_number']}:0:1234567890123456", "wait:20"),
+                         "1234567890123456")
+        long = "abcdefghij" * 5 + "klmnopqrs"   # 59 characters: the last 47 fit
+        self.assertEqual(self.text_of(*box, f"start:{TYPES['big']}:0:{long}", "wait:20"), long[-47:])
+        self.assertEqual(self.text_of(*box, f"start:{TYPES['big']}:0:{long}", "wait:20", *["b"] * 12), long[:47])
+        scene = self.run_kbd(self.small, f"start:{TYPES['big']}:0:{long}", "wait:20", "scene")[-1]["scene"]
+        self.assertEqual(len([it for it in scene if it["pane"] == "(caret)"]), 1, "the caret at the end, shown")
+
+    @unittest.skipUnless(os.environ.get("WIIFMT_FONT"), "set WIIFMT_FONT to the Wii's wbf1.brfna")
+    def test_real_font_fits_the_menus_limits(self):
+        """In the Wii's own font at the big box's 47-unit size, the longest texts the Menu's big-box fields take fit
+        the 472-unit line, as in its frames (16 digits 469.3 units, an IP address 396, ten W 412): kbdui needs no
+        shrinking for any preset at its Menu limit."""
+        texts = {"8" * 16: 469.3, "192.168.100.200": 396.0, "W" * 10: 412.0}
+        out = self.host("width", os.environ["WIIFMT_FONT"], 47, *texts).splitlines()
+        for line, (text, menu) in zip(out, texts.items()):
+            got = float(line.split()[-1])
+            self.assertLessEqual(got, 472, text)
+            self.assertAlmostEqual(got, menu, delta=3, msg=text)
+
+    def test_enter_only_with_line_feed(self):
+        """A field without the line feed option has no Enter key (the Menu's setLineFeedButton(0)): hidden, not a
+        button; a letter and DEFAULT have it."""
+        for kind, shown in (("normal", "0"), ("letter", "1")):
+            start = [f"start:{TYPES[kind]}", "wait:20"]
+            self.assertEqual(self.shown(PART_QWERTY, "P_key_LF", *start), shown, kind)
+            self.assertEqual("P_key_LF" in self.nav(self.small, *start), shown == "1", kind)
+        self.assertEqual(self.shown(PART_QWERTY, "P_key_LF", f"preset:{PRESETS['default']}", "wait:20"), "1")
+
+    @REAL
+    def test_real_typed_text_is_blue(self):
+        """The typed text is blue 0x0072FF in both boxes, as the Menu draws it: the big box's file has that colour,
+        the normal box's (dark grey) is tinted."""
+        for kind, part in (("normal", "textbox"), ("big", "bigbox")):
+            scene = self.run_kbd(MENU_U8, f"start:{TYPES[kind]}:0:abc", "wait:20", "scene")[-1]["scene"]
+            text = [it for it in scene if it["pane"] == "T_2l_TextBox" and it["part"] == part]
+            self.assertEqual([it["text"] for it in text], ["abc"], kind)
+            if kind == "normal":
+                self.assertEqual(text[0]["tint"], "0072ffff")
+
+    @REAL
+    def test_real_enter_and_dot_keys(self):
+        """On the Wii's files: QWERTY's Enter (P_key_LF) and the phone pad's (W_CPkey_LF) are drawn for a letter
+        and not for a field without line feed; the number pad's dot key (W_CPkey_11, labelled ".") right of the 0
+        for an IP address only."""
+        def drawn(kind, *tokens):
+            return {it["pane"]: it for it in self.run_kbd(MENU_U8, f"start:{TYPES[kind]}", "wait:20", *tokens,
+                                                          "scene")[-1]["scene"]}
+        phone = ("p:32:184", "a", "wait:300")
+        self.assertIn("P_key_LF", drawn("letter"))
+        self.assertNotIn("P_key_LF", drawn("normal"))
+        self.assertIn("W_CPkey_LF", drawn("letter", *phone))
+        self.assertNotIn("W_CPkey_LF", drawn("normal", *phone))
+        dot = drawn("numeric_dot")
+        self.assertEqual(dot["T_CPkey_11"]["text"], ".")
+        key, zero = dot["W_CPkey_11"]["rect"], dot["W_CPkey_10"]["rect"]
+        self.assertGreater(key[0], zero[0], "right of the 0")
+        self.assertAlmostEqual(key[1], zero[1], 1, "in its row")
+        self.assertNotIn("W_CPkey_11", drawn("numeric"))
+
     @REAL
     def test_real_number_entry(self):
         """On the Wii's files: the parts the number entry draws, in order (background, number box, toolbar, phone
-        pad); the box and its separator bars as the file has them at 4:3, narrowed about the middle at 16:9 by the
+        pad); the box and (for a Wii Number) its separator bars as the file has them at 4:3, narrowed about the middle at 16:9 by the
         widescreen rule alone (they are location adjusted; no factor of kbdui's own); no tabs, Eng, More, Enter,
         keys 9 and 11 or board switch; "Quit" and "OK"; the D-pad and the pointer on the places
         tests/wii/wii_kbdtest.py steers to; the PIN's mask."""
@@ -489,20 +697,21 @@ class KbduiTest(unittest.TestCase):
 
         s = self.number("scene", arc=MENU_U8)
         scene = s[-1]["scene"]
-        self.assertEqual(parts(scene), ["bg", "numbox", "toolbar", "phone"])
+        self.assertEqual(parts(scene), ["bg", "bigbox", "toolbar", "phone"])
         panes = {it["pane"]: it for it in scene}
-        for name in ("P_sprtBar_00", "P_sprtBar_01", "P_sprtBar_02", "W_TextBox_00", "W_CPkey_DELETE", "W_CPkey_10",
-                     *(f"W_CPkey_{i:02d}" for i in range(9))):
+        for name in ("W_TextBox_00", "W_CPkey_DELETE", "W_CPkey_10", *(f"W_CPkey_{i:02d}" for i in range(9))):
             self.assertIn(name, panes)
         for name in ("W_ChngTag_00", "W_prdcModeBT_EU", "W_othersBT_EU", "W_CPkey_LF", "W_CPkey_09", "W_CPkey_11",
-                     "P_kyChng_QWERTY", "P_keyChange", "P_sprtBarKOR_00", "T_title_textJPN", "P_txtScrll_UP"):
+                     "P_kyChng_QWERTY", "P_keyChange", "P_sprtBarKOR_00", "T_title_textJPN", "P_txtScrll_UP",
+                     "P_sprtBar_00", "P_sprtBar_01", "P_sprtBar_02"):
             self.assertNotIn(name, panes)
         self.assertEqual(panes["T_title_text"]["text"], "", "the title holds the hint, and there is none")
         self.assertEqual((panes["T_BT_cancel"]["text"], panes["T_BT_confirm"]["text"]), ("Quit", "OK"))
         self.assertEqual([panes[f"T_CPkey_{i:02d}"]["text"] for i in (0, 1, 2, 3, 4, 5, 6, 7, 8, 10)],
                          list("1234567890"))
         for wide, sx in ((False, 1.0), (True, NARROW)):
-            boxed = {it["pane"]: it for it in self.number("scene", arc=MENU_U8, wide=wide)[-1]["scene"]}
+            boxed = {it["pane"]: it for it in self.number("scene", kind="wii_number", arc=MENU_U8,
+                                                          wide=wide)[-1]["scene"]}
             box = boxed["W_TextBox_00"]["rect"]
             self.assertAlmostEqual(box[2], 504 * sx, 1, wide)          # the file's 504
             self.assertAlmostEqual(box[0] + box[2] / 2, 0.0, 1, wide)  # about the middle
@@ -653,7 +862,7 @@ class KbduiTest(unittest.TestCase):
     def test_menu_b_on_a_phone_key_goes_back(self):
         """The Wii Menu's controls: B on a phone pad key steps back through its characters, from its last (key 2:
         2, C, B), and A steps forward again. Under kbdui's controls B is backspace."""
-        tokens = ["memo:-1:1:0:2:0", f"start:{TYPES['normal']}", "wait:20", "b", "b", "b", "a"]
+        tokens = ["memo:-1:1:0:2:0", "opt:first=-1", f"start:{TYPES['normal']}", "wait:20", "b", "b", "b", "a"]
         s = self.menu(*tokens)
         self.assertEqual((s[1]["board"], s[1]["focus"], s[1]["mode"]), (PHONE, "W_CPkey_01", 0))
         self.assertEqual([x["text"] for x in s[2:]], ["2", "C", "B", "C"])
@@ -746,7 +955,7 @@ class KbduiTest(unittest.TestCase):
     def test_feedback_phone_key_next_letter_is_type(self):
         """A phone pad key pressed again changes its letter (A, then B) without changing the text's length: TYPE
         each time."""
-        tokens = ["memo:-1:1:0:2:0", f"start:{TYPES['normal']}", "wait:20", "fb", "a", "fb", "a", "fb"]
+        tokens = ["memo:-1:1:0:2:0", "opt:first=-1", f"start:{TYPES['normal']}", "wait:20", "fb", "a", "fb", "a", "fb"]
         self.assertEqual(self.fb(*tokens)[1:], [["type:0"], ["type:0"]])
         self.assertEqual([x["text"] for x in self.run_kbd(self.small, *tokens)[-2:]], ["A", "B"])
 
@@ -821,7 +1030,7 @@ class KbduiTest(unittest.TestCase):
         self.assertEqual(self.text_of_arc(MENU_U8, PART_TEXTBOX, "T_title_text", *tokens, "a"), "")
         start = ["hint:Wii Number", f"preset:{PRESETS['wii_number']}", "wait:20"]
         title = [it for it in self.run_kbd(MENU_U8, *start, "scene")[-1]["scene"] if it["pane"] == "T_title_text"]
-        self.assertEqual([(it["part"], it["text"]) for it in title], [("numbox", "Wii Number")])
+        self.assertEqual([(it["part"], it["text"]) for it in title], [("bigbox", "Wii Number")])
         self.assertGreater(title[0]["alpha"], 0.9)
         title = [it for it in self.run_kbd(MENU_U8, *start, *self.digits("1"), "scene")[-1]["scene"]
                  if it["pane"] == "T_title_text"]
@@ -882,9 +1091,9 @@ class KbduiTest(unittest.TestCase):
         self.assertEqual(s[-1]["text"], "abcdefghij")
         self.assertEqual(self.lines(self.small, "strip", mii, "wait:20", "strip"), ["-"])
         self.assertEqual(self.lines(self.small, "learned", mii, "wait:20", *self.TYPE_QW_OK, "learned"), ["4"])
-        self.assertEqual(self.lines(self.small, "learned", f"preset:{PRESETS['text']}", "wait:20", *self.TYPE_QW_OK,
+        self.assertEqual(self.lines(self.small, "learned", f"preset:{PRESETS['predict']}", "wait:20", *self.TYPE_QW_OK,
                                     "learned"), ["5"])
-        self.assertEqual(self.lines(self.small, "strip", f"preset:{PRESETS['text']}", "wait:20", "strip")[0][:5],
+        self.assertEqual(self.lines(self.small, "strip", f"preset:{PRESETS['predict']}", "wait:20", "strip")[0][:5],
                          "count")
 
     @REAL
@@ -902,29 +1111,31 @@ class KbduiTest(unittest.TestCase):
         scene = self.run_kbd(MENU_U8, mii, "wait:20", "scene")[-1]["scene"]
         self.assertNotIn("strip", {it["part"] for it in scene})
 
-    def test_rules(self):
-        """A setting's rules narrow its type: NO_LEARN predicts (the strip) but learns nothing; SECRET predicts
-        nothing either."""
+    def test_options_after_the_preset(self):
+        """Options changed after the preset narrow it: learn off predicts (the strip) but learns nothing; secret
+        predicts nothing either; kbdui_options_get gives the effective options."""
         normal = f"start:{TYPES['normal']}"
-        self.assertEqual(self.lines(self.small, "learned", f"rules:{RULE_NO_LEARN}:0", normal, "wait:20",
+        self.assertEqual(self.lines(self.small, "learned", "opt:learn=0", normal, "wait:20",
                                     *self.TYPE_QW_OK, "learned"), ["4"])
-        self.assertEqual(self.lines(self.small, "strip", f"rules:{RULE_NO_LEARN}:0", normal, "wait:20", "strip")[0][:5],
+        self.assertEqual(self.lines(self.small, "strip", "opt:learn=0", normal, "wait:20", "strip")[0][:5],
                          "count")
-        secret = [f"rules:{RULE_SECRET}:0", normal, "wait:20"]
+        got = self.options_of(self.lines(self.small, "options", "opt:secret=1", normal, "wait:20", "options")[0].split())
+        self.assertEqual((got["secret"], got["predict"], got["learn"]), (1, 0, 0))
+        secret = ["opt:secret=1", normal, "wait:20"]
         self.assertEqual(self.lines(self.small, "strip", *secret, "strip"), ["-"])
         self.assertEqual(self.lines(self.small, "learned", *secret, *self.TYPE_QW_OK, "learned"), ["4"])
         self.assertEqual(self.run_kbd(self.small, *secret, "a")[-1]["text"], "q", "the text is the letters")
 
     @REAL
-    def test_real_rules(self):
-        """SECRET masks a letter field's text and has no Eng button; boards QWERTY and symbols alone leave out the
-        board switch, the phone pad's place does nothing, and a memo on the phone pad opens QWERTY and stays."""
-        secret = [f"rules:{RULE_SECRET}:0", f"start:{TYPES['normal']}", "wait:20"]
+    def test_real_options_after_the_preset(self):
+        """secret masks a letter field's text and has no Eng button; the board switch off (QWERTY and the symbols
+        alone) leaves out its buttons, the phone pad's place does nothing, and a memo on the phone pad opens QWERTY
+        and stays."""
+        secret = ["opt:secret=1", f"start:{TYPES['normal']}", "wait:20"]
         self.assertEqual(self.text_of_arc(MENU_U8, PART_TEXTBOX, "T_2l_TextBox", *secret, "p:-60:-15", "a", "a"),
                          "**")
         self.assertNotIn("W_USEU_prdc_lang", self.nav(MENU_U8, *secret))
-        boards = [f"rules:0:{1 << QWERTY | 1 << SYMBOLS}", f"memo:-1:1:0:{PHONE}:0", f"start:{TYPES['normal']}",
-                  "wait:20"]
+        boards = ["opt:switch=0", "opt:first=-1", f"memo:-1:1:0:{PHONE}:0", f"start:{TYPES['normal']}", "wait:20"]
         graph = self.nav(MENU_U8, *boards)
         self.assertFalse({"P_kyChng_CP", "P_kyChng_QWERTY"} & set(graph), "no board switch")
         self.assertIn("W_USEU_Chng_sign", graph)
@@ -936,7 +1147,7 @@ class KbduiTest(unittest.TestCase):
     def test_memo_opens_where_the_user_left_it(self):
         """A letter field starts on the memo's board, phone pad tab and symbols page; Cancel takes the memo as the user
         left it (a tab picked with +), and the next start opens there."""
-        normal = f"start:{TYPES['normal']}"
+        normal = f"start:{TYPES['letter']}"
         s = self.run_kbd(self.small, f"memo:-1:1:3:{PHONE}:2", normal, "wait:20", "+", "close", "wait:20")
         self.assertEqual((s[1]["board"], s[1]["mode"], s[1]["page"]), (PHONE, 2, 3))
         self.assertEqual(s[2]["mode"], 0)
@@ -946,6 +1157,11 @@ class KbduiTest(unittest.TestCase):
         self.assertEqual((s[-1]["board"], s[-1]["mode"], s[-1]["page"]), (PHONE, 0, 3))
         self.assertEqual(self.lines(self.small, "memo", normal, "wait:20", "close", "memo"), [f"-1 1 0 {QWERTY} 0"],
                          "no memo: the defaults, and nothing changed")
+        s = self.run_kbd(self.small, f"memo:-1:1:3:{PHONE}:2", f"start:{TYPES['normal']}", "wait:20")
+        self.assertEqual(s[1]["board"], QWERTY, "a text field opens on QWERTY whatever the memo says (the Menu's "
+                         "DEFAULT and PREDICT)")
+        s = self.run_kbd(self.small, f"memo:-1:1:3:{PHONE}:2", "opt:first=-1", f"start:{TYPES['normal']}", "wait:20")
+        self.assertEqual(s[1]["board"], PHONE, "unless it asks for the saved board (KBDUI_FIRST_SAVED)")
 
     def test_memo_number_entry_changes_nothing(self):
         """The number entry and the PIN open on the digits whatever the memo says, and leave it as it was."""
@@ -1144,9 +1360,10 @@ class KbduiTest(unittest.TestCase):
         "symbols": ("p:186:129", "a", "wait:1000"),
     }
 
-    def real_nav(self, board, wide):
-        """The nav graph of a board of the normal keyboard, and the focus it shows the board with."""
-        tokens = [f"start:{TYPES['normal']}", "wait:20", *self.BOARDS[board]]
+    def real_nav(self, board, wide, kind="normal"):
+        """The nav graph of a board of the normal keyboard (or another preset's), and the focus it shows the board
+        with."""
+        tokens = [f"start:{TYPES[kind]}", "wait:20", *self.BOARDS[board]]
         return self.nav(MENU_U8, *tokens, wide=wide), self.real(*tokens[2:], wide=wide)[-1]["focus"]
 
     @REAL
@@ -1165,7 +1382,8 @@ class KbduiTest(unittest.TestCase):
     def test_real_dpad_wide_keys(self):
         """The wide keys by their rectangles: Space under the bottom letters, between [ ] and ' (its row), over the
         board switch; a letter beside Space goes on along its own row; Shift and Caps start their rows (the row
-        before's right wraps to them); the toolbar's Back and OK under Eng and More, and along their row."""
+        before's right wraps to them); the toolbar's Back and OK under Eng and More, and along their row. A letter's
+        board, which has Enter (a field without line feed has none)."""
         want = {
             "P_key_SPACE": {"u": "P_key_35", "d": "P_kyChng_CP", "l": "P_key_45", "r": "P_key_46"},
             "P_key_35": {"d": "P_key_SPACE", "r": "P_key_36"},
@@ -1177,7 +1395,7 @@ class KbduiTest(unittest.TestCase):
             "P_BT_confirm": {"u": "W_USEU_Chng_sign", "l": "P_kyChng_CP", "r": None},
         }
         for wide in (False, True):
-            graph, _ = self.real_nav("qwerty", wide)
+            graph, _ = self.real_nav("qwerty", wide, kind="letter")
             for name, moves in want.items():
                 for d, to in moves.items():
                     self.assertEqual(graph[name][d], to, (wide, name, d))

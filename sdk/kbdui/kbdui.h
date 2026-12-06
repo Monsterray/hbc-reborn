@@ -7,8 +7,8 @@
  *
  *   kbdui_art_load, kbdui_lexicon_load    the files from the SD card (ku_files.c)
  *   kbdui_new                             the layouts opened on the art
- *   kbdui_preset_set                      a field's rules the Wii Menu's callers use (a Mii's name, a PIN)
- *   kbdui_start                           a setting: the type, the controls, the text, the hint, the rules, the memo
+ *   kbdui_preset_set                      a base and its options, as one of the Wii Menu's configs or callers has them
+ *   kbdui_start                           a setting: the options, the controls, the text, the hint, the memo
  *   kbdui_update                          each frame: the buttons and the pointer
  *   kbdui_draw                            each frame, in the caller's GX frame
  *   kbdui_suspend, kbdui_resume           no input (and not drawn) while the app shows a dialog
@@ -36,7 +36,7 @@
 extern "C" {
 #endif
 
-#define KBDUI_VERSION "0.7.0"
+#define KBDUI_VERSION "0.8.0"
 
 /* The layouts' plane (fs_VK_*.brlyt's lyt1 size): 608 x 456 units, origin in
  * the middle, y down. The Wii Menu stretches it over the whole picture, 4:3
@@ -45,7 +45,7 @@ extern "C" {
  * gives or takes is in these units, whatever the aspect: the pointer, the
  * focus's centre, the scene. On a 16:9 console the panes the files flag keep
  * their width on the TV (lytgx's lg_set_aspect: labels, captions, titles,
- * the number box, the toolbar's plates), so in the plane they are 608 / 832
+ * the big box, the toolbar's plates), so in the plane they are 608 / 832
  * as wide as the file has them. */
 #define KBDUI_W 608.0f
 #define KBDUI_H 456.0f
@@ -53,7 +53,7 @@ extern "C" {
 enum {
 	KBDUI_OK = 0,
 	KBDUI_E_FILE = -1,         /* the art or the font is missing or damaged; a user's file not written */
-	KBDUI_E_UNSUPPORTED = -2,  /* the type needs a part that is not built yet */
+	KBDUI_E_UNSUPPORTED = -2,  /* a base, box or preset out of range, or a layout the options need is missing */
 	KBDUI_E_STATE = -3         /* start while the keyboard is in use */
 };
 
@@ -141,57 +141,116 @@ typedef struct {
 void kbdui_lexicon_load(kbdui_lexicon *x, const char *dir, const kbd_learned *learned);
 void kbdui_lexicon_free(kbdui_lexicon *x);
 
-/* ---- Types, configs and the setting --------------------------------------- */
+/* ---- Bases, options and presets --------------------------------------------- */
 
-/* The Wii Menu's KeyboardType values this library knows. */
+/* A keyboard is one of two bases, styled by options (kbdui_options). Every
+ * one of the Wii Menu's 14 keyboard configs is a base with a set of options;
+ * a preset (kbdui_preset) is such a set, ready made. */
 typedef enum {
-	KBDUI_LETTER,                    /* a letter: Enter types a line feed */
-	KBDUI_NORMAL_WITHOUT_LINEFEED,   /* one paragraph: Enter is OK */
-	KBDUI_NUMERIC,                   /* digits (the Address Book's Wii number) */
-	KBDUI_PIN,                       /* digits, secret (the parental PIN) */
-	KBDUI_TYPES
-} kbdui_type;
+	/* The text keyboard: the QWERTY board and the phone pad (switchable), the
+	 * symbols window, the prediction strip, the dictionary dialog. */
+	KBDUI_BASE_TEXT,
+	/* The number pad: the phone pad's plates held to digits (the Menu's
+	 * doNumericMode), backspace, and a '.' key if asked for. */
+	KBDUI_BASE_NUMBER,
+	KBDUI_BASES
+} kbdui_base;
+
+/* The box the text is typed in. */
+typedef enum {
+	KBDUI_BOX_NORMAL,        /* fs_VK_textBox_a: two lines (the Menu's default form) */
+	KBDUI_BOX_BIG,           /* fs_VK_textBox_b: one line, big and blue (BigText, and every number field) */
+	/* The Message Board's paper (my_Memo_a, my_LetterL in board.ash, not in
+	 * sofkeybd.ash): kbdui draws both as the normal box for now. */
+	KBDUI_BOX_LETTER,
+	KBDUI_BOX_PHOTO_LETTER,
+	KBDUI_BOXES
+} kbdui_box;
+
+/* kbdui_options.first: the board the user left last (the memo's), as the
+ * Menu's letters open (reflectSaveData); the base's first board where the
+ * field has no board switch. */
+#define KBDUI_FIRST_SAVED (-1)
+
+/* What a keyboard shows and does. Each option is independent; what has no
+ * meaning for the base or the box is ignored (kbdui_options_effective says
+ * what is used). Start from a preset (kbdui_preset_options) and change any. */
+typedef struct {
+	kbdui_base base;
+	kbdui_box box;
+	int first;                /* TEXT: KBD_QWERTY, KBD_PHONE or KBDUI_FIRST_SAVED */
+	uint8_t board_switch;     /* TEXT: the toolbar's QWERTY / phone pad switch */
+	uint8_t linefeed;         /* TEXT: the Enter keys, which type a line feed; 0 hides them */
+	uint8_t predict;          /* TEXT: the prediction strip; words predicted (and learned, see learn) */
+	uint8_t dictionary;       /* TEXT, with predict: the Eng buttons (the dictionary dialog) */
+	uint8_t symbols;          /* TEXT: the More buttons (the symbols window) */
+	uint8_t learn;            /* TEXT, with predict: the words typed are learned (0: an address, a name) */
+	uint8_t dot;              /* NUMBER: a '.' key (an IP address; the Menu's doNumericWithDotMode) */
+	uint8_t separators;       /* BIG box: the three bars that split it in four (a Wii Number's groups) */
+	/* Word wrap (the Menu's doWordWrap): a long line breaks at a word. A row
+	 * limit of 1 turns it off, as in the Menu. Kept, reported and passed on;
+	 * the boxes do not draw wrapped lines yet (README.md's to-do). */
+	uint8_t wrap;
+	uint8_t space_by_right;   /* the Menu's controls: Right at the end of the text types a space */
+	uint8_t secret;           /* the text masked, a '*' a character; nothing predicted or learned */
+	const char *cancel;       /* the toolbar's cancel caption; NULL: "Quit" (the Menu's, but for letters' "Back") */
+	unsigned limit;           /* characters, 0 for only the buffer's */
+	unsigned rows;            /* lines, 0 for none */
+} kbdui_options;
+
+/* What kbdui uses of o: each option that has no meaning for its base or box
+ * cleared (a number pad's boards, a normal box's bars), the rules between
+ * them applied (dictionary and learn need predict; secret turns off predict;
+ * rows 1 turns off wrap; first is a board the field has), cancel never NULL.
+ * KBDUI_OK, or KBDUI_E_UNSUPPORTED for a base or a box out of range. */
+int kbdui_options_effective(const kbdui_options *o, kbdui_options *out);
+
+/* Ready-made options: one for each of the Wii Menu's keyboard configs
+ * (memo::Manager::config*, the 4.3U Menu; README.md has the table), named
+ * after its ipl KeyboardType, and a few of kbdui's own for fields the Menu's
+ * callers have. */
+typedef enum {
+	KBDUI_PRESET_DEFAULT,           /* 0 DEFAULT: every board, line feed, prediction, the symbols */
+	KBDUI_PRESET_LETTER,            /* 1 LETTER: a Message Board letter: DEFAULT, 256 / 16, "Back", Right types a space */
+	KBDUI_PRESET_PHOTO_LETTER,      /* 2 PHOTO_LETTER: the same on the photo letter */
+	KBDUI_PRESET_NUMERIC,           /* 3 NUMERIC: the number pad in the big box (a port, the Settings' PINs) */
+	KBDUI_PRESET_NORMAL,            /* 4 NORMAL_WITHOUT_LINEFEED: both boards; no line feed, strip or symbols */
+	KBDUI_PRESET_NORMAL_SIGN,       /* 5 NORMAL_WITHOUT_LINEFEED_WITH_SIGN: NORMAL with the symbols */
+	KBDUI_PRESET_BIG,               /* 6 NORMAL_BIGTEXT_WITHOUT_LINEFEED: NORMAL in the big box (the console's nickname) */
+	KBDUI_PRESET_ONLY_QWERTY,       /* 7 ONLY_QWERTY_WITHOUT_LINEFEED_AND_SIGN: QWERTY alone (an e-mail address, a key) */
+	KBDUI_PRESET_ONLY_QWERTY_BIG,   /* 8 ONLY_QWERTY_BIGTEXT_WITHOUT_LINEFEED_AND_SIGN */
+	KBDUI_PRESET_NUMERIC_DOT,       /* 9 NUMERIC_WITH_DOT: the number pad with '.' */
+	KBDUI_PRESET_NUMERIC_DOT_BIG,   /* 10 NUMERIC_BIGTEXT_WITH_DOT: the same (an IP address) */
+	KBDUI_PRESET_BIG_SIGN,          /* 11 NORMAL_BIGTEXT_WITHOUT_LINEFEED_WITH_SIGN (the Address Book's nickname) */
+	KBDUI_PRESET_WII_NUMBER,        /* 12 NUMERIC_WITH_SEPERATOR: the bars, 16 digits (the Address Book's Wii Number) */
+	KBDUI_PRESET_PREDICT,           /* 13 PREDICT_WITHOUT_LINEFEED: DEFAULT without line feed (kbdui 0.7's TEXT) */
+	/* kbdui's own */
+	KBDUI_PRESET_MII_NAME,          /* a Mii's name or its creator's: NORMAL_SIGN, 10 characters, 1 row */
+	KBDUI_PRESET_PIN,               /* the parental PIN: NUMERIC, 4 digits, secret (iplParentalDialog) */
+	KBDUI_PRESETS
+} kbdui_preset;
+
+/* The preset's options: KBDUI_OK, or KBDUI_E_UNSUPPORTED for an unknown preset (out unchanged). */
+int kbdui_preset_options(kbdui_preset p, kbdui_options *out);
+/* The preset's name for status reports and logs ("mii_name"), "" for an unknown one. */
+const char *kbdui_preset_name(kbdui_preset p);
+/* The Wii Menu's KeyboardType the preset mirrors ("NUMERIC_WITH_SEPERATOR",
+ * the Menu's spelling), "" for kbdui's own and an unknown one. */
+const char *kbdui_preset_menu(kbdui_preset p);
 
 /* The parts, one per layout (README.md). */
 enum {
 	KBDUI_PART_BG,         /* fs_VK_bg_a */
-	KBDUI_PART_TEXTBOX,    /* fs_VK_textBox_a */
+	KBDUI_PART_TEXTBOX,    /* fs_VK_textBox_a: the normal box */
 	KBDUI_PART_QWERTY,     /* fs_VK_ascii_keytop_a */
 	KBDUI_PART_PHONE,      /* fs_VK_cellPhone_a */
 	KBDUI_PART_SYMBOLS,    /* fs_signWindow_a */
 	KBDUI_PART_STRIP,      /* fs_VK_predictInput_a */
 	KBDUI_PART_TOOLBAR,    /* fs_VK_toolbar_a */
 	KBDUI_PART_DICT,       /* fs_prdicSelWidw_a: the dictionary dialog */
-	KBDUI_PART_NUMBOX,     /* fs_VK_textBox_b: the number box */
+	KBDUI_PART_BIGBOX,     /* fs_VK_textBox_b: the big box */
 	KBDUI_PARTS
 };
-
-/* An animation of a whole part's layout (the appear and disappear lists). */
-typedef struct {
-	int part;              /* KBDUI_PART_*, -1 ends a list */
-	const char *file;      /* the BRLAN: "fs_VK_textBox_a_Fade_IN" */
-} kbdui_part_anim;
-
-typedef struct {
-	uint32_t parts;        /* bit (1 << KBDUI_PART_*) for each part shown */
-	uint32_t boards;       /* bit (1 << kbd_board) for each board that may be used */
-	kbd_board first;       /* the board it opens on */
-	uint8_t linefeed;      /* Enter types a line feed (kbd.multiline) */
-	uint8_t digits;        /* digits only (the initial text too) */
-	uint8_t secret;        /* nothing learned; the text shown masked, a '*' a character */
-	uint8_t rows;          /* the default row limit, 0 for none */
-	uint8_t board_switch;  /* the toolbar's QWERTY / phone pad buttons */
-	/* The Wii Menu's controls: Right at the end of the text types a space
-	 * (the Menu's mbRightWithSpace, set for its letter configs only). */
-	uint8_t space_by_right;
-	const char *cancel;    /* the toolbar's cancel button's label ("Back", "Quit") */
-	/* What APPEARING and DISAPPEARING play; each state ends when its
-	 * animations have. NULL: none, the state lasts one update. */
-	const kbdui_part_anim *appear, *disappear;
-} kbdui_config;
-
-/* The config of a type, NULL for an unknown one. */
-const kbdui_config *kbdui_config_of(kbdui_type t);
 
 /* The user's keyboard settings, kept from one keyboard to the next: the Wii
  * Menu's MemoSetting (8 bytes in iplsave.bin: the dictionary, prediction on
@@ -255,13 +314,6 @@ void kbdui_user_load(kbdui_user *u, const char *learned_path, const char *memo_p
  * (it is tried again at the next save). */
 int kbdui_user_save(kbdui_user *u);
 
-/* A field's own rules, narrowing its type's config (kbdui_setting.rules). */
-enum {
-	KBDUI_RULE_NO_PREDICT = 1 << 0,  /* no prediction: no strip, no dictionary button, nothing learned */
-	KBDUI_RULE_NO_LEARN = 1 << 1,    /* predicts, but learns no words (an address, a name) */
-	KBDUI_RULE_SECRET = 1 << 2       /* the text shown masked, and NO_PREDICT's rule (a password) */
-};
-
 /* What the Wii Remote's buttons do (kbdui_setting.controls; README.md's
  * Controls has the whole table). A dialog (the dictionary dialog) takes the
  * D-pad, A and B (its cancel) the same way under both. */
@@ -278,41 +330,23 @@ typedef enum {
 	KBDUI_CONTROLS_MENU
 } kbdui_controls;
 
+/* A keyboard to start: its options, and the field's text and helpers. */
 typedef struct {
-	kbdui_type type;
+	kbdui_options opt;             /* what it shows and does: a preset's (kbdui_preset_set), then any changed */
 	kbdui_controls controls;       /* 0: kbdui's own */
 	const char *initial;           /* UTF-8, NULL for none */
 	/* Shown greyed in the box while the text is empty (the Wii Menu's title
 	 * text: the parental PIN's "no PIN" line), UTF-8, NULL for none; copied
 	 * at start, cut to 127 bytes. */
 	const char *hint;
-	unsigned limit;                /* characters, 0 for only the buffer's */
-	unsigned rows;                 /* lines, 0 for the config's */
-	/* The boards the field allows (bit 1 << kbd_board), within its type's; 0
-	 * for all the type has. A field of one letter board (an address: QWERTY
-	 * and its symbols) has no board switch; a board not allowed has no button. */
-	uint32_t boards;
-	uint32_t rules;                /* KBDUI_RULE_* */
 	const kbdui_dicts *dicts;      /* NULL: no prediction, and the Eng button does nothing */
 	const kbdui_memo *memo;        /* the one the app saved (kbdui_memo_get), NULL for the defaults */
 	kbd_learned *learned;          /* NULL: nothing learned; it must live while the keyboard does */
 } kbdui_setting;
 
-/* Ready rules for the fields the Wii Menu's own callers have. kbdui_preset
- * sets a setting's type, limit, rows, boards and rules and leaves the rest
- * (the text, the hint, the dictionaries, the memo, the learned words). */
-typedef enum {
-	KBDUI_PRESET_TEXT,         /* one paragraph, every board, prediction: NORMAL_WITHOUT_LINEFEED */
-	KBDUI_PRESET_MII_NAME,     /* a Mii's name or its creator's: 10 characters, one line, no prediction */
-	KBDUI_PRESET_WII_NUMBER,   /* the Address Book's Wii number: NUMERIC, 16 digits */
-	KBDUI_PRESET_PIN,          /* the parental PIN: PIN (secret), 4 digits, one row */
-	KBDUI_PRESETS
-} kbdui_preset;
-
-/* 0, or -1 for an unknown preset (s unchanged). */
+/* s->opt = the preset's options; the rest of s is left. KBDUI_OK, or
+ * KBDUI_E_UNSUPPORTED for an unknown preset (s unchanged). */
 int kbdui_preset_set(kbdui_setting *s, kbdui_preset p);
-/* The preset's name for status reports and logs ("mii_name"), "" for an unknown one. */
-const char *kbdui_preset_name(kbdui_preset p);
 
 /* ---- The keyboard ----------------------------------------------------------- */
 
@@ -405,6 +439,8 @@ int kbdui_dictionary(const kbdui *ui);
 void kbdui_memo_get(const kbdui *ui, kbdui_memo *out);
 /* The hint the box shows now: the setting's while the text is empty, else "". */
 const char *kbdui_hint(const kbdui *ui);
+/* The options in use since the last start (kbdui_options_effective of the setting's). */
+void kbdui_options_get(const kbdui *ui, kbdui_options *out);
 
 /* ---- Feedback: what happened, for the app's sounds and rumble ---------------- */
 

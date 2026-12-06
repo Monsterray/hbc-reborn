@@ -20,14 +20,14 @@ static const ku_part *const parts[KBDUI_PARTS] = {
 	[KBDUI_PART_SYMBOLS] = &ku_part_symbols,
 	[KBDUI_PART_STRIP] = &ku_part_strip,
 	[KBDUI_PART_TOOLBAR] = &ku_part_toolbar,
-	[KBDUI_PART_NUMBOX] = &ku_part_numbox,
+	[KBDUI_PART_BIGBOX] = &ku_part_bigbox,
 	[KBDUI_PART_DICT] = &ku_part_dict,
 };
 
 /* The refresh order: the order of the buttons. The first is the focus when
  * nothing else is; the pointer tries the last first. */
 static const int sync_order[] = {
-	KBDUI_PART_TEXTBOX, KBDUI_PART_NUMBOX, KBDUI_PART_QWERTY, KBDUI_PART_PHONE, KBDUI_PART_SYMBOLS, KBDUI_PART_STRIP,
+	KBDUI_PART_TEXTBOX, KBDUI_PART_BIGBOX, KBDUI_PART_QWERTY, KBDUI_PART_PHONE, KBDUI_PART_SYMBOLS, KBDUI_PART_STRIP,
 	KBDUI_PART_TOOLBAR, KBDUI_PART_DICT,
 };
 
@@ -38,7 +38,7 @@ static const int sync_order[] = {
  * row is over the toolbar's OK button. The dictionary dialog too (it covers
  * the strip, the board and the toolbar: recording 2026-11-27, 262 s). */
 static const int draw_order[] = {
-	KBDUI_PART_BG, KBDUI_PART_TEXTBOX, KBDUI_PART_NUMBOX, KBDUI_PART_TOOLBAR, KBDUI_PART_QWERTY, KBDUI_PART_PHONE,
+	KBDUI_PART_BG, KBDUI_PART_TEXTBOX, KBDUI_PART_BIGBOX, KBDUI_PART_TOOLBAR, KBDUI_PART_QWERTY, KBDUI_PART_PHONE,
 	KBDUI_PART_STRIP, KBDUI_PART_SYMBOLS, KBDUI_PART_DICT,
 };
 
@@ -71,6 +71,8 @@ int ku_action_allowed(const kbdui *ui, kbd_action a) {
 		return !ui->cfg->digits;   // digits have no case (what they type is kbd_text.digits' to refuse)
 	case KBD_LANGUAGE:
 		return (ui->cfg->parts & (1u << KBDUI_PART_DICT)) != 0;
+	case KBD_ENTER:
+		return ui->cfg->linefeed;   // the Menu's setLineFeedButton(0) takes the Enter keys away
 	case KBD_PREDICT:
 		return ui->words;
 	default:
@@ -242,7 +244,7 @@ int ku_busy(const kbdui *ui, int p) {
 int ku_act(kbdui *ui, kbd_action a) {
 	if (!ku_action_allowed(ui, a))
 		return KBD_EV_NONE;
-	if (a == KBD_ENTER && ui->k.multiline && ui->rows && lines(&ui->k.text) >= ui->rows)
+	if (a == KBD_ENTER && ui->k.multiline && ui->cfg->rows && lines(&ui->k.text) >= ui->cfg->rows)
 		return KBD_EV_NONE;
 	// The Eng button: kbd does nothing with it, the dictionary dialog opens.
 	if (a == KBD_LANGUAGE)
@@ -279,7 +281,7 @@ int ku_press_button(kbdui *ui, int i, int back) {
 /* ---- The caller contract ---- */
 
 /* Starts a config's appear or disappear animations: 1 if any runs. */
-static int transition(kbdui *ui, const kbdui_part_anim *list) {
+static int transition(kbdui *ui, const ku_part_anim *list) {
 	int any = 0;
 
 	for (; list && list->part >= 0; ++list)
@@ -291,14 +293,15 @@ static int transition(kbdui *ui, const kbdui_part_anim *list) {
 }
 
 /* The caller's initial text as the field takes it: in a digits field only its
- * digits, and at most `limit` characters (0: as many as fit). */
-static void initial_text(const char *in, int digits, unsigned limit, char *out, size_t size) {
+ * digits (and dots with dot), and at most `limit` characters (0: as many as
+ * fit). */
+static void initial_text(const char *in, int digits, int dot, unsigned limit, char *out, size_t size) {
 	size_t at = 0, len = strlen(in), n = 0;
 	uint32_t cp;
 	int k;
 
 	while (len && (k = kbd_utf8_get(in, len, &cp)) > 0 && (!limit || n < limit) && at + (size_t) k < size) {
-		if (!digits || (cp >= '0' && cp <= '9')) {
+		if (!digits || (cp >= '0' && cp <= '9') || (dot && cp == '.')) {
 			memcpy(out + at, in, (size_t) k);
 			at += (size_t) k;
 			++n;
@@ -312,47 +315,47 @@ static void initial_text(const char *in, int digits, unsigned limit, char *out, 
 int kbdui_start(kbdui *ui, const kbdui_setting *s, uint32_t now) {
 	static const kbd_action to[] = { [KBD_QWERTY] = KBD_TO_QWERTY, [KBD_SYMBOLS] = KBD_TO_SYMBOLS,
 		[KBD_PHONE] = KBD_TO_PHONE, [KBD_DIGITS] = KBD_TO_DIGITS };
-	const kbdui_config *c = kbdui_config_of(s->type);
+	const ku_config *c;
 	char initial[KU_TEXT_BYTES];
 	kbd_board first;
 	int i;
 
 	if (ui->state != KBDUI_HIDDEN && ui->state != KBDUI_HIDDEN_AFTER_DISAPPEAR)
 		return KBDUI_E_STATE;
-	if (!c)
+	// The field's config, from its options: refused before anything changes.
+	if (ku_config_of(&s->opt, &ui->conf) != KBDUI_OK)
 		return KBDUI_E_UNSUPPORTED;
 	for (i = 0; i < KBDUI_PARTS; ++i)
-		if ((c->parts & (1u << i)) && !ui->open[i])
+		if ((ui->conf.parts & (1u << i)) && !ui->open[i])
 			return KBDUI_E_UNSUPPORTED;
-	// The field's own config: the type's, narrowed by the setting's boards and rules.
-	ku_config_narrow(&ui->conf, c, s);
 	c = ui->cfg = &ui->conf;
 	ui->set = *s;
-	ui->rows = s->rows ? s->rows : c->rows;
+	kbdui_options_effective(&s->opt, &ui->set.opt);
 	ui->now = now;
-	initial_text(s->hint ? s->hint : "", 0, 0, ui->hint, sizeof(ui->hint));
+	initial_text(s->hint ? s->hint : "", 0, 0, 0, ui->hint, sizeof(ui->hint));
 	ku_memo_start(ui, s->memo);
 	// Words are predicted and learned only where the strip shows them, and never in a secret field.
 	ui->words = (c->parts & (1u << KBDUI_PART_STRIP)) && !c->secret;
 	ui->dict.cur = ui->dict.at_start = ku_dict_start(s->dicts, ui->memo.dictionary);
 	ui->dict.phase = KU_DICT_CLOSED;
-	initial_text(s->initial ? s->initial : "", c->digits, s->limit, initial, sizeof(initial));
+	initial_text(s->initial ? s->initial : "", c->digits, c->dot, s->opt.limit, initial, sizeof(initial));
 	kbd_init(&ui->k, ui->text, sizeof(ui->text), initial,
 			 ui->words && ui->dict.cur >= 0 ? s->dicts->lex[ui->dict.cur] : NULL);
 	ui->k.learned = ui->words ? s->learned : NULL;
-	ui->k.learn = ui->words && !(s->rules & KBDUI_RULE_NO_LEARN);
+	ui->k.learn = ui->words && c->learn;
 	ui->k.multiline = c->linefeed;
-	ui->k.text.max_chars = s->limit;
+	ui->k.text.max_chars = s->opt.limit;
 	ui->k.text.digits = c->digits;
+	ui->k.text.dot = c->dot;
 	// The memo: prediction, the phone pad's tab and the symbols page (both kept while other boards show:
-	// KBD_TO_PHONE takes the tab's case), and the board a letter field opens on.
+	// KBD_TO_PHONE takes the tab's case), and the board, for a field that opens on the one the user left.
 	if (ku_memo_predicts(ui) && (ui->k.predict != 0) != (ui->memo.predict != 0))
 		kbd_do(&ui->k, KBD_PREDICT, now);
 	if (c->boards & (1u << KBD_PHONE))
 		ui->k.mode = ui->memo.mode;
 	if (c->boards & (1u << KBD_SYMBOLS))
 		ui->k.page = ui->memo.page;
-	first = c->board_switch && (c->boards & (1u << ui->memo.board)) ? ui->memo.board : c->first;
+	first = c->first_saved && (c->boards & (1u << ui->memo.board)) ? ui->memo.board : c->first;
 	if (first != KBD_QWERTY)
 		kbd_do(&ui->k, to[first], now);
 
@@ -527,6 +530,10 @@ int kbdui_dictionary(const kbdui *ui) {
 
 const char *kbdui_hint(const kbdui *ui) {
 	return ui->state != KBDUI_HIDDEN && !ui->k.text.len ? ui->hint : "";
+}
+
+void kbdui_options_get(const kbdui *ui, kbdui_options *out) {
+	*out = ui->set.opt;
 }
 
 int kbdui_modal(const kbdui *ui) {

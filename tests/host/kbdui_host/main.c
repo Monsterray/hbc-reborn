@@ -1,25 +1,36 @@
 // A command-line front end to sdk/kbdui's logic for tests/host/test_kbdui.py.
-//   kbdui_host config                 each type's config: "type parts boards first linefeed digits secret rows switch
-//                                     space_by_right"
+//   kbdui_host presets                each preset's effective options and config (kbdui_preset_options,
+//                                     kbdui_options_effective, ku_config_of): "preset NAME MENU OPTIONS CONFIG", where
+//                                     OPTIONS is "base=B box=X first=F switch=S linefeed=L predict=P dict=D symbols=Y
+//                                     learn=N dot=O bars=R wrap=W right=G secret=C cancel=Q limit=M rows=W" and
+//                                     CONFIG "parts=HEX boards=HEX saved=F digits=D" ("-" for an empty MENU)
+//   kbdui_host options P KEY=VAL...   preset P's options with KEY=VAL changed (the names above; first=-1 for
+//                                     KBDUI_FIRST_SAVED), as presets prints them: "options OPTIONS CONFIG", or
+//                                     "options error R"
+//   kbdui_host width FONT SIZE TEXT...   each TEXT's width in a font (a BRFNT/BRFNA file) drawn SIZE layout units
+//                                     wide, as lytgx advances the pen (no character spacing): "width TEXT W"
 //   kbdui_host kinds                  each kind and state: "kind state file|- button|toggle"
 //   kbdui_host seq KIND INPUT...      the states the transition table (ku_next) takes a pane of KIND through
 //                 from rest, one an input (press in out finished close): "STATE ..." (- for no change)
 //   kbdui_host run ARC [aspect:16x9] TOKEN...   a keyboard on ARC (an unpacked U8 archive), for a 4:3 console
 //                 or (aspect:16x9 first) a 16:9 one (kbdui_art.aspect), one update per token:
-//     start:T[:LIMIT[:INITIAL]]   kbdui_start with type T, a limit of LIMIT characters and the initial
-//                 text INITIAL (the learned words "the then there they" predict)
-//     preset:P[:INITIAL]   kbdui_start with preset P's rules (kbdui_preset_set) and the initial text
+//     start:P[:LIMIT[:INITIAL]]   kbdui_start with preset P's options (kbdui_preset_set), the opt: changes, a
+//                 limit of LIMIT characters (if given) and the initial text INITIAL (the learned words "the then
+//                 there they" predict)
+//     preset:P[:INITIAL]   the same with the preset's own limit
+//     opt:KEY=VAL every later start's option KEY changed after its preset (the names of "presets"); opt: alone
+//                 drops the changes
 //     dicts:G:MASK:SAVED   the next start's dictionaries: group G (kbdui_group), a word list (an empty
 //                 one) for each dictionary d with bit d of MASK set, the group's first first, and the saved
 //                 choice SAVED (-1 for none) in the memo. Before it: the US group, no word lists, no saved choice.
 //     hint:TEXT   the next start's hint ("hint:" for none)
-//     rules:R:B   the next start's rules (KBDUI_RULE_* bits) and boards (bits 1 << kbd_board, 0 for the type's)
 //     memo:D:P:PG:B:M   the next start's memo (dictionary, predict, page, board, mode); memo:get takes the
 //                 keyboard's (kbdui_memo_get, as an app saves it). Before it: kbdui_memo_default.
 //     memo        prints the keyboard's memo: "memo D P PG B M"
 //     pack:HEX    kbdui_memo_unpack of the bytes HEX: "unpack R D P PG B M", then kbdui_memo_pack of the result:
 //                 "pack HEX"
 //     hint        prints what the box's hint shows (kbdui_hint): "hint "...""
+//     options     prints the keyboard's options (kbdui_options_get): "options OPTIONS"
 //     learned     prints how many words are learned (four at first): "learned N"
 //     suspend:H   kbdui_suspend (H 1: hidden)    resume   kbdui_resume    (each prints the state, suspended S)
 //     controls:C  the next start's controls (kbdui_controls: 0 kbdui's, 1 the Wii Menu's)
@@ -33,6 +44,7 @@
 //     text:P:PANE what pane PANE of part P (KBDUI_PART_*) is set to show:  "text PANE "..."" (any kind of
 //                 pane, so the small layouts' empty panes show what a part writes)
 //     st:P:PANE   the animation state of pane PANE of part P:  "st PANE STATE"
+//     shown:P:PANE  whether the part hides pane PANE of part P (lg_hide):  "shown PANE 1|0" (- for no such pane)
 //     cands:W,W,...  the keyboard's candidates replaced (a test's list; the strip lays it out on the next update)
 //     strip       the strip's line: "strip count C first F last L whole W left L right R scrolling S offset O"
 //     hold:MS     A held (not pressed) for MS, one update each 1/60 s: "hold FRAMES starts F,..." (the frames,
@@ -204,6 +216,82 @@ static int user(int argc, char **argv) {
 	return 0;
 }
 
+// ---- Options by name ----
+
+#define OPTS_MAX 16
+
+// One option of o set from "KEY=VAL": 0, or -1 for an unknown key.
+static int opt_set(kbdui_options *o, const char *kv) {
+	const char *eq = strchr(kv, '=');
+	size_t k = eq ? (size_t) (eq - kv) : 0;
+	int v = eq ? atoi(eq + 1) : 0;
+
+#define IS(name) (k == strlen(name) && !strncmp(kv, name, k))
+	if (!eq)
+		return -1;
+	if (IS("base"))
+		o->base = (kbdui_base) v;
+	else if (IS("box"))
+		o->box = (kbdui_box) v;
+	else if (IS("first"))
+		o->first = v;
+	else if (IS("switch"))
+		o->board_switch = (uint8_t) v;
+	else if (IS("linefeed"))
+		o->linefeed = (uint8_t) v;
+	else if (IS("predict"))
+		o->predict = (uint8_t) v;
+	else if (IS("dict"))
+		o->dictionary = (uint8_t) v;
+	else if (IS("symbols"))
+		o->symbols = (uint8_t) v;
+	else if (IS("learn"))
+		o->learn = (uint8_t) v;
+	else if (IS("dot"))
+		o->dot = (uint8_t) v;
+	else if (IS("bars"))
+		o->separators = (uint8_t) v;
+	else if (IS("wrap"))
+		o->wrap = (uint8_t) v;
+	else if (IS("right"))
+		o->space_by_right = (uint8_t) v;
+	else if (IS("secret"))
+		o->secret = (uint8_t) v;
+	else if (IS("cancel"))
+		o->cancel = eq + 1;
+	else if (IS("limit"))
+		o->limit = (unsigned) v;
+	else if (IS("rows"))
+		o->rows = (unsigned) v;
+	else
+		return -1;
+#undef IS
+	return 0;
+}
+
+static void opt_print(const kbdui_options *o) {
+	printf("base=%d box=%d first=%d switch=%d linefeed=%d predict=%d dict=%d symbols=%d learn=%d dot=%d bars=%d "
+		   "wrap=%d right=%d secret=%d cancel=%s limit=%u rows=%u", o->base, o->box, o->first, o->board_switch,
+		   o->linefeed, o->predict, o->dictionary, o->symbols, o->learn, o->dot, o->separators, o->wrap,
+		   o->space_by_right, o->secret, o->cancel ? o->cancel : "-", o->limit, o->rows);
+}
+
+// "OPTIONS CONFIG" of options o (the effective ones), or "error R".
+static int opt_report(const kbdui_options *o) {
+	kbdui_options e;
+	ku_config c;
+	int r = kbdui_options_effective(o, &e);
+
+	if (r != KBDUI_OK || (r = ku_config_of(o, &c)) != KBDUI_OK) {
+		printf("error %d\n", r);
+		return 1;
+	}
+	opt_print(&e);
+	printf(" parts=%x boards=%x saved=%d digits=%d\n", (unsigned) c.parts, (unsigned) c.boards, c.first_saved,
+		   c.digits);
+	return 0;
+}
+
 int main(int argc, char **argv) {
 	static const char *const states[KU_STATES] = { "normal", "focus_in", "focus_out", "roll_over", "pushed",
 		"toggle_on", "toggle_off" };
@@ -215,7 +303,9 @@ int main(int argc, char **argv) {
 	kbd_lexicon lex[KBDUI_DICTS];
 	kbdui_dicts dicts;
 	kbdui_memo memo;
-	kbdui_setting next = { 0 };            // the next start's hint, rules and boards
+	kbdui_setting next = { 0 };            // the next start's hint and controls
+	const char *opts[OPTS_MAX];            // the opt: changes, made after each start's preset
+	int nopts = 0;
 	kbdui *ui;
 	uint32_t now = 1000, holding = 0;   // holding: the buttons down:K keeps held
 	size_t n;
@@ -225,14 +315,57 @@ int main(int argc, char **argv) {
 		return 2;
 	if (!strcmp(argv[1], "user") && argc >= 5)
 		return user(argc, argv);
-	if (!strcmp(argv[1], "config")) {
-		for (t = 0; t < KBDUI_TYPES; ++t) {
-			const kbdui_config *c = kbdui_config_of((kbdui_type) t);
+	if (!strcmp(argv[1], "presets")) {
+		kbdui_options o;
 
-			printf("%d %x %x %d %d %d %d %d %d %d\n", t, (unsigned) c->parts, (unsigned) c->boards, c->first,
-				   c->linefeed, c->digits, c->secret, c->rows, c->board_switch, c->space_by_right);
+		for (t = 0; t < KBDUI_PRESETS; ++t) {
+			kbdui_preset_options((kbdui_preset) t, &o);
+			printf("preset %s %s ", kbdui_preset_name((kbdui_preset) t),
+				   *kbdui_preset_menu((kbdui_preset) t) ? kbdui_preset_menu((kbdui_preset) t) : "-");
+			opt_report(&o);
 		}
-		return kbdui_config_of(KBDUI_TYPES) ? 1 : 0;
+		// An unknown preset is refused, and has no name.
+		return kbdui_preset_options(KBDUI_PRESETS, &o) == KBDUI_E_UNSUPPORTED && !*kbdui_preset_name(KBDUI_PRESETS) ?
+			0 : 1;
+	}
+	if (!strcmp(argv[1], "options") && argc >= 3) {
+		kbdui_options o;
+
+		if (kbdui_preset_options((kbdui_preset) atoi(argv[2]), &o) != KBDUI_OK)
+			return 2;
+		for (i = 3; i < argc; ++i)
+			if (opt_set(&o, argv[i]))
+				return 2;
+		printf("options ");
+		opt_report(&o);   // a refusal is an answer too: "options error R"
+		return 0;
+	}
+	if (!strcmp(argv[1], "width") && argc >= 4) {
+		uint8_t *d = slurp(argv[2], &n);
+		float size = (float) atof(argv[3]);
+		wf_font f;
+
+		if (!d || wf_font_open(&f, d, n) != WF_OK || !f.width)
+			return 3;
+		for (i = 4; i < argc; ++i) {
+			const char *s = argv[i];
+			size_t len = strlen(s);
+			float w = 0;
+			uint32_t cp;
+			int k;
+
+			while (len && (k = kbd_utf8_get(s, len, &cp)) > 0) {
+				wf_glyph_width gw;
+
+				if (wf_font_width(&f, wf_font_glyph(&f, cp, NULL), &gw) == 0)
+					w += gw.advance * size / f.width;
+				s += k;
+				len -= (size_t) k;
+			}
+			printf("width %s %.1f\n", argv[i], w);
+		}
+		free(d);
+		return 0;
 	}
 	if (!strcmp(argv[1], "kinds")) {
 		for (t = 0; t < KU_KINDS; ++t)
@@ -340,11 +473,18 @@ int main(int argc, char **argv) {
 		} else if (!strncmp(a, "controls:", 9)) {
 			next.controls = (kbdui_controls) atoi(a + 9);
 			continue;
-		} else if (!strncmp(a, "rules:", 6)) {
-			if (sscanf(a + 6, "%u:%u", &next.rules, &next.boards) != 2) {
+		} else if (!strncmp(a, "opt:", 4)) {
+			kbdui_options probe;
+
+			if (!a[4]) {
+				nopts = 0;
+				continue;
+			}
+			if (nopts == OPTS_MAX || opt_set(&probe, a + 4)) {
 				printf("error token %s\n", a);
 				return 2;
 			}
+			opts[nopts++] = a + 4;
 			continue;
 		} else if (!strcmp(a, "memo:get")) {
 			kbdui_memo_get(ui, &memo);
@@ -383,6 +523,14 @@ int main(int argc, char **argv) {
 		} else if (!strcmp(a, "hint")) {
 			printf("hint \"%s\"\n", kbdui_hint(ui));
 			continue;
+		} else if (!strcmp(a, "options")) {
+			kbdui_options o;
+
+			kbdui_options_get(ui, &o);
+			printf("options ");
+			opt_print(&o);
+			printf("\n");
+			continue;
 		} else if (!strcmp(a, "learned")) {
 			printf("learned %d\n", learned.count);
 			continue;
@@ -395,14 +543,15 @@ int main(int argc, char **argv) {
 			s.dicts = &dicts;
 			s.memo = &memo;
 			s.learned = &learned;
+			if (kbdui_preset_set(&s, (kbdui_preset) atoi(at)))
+				printf("preset unknown\n");   // s.opt left as it was: the text base, no options
+			for (t = 0; t < nopts; ++t)
+				opt_set(&s.opt, opts[t]);
 			if (a[0] == 'p') {
-				if (kbdui_preset_set(&s, (kbdui_preset) atoi(at)))
-					printf("preset unknown\n");
 				initial = limit;
 			} else {
-				s.type = (kbdui_type) atoi(at);
-				if (limit)
-					s.limit = (unsigned) atoi(limit + 1);
+				if (limit && limit[1] && limit[1] != ':')
+					s.opt.limit = (unsigned) atoi(limit + 1);
 				initial = limit ? strchr(limit + 1, ':') : NULL;
 			}
 			if (initial)
@@ -421,6 +570,12 @@ int main(int argc, char **argv) {
 			lg_pane *p = l ? lg_find(l, strchr(a + 5, ':') + 1) : NULL;
 
 			printf("text %s \"%s\"\n", strchr(a + 5, ':') + 1, p && p->text ? p->text : "");
+			continue;
+		} else if (!strncmp(a, "shown:", 6) && strchr(a + 6, ':')) {
+			lg_layout *l = ku_layout(ui, atoi(a + 6));
+			lg_pane *p = l ? lg_find(l, strchr(a + 6, ':') + 1) : NULL;
+
+			printf("shown %s %s\n", strchr(a + 6, ':') + 1, p ? (p->hide ? "0" : "1") : "-");
 			continue;
 		} else if (!strncmp(a, "st:", 3) && strchr(a + 3, ':')) {
 			lg_layout *l = ku_layout(ui, atoi(a + 3));

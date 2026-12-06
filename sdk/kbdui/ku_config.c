@@ -1,109 +1,182 @@
 /*
- * ku_config.c - kbdui's keyboard types and their configs. Public domain.
+ * ku_config.c - kbdui's bases, options and presets. Public domain.
  *
- * The Wii Menu has 14 KeyboardType values, each a config of which parts
- * show, the boards, the sign window, line feed, digits only and secret
- * (system_menu_keyboard.md, from the wii-ipl decomp). These are the ones
- * HBC's callers need; more are a row each. A field narrows its type's config
- * with its own boards and rules (ku_config_narrow), and the presets name the
- * rules of the fields the Menu's own callers have.
+ * The Wii Menu has 14 keyboard configs (memo::Manager::config*, the 4.3U
+ * Menu read with the wii-ipl decomp's symbols; README.md's Presets). Each is
+ * one combination of a few independent settings: the text box, the board it
+ * opens on, the board switch, the line feed keys, the prediction strip, the
+ * dictionary and symbols buttons, the number pad's dot key, the big box's
+ * separator bars, word wrap, Right typing a space, and the Cancel caption.
+ * kbdui names those settings kbdui_options on two bases (the text keyboard
+ * and the number pad), and a preset is the options of one config, or of a
+ * field one of the Menu's callers has. A start's options come to a ku_config,
+ * which is what the parts read.
  */
+
+#include <string.h>
 
 #include "ku_int.h"
 
 #define PART(p) (1u << KBDUI_PART_##p)
 #define BOARD(b) (1u << (b))
 
-/* The letter keyboard: every part but the number box, every board but digits. */
-#define LETTER_PARTS (PART(BG) | PART(TEXTBOX) | PART(QWERTY) | PART(PHONE) | PART(SYMBOLS) | PART(STRIP) | PART(TOOLBAR) | \
-					  PART(DICT))
-#define LETTER_BOARDS (BOARD(KBD_QWERTY) | BOARD(KBD_SYMBOLS) | BOARD(KBD_PHONE))
+/* The toolbar's cancel caption as the US Wii writes it (cLanguageIndependent-
+ * String's rows 1 and 9): the toolbar's init sets "Quit" for every config,
+ * and only configLetter and configPhotoLetter set "Back". */
+#define CANCEL_QUIT "Quit"
+#define CANCEL_BACK "Back"
 
-/* The number entry (the Address Book's Wii number, recorded 2026-11-27): the
- * number box fs_VK_textBox_b over the phone pad's digit keys, "Quit" and "OK",
- * no board switch. The parental PIN (iplParentalDialog: NUMERIC, 4
- * characters, 1 row, secret) is the same with the text hidden. */
-#define NUMERIC_PARTS (PART(BG) | PART(NUMBOX) | PART(PHONE) | PART(TOOLBAR))
+int kbdui_options_effective(const kbdui_options *o, kbdui_options *out) {
+	kbdui_options e = *o;
 
-/* The toolbar's cancel button as the US Wii labels it (recording 2026-11-27):
- * "Back" over the letter boards, "Quit" over the number entry. */
-#define CANCEL_LETTER "Back"
-#define CANCEL_NUMBER "Quit"
-
-/* No appear or disappear animations yet: the keyboard opens and closes at
- * once, as the keyboard test always has (README.md's to-do list). */
-static const kbdui_config configs[KBDUI_TYPES] = {
-	// Right types a space at the end of a letter only (Base::init and configLetter set mbRightWithSpace;
-	// configNormalWithoutLineFeed, configNumeric and the rest clear it).
-	[KBDUI_LETTER] = { .parts = LETTER_PARTS, .boards = LETTER_BOARDS, .first = KBD_QWERTY, .linefeed = 1,
-		.board_switch = 1, .space_by_right = 1, .cancel = CANCEL_LETTER },
-	[KBDUI_NORMAL_WITHOUT_LINEFEED] = { .parts = LETTER_PARTS, .boards = LETTER_BOARDS, .first = KBD_QWERTY,
-		.board_switch = 1, .cancel = CANCEL_LETTER },
-	[KBDUI_NUMERIC] = { .parts = NUMERIC_PARTS, .boards = BOARD(KBD_DIGITS), .first = KBD_DIGITS, .digits = 1,
-		.rows = 1, .cancel = CANCEL_NUMBER },
-	[KBDUI_PIN] = { .parts = NUMERIC_PARTS, .boards = BOARD(KBD_DIGITS), .first = KBD_DIGITS, .digits = 1,
-		.secret = 1, .rows = 1, .cancel = CANCEL_NUMBER },
-};
-
-const kbdui_config *kbdui_config_of(kbdui_type t) {
-	return (int) t >= 0 && t < KBDUI_TYPES ? &configs[t] : NULL;
+	if ((unsigned) o->base >= KBDUI_BASES || (unsigned) o->box >= KBDUI_BOXES)
+		return KBDUI_E_UNSUPPORTED;
+	if (e.base == KBDUI_BASE_NUMBER) {
+		// The number pad is the phone pad held to digits (doNumericMode): no other board, no Enter, no
+		// prediction, nothing it could type with Right.
+		e.first = KBD_DIGITS;
+		e.board_switch = e.linefeed = e.predict = e.dictionary = e.symbols = e.learn = e.space_by_right = 0;
+	} else {
+		e.dot = 0;
+		if (e.first != KBD_QWERTY && e.first != KBD_PHONE && e.first != KBDUI_FIRST_SAVED)
+			e.first = KBD_QWERTY;
+		// The saved board is taken only where the user could have left another (the switch).
+		if (e.first == KBDUI_FIRST_SAVED && !e.board_switch)
+			e.first = KBD_QWERTY;
+	}
+	if (e.secret)
+		e.predict = 0;   // a secret field predicts nothing: no strip, no dictionary, nothing learned
+	if (!e.predict)
+		e.dictionary = e.learn = 0;
+	if (e.box != KBDUI_BOX_BIG)
+		e.separators = 0;   // only the big box has them (fs_VK_textBox_b's N_separateBarAll)
+	if (e.rows == 1)
+		e.wrap = 0;   // the Menu's limitRowNum(1) calls doWordWrap(0)
+	if (!e.cancel)
+		e.cancel = CANCEL_QUIT;
+	e.board_switch = !!e.board_switch;
+	e.linefeed = !!e.linefeed;
+	e.predict = !!e.predict;
+	e.dictionary = !!e.dictionary;
+	e.symbols = !!e.symbols;
+	e.learn = !!e.learn;
+	e.dot = !!e.dot;
+	e.separators = !!e.separators;
+	e.wrap = !!e.wrap;
+	e.space_by_right = !!e.space_by_right;
+	e.secret = !!e.secret;
+	*out = e;
+	return KBDUI_OK;
 }
 
-void ku_config_narrow(kbdui_config *out, const kbdui_config *c, const kbdui_setting *s) {
-	static const kbd_board order[] = { KBD_QWERTY, KBD_PHONE, KBD_DIGITS, KBD_SYMBOLS };
-	uint32_t letter = BOARD(KBD_QWERTY) | BOARD(KBD_PHONE);
-	size_t i;
+int ku_config_of(const kbdui_options *o, ku_config *c) {
+	kbdui_options e;
+	int r = kbdui_options_effective(o, &e);
 
-	*out = *c;
-	// A field narrows its type's boards, never widens them; one that would leave none keeps the type's.
-	if (s->boards && (c->boards & s->boards))
-		out->boards = c->boards & s->boards;
-	if (!(out->boards & BOARD(out->first)))
-		for (i = 0; i < sizeof(order) / sizeof(order[0]); ++i)
-			if (out->boards & BOARD(order[i])) {
-				out->first = order[i];
-				break;
-			}
-	out->board_switch = c->board_switch && (out->boards & letter) == letter;
-	if (s->rules & KBDUI_RULE_SECRET)
-		out->secret = 1;
-	// A secret field predicts nothing either: no strip, no dictionary to pick.
-	if ((s->rules & KBDUI_RULE_NO_PREDICT) || out->secret)
-		out->parts &= ~(PART(STRIP) | PART(DICT));
+	if (r != KBDUI_OK)
+		return r;
+	memset(c, 0, sizeof(*c));
+	c->parts = PART(BG) | PART(TOOLBAR) | (e.box == KBDUI_BOX_BIG ? PART(BIGBOX) : PART(TEXTBOX));
+	if (e.base == KBDUI_BASE_NUMBER) {
+		c->parts |= PART(PHONE);
+		c->boards = BOARD(KBD_DIGITS);
+		c->first = KBD_DIGITS;
+		c->digits = 1;
+		c->dot = e.dot;
+	} else {
+		c->parts |= PART(QWERTY) | PART(PHONE);
+		c->first_saved = e.first == KBDUI_FIRST_SAVED;
+		c->first = c->first_saved ? KBD_QWERTY : (kbd_board) e.first;
+		c->boards = BOARD(c->first);
+		if (e.board_switch)
+			c->boards |= BOARD(KBD_QWERTY) | BOARD(KBD_PHONE);
+		if (e.symbols) {
+			c->boards |= BOARD(KBD_SYMBOLS);
+			c->parts |= PART(SYMBOLS);
+		}
+		if (e.predict)
+			c->parts |= PART(STRIP);
+		if (e.dictionary)
+			c->parts |= PART(DICT);
+		c->board_switch = e.board_switch;
+		c->linefeed = e.linefeed;
+		c->learn = e.learn;
+	}
+	c->secret = e.secret;
+	c->separators = e.separators;
+	c->space_by_right = e.space_by_right;
+	c->cancel = e.cancel;
+	c->rows = e.rows;
+	// No appear or disappear animations yet: the keyboard opens and closes at once, as the keyboard test
+	// always has (README.md's to-do list).
+	return KBDUI_OK;
 }
 
 /* ---- Presets ---- */
 
-/* Where each comes from:
- * - MII_NAME: a Mii's name and its creator's are 10 UTF-16 characters each
- *   (WiiBrew's Mii data; sdk/mii's MII_NAME_MAX), and the Wii's manual has
- *   predictive text in the Message Board only. kbdui's limit counts code
- *   points, so a name outside the BMP would take two of the Mii's ten.
- * - WII_NUMBER: the Address Book's 16 digits (recorded 2026-11-27).
- * - PIN: iplParentalDialog's start: NUMERIC, 4 characters, 1 row, secret. */
+/* The Menu's configs, from the table of every member each sets
+ * (big_text_and_configs_2026-11-30.md, section 3, in the keyboard research):
+ * after init, configDefault sets QWERTY first and clears Right-types-space,
+ * and turns word wrap on for the US and EU; the "without line feed" configs
+ * clear the line feed keys, the strip and the dictionary and symbols buttons,
+ * and "with sign" sets the symbols button back; "only QWERTY" clears the
+ * board switch; "big text" swaps in fs_VK_textBox_b, which every numeric
+ * config uses too. Fields of these options the configs do not set are 0. */
+#define TEXT .base = KBDUI_BASE_TEXT
+#define BOTH_BOARDS .first = KBD_QWERTY, .board_switch = 1
+#define PREDICTS .predict = 1, .dictionary = 1, .symbols = 1, .learn = 1, .wrap = 1
+#define NUMBER .base = KBDUI_BASE_NUMBER, .box = KBDUI_BOX_BIG, .rows = 1
+
+/* The letters: 256 characters in 16 rows (configLetter's own limits), "Back",
+ * Right types a space, and the board the user left (reflectSaveData). */
+#define LETTER TEXT, .first = KBDUI_FIRST_SAVED, .board_switch = 1, .linefeed = 1, PREDICTS, .space_by_right = 1, \
+	.cancel = CANCEL_BACK, .limit = 256, .rows = 16
+
 static const struct {
-	const char *name;
-	kbdui_type type;
-	unsigned limit, rows;
-	uint32_t rules;
+	const char *name, *menu;
+	kbdui_options opt;
 } presets[KBDUI_PRESETS] = {
-	[KBDUI_PRESET_TEXT] = { "text", KBDUI_NORMAL_WITHOUT_LINEFEED, 0, 0, 0 },
-	[KBDUI_PRESET_MII_NAME] = { "mii_name", KBDUI_NORMAL_WITHOUT_LINEFEED, 10, 1, KBDUI_RULE_NO_PREDICT },
-	[KBDUI_PRESET_WII_NUMBER] = { "wii_number", KBDUI_NUMERIC, 16, 1, 0 },
-	[KBDUI_PRESET_PIN] = { "pin", KBDUI_PIN, 4, 1, 0 },
+	[KBDUI_PRESET_DEFAULT] = { "default", "DEFAULT", { TEXT, BOTH_BOARDS, .linefeed = 1, PREDICTS } },
+	[KBDUI_PRESET_LETTER] = { "letter", "LETTER", { LETTER, .box = KBDUI_BOX_LETTER } },
+	[KBDUI_PRESET_PHOTO_LETTER] = { "photo_letter", "PHOTO_LETTER", { LETTER, .box = KBDUI_BOX_PHOTO_LETTER } },
+	[KBDUI_PRESET_NUMERIC] = { "numeric", "NUMERIC", { NUMBER } },
+	[KBDUI_PRESET_NORMAL] = { "normal", "NORMAL_WITHOUT_LINEFEED", { TEXT, BOTH_BOARDS } },
+	[KBDUI_PRESET_NORMAL_SIGN] = { "normal_sign", "NORMAL_WITHOUT_LINEFEED_WITH_SIGN", { TEXT, BOTH_BOARDS, .symbols = 1 } },
+	[KBDUI_PRESET_BIG] = { "big", "NORMAL_BIGTEXT_WITHOUT_LINEFEED", { TEXT, BOTH_BOARDS, .box = KBDUI_BOX_BIG } },
+	[KBDUI_PRESET_ONLY_QWERTY] = { "only_qwerty", "ONLY_QWERTY_WITHOUT_LINEFEED_AND_SIGN",
+		{ TEXT, .first = KBD_QWERTY } },
+	[KBDUI_PRESET_ONLY_QWERTY_BIG] = { "only_qwerty_big", "ONLY_QWERTY_BIGTEXT_WITHOUT_LINEFEED_AND_SIGN",
+		{ TEXT, .first = KBD_QWERTY, .box = KBDUI_BOX_BIG } },
+	[KBDUI_PRESET_NUMERIC_DOT] = { "numeric_dot", "NUMERIC_WITH_DOT", { NUMBER, .dot = 1 } },
+	[KBDUI_PRESET_NUMERIC_DOT_BIG] = { "numeric_dot_big", "NUMERIC_BIGTEXT_WITH_DOT", { NUMBER, .dot = 1 } },
+	[KBDUI_PRESET_BIG_SIGN] = { "big_sign", "NORMAL_BIGTEXT_WITHOUT_LINEFEED_WITH_SIGN",
+		{ TEXT, BOTH_BOARDS, .symbols = 1, .box = KBDUI_BOX_BIG } },
+	// The Address Book's Wii Number is the one caller of this config: its 16 digits come with it.
+	[KBDUI_PRESET_WII_NUMBER] = { "wii_number", "NUMERIC_WITH_SEPERATOR", { NUMBER, .separators = 1, .limit = 16 } },
+	[KBDUI_PRESET_PREDICT] = { "predict", "PREDICT_WITHOUT_LINEFEED", { TEXT, BOTH_BOARDS, PREDICTS } },
+	// A Mii's name and its creator's are 10 UTF-16 characters each (sdk/mii's MII_NAME_MAX); which config
+	// the Mii Channel picks is not traced, so kbdui's: the symbols, no prediction (the Wii's manual has it
+	// in the Message Board only), one line.
+	[KBDUI_PRESET_MII_NAME] = { "mii_name", "", { TEXT, BOTH_BOARDS, .symbols = 1, .limit = 10, .rows = 1 } },
+	// iplParentalDialog's start: NUMERIC, 4 characters, 1 row, and setSecretInputMode.
+	[KBDUI_PRESET_PIN] = { "pin", "", { NUMBER, .secret = 1, .limit = 4 } },
 };
 
+int kbdui_preset_options(kbdui_preset p, kbdui_options *out) {
+	if ((unsigned) p >= KBDUI_PRESETS)
+		return KBDUI_E_UNSUPPORTED;
+	*out = presets[p].opt;
+	return KBDUI_OK;
+}
+
 int kbdui_preset_set(kbdui_setting *s, kbdui_preset p) {
-	if ((int) p < 0 || p >= KBDUI_PRESETS)
-		return -1;
-	s->type = presets[p].type;
-	s->limit = presets[p].limit;
-	s->rows = presets[p].rows;
-	s->boards = 0;
-	s->rules = presets[p].rules;
-	return 0;
+	return kbdui_preset_options(p, &s->opt);
 }
 
 const char *kbdui_preset_name(kbdui_preset p) {
-	return (int) p >= 0 && p < KBDUI_PRESETS ? presets[p].name : "";
+	return (unsigned) p < KBDUI_PRESETS ? presets[p].name : "";
+}
+
+const char *kbdui_preset_menu(kbdui_preset p) {
+	return (unsigned) p < KBDUI_PRESETS ? presets[p].menu : "";
 }

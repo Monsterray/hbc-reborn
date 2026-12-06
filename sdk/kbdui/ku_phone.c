@@ -7,9 +7,11 @@
  *               prediction button (bottom left, "Eng") and symbols button
  *               (bottom right, "More"), backspace and Enter, and the tabs
  *               Abc, abc, ABC and 123 down the left.
- *   KBD_DIGITS  the number entry (recording 2026-11-27): the same plates
+ *   KBD_DIGITS  the number pad (recording 2026-11-27): the same plates
  *               with 1-9, the 0 under the 8 (W_CPkey_10), and backspace;
- *               no Enter, no tabs, no Eng or More.
+ *               no Enter, no tabs, no Eng or More; and for a field with the
+ *               dot option the '.' right of the 0 (W_CPkey_11, the Menu's
+ *               doNumericWithDotMode: its label set to ".").
  *
  * Each board is a face: the pane of each of its keys (kbd_board_keys'
  * order), the buttons it adds besides, and the file's panes it hides.
@@ -72,16 +74,17 @@ static const char *const phone_hidden[] = {
 	"P_CPkey_dakuten", "N_CP_onlyJP", "N_CP_Bound_ALL", "W_CPkey_09", "W_CPkey_11",
 };
 
-/* KBD_DIGITS: 1-9 (W_CPkey_00-08), 0 (W_CPkey_10), backspace (W_CPkey_DELETE). */
-static const face_key digit_keys[11] = {
+/* KBD_DIGITS: 1-9 (W_CPkey_00-08), 0 (W_CPkey_10), backspace (W_CPkey_DELETE), '.' (W_CPkey_11). */
+static const face_key digit_keys[12] = {
 	KEY(00), KEY(01), KEY(02), KEY(03), KEY(04), KEY(05), KEY(06), KEY(07), KEY(08), KEY(10),
-	{ "W_CPkey_DELETE", NULL, KU_K_PHONE_KEY },
+	{ "W_CPkey_DELETE", NULL, KU_K_PHONE_KEY }, KEY(11),
 };
 
-/* The phone pad's hidden panes, and Enter (N_CP_LF_all), the US/EU group
- * (Eng, More) and the tabs (N_KeyChange_all). */
+/* The phone pad's hidden panes but key 11 (the dot's, hidden by the key's
+ * own rule when the field has no dot), and Enter (N_CP_LF_all), the US/EU
+ * group (Eng, More) and the tabs (N_KeyChange_all). */
 static const char *const digit_hidden[] = {
-	"P_CPkey_dakuten", "N_CP_onlyJP", "N_CP_Bound_ALL", "W_CPkey_09", "W_CPkey_11",
+	"P_CPkey_dakuten", "N_CP_onlyJP", "N_CP_Bound_ALL", "W_CPkey_09",
 	"N_CP_LF_all", "N_CP_onlyEU", "N_KeyChange_all",
 };
 
@@ -164,8 +167,11 @@ static void sync(kbdui *ui, int fresh) {
 			lg_text_scale(l, fk->label, letters ? LETTERS_SCALE : 1.0f);
 		}
 		// A key that types goes to kbd_press; an action key goes through the config's checks (ku_act),
-		// and one whose action the field does not allow is not there (More, Eng).
-		if (keys[i].ch || keys[i].phone >= 0)
+		// and one whose action the field does not allow is not there (More, Eng), nor a character it
+		// does not take (the dot).
+		if (keys[i].ch == '.' && f->board == KBD_DIGITS && !ui->cfg->dot)
+			lg_hide(l, fk->pane, 1);
+		else if (keys[i].ch || keys[i].phone >= 0)
 			ku_button_add(ui, P, fk->pane, fk->kind, KU_PRESS_KEY, i);
 		else if (ku_action_allowed(ui, keys[i].act))
 			ku_button_add(ui, P, fk->pane, fk->kind, KU_PRESS_ACTION, keys[i].act);
@@ -173,7 +179,10 @@ static void sync(kbdui *ui, int fresh) {
 			lg_hide(l, fk->pane, 1);
 	}
 	for (i = 0; i < f->own_count; ++i)
-		ku_button_add(ui, P, f->own[i].pane, f->own[i].kind, KU_PRESS_ACTION, f->own[i].act);
+		if (ku_action_allowed(ui, f->own[i].act))
+			ku_button_add(ui, P, f->own[i].pane, f->own[i].kind, KU_PRESS_ACTION, f->own[i].act);
+		else
+			lg_hide(l, f->own[i].pane, 1);   // Enter, in a field without line feed
 	if (f->eu) {
 		lg_text(l, "T_othersBT_EU", KU_LABEL_OTHERS);
 		lg_text(l, "N_prdc_EU_lang", ku_lang_label(ui));

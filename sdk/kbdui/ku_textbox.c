@@ -1,7 +1,7 @@
 /*
  * ku_textbox.c - kbdui's text box (fs_VK_textBox_a): the text being typed,
- * its end when it is long, and the Wii's red caret. The number box
- * (ku_numbox.c) shows its text the same way. Public domain.
+ * its end when it is long, and the Wii's red caret. The big box
+ * (ku_bigbox.c) shows its text the same way. Public domain.
  */
 
 #include <string.h>
@@ -16,6 +16,9 @@
 /* The caret: the Wii draws a red bar (recording 2026-11-27), 2.5 units of the
  * plane wide, a unit left of the glyph cell it stands before. */
 #define CARET_RGBA 0xC8203CFFu
+
+/* The typed text's colour in the normal box (lytgx: a tint replaces a text's colour). */
+#define TEXT_RGBA 0x0072FFFFu
 #define CARET_W 2.5f
 #define CARET_DX -1.0f
 
@@ -83,6 +86,9 @@ static void sync(kbdui *ui, int fresh) {
 
 	(void) fresh;
 	lg_hide(l, "N_txt_scrl", 1);       // the scroll bar: the box does not scroll yet
+	// The typed text is the big box's blue, not the file's dark grey 0x404040: the Menu sets it in code
+	// (frames of the 4.3U Menu, big_text_frames_2026-12-06.md: (0, 114, 255) in both boxes).
+	lg_tint(l, KU_BOX_TEXT, TEXT_RGBA);
 	ku_box_sync(ui, KBDUI_PART_TEXTBOX);
 }
 

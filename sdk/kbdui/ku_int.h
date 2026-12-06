@@ -243,7 +243,7 @@ typedef struct ku_part {
 } ku_part;
 
 extern const ku_part ku_part_bg, ku_part_textbox, ku_part_qwerty, ku_part_phone, ku_part_symbols,
-	ku_part_strip, ku_part_toolbar, ku_part_numbox, ku_part_dict;
+	ku_part_strip, ku_part_toolbar, ku_part_bigbox, ku_part_dict;
 
 /* A part's layout op, laid out again first (an animation scales the part:
  * the symbols window, the dictionary dialog). */
@@ -329,18 +329,50 @@ typedef struct ku_control ku_control;
 #define KU_REPEAT_FIRST 29
 #define KU_REPEAT_NEXT 9
 
+/* ---- The config: what a start's options come to (ku_config.c) ------------------------ */
+
+/* An animation of a whole part's layout (the appear and disappear lists). */
+typedef struct {
+	int part;              /* KBDUI_PART_*, -1 ends a list */
+	const char *file;      /* the BRLAN: "fs_VK_textBox_a_Fade_IN" */
+} ku_part_anim;
+
+/* The options a start was given (kbdui_options_effective's), as the parts
+ * read them: which parts show, which boards may be used, and the flags. */
+typedef struct {
+	uint32_t parts;        /* bit (1 << KBDUI_PART_*) for each part shown */
+	uint32_t boards;       /* bit (1 << kbd_board) for each board that may be used */
+	kbd_board first;       /* the board it opens on with no saved one to take */
+	uint8_t first_saved;   /* the memo's board first, where the board switch lets it be */
+	uint8_t linefeed;      /* the Enter keys show and type a line feed (kbd.multiline) */
+	uint8_t digits;        /* digits only (the initial text too) */
+	uint8_t dot;           /* with digits, '.' too, and its key */
+	uint8_t secret;        /* nothing learned; the text shown masked, a '*' a character */
+	uint8_t learn;         /* the words typed are learned (with the strip) */
+	uint8_t board_switch;  /* the toolbar's QWERTY / phone pad buttons */
+	uint8_t separators;    /* the big box's bars */
+	uint8_t space_by_right;
+	const char *cancel;    /* the toolbar's cancel caption */
+	unsigned rows;         /* the row limit, 0 for none */
+	/* What APPEARING and DISAPPEARING play; each state ends when its
+	 * animations have. NULL: none, the state lasts one update. */
+	const ku_part_anim *appear, *disappear;
+} ku_config;
+
+/* The config of options o (kbdui_options_effective's, which it calls). */
+int ku_config_of(const kbdui_options *o, ku_config *out);
+
 /* ---- The keyboard --------------------------------------------------------------- */
 
 struct kbdui {
 	const kbdui_art *art;
 	lg_layout lay[KBDUI_PARTS];
 	uint8_t open[KBDUI_PARTS];
-	/* The field's config: its type's, narrowed by the setting's boards and
-	 * rules (ku_config_narrow); cfg points at it while the keyboard is in use. */
-	kbdui_config conf;
-	const kbdui_config *cfg;
-	kbdui_setting set;
-	unsigned rows;               /* the row limit in force, 0 for none */
+	/* The field's config, from the setting's options (ku_config_of); cfg
+	 * points at it while the keyboard is in use. */
+	ku_config conf;
+	const ku_config *cfg;
+	kbdui_setting set;           /* the start's, its options the effective ones */
 	int words;                   /* words are predicted and learned (a strip shows them, the text is not secret) */
 	char hint[KU_HINT_BYTES];    /* the setting's hint, "" for none */
 	kbdui_memo memo;             /* the start's, then what OK or Cancel left (kbdui_memo_get) */
@@ -388,7 +420,7 @@ struct kbdui {
 
 	/* The parts' own state. */
 	struct {
-		int caret;               /* code points into what the box shows, -1 for none (the text box or the number box) */
+		int caret;               /* code points into what the box shows, -1 for none (the text box or the big box) */
 	} box;
 	struct {
 		int tab_last;            /* the lit tab whose pose was settled, -1 for none */
@@ -423,12 +455,6 @@ struct kbdui {
 		int head, count;
 	} fb;
 };
-
-/* ku_config.c: the field's config, c narrowed by setting s's boards and rules:
- * the boards it allows (the first board one of them), the board switch only
- * with both letter boards, no strip or dictionary dialog without prediction,
- * the text secret. */
-void ku_config_narrow(kbdui_config *out, const kbdui_config *c, const kbdui_setting *s);
 
 /* ku_memo.c: the memo the start takes (the setting's, else the defaults, each
  * value checked), and what the user leaves of it at OK or Cancel (only what
@@ -520,12 +546,12 @@ int ku_focus_hit(kbdui *ui, float x, float y);
  * part -1: every part. */
 void ku_focus_forget(kbdui *ui, int part);
 
-/* ku_textbox.c, for the text box and the number box. */
+/* ku_textbox.c, for the text box and the big box. */
 /* The text pane of both boxes (fs_VK_textBox_a and fs_VK_textBox_b). */
 #define KU_BOX_TEXT "T_2l_TextBox"
 /* Their title text: the hint (kbdui_setting.hint), over the text's place. */
 #define KU_BOX_HINT "T_title_text"
-/* What a secret field (KBDUI_PIN) shows for each character: an asterisk.
+/* What a secret field (KBDUI_PRESET_PIN) shows for each character: an asterisk.
  * The recording of 2026-11-27 has no secret field; the Wii's parental PIN
  * field is described as asterisks, and the system font (wbf1.brfna) has the
  * glyph (advance 18 against a digit's 20). */
@@ -538,7 +564,6 @@ int ku_textbox_tail(const kbd_text *t, uint32_t mask, char *s, size_t size, int 
 void ku_box_sync(kbdui *ui, int part);
 /* part's layout, then the caret. */
 int ku_box_draw(kbdui *ui, int part, ku_op *ops, int max);
-
 /* ku_feedback.c: the events for the app's sounds and rumble. A command (a
  * button's row in ku_controls.c) takes a snapshot of what the user can see
  * changing, runs, and says what it asked for; the events come from what

@@ -33,7 +33,8 @@ kbdui_memo_unpack(&memo, saved_bytes, saved_len);   // the defaults for what it 
 kbdui *ui = kbdui_new(&art);
 kbdui_setting s = { .initial = "", .hint = "Type here", .dicts = &lex.set, .memo = &memo,
                     .learned = &learned };
-kbdui_preset_set(&s, KBDUI_PRESET_TEXT);   // or set .type, .limit, .rows, .boards, .rules yourself
+kbdui_preset_set(&s, KBDUI_PRESET_PREDICT);   // a base and its options, as the Wii Menu has them
+s.opt.limit = 40;                       // then change any option (Bases, options and presets)
 kbdui_start(ui, &s, now_ms);
 while (kbdui_state(ui) != KBDUI_HIDDEN_AFTER_DISAPPEAR) {
 	kbdui_input in = { .down = my_buttons_down_as_KBDUI_IN(), .held = my_buttons_held_as_KBDUI_IN(),
@@ -91,7 +92,7 @@ loses only those.
 `art.aspect` is the console's TV shape (`lg_console_aspect`, read by
 `kbdui_art_load`; a PC test sets its own). At 16:9 every layout follows the
 Wii Menu's widescreen rule (lytgx's `lg_set_aspect`): the panes the files
-flag (labels, captions, titles, the number box, the toolbar's plates) keep
+flag (labels, captions, titles, the big box, the toolbar's plates) keep
 their width on the TV, so in the plane they are 608 / 832 (0.731) of the
 file's width, while the keys keep the file's width.
 
@@ -99,7 +100,7 @@ file's width, while the keys keep the file's width.
 
 | Wii Menu (`ipl::keyboard`) | kbdui |
 |---|---|
-| `KeyboardSetting` { type, initial text, stringLimit, rowLimit } | `kbdui_setting` { type, initial, limit, rows } plus the word sources |
+| `KeyboardSetting` { type, initial text, stringLimit, rowLimit } | `kbdui_setting` { opt (base, options, limit, rows), initial } plus the word sources |
 | `start(chan, setting)` | `kbdui_start` |
 | `getState()`: HIDDEN, APPEARING, VISIBLE, DISAPPEARING, HIDDEN_AFTER_DISAPPEAR | `kbdui_state` |
 | `State.pressOK`, the result string | `kbdui_pressed_ok`, `kbdui_text` |
@@ -108,8 +109,8 @@ file's width, while the keys keep the file's width.
 | the title text a caller sets while the text is empty (the parental PIN's) | `kbdui_setting.hint`; `kbdui_hint` says what shows |
 | `deactivate` and `sendRelease` while the caller shows its own dialog | `kbdui_suspend` (shown or hidden), `kbdui_resume`, `kbdui_suspended` |
 | `MemoSetting` (8 bytes in iplsave.bin: the dictionary, prediction, the sign page, the input modes), saved by `doSave` at OK and Cancel | `kbdui_memo` in `kbdui_setting.memo`, `kbdui_memo_get` after the close; `kbdui_memo_pack`/`unpack` for the app's file |
-| 14 `KeyboardType`s, each a config | `kbdui_type` -> `kbdui_config` (`kbdui_config_of`), narrowed by a field's `boards` and `rules` (`KBDUI_RULE_*`) |
-| the settings each of the Menu's callers gives (a Mii's name, the Address Book, the parental PIN) | `kbdui_preset_set` (`KBDUI_PRESET_*`), `kbdui_preset_name` |
+| 14 `KeyboardType`s, each a config: a combination of a few independent settings (`memo::Manager::config*`) | two bases (`kbdui_base`) and `kbdui_options`; a preset (`KBDUI_PRESET_*`) for each config, `kbdui_preset_set` |
+| `setSecretInputMode`, the settings a caller adds (the parental PIN, a Mii's name) | the options `secret`, `limit`, `rows`; kbdui's own presets `KBDUI_PRESET_MII_NAME`, `KBDUI_PRESET_PIN` |
 | `textinput::EventObserver::onSE`: the keyboard's sound events; the Menu's observer plays them and rumbles | `kbdui_feedback_next` after each start, update and close; `kbdui_feedback_rumbles` ([Feedback](#feedback-sounds-and-rumble)) |
 
 No callbacks: like the Menu's callers, the app polls. `kbdui_update` returns
@@ -248,62 +249,114 @@ current configs name none (the keyboard test has always opened at once), so
 APPEARING and DISAPPEARING last one update. The files' `Fade_IN`/`Fade_OUT`
 (`fs_VK_textBox_a`, `fs_VK_predictInput_a`) are the candidates for later.
 
-### Types and configs
+### Bases, options and presets
 
-A type is a config: which parts show, which boards may be used, the board it
-opens on, whether Enter types a line feed, digits only, secret (nothing
-learned, text hidden), the row limit. Only the parts a config names are
-opened and drawn. A type whose parts are not built yet is refused with
-`KBDUI_E_UNSUPPORTED`:
+The Wii Menu has 14 keyboard configs, and each is one combination of a few
+independent settings (the keyboard research's
+`big_text_and_configs_2026-11-30.md`, section 3: every member each config
+sets). kbdui names those settings: a keyboard is one of two **bases**, styled
+by **options** (`kbdui_options`), and a **preset** is a ready-made set of
+options, one for each Menu config and a few of kbdui's own. Start from a
+preset and change what you like:
 
-| Type | Parts | Boards | Enter | Status |
-|---|---|---|---|---|
-| `KBDUI_LETTER` | bg, text box, QWERTY, phone, symbols, strip, toolbar | all three | line feed | built |
-| `KBDUI_NORMAL_WITHOUT_LINEFEED` | the same | all three | OK | built (the keyboard test) |
-| `KBDUI_NUMERIC` | bg, number box, digit keys, toolbar without the board switch, "Quit" | digits | OK | built (the keyboard test, after HBCB k) |
-| `KBDUI_PIN` | as NUMERIC, secret: each digit shown as `*` | digits | OK | built |
+```c
+kbdui_preset_set(&s, KBDUI_PRESET_NUMERIC_DOT);   // s.opt: an IP address, as Wii Settings has it
+s.opt.limit = 15;                                 // the field's own limit, as the Menu's callers give it
+```
 
-A digits field takes only the digits 0-9: `kbd_text.digits` refuses
-anything else at the text itself, so the caller's initial text keeps only
-its digits, and shift and caps do nothing. The initial text is also cut to
-the setting's limit. Words are predicted and learned only by a type that
-shows the strip, and never by a secret one.
+| Base | What it is |
+|---|---|
+| `KBDUI_BASE_TEXT` | the text keyboard: the QWERTY board and the phone pad, the symbols window, the prediction strip, the dictionary dialog |
+| `KBDUI_BASE_NUMBER` | the number pad: the phone pad's plates held to the digits (the Menu's `doNumericMode`), backspace, and a '.' key if asked for |
 
-### A field's rules and the presets
+| Option | Values | For | Menu member |
+|---|---|---|---|
+| `box` | `KBDUI_BOX_NORMAL` (`fs_VK_textBox_a`, two lines), `KBDUI_BOX_BIG` (`fs_VK_textBox_b`, one big line), `KBDUI_BOX_LETTER`, `KBDUI_BOX_PHOTO_LETTER` | both | the input form (mgr+0x1C) |
+| `first` | `KBD_QWERTY`, `KBD_PHONE`, or `KBDUI_FIRST_SAVED` (the board the user left, from the memo) | text | toolbar `setQwerty`; the letters' `reflectSaveData` |
+| `board_switch` | 0/1: the toolbar's QWERTY / phone pad switch | text | `enableKeytopChange` |
+| `linefeed` | 0/1: the Enter keys (0 hides them) | text | `setLineFeedButton` |
+| `predict` | 0/1: the prediction strip | text | `candidatebox::setActive` |
+| `dictionary` | 0/1: the Eng buttons (the dictionary dialog); needs `predict` | text | `setPredictLanguageButton` |
+| `symbols` | 0/1: the More buttons (the symbols window) | text | `setSignWindowButton` |
+| `learn` | 0/1: the words typed are learned; needs `predict` | text | kbdui's (an address or a name learns nothing) |
+| `dot` | 0/1: the '.' key right of the 0 | number | `doNumericWithDotMode` |
+| `separators` | 0/1: the three bars that split the big box in four | big box | `visibleSeparator` |
+| `wrap` | 0/1: word wrap; a row limit of 1 turns it off | both | `doWordWrap` |
+| `space_by_right` | 0/1: Right at the end of the text types a space (the Menu's controls) | both | `enableSpaceByRight` |
+| `secret` | 0/1: a '*' for each character, nothing predicted or learned | both | `setSecretInputMode` (the caller's) |
+| `cancel` | the toolbar's cancel caption; NULL is "Quit" | both | `setCancelButtonCaption` |
+| `limit`, `rows` | characters and lines, 0 for none | both | `limitStringLength`, `limitRowNum` |
 
-A setting narrows its type's config, never widens it (`ku_config_narrow`):
+An option that means nothing for the base or the box is ignored, and a few
+follow from others; `kbdui_options_effective` gives what kbdui uses and
+`kbdui_options_get` what a started keyboard uses. The number pad has no other
+board, no Enter and no prediction; the dot is only the number pad's; the bars
+only the big box's; `dictionary` and `learn` need `predict`; `secret` turns
+`predict` off; `rows` 1 turns `wrap` off; `KBDUI_FIRST_SAVED` needs the board
+switch. A base or a box out of range is refused (`KBDUI_E_UNSUPPORTED`).
+Only the parts the options need are opened and drawn.
 
-- `boards`: the boards the field allows (bits `1 << kbd_board`, 0 for all
-  the type has). The board switch shows only with both letter boards; a
-  button whose board is not allowed (More without the symbols) is hidden.
-- `rules`: `KBDUI_RULE_NO_PREDICT` (no strip, no Eng button on either
-  board, nothing learned), `KBDUI_RULE_NO_LEARN` (predicts, learns nothing)
-  and `KBDUI_RULE_SECRET` (the text masked, and no prediction).
+The presets mirror the Menu's configs, named after its `KeyboardType`
+(`kbdui_preset_menu` gives that name in the Menu's own spelling);
+`tests/host/test_kbdui.py` checks each against its row of the research's
+table. Options a config does not set are 0, and the limits are the field's
+(the Menu's caller gives them) except where the config sets its own.
 
-A preset names the type, limit, rows, boards and rules of a field the Menu's
-own callers have; `kbdui_preset_set` leaves the text, hint, dictionaries,
-memo and learned words to the app:
+| Preset | Menu config | Base, box | First, switch | Enter | Strip, Eng, More | Other |
+|---|---|---|---|---|---|---|
+| `KBDUI_PRESET_DEFAULT` | 0 `DEFAULT` | text, normal | QWERTY, yes | yes | yes, yes, yes | wrap |
+| `KBDUI_PRESET_LETTER` | 1 `LETTER` | text, letter | saved, yes | yes | yes, yes, yes | wrap, Right types a space, "Back", 256 / 16 |
+| `KBDUI_PRESET_PHOTO_LETTER` | 2 `PHOTO_LETTER` | text, photo letter | saved, yes | yes | yes, yes, yes | as LETTER |
+| `KBDUI_PRESET_NUMERIC` | 3 `NUMERIC` | number, big | digits | no | no | one row (a port, the Settings' PINs) |
+| `KBDUI_PRESET_NORMAL` | 4 `NORMAL_WITHOUT_LINEFEED` | text, normal | QWERTY, yes | no | no, no, no | |
+| `KBDUI_PRESET_NORMAL_SIGN` | 5 `NORMAL_WITHOUT_LINEFEED_WITH_SIGN` | text, normal | QWERTY, yes | no | no, no, yes | |
+| `KBDUI_PRESET_BIG` | 6 `NORMAL_BIGTEXT_WITHOUT_LINEFEED` | text, big | QWERTY, yes | no | no, no, no | (the console's nickname) |
+| `KBDUI_PRESET_ONLY_QWERTY` | 7 `ONLY_QWERTY_WITHOUT_LINEFEED_AND_SIGN` | text, normal | QWERTY, no | no | no, no, no | (a network name, a key, an e-mail address) |
+| `KBDUI_PRESET_ONLY_QWERTY_BIG` | 8 `ONLY_QWERTY_BIGTEXT_WITHOUT_LINEFEED_AND_SIGN` | text, big | QWERTY, no | no | no, no, no | |
+| `KBDUI_PRESET_NUMERIC_DOT` | 9 `NUMERIC_WITH_DOT` | number, big | digits | no | no | the dot, one row |
+| `KBDUI_PRESET_NUMERIC_DOT_BIG` | 10 `NUMERIC_BIGTEXT_WITH_DOT` | number, big | digits | no | no | as 9 (an IP address) |
+| `KBDUI_PRESET_BIG_SIGN` | 11 `NORMAL_BIGTEXT_WITHOUT_LINEFEED_WITH_SIGN` | text, big | QWERTY, yes | no | no, no, yes | (the Address Book's nickname) |
+| `KBDUI_PRESET_WII_NUMBER` | 12 `NUMERIC_WITH_SEPERATOR` | number, big | digits | no | no | the bars, 16 digits, one row |
+| `KBDUI_PRESET_PREDICT` | 13 `PREDICT_WITHOUT_LINEFEED` | text, normal | QWERTY, yes | no | yes, yes, yes | wrap (kbdui 0.7's `TEXT`) |
+| `KBDUI_PRESET_MII_NAME` | kbdui's | text, normal | QWERTY, yes | no | no, no, yes | 10 characters, one row |
+| `KBDUI_PRESET_PIN` | kbdui's | number, big | digits | no | no | secret, 4 digits, one row (`iplParentalDialog`) |
 
-| Preset | Type | Limit | Rows | Rules |
-|---|---|---|---|---|
-| `KBDUI_PRESET_TEXT` | `NORMAL_WITHOUT_LINEFEED` | none | the type's | none |
-| `KBDUI_PRESET_MII_NAME` | `NORMAL_WITHOUT_LINEFEED` | 10 | 1 | `NO_PREDICT` |
-| `KBDUI_PRESET_WII_NUMBER` | `NUMERIC` | 16 | 1 | none |
-| `KBDUI_PRESET_PIN` | `PIN` | 4 | 1 | none (the type is secret) |
+Every number config uses the big box, as the Menu's `configNumeric` does;
+`NUMERIC_BIGTEXT_WITH_DOT` differs from `NUMERIC_WITH_DOT` only in the
+Menu's bookkeeping. A Mii's name is 10 UTF-16 characters (sdk/mii's
+`MII_NAME_MAX`); kbdui's limit counts code points, so a character outside the
+BMP takes two of the Mii's ten but one of the limit. Which config the Mii
+Channel picks is not traced; the Wii's manual has predictive text only in the
+Message Board, hence no strip.
 
-A Mii's name is 10 UTF-16 characters (sdk/mii's `MII_NAME_MAX`); kbdui's
-limit counts code points, so a character outside the BMP takes two of the
-Mii's ten but one of the limit. The Wii's manual has predictive text only in
-the Message Board, hence `NO_PREDICT`.
+A digits field takes only the digits 0-9 (and '.' with `dot`): `kbd_text`
+refuses anything else at the text itself, so the caller's initial text keeps
+only those, and shift and caps do nothing. The initial text is also cut to
+the limit.
+
+### The big box
+
+`fs_VK_textBox_b` draws one line at the file's 47 x 57 size. The Menu never
+shrinks, scrolls or spaces it: its fields' limits make the text fit (frames
+of the 4.3U Menu, `big_text_frames_2026-12-06.md`: 16 digits are 469.3 of the
+line's 472 units, an IP address 396, ten W 412), and the separator bars,
+117.5 units apart, fall between groups of four digits by themselves. The
+system font gives the same widths (wbf1 at 47: 470.0, 396.6, 411.2;
+`test_real_font_fits_the_menus_limits` with `WIIFMT_FONT`), so kbdui draws at
+the file's size too. A big text field started with no limit, or a longer one
+than the Menu's, can grow past the line: the box then shows the line's end
+that fits, as the normal box shows a long text's end.
 
 ### The hint
 
-`kbdui_setting.hint` shows greyed in the box (the text box's or the number
-box's `T_title_text`, where the Menu puts a title) while the text is empty,
+`kbdui_setting.hint` shows greyed in the box (the text box's or the big
+box's `T_title_text`, where the Menu puts a title: top left, smaller than the
+text, in both boxes as the Menu's frames show) while the text is empty,
 and goes with the first character, as the parental PIN's "no PIN" line does
-(`iplParentalDialog.cpp`, `stt_wait_input`). The number box's title group is
+(`iplParentalDialog.cpp`, `stt_wait_input`). The big box's title group is
 at alpha 0 in its file with no animation for it (the Menu shows it in code),
-so kbdui draws that layout as faded in.
+so kbdui draws that layout as faded in. The Menu's IP address field opens
+empty with its hint; its Wii Number field has none (the caller passes none).
 
 ### Suspend
 
@@ -363,15 +416,16 @@ but the pixels runs on a PC.
 | candidate strip | `fs_VK_predictInput_a` | `ku_strip.c` | always |
 | toolbar | `fs_VK_toolbar_a` | `ku_toolbar.c` | always |
 | dictionary dialog | `fs_prdicSelWidw_a` | `ku_dict.c` | the Eng button; modal |
-| number box | `fs_VK_textBox_b` | `ku_numbox.c` | numeric types |
+| big box | `fs_VK_textBox_b` | `ku_bigbox.c` | the big box option (every number field) |
 
-The number entry has no layout of its own (no ten-key layout is in
-`sofkeybd.ash`; recording of 2026-11-27): it is the number box over the
+The number pad has no layout of its own (no ten-key layout is in
+`sofkeybd.ash`; recording of 2026-11-27): it is the big box over the
 phone pad's plates. The phone part shows one *face* per board: on
-`KBD_DIGITS` the keys `W_CPkey_00-08` are 1-9, `W_CPkey_10` the 0 and
-`W_CPkey_DELETE` backspace, and Enter, the tabs, Eng and More are hidden; on
+`KBD_DIGITS` the keys `W_CPkey_00-08` are 1-9, `W_CPkey_10` the 0,
+`W_CPkey_DELETE` backspace and, with the dot, `W_CPkey_11` labelled "." (the
+Menu's `doNumericWithDotMode`), and Enter, the tabs, Eng and More are hidden; on
 `KBD_PHONE` the pad as before. The toolbar hides its board switch and its
-tray. At 16:9 the number box is narrower than its file by the widescreen
+tray. At 16:9 the big box is narrower than its file by the widescreen
 rule (its panes are location adjusted, 0.731; the 16:9 recording measured
 0.724 to 0.733, see `ku_place.h`), while the keys keep the file's width; at
 4:3 it has the file's width.
@@ -540,7 +594,7 @@ reference values without a Wii.
 | `kbdui.h` | the whole public API | |
 | `ku_int.h` | the parts, buttons, animation kinds and the keyboard's state, shared by the files below | |
 | `ku_core.c` | start, update, the state machine, the refresh pass, presses, the draw list, the queries and the scene | yes |
-| `ku_config.c` | the types and their configs, a field's narrowing, the presets | yes |
+| `ku_config.c` | the options' rules (`kbdui_options_effective`), the config the parts read, the presets | yes |
 | `ku_memo.c` | the memo: its defaults, checks and bytes, what a close takes | yes |
 | `ku_anim.c` | the animation player and the per-pane state machine with its kinds | yes |
 | `ku_focus.c` | buttons, B_ pairing, focus, the D-pad and the pointer | yes |
@@ -548,13 +602,13 @@ reference values without a Wii.
 | `ku_feedback.c` | the feedback: its queue and names, what a command asked for, the events from what it changed | yes |
 | `ku_user.c` | the user's files (`kbdui_user`): the learned words and the memo, written back when they changed | yes (stdio) |
 | `ku_place.c`, `ku_place.h` | where the panes the files lay out for another region or off the picture go (the phone pad's tabs, the toolbar's Cancel plate) and the strip's text area; the widescreen rule itself is lytgx's | yes |
-| `ku_bg.c`, `ku_textbox.c`, `ku_numbox.c`, `ku_qwerty.c`, `ku_phone.c`, `ku_symbols.c`, `ku_strip.c`, `ku_toolbar.c`, `ku_dict.c` | the parts | yes |
+| `ku_bg.c`, `ku_textbox.c`, `ku_bigbox.c`, `ku_qwerty.c`, `ku_phone.c`, `ku_symbols.c`, `ku_strip.c`, `ku_toolbar.c`, `ku_dict.c` | the parts | yes |
 | `ku_gx.c` | carries out the draw list with GX; the font's text metrics | no (libogc) |
 | `ku_files.c` | loads sofkeybd.ash, the font and the dictionaries from the SD card | no (libogc) |
 | `Makefile` | `libkbdui.a` (with liblytgx, libkbd and libwiifmt); HBC builds the files into its own link instead | |
 
 Tests: `tests/host/test_kbdui.py` (with `tests/host/kbdui_host/main.c`):
-configs, the state machine, which animation each event plays, the focus
+the presets against the Menu's configs, the options' rules, the state machine, which animation each event plays, the focus
 moves, the parts' placement, a scene of each board, the feedback and the
 user's files; the real layouts when
 `LYTGX_MENU_U8` names the unpacked `sofkeybd.ash`. The look itself is
@@ -640,6 +694,22 @@ checked on a Wii with `tests/wii/wii_kbdtest.py`.
       the Menu's `onHKBCtrlCode(32)`, not traced; kbdui settles the letter
       or word.
 - [ ] Appear and disappear animations (`Fade_IN`/`Fade_OUT`) in the configs.
+- [x] Two bases, options and presets (kbdui 0.8.0): the Menu's 14 configs
+      as presets over `kbdui_options`, with kbdui's Mii name and PIN; the
+      number pad's dot key, the big box's separator bars, Enter hidden
+      without line feed, the board the user left only where asked
+      (`KBDUI_FIRST_SAVED`: the Menu's DEFAULT and PREDICT open QWERTY);
+      the big box at the file's size, as the Menu's frames show; the normal
+      box's text blue as the Menu draws it. Replaces 0.7's `kbdui_type`,
+      `kbdui_config` and the `boards` and `rules` of a setting.
+- [ ] The letter boxes (`KBDUI_BOX_LETTER`, `KBDUI_BOX_PHOTO_LETTER`: the
+      Menu's `my_Memo_a`, `my_LetterL` in `board.ash`) are drawn as the normal
+      box.
+- [ ] Word wrap (`wrap`) is kept and reported but not drawn: lytgx draws no
+      wrapped text.
+- [ ] The Menu's "only QWERTY" (pctype+0x3C) matters only for the Japanese,
+      Chinese and Korean boards, which kbdui does not have: it is not an
+      option.
 - [ ] Shift and Caps lit by the file's toggle animations instead of a tint.
 - [x] Sounds and rumble through one observer (kbdui 0.7.0): the Menu's `onSE`
       events as `kbdui_feedback_next`'s queue, the strip's scroll and the

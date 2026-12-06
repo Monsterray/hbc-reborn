@@ -45,7 +45,7 @@ void ku_place_phone(lg_layout *cp);
  * fs_VK_toolbar_a_normal holds the rest value, 1. */
 void ku_place_toolbar(lg_layout *bar);
 
-/* The number box (fs_VK_textBox_b) needs no placing: at 16:9 it is narrower
+/* The big box (fs_VK_textBox_b) needs no placing: at 16:9 it is narrower
  * than the file by the widescreen rule (lytgx's lg_set_aspect), since its
  * frames, bars and text are location adjusted and the keys under it are not.
  * That is what the recording of 2026-11-27 shows (16:9, the picture 1829 px

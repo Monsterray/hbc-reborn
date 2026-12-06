@@ -96,7 +96,7 @@ int ku_memo_predicts(const kbdui *ui) {
  * memo on the console's (KBDUI_DICT_DEFAULT) follows the console, and one on
  * a dictionary without a word list here keeps it for a keyboard that has one. */
 void ku_memo_take(kbdui *ui) {
-	const kbdui_config *c = ui->cfg;
+	const ku_config *c = ui->cfg;
 
 	if ((c->parts & (1u << KBDUI_PART_DICT)) && ui->dict.cur >= 0 && ui->dict.cur != ui->dict.at_start)
 		ui->memo.dictionary = ui->dict.cur;
