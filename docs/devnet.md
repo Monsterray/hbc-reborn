@@ -67,7 +67,7 @@ Error numbers are newlib's, not the host's: for example `EBADMSG` is 77 and
          "net_ms":1881,"disk_ms":3292,"cpu_ms":164}}
 ```
 
-`proto` is 9 when the file op `E` (tree and pattern delete) exists, 8 when the file op `A` and every FAT attribute in a listing exist, 7 when the file op `R` (rename and move) exists, 6 when `HBCA` takes flags and `upload` exists, 5 when `HBCA` exists, and 4 when `HBCL` and the crash fields
+`proto` is 10 when the file op `H` (card hash) exists, 9 when the file op `E` (tree and pattern delete) exists, 8 when the file op `A` and every FAT attribute in a listing exist, 7 when the file op `R` (rename and move) exists, 6 when `HBCA` takes flags and `upload` exists, 5 when `HBCA` exists, and 4 when `HBCL` and the crash fields
 `kind`, `code` and `reason` exist. It is 2 when the framed ops below exist, and 3 when `HBCC`, the
 `crash` field, and the in-app agent's `HBCX` exist. `device` is the mounted device
 that file requests can use; `inserted` also lists devices that were present
@@ -243,6 +243,7 @@ character, and paths of 256 bytes or more.
 | `L` | list a directory | `#list 2`, then a line per entry: `<d\|f> <size> <mtime> <attrs> <name>` (below); a listing that reached 256 KiB ends with `! truncated` |
 | `S` | one file's or directory's entry | the same line, for that path |
 | `C` | checksum a file | u32 size, u32 CRC-32 |
+| `H` | hash a file, or every file in a folder's tree, as the card holds it (protocol 10, below) | `#hash 1`, then `f <size> <crc32> <rel>` per file and `d <rel>` per folder; `! truncated` at 256 KiB |
 | `D` | delete a file or an empty directory: `ENOTEMPTY` for a folder that is not, `EACCES` for a read-only entry | none |
 | `M` | create a directory and its parents | none |
 | `A` | change FAT attributes: `size` bits 0-7 the values, bits 8-15 the mask of those to change (`r` 0x01, `h` 0x02, `s` 0x04, `a` 0x20; a mask bit outside those, or a `size` of 0x10000 or more, is `EINVAL`, and value bits outside the mask are ignored); a mask of 0 only reads (protocol 8, HBC 1.10.15) | the attributes after, as letters |
@@ -285,6 +286,27 @@ and compare its size and CRC-32 with what they sent; one that differs is
 uploaded again, three times in all (`--no-verify` skips the check). Protocol 2
 already checks each frame as it arrives, so this checks what the card gives
 back. It reads through the Wii's cache: the card is not remounted first.
+
+Op `H` (protocol 10) answers the size and CRC-32 of a file, or of every file
+under a folder, read from the card itself. HBC mounts a second volume of
+the same device for the request (`hbccard:`, at the sector the device's own
+volume starts) with no sector cache, reads each file through it, and
+unmounts it before replying, so no byte comes from what an earlier request
+left in the FAT cache (libogc 3's volume keeps 4 pages of 64 sectors).
+Nothing is written through that volume. Every device's sector reads and
+writes take one lock per device, so the uncached volume and the cached one
+never enter the driver at once. The reply lists, after `#hash 1`, one line
+per file, `f <size> <crc32 as 8 hex digits> <rel>`, and one per folder under
+the requested one, `d <rel>`, with `rel` relative to the requested folder
+(a requested file is listed by its own name). A tree nested more than 16
+levels is `ELOOP`; a reply that reaches 256 KiB ends with `! truncated`,
+and the client asks for the files it misses one by one. A device root is
+`EINVAL`, a device that is not mounted `ENODEV`. HBC reads the whole tree
+before it answers (about 10 MiB/s from the bench Wii's SD card, fact
+`sd.appio.run-2026-10-03.2026-11-18-22` in wii-bench), so a client allows
+for that. An agent app, or an HBC before protocol 10, answers `ENOSYS`.
+`hbc.py move` uses it to check a copy on the PC against the card before it
+deletes anything.
 
 An entry line's `mtime` is the time the entry last changed, in seconds since
 1970 by the Wii's clock: FAT keeps local time with no zone, and HBCS `time`

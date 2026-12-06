@@ -679,6 +679,9 @@ void devnet_init(void) {
 
 	// hbc.py's file requests reach a drive other than the app list's.
 	devfile_mount_hook = app_entry_mount_for;
+	// Op H reads the card past the FAT cache.
+	devfile_card_open = app_entry_card_open;
+	devfile_card_close = app_entry_card_close;
 
 	// A target registered before the last app launch: still in low memory
 	// when a loader started this HBC directly, only in the MEM2 copy after

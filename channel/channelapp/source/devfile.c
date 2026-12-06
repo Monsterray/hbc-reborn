@@ -90,6 +90,8 @@ bool devfile_reply(s32 s, s32 status, const void *data, u32 len) {
 // Accept only "<device>:/<path>" on a known device, without "..", "//",
 // backslashes, or control characters.
 void (*devfile_mount_hook)(const char *path);
+bool (*devfile_card_open)(const char *path, char *out, size_t size);
+void (*devfile_card_close)(void);
 
 static bool valid_path(const char *path) {
 	const char *p = strchr(path, ':');
@@ -906,6 +908,143 @@ static void drain(s32 s, u32 n) {
 	}
 }
 
+// Op H: the size and CRC-32 of a file, or of every file in a folder's tree,
+// read from the card itself: through a second volume with no cache
+// (devfile_card_open), so no sector comes from what an earlier read left
+// in the FAT cache. A client that downloaded the files checks its copies
+// against the card without the data crossing the network again (hbc.py
+// move). One request walks the whole tree, as op E does, with one path
+// buffer and HASH_DEPTH bounding the recursion. The reply is text:
+// "#hash 1", then "f <size> <crc32, 8 hex digits> <rel>" for each file and
+// "d <rel>" for each folder under the requested one, rel relative to it (a
+// requested file is listed by its own name), and "! truncated" when the
+// lines reached DEVFILE_LIST_MAX (the client asks again for what is
+// missing). Hosts without a hook (the agent) answer ENOSYS.
+#define HASH_DEPTH 16
+
+static char hash_path[DEVFILE_PATH_MAX + 16];
+static size_t hash_top;   // the requested path's length in hash_path
+static char *hash_buf;
+static size_t hash_len;
+static bool hash_full;
+
+static s32 hash_file(u32 *size, u32 *crc) {
+	uLong c = crc32(0, Z_NULL, 0);
+	u32 n = 0;
+	ssize_t got;
+	s32 err;
+	int fd;
+
+	fd = open(hash_path, O_RDONLY);
+	if (fd < 0)
+		return -errno;
+	while ((got = read(fd, chunk, DEVFILE_CHUNK)) > 0 && !abort_requested) {
+		c = crc32(c, chunk, got);
+		n += got;
+		devfile_last.st.raw += got;
+	}
+	err = abort_requested ? -EINTR : got < 0 ? -errno : 0;
+	close(fd);
+	*size = n;
+	*crc = c;
+	return err;
+}
+
+static void hash_add(const char *kind, u32 size, u32 crc, const char *rel) {
+	if (hash_full)
+		return;
+	if (hash_len >= DEVFILE_LIST_MAX - DEVFILE_PATH_MAX - 64) {
+		hash_full = true;
+		return;
+	}
+	if (*kind == 'f')
+		hash_len += snprintf(hash_buf + hash_len, DEVFILE_LIST_MAX - hash_len,
+							 "f %u %08x %s\n", (unsigned) size, (unsigned) crc, rel);
+	else
+		hash_len += snprintf(hash_buf + hash_len, DEVFILE_LIST_MAX - hash_len, "d %s\n", rel);
+}
+
+static s32 hash_walk(u32 depth) {
+	const char *rel = depth ? hash_path + hash_top + 1 : strrchr(hash_path, '/') + 1;
+	struct dirent *de;
+	struct stat st;
+	size_t len, nlen;
+	s32 err = 0;
+	DIR *d;
+
+	if (abort_requested)
+		return -EINTR;
+	if (stat(hash_path, &st))
+		return -errno;
+	if (!S_ISDIR(st.st_mode)) {
+		u32 size = 0, crc = 0;
+
+		err = hash_file(&size, &crc);
+		if (!err)
+			hash_add("f", size, crc, rel);
+		return err;
+	}
+	if (depth)
+		hash_add("d", 0, 0, rel);
+	if (depth >= HASH_DEPTH)
+		return -ELOOP;
+	len = strlen(hash_path);
+	d = opendir(hash_path);
+	if (!d)
+		return -errno;
+	while (!err && !hash_full && (de = readdir(d))) {
+		if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, ".."))
+			continue;
+		nlen = strlen(de->d_name);
+		if (len + 1 + nlen >= sizeof(hash_path)) {
+			err = -ENAMETOOLONG;
+			break;
+		}
+		hash_path[len] = '/';
+		memcpy(hash_path + len + 1, de->d_name, nlen + 1);
+		err = hash_walk(depth + 1);
+		hash_path[len] = 0;
+	}
+	closedir(d);
+	return err;
+}
+
+static void file_hash(s32 s, const char *path) {
+	const char *colon = strchr(path, ':');
+	s32 err;
+
+	if (!devfile_card_open || !devfile_card_close) {
+		devfile_reply(s, -ENOSYS, NULL, 0);
+		return;
+	}
+	// A device root has no name to list it by; nothing asks for one.
+	if (!colon || !colon[1] || !colon[2]) {
+		devfile_reply(s, -EINVAL, NULL, 0);
+		return;
+	}
+	hash_buf = malloc(DEVFILE_LIST_MAX);
+	if (!hash_buf) {
+		devfile_reply(s, -ENOMEM, NULL, 0);
+		return;
+	}
+	if (!devfile_card_open(path, hash_path, sizeof(hash_path))) {
+		free(hash_buf);
+		hash_buf = NULL;
+		devfile_reply(s, -ENODEV, NULL, 0);
+		return;
+	}
+	hash_top = strlen(hash_path);
+	hash_full = false;
+	hash_len = snprintf(hash_buf, DEVFILE_LIST_MAX, "#hash 1\n");
+	err = hash_walk(0);
+	devfile_card_close();
+	if (!err && hash_full)
+		hash_len += snprintf(hash_buf + hash_len, DEVFILE_LIST_MAX - hash_len, "! truncated\n");
+	devfile_reply(s, err, err ? NULL : hash_buf, err ? 0 : hash_len);
+	free(hash_buf);
+	hash_buf = NULL;
+}
+
 static void file_request(s32 s, const u8 *hdr, devfile_change_fn changed) {
 	char path[DEVFILE_PATH_MAX];
 	char part[DEVFILE_PATH_MAX + 8];
@@ -972,6 +1111,9 @@ static void file_request(s32 s, const u8 *hdr, devfile_change_fn changed) {
 		break;
 	case 'C':
 		file_checksum(s, path);
+		break;
+	case 'H':
+		file_hash(s, path);
 		break;
 	case 'G':
 		file_get_raw(s, path);
