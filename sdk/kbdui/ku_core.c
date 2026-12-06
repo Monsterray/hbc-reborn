@@ -333,6 +333,9 @@ int kbdui_start(kbdui *ui, const kbdui_setting *s, uint32_t now) {
 	kbdui_options_effective(&s->opt, &ui->set.opt);
 	ui->now = now;
 	initial_text(s->hint ? s->hint : "", 0, 0, 0, ui->hint, sizeof(ui->hint));
+	// The cancel caption is copied, as the hint is: the caller's string need not outlive the start.
+	initial_text(ui->conf.cancel, 0, 0, 0, ui->cancel, sizeof(ui->cancel));
+	ui->conf.cancel = ui->set.opt.cancel = ui->cancel;
 	ku_memo_start(ui, s->memo);
 	// Words are predicted and learned only where the strip shows them, and never in a secret field.
 	ui->words = (c->parts & (1u << KBDUI_PART_STRIP)) && !c->secret;

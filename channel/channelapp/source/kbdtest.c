@@ -56,21 +56,24 @@
 #define STATUS_MAX 3072
 
 // The fields the test opens in turn, each a preset (the options of a Wii
-// Menu config or caller) with its hint. HBCB k while the test is open closes
-// the keyboard and opens the next; the status's "preset" names the one open.
-// The text field opens on the board the user left (KBDUI_FIRST_SAVED), so the
-// test shows the memo taking the board too.
+// Menu config or caller) with its hint, and the field's limits where the
+// preset has none (the Address Book's Wii Number: 16 digits, 2 rows).
+// HBCB k while the test is open closes the keyboard and opens the next; the
+// status's "preset" names the one open. The text field opens on the board
+// the user left (KBDUI_FIRST_SAVED), so the test shows the memo taking the
+// board too.
 typedef struct {
 	kbdui_preset preset;
 	const char *hint;
 	bool saved_board;
+	unsigned limit, rows;   // 0: the preset's
 } kbdtest_field;
 
 static const kbdtest_field fields[] = {
-	{ KBDUI_PRESET_PREDICT, "Type here", true },
-	{ KBDUI_PRESET_WII_NUMBER, "Wii Number", false },
-	{ KBDUI_PRESET_PIN, "Enter the PIN", false },
-	{ KBDUI_PRESET_MII_NAME, "Mii name", false },
+	{ KBDUI_PRESET_PREDICT, "Type here", true, 0, 0 },
+	{ KBDUI_PRESET_WII_NUMBER, "Wii Number", false, 16, 2 },
+	{ KBDUI_PRESET_PIN, "Enter the PIN", false, 0, 0 },
+	{ KBDUI_PRESET_MII_NAME, "Mii name", false, 0, 0 },
 };
 #define FIELDS ((int) (sizeof(fields) / sizeof(fields[0])))
 
@@ -280,6 +283,10 @@ static bool run_wii(void) {
 		kbdui_preset_set(&s, fields[kt->field].preset);
 		if (fields[kt->field].saved_board)
 			s.opt.first = KBDUI_FIRST_SAVED;
+		if (fields[kt->field].limit)
+			s.opt.limit = fields[kt->field].limit;
+		if (fields[kt->field].rows)
+			s.opt.rows = fields[kt->field].rows;
 		asks_clear();   // a k, s or c sent while no keyboard was open does not act on this one
 		if (kbdui_start(kt->h.ui, &s, kbdhost_now_ms()) != KBDUI_OK)
 			break;

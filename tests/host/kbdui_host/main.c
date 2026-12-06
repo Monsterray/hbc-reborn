@@ -556,7 +556,15 @@ int main(int argc, char **argv) {
 			}
 			if (initial)
 				s.initial = initial + 1;
+			// The caption from a buffer of the caller's that is gone after the start (kbdui copies it).
+			static char caption[96];
+			if (s.opt.cancel) {
+				snprintf(caption, sizeof(caption), "%s", s.opt.cancel);
+				s.opt.cancel = caption;
+			}
 			r = kbdui_start(ui, &s, now);
+			memset(caption, '#', sizeof(caption) - 1);
+			caption[sizeof(caption) - 1] = 0;
 			fb_drain(ui);
 			printf("start %d\n", r);
 		} else if (!strncmp(a, "suspend:", 8)) {

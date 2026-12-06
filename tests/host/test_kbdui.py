@@ -1,12 +1,18 @@
-"""sdk/kbdui, the Wii Menu's software keyboard as a library, on a PC: the
-keyboard types' configs, the per-pane state machine (the Menu's transition
-table for buttons and toggles: Focus-IN then Roll-over, Focus-OUT, Pushed,
-the lit tab and dictionary, Cancel taking the focus out) and the file each
-state plays, the five-state caller contract, the D-pad and the pointer (B_ hit panes paired with their
-visuals), the parts' buttons and a scene of each board (the panes a frame
-draws, in drawing order, with their colours), and the number entry (NUMERIC,
-PIN): digits only, the limit, backspace, its parts, its focus grid, Quit and
-OK, and the PIN's mask; the dictionary dialog behind the Eng button: its
+"""sdk/kbdui, the Wii Menu's software keyboard as a library, on a PC: the two
+bases (the text keyboard and the number pad), the options and the rules
+between them (kbdui_options_effective: a secret field predicts and learns
+nothing), and the presets (each of the Menu's 14 configs against its row of
+the research's table, with only the limits the config sets, and kbdui's own
+Mii name and PIN with theirs); the per-pane state machine (the Menu's
+transition table for buttons and toggles: Focus-IN then Roll-over,
+Focus-OUT, Pushed, the lit tab and dictionary, Cancel taking the focus out)
+and the file each state plays, the five-state caller contract, the D-pad and
+the pointer (B_ hit panes paired with their visuals), the parts' buttons and
+a scene of each board (the panes a frame draws, in drawing order, with their
+colours); the big box (the number presets' and the big text presets': its
+separator bars, the dot key); the number pad (the numeric and PIN presets):
+digits only, the limit, backspace, its parts, its focus grid, Quit and OK,
+and the PIN's mask; the cancel caption copied at the start; the dictionary dialog behind the Eng button: its
 fades, the lit toggle, greyed dictionaries with no word list, a pick, B and
 the buttons it ignores; and the Wii Menu's widescreen rule (lytgx's
 lg_set_aspect, kbdui_host's aspect:16x9): at 16:9 the flagged panes (labels,
@@ -269,13 +275,14 @@ class KbduiTest(unittest.TestCase):
     # The Wii Menu's configs, one row each of the table of every member each sets (the keyboard research's
     # big_text_and_configs_2026-11-30.md, section 3): the box (a, b, the letter boxes), QWERTY first (1) or the
     # number pad (0), the board switch, the Cancel caption, line feed, the dictionary and symbols buttons, the
-    # strip, the dot key, word wrap (US/EU), Right types a space, the separator bars, and the limits it sets.
+    # strip, the dot key, word wrap (US/EU), Right types a space, the separator bars, and the limits it sets (the
+    # letters' alone: every other field's come from its caller, the Wii Number's 16 / 2 too).
     MENU_CONFIGS = {
         #                 Menu name                                    box first sw cancel LF dict sym strip dot wrap right bars limit rows
         "default": ("DEFAULT", BOX_NORMAL, 1, 1, "Quit", 1, 1, 1, 1, 0, 1, 0, 0, 0, 0),
         "letter": ("LETTER", BOX_LETTER, -1, 1, "Back", 1, 1, 1, 1, 0, 1, 1, 0, 256, 16),
         "photo_letter": ("PHOTO_LETTER", BOX_PHOTO_LETTER, -1, 1, "Back", 1, 1, 1, 1, 0, 1, 1, 0, 256, 16),
-        "numeric": ("NUMERIC", BOX_BIG, 0, 0, "Quit", 0, 0, 0, 0, 0, 0, 0, 0, 0, 1),
+        "numeric": ("NUMERIC", BOX_BIG, 0, 0, "Quit", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
         "normal": ("NORMAL_WITHOUT_LINEFEED", BOX_NORMAL, 1, 1, "Quit", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
         "normal_sign": ("NORMAL_WITHOUT_LINEFEED_WITH_SIGN", BOX_NORMAL, 1, 1, "Quit", 0, 0, 1, 0, 0, 0, 0, 0, 0, 0),
         "big": ("NORMAL_BIGTEXT_WITHOUT_LINEFEED", BOX_BIG, 1, 1, "Quit", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
@@ -283,10 +290,10 @@ class KbduiTest(unittest.TestCase):
                         0),
         "only_qwerty_big": ("ONLY_QWERTY_BIGTEXT_WITHOUT_LINEFEED_AND_SIGN", BOX_BIG, 1, 0, "Quit", 0, 0, 0, 0, 0, 0, 0,
                             0, 0, 0),
-        "numeric_dot": ("NUMERIC_WITH_DOT", BOX_BIG, 0, 0, "Quit", 0, 0, 0, 0, 1, 0, 0, 0, 0, 1),
-        "numeric_dot_big": ("NUMERIC_BIGTEXT_WITH_DOT", BOX_BIG, 0, 0, "Quit", 0, 0, 0, 0, 1, 0, 0, 0, 0, 1),
+        "numeric_dot": ("NUMERIC_WITH_DOT", BOX_BIG, 0, 0, "Quit", 0, 0, 0, 0, 1, 0, 0, 0, 0, 0),
+        "numeric_dot_big": ("NUMERIC_BIGTEXT_WITH_DOT", BOX_BIG, 0, 0, "Quit", 0, 0, 0, 0, 1, 0, 0, 0, 0, 0),
         "big_sign": ("NORMAL_BIGTEXT_WITHOUT_LINEFEED_WITH_SIGN", BOX_BIG, 1, 1, "Quit", 0, 0, 1, 0, 0, 0, 0, 0, 0, 0),
-        "wii_number": ("NUMERIC_WITH_SEPERATOR", BOX_BIG, 0, 0, "Quit", 0, 0, 0, 0, 0, 0, 0, 1, 16, 1),
+        "wii_number": ("NUMERIC_WITH_SEPERATOR", BOX_BIG, 0, 0, "Quit", 0, 0, 0, 0, 0, 0, 0, 1, 0, 0),
         "predict": ("PREDICT_WITHOUT_LINEFEED", BOX_NORMAL, 1, 1, "Quit", 0, 1, 1, 1, 0, 1, 0, 0, 0, 0),
     }
 
@@ -572,6 +579,16 @@ class KbduiTest(unittest.TestCase):
         for at, ok in (("p:-60:185", 0), ("p:20:185", 1)):
             s = self.number(*self.digits("7"), at, "a", "wait:20")
             self.assertEqual((s[-1]["state"], s[-1]["ok"], s[-1]["text"]), ("hidden_after", ok, "7"), at)
+
+    def test_cancel_caption_is_copied(self):
+        """kbdui_start copies the cancel caption, as it does the hint: kbdui_host's caller overwrites its own string
+        straight after the start, and the toolbar and kbdui_options_get still give the caption (63 bytes at most)."""
+        start = ["opt:cancel=Later", f"start:{TYPES['normal']}", "wait:20"]
+        self.assertEqual(self.text_of(PART_TOOLBAR, "T_BT_cancel", *start), "Later")
+        got = self.options_of(self.lines(self.small, "options", *start, "options")[0].split())
+        self.assertEqual(got["cancel"], "Later")
+        start = ["opt:cancel=" + "x" * 80, f"start:{TYPES['normal']}", "wait:20"]   # ASCII: Windows' argv is not UTF-8
+        self.assertEqual(self.text_of(PART_TOOLBAR, "T_BT_cancel", *start), "x" * 63)
 
     def test_number_entry_buttons(self):
         """Its buttons are the eleven keys and the toolbar's two (no tabs, no Eng or More, no Enter, no board
@@ -1125,6 +1142,13 @@ class KbduiTest(unittest.TestCase):
         self.assertEqual(self.lines(self.small, "strip", *secret, "strip"), ["-"])
         self.assertEqual(self.lines(self.small, "learned", *secret, *self.TYPE_QW_OK, "learned"), ["4"])
         self.assertEqual(self.run_kbd(self.small, *secret, "a")[-1]["text"], "q", "the text is the letters")
+        # secret wins over a caller who asks for prediction and learning outright, on the preset that learns.
+        forced = ["opt:predict=1", "opt:dict=1", "opt:learn=1", "opt:secret=1", f"preset:{PRESETS['predict']}",
+                  "wait:20"]
+        got = self.options_of(self.lines(self.small, "options", *forced, "options")[0].split())
+        self.assertEqual((got["secret"], got["predict"], got["dict"], got["learn"]), (1, 0, 0, 0))
+        self.assertEqual(self.lines(self.small, "strip", *forced, "strip"), ["-"])
+        self.assertEqual(self.lines(self.small, "learned", *forced, *self.TYPE_QW_OK, "learned"), ["4"])
 
     @REAL
     def test_real_options_after_the_preset(self):

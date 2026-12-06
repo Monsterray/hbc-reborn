@@ -193,14 +193,17 @@ typedef struct {
 	uint8_t wrap;
 	uint8_t space_by_right;   /* the Menu's controls: Right at the end of the text types a space */
 	uint8_t secret;           /* the text masked, a '*' a character; nothing predicted or learned */
-	const char *cancel;       /* the toolbar's cancel caption; NULL: "Quit" (the Menu's, but for letters' "Back") */
+	/* The toolbar's cancel caption; NULL: "Quit" (the Menu's, but for letters'
+	 * "Back"). kbdui_start copies it (63 bytes at most, cut at a character),
+	 * as it does the hint: the string need not outlive the start. */
+	const char *cancel;
 	unsigned limit;           /* characters, 0 for only the buffer's */
 	unsigned rows;            /* lines, 0 for none */
 } kbdui_options;
 
 /* What kbdui uses of o: each option that has no meaning for its base or box
  * cleared (a number pad's boards, a normal box's bars), the rules between
- * them applied (dictionary and learn need predict; secret turns off predict;
+ * them applied (dictionary and learn need predict; secret turns off predict, so learn too;
  * rows 1 turns off wrap; first is a board the field has), cancel never NULL.
  * KBDUI_OK, or KBDUI_E_UNSUPPORTED for a base or a box out of range. */
 int kbdui_options_effective(const kbdui_options *o, kbdui_options *out);
@@ -208,7 +211,9 @@ int kbdui_options_effective(const kbdui_options *o, kbdui_options *out);
 /* Ready-made options: one for each of the Wii Menu's keyboard configs
  * (memo::Manager::config*, the 4.3U Menu; README.md has the table), named
  * after its ipl KeyboardType, and a few of kbdui's own for fields the Menu's
- * callers have. */
+ * callers have. A config's preset carries only the limits the config sets
+ * (the letters' 256 / 16): set the field's own in limit and rows. kbdui's
+ * own presets carry their field's. */
 typedef enum {
 	KBDUI_PRESET_DEFAULT,           /* 0 DEFAULT: every board, line feed, prediction, the symbols */
 	KBDUI_PRESET_LETTER,            /* 1 LETTER: a Message Board letter: DEFAULT, 256 / 16, "Back", Right types a space */
@@ -222,11 +227,11 @@ typedef enum {
 	KBDUI_PRESET_NUMERIC_DOT,       /* 9 NUMERIC_WITH_DOT: the number pad with '.' */
 	KBDUI_PRESET_NUMERIC_DOT_BIG,   /* 10 NUMERIC_BIGTEXT_WITH_DOT: the same (an IP address) */
 	KBDUI_PRESET_BIG_SIGN,          /* 11 NORMAL_BIGTEXT_WITHOUT_LINEFEED_WITH_SIGN (the Address Book's nickname) */
-	KBDUI_PRESET_WII_NUMBER,        /* 12 NUMERIC_WITH_SEPERATOR: the bars, 16 digits (the Address Book's Wii Number) */
+	KBDUI_PRESET_WII_NUMBER,        /* 12 NUMERIC_WITH_SEPERATOR: the bars (the Address Book's Wii Number; the field gives 16 / 2) */
 	KBDUI_PRESET_PREDICT,           /* 13 PREDICT_WITHOUT_LINEFEED: DEFAULT without line feed (kbdui 0.7's TEXT) */
 	/* kbdui's own */
 	KBDUI_PRESET_MII_NAME,          /* a Mii's name or its creator's: NORMAL_SIGN, 10 characters, 1 row */
-	KBDUI_PRESET_PIN,               /* the parental PIN: NUMERIC, 4 digits, secret (iplParentalDialog) */
+	KBDUI_PRESET_PIN,               /* the parental PIN: NUMERIC, 4 digits, 1 row, secret (iplParentalDialog) */
 	KBDUI_PRESETS
 } kbdui_preset;
 

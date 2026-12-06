@@ -70,9 +70,9 @@ to other bytes than the one loaded), whole beside it and then put in its
 place (sdk/kbd's `kbd_file_write`), so a power cut leaves the old file or the
 new one; a `.part` a cut-off save left is read and put in place. The last
 argument names a file to take the words from while the user has none of
-their own: HBC's keyboard test keeps both files per Wii, named by the console
-ID, and starts from the `learned.txt` older HBCs shared between Wiis
-(`channel/channelapp/source/kbdtest.c`).
+their own: HBC (its keyboard test and keyboard playground) keeps both files
+per Wii, named by the console ID, and starts from the `learned.txt` older
+HBCs shared between Wiis (`channel/channelapp/source/kbdhost.c`).
 
 The pointer is given in layout units (`KBDUI_W` x `KBDUI_H`, origin in the
 middle, y down); the caller maps its screen to them, since only it knows how
@@ -284,7 +284,7 @@ s.opt.limit = 15;                                 // the field's own limit, as t
 | `wrap` | 0/1: word wrap; a row limit of 1 turns it off | both | `doWordWrap` |
 | `space_by_right` | 0/1: Right at the end of the text types a space (the Menu's controls) | both | `enableSpaceByRight` |
 | `secret` | 0/1: a '*' for each character, nothing predicted or learned | both | `setSecretInputMode` (the caller's) |
-| `cancel` | the toolbar's cancel caption; NULL is "Quit" | both | `setCancelButtonCaption` |
+| `cancel` | the toolbar's cancel caption; NULL is "Quit"; copied at the start (63 bytes), as the hint is | both | `setCancelButtonCaption` |
 | `limit`, `rows` | characters and lines, 0 for none | both | `limitStringLength`, `limitRowNum` |
 
 An option that means nothing for the base or the box is ignored, and a few
@@ -292,31 +292,35 @@ follow from others; `kbdui_options_effective` gives what kbdui uses and
 `kbdui_options_get` what a started keyboard uses. The number pad has no other
 board, no Enter and no prediction; the dot is only the number pad's; the bars
 only the big box's; `dictionary` and `learn` need `predict`; `secret` turns
-`predict` off; `rows` 1 turns `wrap` off; `KBDUI_FIRST_SAVED` needs the board
+`predict` off, and with it `dictionary` and `learn`; `rows` 1 turns `wrap` off; `KBDUI_FIRST_SAVED` needs the board
 switch. A base or a box out of range is refused (`KBDUI_E_UNSUPPORTED`).
 Only the parts the options need are opened and drawn.
 
 The presets mirror the Menu's configs, named after its `KeyboardType`
 (`kbdui_preset_menu` gives that name in the Menu's own spelling);
 `tests/host/test_kbdui.py` checks each against its row of the research's
-table. Options a config does not set are 0, and the limits are the field's
-(the Menu's caller gives them) except where the config sets its own.
+table. Options a config does not set are 0, the limits too: only the
+letters' configs set any (256 / 16). Every other field's limits are its
+caller's (the Menu's `KeyboardSetting` gives them through `ipl start`), so a
+caller sets `limit` and `rows` itself, even the Wii Number's 16 / 2, which
+the Address Book, the config's one caller, gives (not the config). kbdui's
+own presets stand for one field each and carry that field's limits.
 
 | Preset | Menu config | Base, box | First, switch | Enter | Strip, Eng, More | Other |
 |---|---|---|---|---|---|---|
 | `KBDUI_PRESET_DEFAULT` | 0 `DEFAULT` | text, normal | QWERTY, yes | yes | yes, yes, yes | wrap |
 | `KBDUI_PRESET_LETTER` | 1 `LETTER` | text, letter | saved, yes | yes | yes, yes, yes | wrap, Right types a space, "Back", 256 / 16 |
 | `KBDUI_PRESET_PHOTO_LETTER` | 2 `PHOTO_LETTER` | text, photo letter | saved, yes | yes | yes, yes, yes | as LETTER |
-| `KBDUI_PRESET_NUMERIC` | 3 `NUMERIC` | number, big | digits | no | no | one row (a port, the Settings' PINs) |
+| `KBDUI_PRESET_NUMERIC` | 3 `NUMERIC` | number, big | digits | no | no | (a port, the Settings' PINs) |
 | `KBDUI_PRESET_NORMAL` | 4 `NORMAL_WITHOUT_LINEFEED` | text, normal | QWERTY, yes | no | no, no, no | |
 | `KBDUI_PRESET_NORMAL_SIGN` | 5 `NORMAL_WITHOUT_LINEFEED_WITH_SIGN` | text, normal | QWERTY, yes | no | no, no, yes | |
 | `KBDUI_PRESET_BIG` | 6 `NORMAL_BIGTEXT_WITHOUT_LINEFEED` | text, big | QWERTY, yes | no | no, no, no | (the console's nickname) |
 | `KBDUI_PRESET_ONLY_QWERTY` | 7 `ONLY_QWERTY_WITHOUT_LINEFEED_AND_SIGN` | text, normal | QWERTY, no | no | no, no, no | (a network name, a key, an e-mail address) |
 | `KBDUI_PRESET_ONLY_QWERTY_BIG` | 8 `ONLY_QWERTY_BIGTEXT_WITHOUT_LINEFEED_AND_SIGN` | text, big | QWERTY, no | no | no, no, no | |
-| `KBDUI_PRESET_NUMERIC_DOT` | 9 `NUMERIC_WITH_DOT` | number, big | digits | no | no | the dot, one row |
+| `KBDUI_PRESET_NUMERIC_DOT` | 9 `NUMERIC_WITH_DOT` | number, big | digits | no | no | the dot |
 | `KBDUI_PRESET_NUMERIC_DOT_BIG` | 10 `NUMERIC_BIGTEXT_WITH_DOT` | number, big | digits | no | no | as 9 (an IP address) |
 | `KBDUI_PRESET_BIG_SIGN` | 11 `NORMAL_BIGTEXT_WITHOUT_LINEFEED_WITH_SIGN` | text, big | QWERTY, yes | no | no, no, yes | (the Address Book's nickname) |
-| `KBDUI_PRESET_WII_NUMBER` | 12 `NUMERIC_WITH_SEPERATOR` | number, big | digits | no | no | the bars, 16 digits, one row |
+| `KBDUI_PRESET_WII_NUMBER` | 12 `NUMERIC_WITH_SEPERATOR` | number, big | digits | no | no | the bars (the Address Book's Wii Number, which gives 16 / 2) |
 | `KBDUI_PRESET_PREDICT` | 13 `PREDICT_WITHOUT_LINEFEED` | text, normal | QWERTY, yes | no | yes, yes, yes | wrap (kbdui 0.7's `TEXT`) |
 | `KBDUI_PRESET_MII_NAME` | kbdui's | text, normal | QWERTY, yes | no | no, no, yes | 10 characters, one row |
 | `KBDUI_PRESET_PIN` | kbdui's | number, big | digits | no | no | secret, 4 digits, one row (`iplParentalDialog`) |

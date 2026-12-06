@@ -121,11 +121,15 @@ int ku_config_of(const kbdui_options *o, ku_config *c) {
  * clear the line feed keys, the strip and the dictionary and symbols buttons,
  * and "with sign" sets the symbols button back; "only QWERTY" clears the
  * board switch; "big text" swaps in fs_VK_textBox_b, which every numeric
- * config uses too. Fields of these options the configs do not set are 0. */
+ * config uses too. Fields of these options the configs do not set are 0.
+ * The limits too: only the letters' configs set any (256 / 16); every other
+ * field's come from its caller (KeyboardSetting's limit and rows through
+ * ipl start), so a preset that mirrors a config leaves them 0 and the field
+ * gives its own. kbdui's own presets are for one field each, and carry its. */
 #define TEXT .base = KBDUI_BASE_TEXT
 #define BOTH_BOARDS .first = KBD_QWERTY, .board_switch = 1
 #define PREDICTS .predict = 1, .dictionary = 1, .symbols = 1, .learn = 1, .wrap = 1
-#define NUMBER .base = KBDUI_BASE_NUMBER, .box = KBDUI_BOX_BIG, .rows = 1
+#define NUMBER .base = KBDUI_BASE_NUMBER, .box = KBDUI_BOX_BIG
 
 /* The letters: 256 characters in 16 rows (configLetter's own limits), "Back",
  * Right types a space, and the board the user left (reflectSaveData). */
@@ -151,15 +155,16 @@ static const struct {
 	[KBDUI_PRESET_NUMERIC_DOT_BIG] = { "numeric_dot_big", "NUMERIC_BIGTEXT_WITH_DOT", { NUMBER, .dot = 1 } },
 	[KBDUI_PRESET_BIG_SIGN] = { "big_sign", "NORMAL_BIGTEXT_WITHOUT_LINEFEED_WITH_SIGN",
 		{ TEXT, BOTH_BOARDS, .symbols = 1, .box = KBDUI_BOX_BIG } },
-	// The Address Book's Wii Number is the one caller of this config: its 16 digits come with it.
-	[KBDUI_PRESET_WII_NUMBER] = { "wii_number", "NUMERIC_WITH_SEPERATOR", { NUMBER, .separators = 1, .limit = 16 } },
+	// The Address Book's Wii Number is the one caller of this config, but its 16 digits in 2 rows are the
+	// caller's setting, not the config's: the field gives them, as every other caller does its own.
+	[KBDUI_PRESET_WII_NUMBER] = { "wii_number", "NUMERIC_WITH_SEPERATOR", { NUMBER, .separators = 1 } },
 	[KBDUI_PRESET_PREDICT] = { "predict", "PREDICT_WITHOUT_LINEFEED", { TEXT, BOTH_BOARDS, PREDICTS } },
 	// A Mii's name and its creator's are 10 UTF-16 characters each (sdk/mii's MII_NAME_MAX); which config
 	// the Mii Channel picks is not traced, so kbdui's: the symbols, no prediction (the Wii's manual has it
 	// in the Message Board only), one line.
 	[KBDUI_PRESET_MII_NAME] = { "mii_name", "", { TEXT, BOTH_BOARDS, .symbols = 1, .limit = 10, .rows = 1 } },
 	// iplParentalDialog's start: NUMERIC, 4 characters, 1 row, and setSecretInputMode.
-	[KBDUI_PRESET_PIN] = { "pin", "", { NUMBER, .secret = 1, .limit = 4 } },
+	[KBDUI_PRESET_PIN] = { "pin", "", { NUMBER, .secret = 1, .limit = 4, .rows = 1 } },
 };
 
 int kbdui_preset_options(kbdui_preset p, kbdui_options *out) {

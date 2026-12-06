@@ -274,7 +274,8 @@ enum {
  *            of the board: use kbd_do.
  *   SYMBOLS  20 keys of page 0-9 (KBD_SYMBOL_PAGES); the page arrows are KBD_PREV_PAGE/NEXT_PAGE.
  *   PHONE    12 keys: 0-8 are 1-9, 9 is Eng (KBD_LANGUAGE), 10 is 0, 11 is More (KBD_TO_SYMBOLS).
- *   DIGITS   11 keys: 0-8 are 1-9 (W_CPkey_00-08), 9 is 0 (W_CPkey_10), 10 is backspace.
+ *   DIGITS   12 keys: 0-8 are 1-9 (W_CPkey_00-08), 9 is 0 (W_CPkey_10), 10 is backspace,
+ *            11 is '.' (W_CPkey_11; only a field with kbd_text.dot takes it).
  * The layer counts on QWERTY only, the page on SYMBOLS only. Returns the count; an out
  * of range layer shows the plain one, an out of range page page 0. */
 int kbd_board_keys(kbd_board b, int layer, int page, const kbd_key **keys);

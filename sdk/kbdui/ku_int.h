@@ -29,6 +29,8 @@
 #define KU_TEXT_BYTES 512
 /* The hint (kbdui_setting.hint), with the NUL. */
 #define KU_HINT_BYTES 128
+/* The toolbar's cancel caption (kbdui_options.cancel), with the NUL. */
+#define KU_CANCEL_BYTES 64
 
 /* ---- Animations (ku_anim.c) ------------------------------------------------- */
 
@@ -375,6 +377,7 @@ struct kbdui {
 	kbdui_setting set;           /* the start's, its options the effective ones */
 	int words;                   /* words are predicted and learned (a strip shows them, the text is not secret) */
 	char hint[KU_HINT_BYTES];    /* the setting's hint, "" for none */
+	char cancel[KU_CANCEL_BYTES];   /* the options' cancel caption: conf.cancel and set.opt.cancel point here */
 	kbdui_memo memo;             /* the start's, then what OK or Cancel left (kbdui_memo_get) */
 
 	kbdui_state_t state;
