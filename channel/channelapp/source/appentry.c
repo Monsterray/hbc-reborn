@@ -50,39 +50,32 @@ static const DISC_INTERFACE *const raw_discs[DEVICE_COUNT] = {
 	&__io_wiisd, &usbmsd_disc[0], &__io_gcsda, &__io_gcsdb, &usbmsd_disc[1]
 };
 
-// Each device's sector reads and writes take its own lock. The FAT cache
+// Each device's calls take its own lock, all six of them. The FAT cache
 // already serializes its own users, but a second, uncached volume of the
 // same card (app_entry_card_open, for hbc.py's card hash) bypasses that
 // cache, and libogc's SD driver is not safe to enter twice at once: one
 // thread's deselect between another's select and transfer fails that
-// transfer, a write included. Made by app_entry_init, before any mount.
+// transfer, a write included. startup and isInserted run on every mount
+// (libdvm's dvmDiscCreate), and the SD Gecko's isInserted sends a command
+// to the card; shutdown can come from the scan thread during a hash. No
+// driver calls back through these wrappers, so a lock is never taken
+// twice. Made by app_entry_init, before any mount.
 static mutex_t disc_lock[DEVICE_COUNT];
 
-static bool disc_read(int i, sec_t sector, sec_t count, void *buf) {
-	bool ok;
-
-	LWP_MutexLock(disc_lock[i]);
-	ok = raw_discs[i]->readSectors(sector, count, buf);
-	LWP_MutexUnlock(disc_lock[i]);
+#define LOCKED_CALL(i, call) \
+	bool ok; \
+	LWP_MutexLock(disc_lock[i]); \
+	ok = raw_discs[i]->call; \
+	LWP_MutexUnlock(disc_lock[i]); \
 	return ok;
-}
-
-static bool disc_write(int i, sec_t sector, sec_t count, const void *buf) {
-	bool ok;
-
-	LWP_MutexLock(disc_lock[i]);
-	ok = raw_discs[i]->writeSectors(sector, count, buf);
-	LWP_MutexUnlock(disc_lock[i]);
-	return ok;
-}
 
 #define LOCKED_DISC(i) \
-	static bool disc_startup_##i(void) { return raw_discs[i]->startup(); } \
-	static bool disc_inserted_##i(void) { return raw_discs[i]->isInserted(); } \
-	static bool disc_read_##i(sec_t s, sec_t n, void *b) { return disc_read(i, s, n, b); } \
-	static bool disc_write_##i(sec_t s, sec_t n, const void *b) { return disc_write(i, s, n, b); } \
-	static bool disc_clear_##i(void) { return raw_discs[i]->clearStatus(); } \
-	static bool disc_shutdown_##i(void) { return raw_discs[i]->shutdown(); }
+	static bool disc_startup_##i(void) { LOCKED_CALL(i, startup()) } \
+	static bool disc_inserted_##i(void) { LOCKED_CALL(i, isInserted()) } \
+	static bool disc_read_##i(sec_t s, sec_t n, void *b) { LOCKED_CALL(i, readSectors(s, n, b)) } \
+	static bool disc_write_##i(sec_t s, sec_t n, const void *b) { LOCKED_CALL(i, writeSectors(s, n, b)) } \
+	static bool disc_clear_##i(void) { LOCKED_CALL(i, clearStatus()) } \
+	static bool disc_shutdown_##i(void) { LOCKED_CALL(i, shutdown()) }
 LOCKED_DISC(0)
 LOCKED_DISC(1)
 LOCKED_DISC(2)
