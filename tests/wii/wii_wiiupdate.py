@@ -244,7 +244,7 @@ def find_dol(rel):
 
 
 def launch(dol, *args, wait_s=300):
-    tool("send", str(dol), *args, check=False)
+    tool("send", "--no-wait", str(dol), *args, check=False)
     deadline = time.monotonic() + 30
     while answers() and time.monotonic() < deadline:
         time.sleep(0.5)
@@ -396,7 +396,7 @@ def on_wii():
     if wii != BENCH_WII or not os.environ.get("WII_BENCH_JOB_START"):
         sys.exit(f"refusing: run this as a wii-bench queue job on {BENCH_WII} (WII_BENCH_IP is {wii!r})")
     out = pathlib.Path(os.environ.get("WII_BENCH_OUT", "."))
-    tool("send", str(APP), check=False)
+    tool("send", "--no-wait", str(APP), check=False)
     deadline = time.monotonic() + 30
     while answers() and time.monotonic() < deadline:
         time.sleep(0.5)
