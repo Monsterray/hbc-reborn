@@ -906,11 +906,12 @@ class KbduiTest(unittest.TestCase):
         return re.search(r'^text \S+ "(.*)"$', out, re.M).group(1), rows, int(m.group(3))
 
     def test_text_box_draws_the_wrapped_rows(self):
-        """With word wrap (DEFAULT) the box shows the rows the Menu lays the text out in, one line each, and of
-        three rows the last two (the box holds two and does not scroll yet); the caret is on its row, at the
-        moved word's start on the next row. Without it (NORMAL_WITHOUT_LINEFEED, or a row limit of 1) the rows
-        break at the character that reaches the edge, as the Menu's isOverLine does either way. With no advance to
-        measure with, the box shows the text's last 70 bytes on one line."""
+        """With word wrap (DEFAULT) the box shows the rows the Menu lays the text out in, one line each: those that
+        reach into its window, which a start opens at the top (of three rows the first two, and the third's top
+        2 units, 74 of 76: the Menu's prefilled open, the caret at the end below the window); the caret is on its
+        row, at the moved word's start on the next row. Without it (NORMAL_WITHOUT_LINEFEED, or a row limit of 1)
+        the rows break at the character that reaches the edge, as the Menu's isOverLine does either way. With no
+        advance to measure with, the box shows the text's last 70 bytes on one line."""
         x, y, z = "x" * 40, "y" * 10, "z" * 45
         text = f"{x} {y}"   # 41 + 10: the y's do not fit after the x's
         shown, rows, caret = self.box_rows(f"start:{PRESETS['default']}:0:{text}", "wait:20")
@@ -922,25 +923,152 @@ class KbduiTest(unittest.TestCase):
         self.assertEqual(caret, 42)
         _, _, caret = self.box_rows("controls:1", f"start:{PRESETS['default']}:0:{text}", "wait:20", *["l"] * 11)
         self.assertEqual(caret, 40)
-        # Three rows: the box shows the last two; the caret on the first is not shown.
+        # Three rows: the window at the top, the third row's top in it; the caret at the end is on it, and is cut to
+        # the box when drawn (test_box_window_follows_the_caret). Back on the first row the caret is its own.
         three = f"{text} {z}"
         shown, rows, caret = self.box_rows(f"start:{PRESETS['default']}:0:{three}", "wait:20")
         self.assertEqual(rows, [(0, 41, "w"), (41, 52, "w"), (52, 97, "e")])
-        self.assertEqual(shown, f"{y} \\n{z}")
+        self.assertEqual(shown, f"{x} \\n{y} \\n{z}")
+        self.assertEqual(caret, 41 + 1 + 11 + 1 + 45)
         _, _, caret = self.box_rows("controls:1", f"start:{PRESETS['default']}:0:{three}", "wait:20", *["l"] * 60)
-        self.assertEqual(caret, -1)
+        self.assertEqual(caret, 37)
         # A typed line feed ends its row.
         shown, rows, _ = self.box_rows(f"start:{PRESETS['default']}:0:ab%0Acd", "wait:20")
         self.assertEqual((shown, rows), ("ab\\ncd", [(0, 2, "l"), (3, 5, "e")]))
-        # Word wrap off: 48 characters a row (the pen from 1, 10 each, short of 488), words or not; the last two.
+        # Word wrap off: 48 characters a row (the pen from 1, 10 each, short of 488), words or not. (A row limit
+        # cuts what a key adds, not the initial text.)
         for setup in ([f"start:{PRESETS['normal']}:0:{three}"], ["opt:rows=1", f"start:{PRESETS['default']}:0:{three}"]):
             shown, rows, caret = self.box_rows(*setup, "wait:20")
             self.assertEqual(rows, [(0, 48, "w"), (48, 96, "w"), (96, 97, "e")], setup)
-            self.assertEqual(shown, f"{three[48:96]}\\n{three[96:]}", setup)
-            self.assertEqual(caret, 50, setup)
+            self.assertEqual(shown, f"{three[:48]}\\n{three[48:96]}\\n{three[96:]}", setup)
+            self.assertEqual(caret, 48 + 1 + 48 + 1 + 1, setup)
         # No advance to measure with (an app's own art without one): the tail as before.
         out = self.host("run", self.boxed, f"start:{PRESETS['default']}:0:{three}", "wait:20", "rows")
         self.assertIn("rows 0 caret 70", out)
+
+    def box(self, *tokens, arc=None):
+        """Each "box" token's kbdui_textbox among the tokens, on the small layouts with a text box and the stand-in
+        advance unless arc is given: a dict for each."""
+        got = []
+        for line in self.host("run", arc or self.boxed, *([] if arc else ["advance:fake"]), *tokens).splitlines():
+            if line.startswith("box "):
+                f = line.split()[1:]
+                got.append({f[i]: float(f[i + 1]) if f[i] == "scroll" else int(f[i + 1]) for i in range(0, len(f), 2)})
+        return got
+
+    # Five rows of 41 (40 letters and the space: a word of 40 does not fit after one).
+    FIVE = " ".join(c * 40 for c in "abcde")
+
+    def test_box_window_follows_the_caret(self):
+        """The Menu's autoScroll: a start opens the window on the first rows, the caret at the end unseen below it
+        (no edit yet). The first caret move brings the window down by the fewest whole rows that show the caret's
+        row (3: rows 3-4), after the frame's input, over 15 frames as a smoothstep (frame 7.5: half way), with one
+        SCROLL 1. At rest the arrows' rule: rows above (up), none below (down). The caret moved to a row above the
+        window brings it up a row: SCROLL -1. Nothing scrolls without an edit or a caret move."""
+        start = ["controls:1", f"start:{PRESETS['default']}:0:{self.FIVE}", "wait:20", "box"]
+        b = self.box(*start, "wait:400", "box", "l", "box", "wait:105", "box", "wait:200", "box")
+        self.assertEqual(b[0], {"rows": 5, "held": 2, "first": 0, "caret": 4, "scroll": 0.0, "scrolling": 0, "up": 0,
+                                "down": 1})
+        self.assertEqual(b[1], b[0], "no edit, no scroll")
+        self.assertEqual((b[2]["scroll"], b[2]["scrolling"]), (0.0, 1), "it starts after the frame's input")
+        self.assertAlmostEqual(b[3]["scroll"], 55.5, delta=0.01)
+        self.assertEqual((b[3]["first"], b[3]["scrolling"]), (1, 1))
+        self.assertEqual(b[4], {"rows": 5, "held": 2, "first": 3, "caret": 4, "scroll": 111.0, "scrolling": 0,
+                                "up": 1, "down": 0})
+        self.assertEqual(self.fb("advance:fake", *start, "fb", "l", "fb", "wait:300", "fb", arc=self.boxed)[1:],
+                         [["caret:0", "scroll:1"], []])
+        # Up a row inside the window, then one above it: one row up.
+        b = self.box(*start, "l", "wait:300", "u", "box", "wait:300", "u", "box", "wait:300", "box")
+        self.assertEqual([(x["caret"], x["scroll"], x["scrolling"]) for x in b[1:]],
+                         [(3, 111.0, 0), (2, 111.0, 1), (2, 74.0, 0)])
+        self.assertEqual(b[-1]["up"] + b[-1]["down"], 2)
+        self.assertEqual(self.fb("advance:fake", *start, "l", "wait:300", "fb", "u", "fb", "u", "fb",
+                                 arc=self.boxed)[1:], [["caret:0"], ["caret:0", "scroll:-1"]])
+
+    def test_box_draws_its_window(self):
+        """What the text pane is given: the rows that reach into the window (scrolled to rows 3-4: rows 3 and 4,
+        and mid-scroll the rows partly in it), the pane clipped by its own rectangle; the caret cut to the box (on
+        the third row at the start, only its 2 units inside: 74 of 76)."""
+        shown = self.box_rows("controls:1", f"start:{PRESETS['default']}:0:{self.FIVE}", "wait:20", "l", "wait:300")[0]
+        self.assertEqual(shown, "d" * 40 + " \\n" + "e" * 40)
+        three = f"{'x' * 40} {'y' * 10} {'z' * 45}"
+        steps = self.run_kbd(self.boxed, "advance:fake", f"start:{PRESETS['default']}:0:{three}", "wait:20", "scene")
+        items = {it["pane"]: it for it in steps[-1]["scene"] if it["part"] == "textbox"}
+        text, caret = items["T_2l_TextBox"], items["(caret)"]
+        self.assertEqual(text["clip"], text["rect"])
+        self.assertAlmostEqual(caret["rect"][1], text["rect"][1] + 74, delta=0.01)
+        self.assertAlmostEqual(caret["rect"][3], 2, delta=0.01)
+        steps = self.run_kbd(self.boxed, "advance:fake", f"start:{PRESETS['default']}:0:{self.FIVE}", "wait:20",
+                             "scene")
+        self.assertNotIn("(caret)", {it["pane"] for it in steps[-1]["scene"]}, "the caret on row 4, below the window")
+
+    def test_box_up_down_by_displayed_rows(self):
+        """Under the Wii Menu's controls Up and Down move the caret by the box's rows (moveCursorUp/Down): to the
+        caret's x on the row above or below (calcCursorPos); past the last character of a row a word wrap ends,
+        before its space; of a row a line feed ends, the line feed; from the first row to the text's start, from
+        the last to its end, CARET_EDGE when already there."""
+        text = f"{'a' * 20} {'b' * 45}"   # row 0: 20 a's and the space (pen to 211); row 1: 45 b's (to 451)
+        start = ["advance:fake", "controls:1", f"start:{PRESETS['default']}:0:{text}", "wait:20"]
+        s = self.run_kbd(self.boxed, *start, "u", "u", "u", "d", "d", "d")
+        self.assertEqual([x["cursor"] for x in s[-6:]], [20, 0, 0, 21, 66, 66])
+        self.assertEqual(self.fb(*start, "fb", "u", "u", "u", "d", "d", "d", "fb", arc=self.boxed)[1],
+                         ["caret:0", "caret:0", "caret_edge:0", "caret:0", "caret:0", "caret_edge:0"])
+        # Mid-row: the character under x, or after it from its middle (x is a character's left edge here).
+        s = self.run_kbd(self.boxed, *start, *["l"] * 40, "u", "d")
+        self.assertEqual([x["cursor"] for x in s[-2:]], [5, 26])
+        s = self.run_kbd(self.boxed, "advance:fake", "controls:1", f"start:{PRESETS['default']}:0:ab%0Acdefg",
+                         "wait:20", "u")
+        self.assertEqual(s[-1]["cursor"], 2, "past the row's end: the line feed")
+
+    def test_row_limit_by_displayed_rows(self):
+        """The row limit counts the box's rows (the Menu's isOverRowLimit after every command): rows=2 in a field
+        whose one line wraps into two, Enter at the end would start a third: by the Menu's rule the line feed goes
+        in and the text is cut where row 3 would start (the line feed), TYPE then REFUSED; mid-text the line feed
+        and the rest go. A letter at the end of the last row that does not fit, or that makes its word move: cut
+        the same. refuse_past_limit refuses the key whole instead, mid-text too. Without an advance the text's
+        lines count."""
+        enter = f"p:{-ENG_XY[0]}:{ENG_XY[1]}"
+        b47 = f"{'a' * 40} {'b' * 47}"   # row 1: 47 b's, pen to 471: a 48th would reach 491
+        for refuse in (0, 1):
+            start = ["advance:fake", "controls:1", "opt:rows=2", f"opt:refuse={refuse}",
+                     f"start:{PRESETS['default']}:0:{b47}", "wait:20"]
+            s = self.run_kbd(self.boxed, *start, enter, "a")
+            self.assertEqual((s[-1]["text"], s[-1]["cursor"]), (b47, len(b47)), refuse)
+            self.assertEqual(self.fb(*start, enter, "fb", "a", "fb", arc=self.boxed)[1], ["type:0", "refused:1"])
+            s = self.run_kbd(self.boxed, *start, *["l"] * 5, enter, "a")
+            want = (b47[:-5], len(b47) - 5) if not refuse else (b47, len(b47) - 5)
+            self.assertEqual((s[-1]["text"], s[-1]["cursor"]), want, refuse)
+        # A key that makes the last row's word move: what of it still fits stays (all of it here).
+        c8 = f"{'a' * 40} {'b' * 39} {'c' * 8}"   # row 1: 40 + 8, the pen to 481: a 9th letter moves the word
+        start = ["advance:fake", "controls:1", "opt:rows=2", f"start:{PRESETS['default']}:0:{c8}", "wait:20"]
+        s = self.run_kbd(self.boxed, *start, "a")
+        self.assertEqual(s[-1]["text"], c8)
+        s = self.run_kbd(self.boxed, *start, "l", "l", "a")   # mid-word: the word's last letter no longer fits
+        self.assertEqual((s[-1]["text"], s[-1]["cursor"]), (c8[:-2] + "q" + c8[-2], len(c8) - 1))
+        # Under the limit nothing is cut; without an advance, the lines.
+        s = self.run_kbd(self.boxed, "advance:fake", "opt:rows=3", f"start:{PRESETS['default']}:0:{b47}", "wait:20",
+                         enter, "a")
+        self.assertEqual(s[-1]["text"], b47 + "\\n")
+        s = self.run_kbd(self.boxed, "opt:rows=2", f"start:{PRESETS['default']}:0:ab%0Acd", "wait:20", enter, "a")
+        self.assertEqual(s[-1]["text"], "ab\\ncd")
+
+    @REAL
+    @unittest.skipUnless(os.environ.get("WIIFMT_FONT"), "set WIIFMT_FONT to the Wii's wbf1.brfna")
+    def test_real_box_scrolls_by_its_rows(self):
+        """In the Wii's T_2l_TextBox (488 x 76, 37 a row) and font: a text of more than two rows opens on the first
+        two; Left brings the window to the last two, 37 units a row; Up lands on the row above; the text pane is
+        cut by its own rectangle."""
+        font = os.environ["WIIFMT_FONT"]
+        text = ("The quick brown fox jumps over the lazy dog " * 4).strip()
+        start = [f"advance:{font}", "controls:1", f"start:{PRESETS['default']}:0:{text}", "wait:20"]
+        b = self.box(*start, "box", "l", "wait:300", "box", "u", "box", arc=MENU_U8)
+        n = b[0]["rows"]
+        self.assertGreater(n, 2)
+        self.assertEqual((b[0]["held"], b[0]["first"], b[0]["scroll"], b[0]["caret"]), (2, 0, 0.0, n - 1))
+        self.assertEqual((b[1]["first"], b[1]["scroll"], b[1]["up"], b[1]["down"]), (n - 2, 37.0 * (n - 2), 1, 0))
+        self.assertEqual(b[2]["caret"], n - 2)
+        pane = self.real_items(*start, "l", "wait:300")[("textbox", "T_2l_TextBox")]
+        self.assertEqual(pane["clip"], pane["rect"])
 
     @REAL
     @unittest.skipUnless(os.environ.get("WIIFMT_FONT"), "set WIIFMT_FONT to the Wii's wbf1.brfna")

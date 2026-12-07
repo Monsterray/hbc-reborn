@@ -65,11 +65,13 @@ when it and its parents are shown.
 the edges you name, with other edges for its panes drawn last. The Menu's
 candidate strip (`UITextArea::Draw`, `tiCandidateBox.cpp:1153-1192`) is the
 model: the words inside the text area across, the pointed word, drawn last,
-inside only its right edge.
+inside only its right edge. A pane may clip itself (kbdui's text box: the
+text pane cut by its own rectangle).
 
 ```c
 lg_clip(&strip, "N_prdc_Texts", "N_prdcTextArea", LG_CLIP_X, LG_CLIP_RIGHT);
 lg_clip(&strip, "N_prdc_Texts", NULL, 0, 0);   // no clip
+lg_clip(&box, "T_2l_TextBox", "T_2l_TextBox", LG_CLIP_ALL, LG_CLIP_ALL);
 ```
 
 `lg_draw` turns a clip into the GX scissor (whole EFB pixels inside the
@@ -156,9 +158,14 @@ nothing (lytgx 0.3.0).
   the pen's advance over one code point in a text pane, in the pane's own
   units, from the font as wiifmt reads it (`lg_font_wf`). It is pure C, so a
   PC test measures what a frame draws.
+- A text moved inside its pane: `lg_text_offset` (lytgx 0.5.0) moves the
+  pen's start by (dx, dy) in the pane's own units, y down, for `lg_draw` and
+  `lg_text_caret`; the pane's rectangle stays. With `lg_clip` of the pane by
+  itself that is a scrolling text box, as the Menu's input form draws one
+  (`SetCursor(scale, mfScrollY)` under a scissor at the text pane): kbdui's
+  text box moves its rows up by the scroll and the pen one unit in.
 - Not done: texture animations, the window's 6 and 8 frame modes, masks,
-  palette textures, clipping of text to its own pane (`lg_clip` clips to
-  another pane's rectangle), kerning, wrapping. NW4R's TextBox does not wrap
+  palette textures, kerning, wrapping. NW4R's TextBox does not wrap
   either; the Wii Menu's keyboard lays its text box out itself
   (`textinput::inputform::Base::doWordWrap`), and kbdui does the same
   (its `ku_wrap.c`), measuring with `lg_text_advance` and giving lytgx the

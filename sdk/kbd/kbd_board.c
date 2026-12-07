@@ -581,3 +581,33 @@ int kbd_pick(kbd *k, int i) {
 	kbd_type(k, ' ', 0);   /* the word went in (perhaps cut to the limit), whether the space fits or not */
 	return KBD_EV_CHANGED;
 }
+
+/* Byte `at` of the text, at most its length, back to a character's start. */
+static size_t char_start(const kbd_text *t, size_t at) {
+	if (at > t->len)
+		at = t->len;
+	while (at && at < t->len && ((uint8_t) t->buf[at] & 0xC0) == 0x80)
+		--at;
+	return at;
+}
+
+int kbd_set_cursor(kbd *k, size_t at) {
+	settle(k);
+	k->text.cursor = char_start(&k->text, at);
+	refresh(k);
+	return KBD_EV_CHANGED;
+}
+
+int kbd_cut(kbd *k, size_t len) {
+	len = char_start(&k->text, len);
+	if (len >= k->text.len)
+		return KBD_EV_NONE;
+	if (k->composing && k->text.cursor > len)
+		settle(k);   // the span loses its end: what is left of it is ordinary text
+	k->text.len = len;
+	k->text.buf[len] = 0;
+	if (k->text.cursor > len)
+		k->text.cursor = len;
+	refresh(k);
+	return KBD_EV_CHANGED;
+}

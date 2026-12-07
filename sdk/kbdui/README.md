@@ -180,7 +180,7 @@ repeat calls the same `onKey` as a press.
 | WINDOW_OPEN | `KBDUI_PART_SYMBOLS` or `KBDUI_PART_DICT` | the symbols window or the dictionary dialog opens | `SE_SYMBOL_PAGE_OPEN` (14), `SE_LANGUAGE_PAGE_OPEN` (19): both `SYMBOL_PAGE_OPEN` |
 | WINDOW_CLOSE | its part | it closes with nothing picked | the symbols window's Close key: `SE_CHAR_DECIDE` (9): `CHAR_DECIDE`; the dictionary dialog: none found |
 | PAGE | the page now | the symbols window's arrows | SE 15: `WSD_SELECT` |
-| SCROLL | -1 left, 1 right | the candidate strip scrolls a page | `SE_LINE_SCROLL` (11): `LINE_SCROLL` |
+| SCROLL | -1 left, 1 right; the text box: -1 up, 1 down | the candidate strip scrolls a page; the text box scrolls its rows to the caret ([The text box](#the-text-box)) | `SE_LINE_SCROLL` (11): `LINE_SCROLL` (the box's `autoScroll` and `doScroll` play it too) |
 | WORD | 0 | a candidate taken (picked, or T9's next) | `SE_CHAR_DECIDE` (9): `CHAR_DECIDE` |
 | PREDICT | 1 on, 0 off | prediction switched | `SE_PREDICT_ON` (16) / `OFF` (17): `SK_PREDICT_ON` / `OFF` |
 | DICT | the `KBDUI_DICT_*` now in use | a dictionary picked in its dialog, which closes | `SE_LANGUAGE_SWITCHING` (3): `SK_SWITCHING_02` |
@@ -231,7 +231,7 @@ acts, command) in `ku_controls.c`, run in order each frame.
 |---|---|---|
 | Pointer | the focus | the focus (with no window open, the only way to move it) |
 | A | press the focused button; held on Backspace or Space, it presses again; held on a strip arrow, it scrolls on | the same |
-| D-pad | the focus, to the nearest button that way | the caret, repeating while held; Up and Down a line of the text, in the same column; Right at the end of a letter (`KBDUI_LETTER`'s `space_by_right`, with nothing being formed) types a space |
+| D-pad | the focus, to the nearest button that way | the caret, repeating while held; Up and Down a row of the text box as it shows it (the Menu's `moveCursorUp/Down`: [The text box](#the-text-box); a line of the text where the box cannot measure its rows); Right at the end of a letter (`KBDUI_LETTER`'s `space_by_right`, with nothing being formed) types a space |
 | - | T9: the next candidate | backspace, repeating while held, the symbols window open too |
 | B | backspace | held on QWERTY: Shift while held (the Shift key lit), off when let go; on a phone pad key: its characters backward |
 | + | Shift; on the phone pad Abc, abc, ABC in turn | nothing |
@@ -386,7 +386,7 @@ s.opt.limit = 15;                                 // the field's own limit, as t
 | `wrap` | 0/1: word wrap in the normal box; a row limit of 1 turns it off; without it rows break at the character ([The text box](#the-text-box)) | both | `doWordWrap` |
 | `space_by_right` | 0/1: Right at the end of the text types a space (the Menu's controls) | both | `enableSpaceByRight` |
 | `repeat_typing` | 0/1: A held repeats every key that types, not only Backspace and Space ([Controls](#controls)); 0 in every preset | both | kbdui's (the Menu has none) |
-| `refuse_past_limit` | 0/1: a key typed into a full field; 0, the Menu's rule, puts it in and cuts the text's end back to the limit, 1 refuses it whole ([Limits](#limits)); 0 in every preset | both | kbdui's (0 is the Menu's `setLength` after the insert) |
+| `refuse_past_limit` | 0/1: a key typed into a full field, or a change that takes the text past the row limit; 0, the Menu's rule, puts it in and cuts the text's end back to the limit (for rows, where the next row would start), 1 refuses it whole ([Limits](#limits)); 0 in every preset | both | kbdui's (0 is the Menu's `setLength` after the insert, and after `isOverRowLimit` for rows) |
 | `secret` | 0/1: a '*' for each character, nothing predicted or learned | both | `setSecretInputMode` (the caller's) |
 | `cancel` | the toolbar's cancel caption; NULL is "Quit"; copied at the start (63 bytes), as the hint is | both | `setCancelButtonCaption` |
 | `limit`, `rows` | characters and lines, 0 for none | both | `limitStringLength`, `limitRowNum` |
@@ -474,10 +474,22 @@ typed; its next presses change that letter in place and cut nothing. A
 number field and the PIN take the same rule (the digits filter comes first:
 a non-digit is refused, whatever the option).
 
-The row limit (`rows`) is kbdui's own check on Enter: Enter on the last row is
-refused under both rules (TYPE, REFUSED). The Menu cuts there too
-(0x81426f10-0x81426fd4, rows counted after word wrap); kbdui's check still
-counts the text's line feeds, not the rows the box draws (To do).
+The row limit (`rows`) counts the rows the text box lays the text out in
+([The text box](#the-text-box): after word wrap and the box's edge; the
+text's lines where the box cannot measure its rows) and follows the same
+option, after every command that changed the text, Enter or any other key:
+
+- **0, the Menu's rule.** The change goes in, then the text is cut where row
+  `rows` + 1 would start (`onCommand` at 4.3U 0x81426f10: `isOverRowLimit`,
+  then `setLength`): at a line feed, the line feed and all after it; at a
+  character over the box's edge, that character on; at a word moved by word
+  wrap, the part of the word that no longer fits the last row. Typed
+  mid-text, the text's end falls off, as under the character limit.
+- **1, kbdui's own rule.** The command is undone whole: the text, the caret
+  and a letter or a word being formed stay as they were.
+
+Either way the key gives its own event, then REFUSED `KBDUI_REFUSED_INPUT`.
+The caller's initial text is not cut to the row limit (To do).
 
 ### The text box
 
@@ -487,7 +499,9 @@ the Menu's input form does while it draws (4.3U `doBeforeDrawProcess`
 0x8141FAB0, `doWordWrap` 0x8141F690, `isOverLine` 0x8141F9E4; the research
 note `word_wrap_2026-12-07.md`), in `ku_wrap.c`, measuring each character with
 the art's `advance` (lytgx's `lg_text_advance` in the system font: the pen's
-advance with the pane's spacing). The pen starts each row one unit in.
+advance with the pane's spacing). The pen starts each row one unit in, as
+the Menu's (`SetCursor(getScale().x, mfScrollY)`): lytgx's `lg_text_offset`
+moves the pane's text one unit right.
 
 - A line feed ends its row (the Menu draws its return mark there, To do).
 - A character whose advance would take the pen to the box's edge or past it
@@ -503,11 +517,41 @@ advance with the pane's spacing). The pen starts each row one unit in.
   character that is no ASCII letter or digit never moves (`findURL`).
 - A secret field lays out its mask, one asterisk a character.
 
-The box does not scroll yet: it shows the last two rows (as many as the pane
-holds), and the caret only when it stands on one of them. This is a stand-in
-until the scrolling text box (research note `textbox_window_2026-12-07.md`).
-An art with no `advance` (an app's own) gets the old view: the text's last 70
-bytes on one line. The big box is never broken into rows.
+The box is a window two rows high (37 units a row, the Menu's
+`getLineHeight`) on all the rows, as the Menu's `inputform::Base` (research
+note `textbox_window_2026-12-07.md`, with its addendum):
+
+- **Drawing.** kbdui puts into the pane the rows that reach into the window
+  (the two it holds, and a third partly shown while it scrolls), moves the
+  text up by the scroll with `lg_text_offset`, and clips the pane by its own
+  rectangle (`lg_clip`), as the Menu draws every row moved up by its scroll
+  inside a scissor at the pane. The caret is cut to the pane top and bottom
+  the same way, so a caret on a row scrolling out shows only its part in
+  the box.
+- **Following the caret.** After an edit or a caret move (a command that
+  types, deletes, moves the caret or takes a word, whether it changed
+  anything or not, and any change of the text or the caret), the window
+  scrolls by the fewest whole rows that bring the caret row's middle inside
+  the box (`autoScroll`, 4.3U 0x81420CA8). The scroll runs 15 frames on a
+  smoothstep (`util::Animation`, a Hermite curve with both slopes 0) and
+  gives SCROLL (-1 up, 1 down; the Menu's SE 11). A caret move while it runs
+  waits for its end. The caller's initial text opens at the top, the caret
+  hidden below when the text is longer (the Menu's `init`).
+- **Up and Down** (the Menu's controls) move the caret a row as the box
+  shows it (`moveCursorUp/Down`, 0x814226C8, 0x81422828): to the character
+  under the caret's x on the row above or below, after it when x is past
+  its middle (`calcCursorPos`, 0x81420618); past a row's end, before the
+  space a word wrap left there, at the end of a row broken at the edge. Up
+  from a caret scrolled out above the window goes to the row just above the
+  window. Up on the first row goes to the text's start, Down on the last to
+  its end (CARET_EDGE when the caret is there already).
+- **`kbdui_textbox()`** reports the window: the rows, the first one drawn,
+  the caret's row, the scroll, whether a scroll runs, and whether rows lie
+  above or below (the Menu's rule for its arrows, at rest).
+
+The box's scroll arrows are not shown yet (To do). An art with no `advance`
+(an app's own) gets the old view: the text's last 70 bytes on one line, and
+Up and Down go by the text's lines. The big box is never broken into rows.
 
 ### The big box
 
@@ -780,7 +824,9 @@ pane's animations end one update after its Focus-IN's last frame.
 candidates), `kbdui_focus` (the focused button's name, centre and
 character) and `kbdui_anims` (running and finished animations) are all an
 app needs to report what the keyboard shows; HBC's HBCS status is built from
-them.
+them. `kbdui_strip` (the candidate strip's line) and `kbdui_textbox` (the
+text box's window on its rows: [The text box](#the-text-box)) say more
+about those parts.
 
 `kbdui_scene` lists what a frame draws, in drawing order: each visible pane
 with its rectangle, clip, alpha, colours and text, and the extra steps (the
@@ -803,7 +849,7 @@ reference values without a Wii.
 | `ku_user.c` | the user's files (`kbdui_user`): the learned words and the memo, written back when they changed | yes (stdio) |
 | `ku_place.c`, `ku_place.h` | where the panes the files lay out for another region or off the picture go (the phone pad's tabs, the toolbar's Cancel plate) and the strip's text area; the widescreen rule itself is lytgx's | yes |
 | `ku_bg.c`, `ku_textbox.c`, `ku_bigbox.c`, `ku_qwerty.c`, `ku_phone.c`, `ku_symbols.c`, `ku_strip.c`, `ku_toolbar.c`, `ku_dict.c` | the parts | yes |
-| `ku_wrap.c` | the text box's rows: the Menu's word wrap and break at the box's edge (The text box) | yes |
+| `ku_wrap.c` | the text box's rows: the Menu's word wrap and break at the box's edge, the caret's x on its row, the character under an x, and where the row limit cuts (The text box, Limits) | yes |
 | `ku_gx.c` | carries out the draw list with GX; the font's text metrics | no (libogc) |
 | `ku_files.c` | loads sofkeybd.ash, the font and the dictionaries from the SD card | no (libogc) |
 | `Makefile` | `libkbdui.a` (with liblytgx, libkbd and libwiifmt); HBC builds the files into its own link instead | |
@@ -812,7 +858,8 @@ Tests: `tests/host/test_kbdui.py` (with `tests/host/kbdui_host/main.c`):
 the presets against the Menu's configs, the options' rules, the state machine, which animation each event plays, the focus
 moves, the parts' placement, a scene of each board, the feedback, the
 user's files and the text box's rows (word wrap, in the Wii's font too with
-`WIIFMT_FONT`); the real layouts when
+`WIIFMT_FONT`), its window, scroll, Up and Down and row limit; the real
+layouts when
 `LYTGX_MENU_U8` names the unpacked `sofkeybd.ash`. The look itself is
 checked on a Wii with `tests/wii/wii_kbdtest.py`.
 
@@ -881,13 +928,28 @@ checked on a Wii with `tests/wii/wii_kbdtest.py`.
       D-pad moves the caret, - is backspace, both repeating; B held is Shift
       on QWERTY, B on a phone key goes backward; Right at a letter's end
       types a space.
-- [ ] Up and Down move the caret by the text's lines (`'\n'`); the Menu's
-      `moveCursorUp` goes by displayed rows, so in a line that wraps the
-      Menu moves one row where kbdui moves the whole line.
-- [ ] The text box shows its last two rows, not the caret's row: a caret
-      moved back past them is not shown (The text box). The Menu's box
-      scrolls to the caret's row (`textbox_window_2026-12-07.md`, the next
-      step).
+- [x] Up and Down move the caret by the rows the box shows (kbdui 0.18.0;
+      the Menu's `moveCursorUp/Down` and `calcCursorPos`, The text box); by
+      the text's lines only where the box cannot measure its rows.
+- [x] The text box scrolls as the Menu's (kbdui 0.18.0; research note
+      `textbox_window_2026-12-07.md` and its addendum): a two-row window
+      that follows the caret by whole rows, 15 frames of a smoothstep, SCROLL
+      feedback, the rows clipped to the pane, `kbdui_textbox` for tests.
+      Host tests only; not tried on a Wii yet.
+- [ ] The text box's scroll arrows (`P_txtScrll_UP`/`_DOWN`): kbdui keeps
+      `N_txt_scrl` hidden. The window's `up` and `down` (`kbdui_textbox`)
+      already follow the Menu's rule for them; still to do are the arrows as
+      pointer-only buttons that scroll a row (`doScroll`, the caret
+      unmoved), their held repeat (below) and their Fade_IN/Fade_OUT/Off
+      machine (`inputform::NormalButtonAnmPane`, 4.3U 0x81427B64; the
+      addendum of `textbox_window_2026-12-07.md`).
+- [ ] No Dolphin frame of a three-row field yet: the window, the scroll and
+      the partly shown row are checked against the decompiled Menu and host
+      tests only.
+- [ ] At scroll 0 with three rows or more, the third row's top 2 units
+      (74 to 76 of the 76-unit pane) lie inside the clip, so a caret there
+      shows a 2-unit sliver. The Menu's scissor at the pane would show the
+      same; not confirmed on a frame.
 - [x] A held on a key repeats as the Menu's (kbdui 0.9.0): Backspace and
       Space only (QWERTY), Backspace (phone pad, number pad), 36 frames
       after A went down on the key, then every 9, each repeat a fresh press
@@ -961,9 +1023,10 @@ checked on a Wii with `tests/wii/wii_kbdtest.py`.
       checked.
 - [ ] Not modelled in the rows: the Menu's incremental draw (word counter
       against `getDrawCacheStartPos`); a secret field is laid out as its mask
-      where the Menu scans the real text (its secret fields have one row);
-      lytgx draws a row at the pane's left edge where the Menu's pen starts one
-      unit in.
+      where the Menu scans the real text (its secret fields have one row).
+- [x] The pen one unit in, as the Menu's (kbdui 0.18.0): lytgx 0.5.0's
+      `lg_text_offset` moves the text box's text, in place of a row at the
+      pane's left edge.
 - [ ] The Menu's "only QWERTY" (pctype+0x3C) matters only for the Japanese,
       Chinese and Korean boards, which kbdui does not have: it is not an
       option.
@@ -1010,12 +1073,16 @@ checked on a Wii with `tests/wii/wii_kbdtest.py`.
       controller that moved the focus rumbles): `kbdui_feedback_rumbles` is
       true for every FOCUS, and the app picks the controller (Feedback). A
       dialog's table lost its unused A-held key repeat.
-- [ ] The row limit's cut (4.3U 0x81426f10-0x81426fd4: `isOverRowLimit`,
-      then the text cut there, SE 8 for any command): kbdui refuses Enter on
-      the last row under both rules and counts rows by line feeds only
-      (`ku_core.c`), not by the rows the box draws (`ku_box_rows`). Typed
-      mid-text, the Menu's Enter would push the last row off; kbdui's does
-      nothing.
+- [x] The row limit's cut (kbdui 0.18.0; 4.3U 0x81426f10-0x81426fd4:
+      `isOverRowLimit` 0x8142706C, then `setLength`): rows counted as the box
+      lays them out, checked after every command that changed the text, the
+      text cut where the next row would start under the Menu's rule, the
+      command undone whole with `refuse_past_limit` (Limits).
+- [ ] The caller's initial text is not cut to the row limit (only to the
+      character limit): a prefilled text over `rows` opens whole, and the
+      first change to the text cuts it (the Menu's check after a command
+      would do the same); with `refuse_past_limit` every change that leaves
+      it over the limit is refused, a deletion too.
 - [ ] The Menu buzzes (SE 8) for a cut after command 0, 5, 6, 7, 21 or 38
       only (0x81426ec8); a multi-tap letter (command 3) typed mid-text is
       cut silently there by inference (not run). kbdui gives REFUSED for

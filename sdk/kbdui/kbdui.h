@@ -36,7 +36,7 @@
 extern "C" {
 #endif
 
-#define KBDUI_VERSION "0.17.0"
+#define KBDUI_VERSION "0.18.0"
 
 /* The layouts' plane (fs_VK_*.brlyt's lyt1 size): 608 x 456 units, origin in
  * the middle, y down. The Wii Menu stretches it over the whole picture, 4:3
@@ -217,7 +217,12 @@ typedef struct {
 	 * "dolph", z: "dolphzinab"); at the end the new one is cut, the text
 	 * unchanged. With 1 the key is refused whole, mid-text too, and the
 	 * text is never cut. Either way the key gives TYPE then REFUSED
-	 * KBDUI_REFUSED_INPUT (README.md's Limits). Every base, every board. */
+	 * KBDUI_REFUSED_INPUT (README.md's Limits). Every base, every board.
+	 * The row limit (rows) goes the same way: by the Menu's rule a change
+	 * that lays the text out into more rows than the limit goes in and the
+	 * text is cut where the next row would start (isOverRowLimit: a line
+	 * feed and all after it, the character over the edge, or what of a
+	 * moved word no longer fits); with 1 it is refused whole. */
 	uint8_t refuse_past_limit;
 	uint8_t secret;         /* the text masked, a '*' a character; nothing predicted or learned */
 	/* The toolbar's cancel caption; NULL: "Quit" (the Menu's, but for letters'
@@ -225,7 +230,7 @@ typedef struct {
 	 * as it does the hint: the string need not outlive the start. */
 	const char *cancel;
 	unsigned limit;           /* characters, 0 for only the buffer's */
-	unsigned rows;            /* lines, 0 for none */
+	unsigned rows;            /* rows as the text box lays them out (its lines without an advance), 0 for none */
 } kbdui_options;
 
 /* What kbdui uses of o: each option that has no meaning for its base or box
@@ -504,7 +509,8 @@ typedef enum {
 	KBDUI_FB_WINDOW_OPEN,    /* the symbols window or the dictionary dialog opens; arg its KBDUI_PART_* */
 	KBDUI_FB_WINDOW_CLOSE,   /* it closes with nothing picked; arg its KBDUI_PART_* */
 	KBDUI_FB_PAGE,           /* the symbols window's page; arg the page now */
-	KBDUI_FB_SCROLL,         /* the candidate strip scrolls a page; arg -1 left, 1 right */
+	KBDUI_FB_SCROLL,         /* the candidate strip scrolls a page (arg -1 left, 1 right), or the text box its rows
+	                          * to the caret (arg -1 up, 1 down): the Menu's SE 11 either way */
 	KBDUI_FB_WORD,           /* a candidate taken (picked, or T9's next) */
 	KBDUI_FB_PREDICT,        /* prediction on or off; arg 1 on */
 	KBDUI_FB_DICT,           /* a dictionary picked in its dialog, which closes; arg KBDUI_DICT_* in use */
@@ -581,6 +587,20 @@ typedef struct {
 
 /* 0, or -1 when the type shows no strip or the keyboard is hidden. */
 int kbdui_strip(const kbdui *ui, kbdui_strip_info *out);
+
+/* The text box's window on its rows (README.md's The text box). */
+typedef struct {
+	int rows;          /* the rows the text lays out in; 0 when the box cannot measure them (no advance) */
+	int held;          /* the rows the box shows at once (2), 0 without rows */
+	int first;         /* the first row drawn into the box (the one at its top, or partly above it) */
+	int caret_row;     /* the caret's row */
+	float scroll;      /* the window's top below the first row's, in the text pane's units (37 a row) */
+	int scrolling;     /* a scroll toward the caret runs (15 frames) */
+	int up, down;      /* rows lie above / below the window (the Menu's arrows' rule), at rest */
+} kbdui_textbox_info;
+
+/* 0, or -1 when the type shows no normal text box or the keyboard is hidden. */
+int kbdui_textbox(const kbdui *ui, kbdui_textbox_info *out);
 
 /* One step of what kbdui_draw does, as a PC can see it. */
 typedef struct {

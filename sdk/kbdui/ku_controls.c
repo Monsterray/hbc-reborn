@@ -249,6 +249,48 @@ static int caret_right(kbdui *ui) {
 	return ku_act(ui, KBD_RIGHT);
 }
 
+/* What a command may have to be undone to: the keyboard and its text, kept
+ * only where the row limit refuses a key whole (refuse_past_limit). */
+typedef struct {
+	int kept;
+	kbd k;
+	char text[KU_TEXT_BYTES];
+} ku_undo;
+
+static void undo_save(const kbdui *ui, ku_undo *u) {
+	u->kept = ui->cfg->rows && ui->cfg->refuse_past_limit;
+	if (u->kept) {
+		u->k = ui->k;
+		memcpy(u->text, ui->text, ui->k.text.len + 1);
+	}
+}
+
+/* The row limit, after every command that changed the text (the Menu's
+ * LayoutByNW4R::onCommand, 4.3U 0x81426f10: isOverRowLimit, then setLength
+ * and SE 8): a text that lays out into more rows than the field's limit is
+ * cut where the next row would start (the character limit's rule: typed
+ * mid-text, the end falls off), and the limit's REFUSED follows the key's
+ * own event, as for the character limit. With refuse_past_limit the
+ * command's change is undone whole instead. kbd's limit_hits counts either
+ * (ku_feedback_after's cue). */
+static void row_limit(kbdui *ui, const ku_snap *before, const ku_undo *u) {
+	ku_snap now;
+	size_t at;
+
+	if (!ui->cfg->rows)
+		return;
+	ku_snap_take(ui, &now);
+	if ((now.text == before->text && now.len == before->len) || !ku_box_over(ui, &at))
+		return;
+	if (u->kept) {
+		ui->k = u->k;   // its text.buf is ui->text still
+		memcpy(ui->text, u->text, u->k.text.len + 1);
+	} else {
+		kbd_cut(&ui->k, at);
+	}
+	++ui->k.text.limit_hits;
+}
+
 /* Command cmd of a row: held and down say what its button does this frame.
  * Its feedback comes from what it changed and what it asked for. */
 static void run(frame *f, ku_cmd cmd, int held, int down) {
@@ -257,8 +299,10 @@ static void run(frame *f, ku_cmd cmd, int held, int down) {
 	const ku_button *b = ui->focus >= 0 ? &ui->b[ui->focus] : NULL;
 	ku_ask ask = KU_ASK_NONE;
 	ku_snap before;
+	ku_undo undo;
 
 	ku_snap_take(ui, &before);
+	undo_save(ui, &undo);
 	switch (cmd) {
 	case KU_CMD_FOCUS_UP:
 	case KU_CMD_FOCUS_DOWN:
@@ -269,10 +313,11 @@ static void run(frame *f, ku_cmd cmd, int held, int down) {
 		break;
 	case KU_CMD_CARET_UP:
 	case KU_CMD_CARET_DOWN:
-		// By the text's lines; nothing while a letter or a word is being formed (the Menu's Zi composition).
+		// By the text box's displayed rows (the text's lines where it has none); nothing while a letter or a word
+		// is being formed (the Menu's Zi composition).
 		if (!ui->k.composing) {
 			ask = KU_ASK_CARET;
-			kbd_event(f, ku_act(ui, cmd == KU_CMD_CARET_UP ? KBD_UP : KBD_DOWN));
+			kbd_event(f, ku_box_row_move(ui, cmd == KU_CMD_CARET_UP ? -1 : 1));
 		}
 		break;
 	case KU_CMD_CARET_LEFT:
@@ -341,6 +386,10 @@ static void run(frame *f, ku_cmd cmd, int held, int down) {
 		}
 		break;
 	}
+	row_limit(ui, &before, &undo);
+	// An edit or a caret move, changed or not: the text box's window follows the caret (meScrollFlag).
+	if (ask == KU_ASK_INPUT || ask == KU_ASK_DELETE || ask == KU_ASK_CARET || ask == KU_ASK_WORD)
+		ui->box.follow = 1;
 	ku_feedback_after(ui, &before, ask);
 }
 

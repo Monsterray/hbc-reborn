@@ -409,6 +409,10 @@ enum {
 typedef struct {
 	uint16_t start, end;
 	uint8_t brk;   /* KU_ROW_* */
+	/* KU_ROW_WRAP: the next row starts at a word that moved (doWordWrap), not
+	 * at a character over the edge (isOverLine). calcCursorPos and
+	 * isOverRowLimit tell the two apart. */
+	uint8_t word;
 } ku_row;
 
 /* At most this many rows: each character starts at most two (an empty one when
@@ -498,6 +502,28 @@ struct kbdui {
 		 * big box). */
 		ku_row rows[KU_ROWS_MAX];
 		int nrows;
+		/* The text box's window on its rows (ku_textbox.c), the Menu's
+		 * inputform::Base: the text pane's line height (getLineHeight), height
+		 * and the rows it holds at the last sync; the first row put into the
+		 * pane; the scroll, in the pane's units from the first row's top (the
+		 * Menu's -mfScrollY, form+0x188), and its 15-frame animation
+		 * (util::Animation: a smoothstep from `from` to `to`, started at t0);
+		 * follow, the Menu's meScrollFlag (form+0x1B0): an edit or a caret move
+		 * since the last calc, the window to be brought to the caret; up and
+		 * down, rows above or below the window at rest (isAbleToUp/Down). The
+		 * text and caret the last calc saw (ku_snap's). */
+		float lh, height;
+		int held, first;
+		float scroll;
+		struct {
+			int on;
+			uint32_t t0;
+			float from, to;
+		} anim;
+		int follow;
+		int up, down;
+		uint32_t seen_text;
+		size_t seen_len, seen_cursor;
 	} box;
 	struct {
 		int tab_last;            /* the lit tab whose pose was settled, -1 for none */
@@ -650,8 +676,28 @@ int ku_textbox_tail(const kbd_text *t, uint32_t mask, char *s, size_t size, int 
 /* The text of part's box as the config shows it, the caret noted, and the
  * hint while the text is empty. */
 void ku_box_sync(kbdui *ui, int part);
-/* part's layout, then the caret. */
+/* part's layout, then the caret (cut to the text pane: the Menu draws it
+ * inside the box's scissor). */
 int ku_box_draw(kbdui *ui, int part, ku_op *ops, int max);
+/* A start: the window at the text's first row, nothing following the caret
+ * (the Menu's prefilled open shows rows 1-2, the caret below them unseen,
+ * until the first edit or caret move), no scroll running. */
+void ku_box_reset(kbdui *ui);
+/* The text box's calc after a frame's input (the Menu's Base::calc
+ * 0x8141F070 after updateInput): the scroll's animation on, else the window
+ * brought to the caret's row when an edit or a caret move asked for it
+ * (autoScroll 0x81420CA8: the fewest whole rows, 15 frames, KBDUI_FB_SCROLL),
+ * and the arrows' up and down at rest. 1 when the box shows something else
+ * (refresh), else 0. */
+int ku_box_calc(kbdui *ui);
+/* Up (dir -1) or Down (1) by the box's displayed rows (moveCursorUp
+ * 0x814226C8, moveCursorDown 0x81422828), else (no rows to move by) by the
+ * text's lines (KBD_UP, KBD_DOWN): a kbd event. */
+int ku_box_row_move(kbdui *ui, int dir);
+/* The text lays out into more rows than the field's limit (the text box's
+ * rows, else its lines): 1 and in *at where the Menu's isOverRowLimit
+ * (0x8142706C) cuts it, else 0. */
+int ku_box_over(kbdui *ui, size_t *at);
 
 /* ku_wrap.c: the text box's rows (ku_row, above), as the Wii Menu's input
  * form lays its text out (textinput::inputform::Base, 4.3U:
@@ -695,6 +741,21 @@ int ku_box_rows(kbdui *ui, int part, ku_row *rows, int max);
  * holds that character (a line feed is held by the row it ends), or for the
  * text's end the last row. */
 int ku_row_of(const ku_row *rows, int n, size_t at);
+/* Where the pen is before byte `at` of row `row` of part's box (from
+ * KU_ROW_X0, the advances ku_box_rows measures with): the Menu's cursorX. */
+float ku_box_pen(kbdui *ui, int part, const ku_row *row, size_t at);
+/* The caret a point x across row `row` stands for (calcCursorPos 0x81420618
+ * with y in that row): the character under x, or after it when x is past its
+ * middle; past the row's last character the row's end: a line feed's own
+ * byte, the text's end, the character that did not fit (isOverLine), or for a
+ * word that moved (doWordWrap) the character before it (the space that ends
+ * the row). */
+size_t ku_box_pos(kbdui *ui, int part, const ku_row *row, float x);
+/* rows (n of part's box) over `limit` rows: 1, and in *at where
+ * isOverRowLimit cuts the text: the line feed that ends row limit (it and all
+ * after it), the character that went over the edge, or for a word that moved
+ * the part of it that still fits the row; 0 when it fits. */
+int ku_box_cut(kbdui *ui, int part, const ku_row *rows, int n, unsigned limit, size_t *at);
 /* ku_feedback.c: the events for the app's sounds and rumble. A command (a
  * button's row in ku_controls.c) takes a snapshot of what the user can see
  * changing, runs, and says what it asked for; the events come from what

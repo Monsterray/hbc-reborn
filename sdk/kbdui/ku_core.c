@@ -232,15 +232,6 @@ int ku_merge(int a, int b) {
 	return a == KBD_EV_CHANGED || b == KBD_EV_CHANGED ? KBD_EV_CHANGED : KBD_EV_NONE;
 }
 
-static unsigned lines(const kbd_text *t) {
-	unsigned n = 1;
-	size_t i;
-
-	for (i = 0; i < t->len; ++i)
-		n += t->buf[i] == '\n';
-	return n;
-}
-
 int ku_busy(const kbdui *ui, int p) {
 	return parts[p]->busy && ku_part_shown(ui, p) && parts[p]->busy(ui);
 }
@@ -248,8 +239,7 @@ int ku_busy(const kbdui *ui, int p) {
 int ku_act(kbdui *ui, kbd_action a) {
 	if (!ku_action_allowed(ui, a))
 		return KBD_EV_NONE;
-	if (a == KBD_ENTER && ui->k.multiline && ui->cfg->rows && lines(&ui->k.text) >= ui->cfg->rows)
-		return KBD_EV_NONE;
+	// The row limit is not checked here: every command's change is, after it (ku_controls.c's row_limit).
 	// The Eng button: kbd does nothing with it, the dictionary dialog opens.
 	if (a == KBD_LANGUAGE)
 		return ku_dict_open(ui);
@@ -428,6 +418,7 @@ int kbdui_start(kbdui *ui, const kbdui_setting *s, uint32_t now) {
 	ui->pointer_seen = 0;
 	ui->pt_away = 0;
 	ui->box.caret = -1;
+	ku_box_reset(ui);
 	ui->phone.tab_last = -1;
 	memset(&ui->strip, 0, sizeof(ui->strip));
 	ui->ok = 0;
@@ -582,8 +573,15 @@ int kbdui_update(kbdui *ui, const kbdui_input *in, uint32_t now) {
 	out |= ku_controls_run(ui, in, &ev);
 	if (ev == KBD_EV_OK || ev == KBD_EV_CANCEL) {
 		kbdui_close(ui, ev == KBD_EV_OK);
-		out |= KBDUI_EV_STATE;
-	} else if (ev == KBD_EV_CHANGED) {
+		return out | KBDUI_EV_STATE;
+	}
+	if (ev == KBD_EV_CHANGED) {
+		refresh(ui);
+		out |= KBDUI_EV_CHANGED;
+	}
+	// The text box's calc after the input (the Menu's Base::calc follows updateInput), on the rows that refresh
+	// laid out: its scroll goes on, or starts toward the caret an edit or a caret move left out of the window.
+	if (ku_box_calc(ui)) {
 		refresh(ui);
 		out |= KBDUI_EV_CHANGED;
 	}

@@ -53,6 +53,8 @@ static void visit_print(void *ctx, lg_layout *l, lg_pane *p, const lg_box *clip)
 				printf(" %.2f", side[k]);
 		}
 	}
+	if (p->text_off[0] || p->text_off[1])
+		printf(" off %.2f %.2f", p->text_off[0], p->text_off[1]);
 	printf("\n");
 }
 
@@ -259,8 +261,8 @@ int main(int argc, char **argv) {
 	} else if (!strcmp(argv[1], "visit")) {
 		// visit ARC LAYOUT STEP...: the steps in order, then lg_visit's panes, "NAME" or "NAME clip LEFT TOP RIGHT
 		// BOTTOM" (an open side as "-"). A step: last:PANE (lg_draw_last), clear (lg_draw_last_clear), hide:PANE, reset
-		// (lg_reset), clip:PANE:BY:EDGES:LAST (lg_clip, edges as numbers; BY - for none). A refused step prints
-		// "error STEP".
+		// (lg_reset), clip:PANE:BY:EDGES:LAST (lg_clip, edges as numbers; BY - for none), offset:PANE:DX:DY
+		// (lg_text_offset; a pane with one prints "off DX DY" after its clip). A refused step prints "error STEP".
 		for (i = 4; i < argc; ++i) {
 			char step[96], *f[5], *t;
 			int k = 0, bad;
@@ -280,6 +282,8 @@ int main(int argc, char **argv) {
 				bad = (lg_reset(&l), 0);
 			else if (!strcmp(f[0], "clip") && k == 5)
 				bad = lg_clip(&l, f[1], strcmp(f[2], "-") ? f[2] : NULL, (unsigned) atoi(f[3]), (unsigned) atoi(f[4]));
+			else if (!strcmp(f[0], "offset") && k == 4)
+				bad = lg_text_offset(&l, f[1], (float) atof(f[2]), (float) atof(f[3]));
 			else
 				return 2;
 			if (bad)

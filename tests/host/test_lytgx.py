@@ -311,6 +311,18 @@ class LytgxTest(unittest.TestCase):
         self.assertEqual(clips(f"clip:N_box:N_area:{LEFT}:0", "reset")["N_w0"], "-20.00 - - -")
         self.assertIsNone(clips(f"clip:N_box:N_area:{LEFT}:0", "clip:N_box:-:0:0")["N_w0"])
         self.assertEqual(self.visit("clip:N_box:nope:1:1")[0], "error clip:N_box:nope:1:1")
+        # a pane clipped by its own rectangle (kbdui's text box, as the Menu's scissor at the text pane)
+        self.assertEqual(clips(f"clip:N_area:N_area:{LEFT | RIGHT | TOP | BOTTOM}:0")["N_area"],
+                         "-20.00 -5.00 20.00 5.00")
+
+    def test_text_offset(self):
+        """lg_text_offset: a pane's text pen moved (y down), the pane itself where it is; lg_reset keeps it, 0, 0
+        takes it away, a missing pane is refused. (lg_draw and lg_text_caret add it to the pen's start: checked on
+        a Wii, lg_gx.c.)"""
+        self.assertIn("N_area off 1.00 -18.50", self.visit("offset:N_area:1:-18.5"))
+        self.assertIn("N_area off 1.00 -18.50", self.visit("offset:N_area:1:-18.5", "reset"))
+        self.assertIn("N_area", self.visit("offset:N_area:1:-18.5", "offset:N_area:0:0"))
+        self.assertEqual(self.visit("offset:nope:1:1")[0], "error offset:nope:1:1")
 
     @unittest.skipUnless(MENU_U8 and os.path.exists(MENU_U8), "LYTGX_MENU_U8 not set")
     def test_real_keyboard(self):

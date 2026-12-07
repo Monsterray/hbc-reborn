@@ -406,6 +406,20 @@ class KbdTest(unittest.TestCase):
                          ["éb\\nc|de\\nf", "é|b\\ncde\\nf", "é|b\\ncde\\nf", "éb\\nc|de\\nf", "éb\\ncd|e\\nf",
                           "éb\\ncde|\\nf", "éb|\\ncde\\nf", "éb\\ncd|e\\nf", "éb\\ncde\\nf|", "éb\\ncde\\nf|"])
 
+    def test_set_cursor_and_cut(self):
+        """kbd_set_cursor (kbdui's Up and Down by displayed rows) puts the cursor at a byte, back to a character's
+        start, the end when past it; kbd_cut (the Menu's setLength, kbdui's row limit) cuts the text's end at a
+        character, the cursor coming back with it, and does nothing when the text is no longer. Either settles a
+        letter or T9 word being formed."""
+        s = self.script("type e9", "type 62", "type 63", "cursor 1", "cursor 3", "cursor 99", "cut 3", "cut 9",
+                        "cursor 0", "cut 1")
+        self.assertEqual([(x[0], x[1]) for x in s[3:]],
+                         [(1, "|ébc"), (1, "éb|c"), (1, "ébc|"), (1, "éb|"), (0, "éb|"), (1, "|éb"), (1, "|")])
+        s = self.script("do phone", "press 1 0", "cursor 0")
+        self.assertEqual([x[1] for x in s[1:]], ["[A|", "|A"])
+        s = self.script("do phone", "press 0 0", "press 1 100", "cut 1")
+        self.assertEqual([x[1] for x in s[2:]], ["[.a|", ".|"])
+
     def test_press_back_steps_backward(self):
         """kbd_press_back (the Wii Menu's B on a phone key): a multi-tap key starts at its last character and steps
         back, round at the start; A (kbd_press) steps forward from there; another key starts at its last. A key of

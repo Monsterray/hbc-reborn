@@ -60,6 +60,8 @@
 //     shown:P:PANE  whether the part hides pane PANE of part P (lg_hide):  "shown PANE 1|0" (- for no such pane)
 //     cands:W,W,...  the keyboard's candidates replaced (a test's list; the strip lays it out on the next update)
 //     strip       the strip's line: "strip count C first F last L whole W left L right R scrolling S offset O"
+//     box         the text box's window (kbdui_textbox): "box rows N held H first F caret C scroll S scrolling A up U
+//                 down D", or "box -"
 //     hold:MS     A held (not pressed) for MS, one update each 1/60 s: "hold FRAMES starts F,..." (the frames,
 //                 from the hold's first, at which a strip scroll started; - for none), then the state
 //     fb          the feedback (kbdui_feedback_next) drained after every start, update and close since the last
@@ -106,18 +108,31 @@ static uint8_t *slurp(const char *path, size_t *n) {
 static int fake_caret(void *ctx, lg_layout *l, const char *pane, int pos, lg_rect *out) {
 	lg_pane *p = lg_find(l, pane);
 	uint32_t codes[256];
-	int n;
+	int n, i, line = 0, col = 0;
+	float lh;
 	lg_rect r;
 
 	(void) ctx;
 	if (!p)
 		return -1;
 	n = lg_text_codes(p, codes, 256);
+	for (i = 0; i < pos && i < n; ++i) {   // its line and column: lytgx draws a line at each '\n'
+		if (codes[i] == '\n') {
+			++line;
+			col = 0;
+		} else {
+			++col;
+		}
+	}
 	r = lg_pane_rect(p);
-	out->x = r.x + CHAR_W * p->m[0] * (pos < n ? pos : n);   // the pane's own units, as the font's advances
-	out->y = r.y;
+	lh = p->p.font_size[1] + p->p.line_space;   // a line's height, as the text box's rows (37 in T_2l_TextBox)
+	if (lh <= 0 || lh * p->m[4] > r.h)
+		lh = r.h / p->m[4];   // a layout's pane with no font size: the whole pane, one line
+	// The pane's own units, as the font's advances, from where lg_text_offset moves the pen.
+	out->x = r.x + p->m[0] * (p->text_off[0] + CHAR_W * col);
+	out->y = r.y + p->m[4] * (p->text_off[1] + lh * line);
 	out->w = 0;
-	out->h = r.h;
+	out->h = p->m[4] * lh;
 	return 0;
 }
 
@@ -760,6 +775,15 @@ int main(int argc, char **argv) {
 			else
 				printf("strip count %d first %d last %d whole %d left %d right %d scrolling %d offset %.2f\n", s.count,
 					   s.first, s.last, s.whole, s.left, s.right, s.scrolling, s.offset);
+			continue;
+		} else if (!strcmp(a, "box")) {
+			kbdui_textbox_info b;
+
+			if (kbdui_textbox(ui, &b))
+				printf("box -\n");
+			else
+				printf("box rows %d held %d first %d caret %d scroll %.2f scrolling %d up %d down %d\n", b.rows, b.held,
+					   b.first, b.caret_row, b.scroll, b.scrolling, b.up, b.down);
 			continue;
 		} else if (!strncmp(a, "cands:", 6)) {
 			// The keyboard's candidates replaced (the strip finds the new list on the next update).

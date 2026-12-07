@@ -392,8 +392,8 @@ static void draw_text(lg_layout *l, lg_pane *p, lg_font *f) {
 	rect_of(p, &x0, &y0, &x1, &y1);
 	w = x1 - x0;
 	h = y1 - y0;
-	bx = x0 + (w - bw) * (p->p.text_origin % 3) / 2;
-	by = y0 + (h - bh) * (p->p.text_origin / 3) / 2;
+	bx = x0 + (w - bw) * (p->p.text_origin % 3) / 2 + p->text_off[0];   /* lg_text_offset */
+	by = y0 + (h - bh) * (p->p.text_origin / 3) / 2 + p->text_off[1];
 
 	GX_SetNumTevStages(1);
 	GX_SetTevOrder(GX_TEVSTAGE0, GX_TEXCOORD0, GX_TEXMAP0, GX_COLOR0A0);
@@ -480,8 +480,8 @@ int lg_text_caret(lg_layout *l, lg_font *f, const char *name, int pos, lg_rect *
 			bw = lw[i];
 	bh = (lines - 1) * lf + f->f.height * sy;
 	rect_of(p, &x0, &y0, &x1, &y1);
-	bx = x0 + (x1 - x0 - bw) * (p->p.text_origin % 3) / 2;
-	by = y0 + (y1 - y0 - bh) * (p->p.text_origin / 3) / 2;
+	bx = x0 + (x1 - x0 - bw) * (p->p.text_origin % 3) / 2 + p->text_off[0];   /* lg_text_offset */
+	by = y0 + (y1 - y0 - bh) * (p->p.text_origin / 3) / 2 + p->text_off[1];
 	pen = bx + (bw - lw[0]) * p->p.text_align / 2;
 	for (i = 0; i < n && i < pos; ++i) {
 		wf_glyph_width gw;

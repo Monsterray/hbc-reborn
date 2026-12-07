@@ -9,7 +9,8 @@
  *   kbd_host script [OPTIONS]    drives a keyboard, a command per stdin line:
  *                                press I T, back I T (kbd_press_back), type HEX T,
  *                                do NAME T, tick T, pick I, hold 1|0 (kbd_hold_shift),
- *                                mode M, lexicon dict|none; label I (the key's label
+ *                                mode M, lexicon dict|none, cursor B (kbd_set_cursor),
+ *                                cut B (kbd_cut); label I (the key's label
  *                                and the page) and layer (kbd_layer) print only that;
  *                                after each prints the
  *                                event, "text" with | at the cursor and [ at
@@ -230,6 +231,10 @@ static int script(setup *s) {
 			ev = kbd_tick(&k, (uint32_t) strtoul(arg, NULL, 10));
 		else if (!strcmp(cmd, "pick") && n >= 2)
 			ev = kbd_pick(&k, atoi(arg));
+		else if (!strcmp(cmd, "cursor") && n >= 2)   /* kbd_set_cursor to byte ARG */
+			ev = kbd_set_cursor(&k, (size_t) strtoul(arg, NULL, 10));
+		else if (!strcmp(cmd, "cut") && n >= 2)   /* kbd_cut at byte ARG */
+			ev = kbd_cut(&k, (size_t) strtoul(arg, NULL, 10));
 		else if (!strcmp(cmd, "mode") && n >= 2)
 			ev = kbd_set_phone_mode(&k, atoi(arg));
 		else if (!strcmp(cmd, "lexicon") && n >= 2)   /* "dict": the options' word sources; "none": no word list */

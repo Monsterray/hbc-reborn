@@ -1,19 +1,21 @@
 /*
  * ku_textbox.c - kbdui's text box (fs_VK_textBox_a): the text being typed,
- * its end when it is long, and the Wii's red caret. The box shows the last
- * rows the Menu lays the text out in (ku_wrap.c: at words with word wrap,
- * at the character without), one line each; with no advance to measure with
- * (an app's own art), the text's last bytes. The big box (ku_bigbox.c) shows
- * one line, never broken into rows. Public domain.
+ * and the Wii's red caret. The box lays the text out in the rows the Menu
+ * does (ku_wrap.c: at words with word wrap, at the character without) and
+ * shows a window of two of them that scrolls by whole rows to the caret's
+ * after an edit or a caret move (smoothly, 15 frames), as the Menu's
+ * textinput::inputform::Base does; Up and Down move by those rows. With no
+ * advance to measure with (an app's own art), the text's last bytes. The big
+ * box (ku_bigbox.c) shows one line, never broken into rows. Public domain.
  */
 
 #include <string.h>
 
 #include "ku_int.h"
 
-/* The end of the text the box shows: the box's two lines (T_2l_TextBox) hold
- * about this many bytes of the system font's Latin text (kbdtest.c's choice
- * since 2026-11-22; the box does not scroll yet). */
+/* The end of the text the box shows when it cannot measure its rows: the
+ * box's two lines (T_2l_TextBox) hold about this many bytes of the system
+ * font's Latin text (kbdtest.c's choice since 2026-11-22). */
 #define TAIL_BYTES 70
 
 /* The caret: the Wii draws a red bar (recording 2026-11-27), 2.5 units of the
@@ -59,17 +61,23 @@ static int rows_held(const lg_pane *p) {
 	return n > 0 ? n : 1;
 }
 
-/* What the box shows with word wrap: rows first..n-1 of the text, each its
- * own line (a '\n' between them), each character as mask when it is not 0,
- * and where the caret is in that (code points, -1 when its row is not
- * shown). The bytes written. */
-static int show_rows(const kbd_text *t, const ku_row *rows, int n, int first, uint32_t mask, char *s, size_t size,
-                     int *caret) {
+/* The Menu's line height (getLineHeight 0x814356DC): the font's height plus
+ * the line spacing, times the pane's scale (1 here). T_2l_TextBox: 37. */
+static float line_h(const lg_pane *p) {
+	return p->p.font_size[1] + p->p.line_space;
+}
+
+/* What the box shows with word wrap: rows first..last of the n rows of the
+ * text, each its own line (a '\n' between them), each character as mask when
+ * it is not 0, and where the caret is in that (code points, -1 when its row
+ * is not among them). The bytes written. */
+static int show_rows(const kbd_text *t, const ku_row *rows, int n, int first, int last, uint32_t mask, char *s,
+                     size_t size, int *caret) {
 	int r, at_row = ku_row_of(rows, n, t->cursor), points = 0;
 	size_t at = 0;
 
 	*caret = -1;
-	for (r = first; r < n && at + 5 < size; ++r) {
+	for (r = first; r <= last && r < n && at + 5 < size; ++r) {
 		size_t i;
 
 		if (r > first) {
@@ -102,15 +110,32 @@ void ku_box_sync(kbdui *ui, int part) {
 
 	ui->box.nrows = 0;
 	if (part == KBDUI_PART_TEXTBOX && ui->art->advance && p) {
-		// The rows the Menu lays the whole text out in (at words with word wrap, at the character without),
-		// and of them the last the box holds (the box does not scroll yet: as the tail below, it shows the
-		// text's end).
-		int n = ku_box_rows(ui, part, ui->box.rows, KU_ROWS_MAX), held = rows_held(p);
+		// The rows the Menu lays the whole text out in (at words with word wrap, at the character without). The
+		// Menu draws them all, moved up by its scroll and cut by a scissor at the pane (LayoutByNW4R::draw
+		// 0x81425FD8, textdrawer::Base::beginDraw's GXSetScissor); kbdui puts in only the rows that reach into the
+		// box (the held ones and the one partly shown while it scrolls: lytgx draws 32 lines at most), moved up
+		// by the scroll past the first of them, and clips the pane by its own rectangle the same way.
+		int n = ku_box_rows(ui, part, ui->box.rows, KU_ROWS_MAX), first, last;
+		float lh = line_h(p);
 
 		if (n > KU_ROWS_MAX)
 			n = KU_ROWS_MAX;   // cannot happen (KU_ROWS_MAX's bound); the stored ones only
 		ui->box.nrows = n;
-		show_rows(&ui->k.text, ui->box.rows, n, n > held ? n - held : 0, mask, s, sizeof(s), &ui->box.caret);
+		ui->box.held = rows_held(p);
+		ui->box.lh = lh;
+		ui->box.height = p->size[1];
+		first = lh > 0 ? (int) (ui->box.scroll / lh) : 0;
+		if (first > n - 1)
+			first = n - 1;
+		if (first < 0)
+			first = 0;
+		for (last = first; last + 1 < n && (last + 1) * lh < ui->box.scroll + p->size[1]; ++last)
+			;
+		ui->box.first = first;
+		show_rows(&ui->k.text, ui->box.rows, n, first, last, mask, s, sizeof(s), &ui->box.caret);
+		// The pen one unit in (the Menu's SetCursor(getScale().x, mfScrollY)), and up by the scroll.
+		lg_text_offset(l, KU_BOX_TEXT, KU_ROW_X0, first * lh - ui->box.scroll);
+		lg_clip(l, KU_BOX_TEXT, KU_BOX_TEXT, LG_CLIP_ALL, LG_CLIP_ALL);
 	} else {
 		ku_textbox_tail(&ui->k.text, mask, s, 160, &ui->box.caret);
 	}
@@ -134,6 +159,19 @@ int ku_box_draw(kbdui *ui, int part, ku_op *ops, int max) {
 	ops[n++].part = part;
 	if (max >= 2 && ui->box.caret >= 0 && ui->art->caret &&
 			!ui->art->caret(ui->art->caret_ctx, l, KU_BOX_TEXT, ui->box.caret, &c)) {
+		const lg_pane *p = lg_find(l, KU_BOX_TEXT);
+
+		// Cut to the text pane, top and bottom, where the text is (the normal box's rows): the Menu draws the
+		// caret inside the box's scissor, so a caret on a row scrolling out shows only its part in the box.
+		if (p && part == KBDUI_PART_TEXTBOX && ui->box.nrows) {
+			lg_rect r = lg_pane_rect(p);
+			float y0 = c.y > r.y ? c.y : r.y, y1 = c.y + c.h < r.y + r.h ? c.y + c.h : r.y + r.h;
+
+			if (y1 <= y0)
+				return n;
+			c.y = y0;
+			c.h = y1 - y0;
+		}
 		ops[n].op = KU_OP_RECT;
 		ops[n].part = part;
 		ops[n].pane = "(caret)";
@@ -143,6 +181,155 @@ int ku_box_draw(kbdui *ui, int part, ku_op *ops, int max) {
 		ops[n++].rgba = (CARET_RGBA & ~0xFFu) | (uint32_t) ((CARET_RGBA & 0xFFu) * ui->tr_fade + 0.5f);
 	}
 	return n;
+}
+
+/* ---- The window on the rows: the Menu's inputform::Base ---- */
+
+/* The scroll's length: autoScroll and doScroll animate over 15 frames (lbl_81694D88). */
+#define SCROLL_FRAMES 15.0f
+
+/* The normal text box lays its text out in rows (an advance to measure with, its pane). */
+static int box_rows_on(const kbdui *ui) {
+	return ku_part_shown(ui, KBDUI_PART_TEXTBOX) && ui->box.nrows > 0 && ui->box.lh > 0;
+}
+
+static void box_seen(kbdui *ui) {
+	ku_snap s;
+
+	ku_snap_take(ui, &s);
+	ui->box.seen_text = s.text;
+	ui->box.seen_len = s.len;
+	ui->box.seen_cursor = s.cursor;
+}
+
+void ku_box_reset(kbdui *ui) {
+	ui->box.scroll = 0;
+	ui->box.first = 0;
+	ui->box.anim.on = 0;
+	ui->box.follow = 0;
+	ui->box.up = ui->box.down = 0;
+	box_seen(ui);   // the initial text is no edit (Base::init sets mfScrollY 0, not the flag)
+}
+
+/* The scroll animated from where it is to `to` (util::Animation, 15 frames). */
+static void scroll_to(kbdui *ui, float to) {
+	ui->box.anim.on = 1;
+	ui->box.anim.t0 = ui->now;
+	ui->box.anim.from = ui->box.scroll;
+	ui->box.anim.to = to;
+}
+
+int ku_box_calc(kbdui *ui) {
+	ku_snap s;
+	float lh = ui->box.lh, was = ui->box.scroll;
+	int up, down;
+
+	if (!box_rows_on(ui))
+		return 0;
+	// An edit or a caret move since the last calc (a command that asked for one set follow already: the Menu's
+	// onCommand and moveCursor* set meScrollFlag whether anything changed or not).
+	ku_snap_take(ui, &s);
+	if (s.text != ui->box.seen_text || s.len != ui->box.seen_len || s.cursor != ui->box.seen_cursor) {
+		ui->box.follow = 1;
+		box_seen(ui);
+	}
+	if (ui->box.anim.on) {
+		// util::Animation::getValue 0x8141F30C: hermiteInterporation with both slopes 0, a smoothstep.
+		float f = (float) (ui->now - ui->box.anim.t0) * KU_FRAMES_PER_MS, u = f / SCROLL_FRAMES;
+
+		if (f >= SCROLL_FRAMES) {
+			ui->box.scroll = ui->box.anim.to;
+			ui->box.anim.on = 0;
+		} else {
+			ui->box.scroll = ui->box.anim.from + u * u * (3 - 2 * u) * (ui->box.anim.to - ui->box.anim.from);
+		}
+	} else if (ui->box.follow) {
+		// autoScroll 0x81420CA8, only while no scroll runs: the caret row's middle kept inside the box, by the
+		// fewest whole rows. A flag set while a scroll runs waits for it to end.
+		float mid = ku_row_of(ui->box.rows, ui->box.nrows, ui->k.text.cursor) * lh - ui->box.scroll + lh * 0.5f;
+		int n = 0;
+
+		if (mid < 0)
+			n = (int) (mid / lh - 1.0f);   // toward 0, as the Menu's fctiwz: negative, rows up
+		else if (mid >= ui->box.height)
+			n = (int) ((mid - ui->box.height) / lh) + 1;
+		if (n) {
+			scroll_to(ui, ui->box.scroll + n * lh);
+			ku_feedback_push(ui, KBDUI_FB_SCROLL, n < 0 ? -1 : 1);   // onSE(11), SE_LINE_SCROLL
+		}
+		ui->box.follow = 0;
+	}
+	// The arrows' rule (LayoutByNW4R::calc 0x814261A0, only at rest): rows above the window, rows below the ones
+	// it holds.
+	if (!ui->box.anim.on) {
+		up = ui->box.scroll > 0;
+		down = ui->box.scroll < (ui->box.nrows - ui->box.held) * lh;
+		ui->box.up = up;
+		ui->box.down = down;
+	}
+	return ui->box.scroll != was;
+}
+
+int ku_box_row_move(kbdui *ui, int dir) {
+	kbd_action a = dir < 0 ? KBD_UP : KBD_DOWN;
+	const kbd_text *t = &ui->k.text;
+	float lh = ui->box.lh, x, cy, y;
+	int n, r, to;
+
+	if (!box_rows_on(ui))
+		return ku_act(ui, a);   // no rows to move by: the text's lines
+	if (!ku_action_allowed(ui, a))
+		return KBD_EV_NONE;
+	// The rows of the text as it is now (a command before this one in the same frame may have changed it).
+	n = ui->box.nrows = ku_box_rows(ui, KBDUI_PART_TEXTBOX, ui->box.rows, KU_ROWS_MAX);
+	r = ku_row_of(ui->box.rows, n, t->cursor);
+	x = ku_box_pen(ui, KBDUI_PART_TEXTBOX, &ui->box.rows[r], t->cursor);   // cursorX
+	cy = r * lh - ui->box.scroll;   // cursorY: the caret row's top in the box
+	if (dir < 0) {
+		// The first row: to the text's start. Else the row above, or the row just above the window when the
+		// caret is above it (max(cursorY, 0)).
+		if (r == 0)
+			return kbd_set_cursor(&ui->k, 0);
+		y = 1 + (cy > 0 ? cy : 0) - lh;
+	} else {
+		if (r >= n - 1)
+			return kbd_set_cursor(&ui->k, t->len);
+		y = 1 + cy + lh;
+	}
+	y += ui->box.scroll;   // calcCursorPos: y -= mfScrollY, the text's own
+	to = y > 0 ? (int) (y / lh) : 0;
+	if (to > n - 1)
+		to = n - 1;
+	return kbd_set_cursor(&ui->k, ku_box_pos(ui, KBDUI_PART_TEXTBOX, &ui->box.rows[to], x));
+}
+
+int ku_box_over(kbdui *ui, size_t *at) {
+	int part = ku_part_shown(ui, KBDUI_PART_TEXTBOX) ? KBDUI_PART_TEXTBOX : KBDUI_PART_BIGBOX, n;
+	lg_layout *l = ku_layout(ui, part);
+
+	if (!ui->cfg->rows)
+		return 0;
+	// The rows the next sync lays out anyway (ku_box_sync's, kept in step with it); without an advance (or in the
+	// big box) the text's lines.
+	n = ku_box_rows(ui, part, ui->box.rows, KU_ROWS_MAX);
+	ui->box.nrows = part == KBDUI_PART_TEXTBOX && ui->art->advance && l && lg_find(l, KU_BOX_TEXT) ? n : 0;
+	return ku_box_cut(ui, part, ui->box.rows, n, ui->cfg->rows, at);
+}
+
+int kbdui_textbox(const kbdui *ui, kbdui_textbox_info *out) {
+	memset(out, 0, sizeof(*out));
+	if (ui->state == KBDUI_HIDDEN || ui->state == KBDUI_HIDDEN_AFTER_DISAPPEAR ||
+			!ku_part_shown(ui, KBDUI_PART_TEXTBOX))
+		return -1;
+	out->rows = ui->box.nrows;
+	out->held = ui->box.nrows ? ui->box.held : 0;
+	out->first = ui->box.first;
+	out->caret_row = ui->box.nrows ? ku_row_of(ui->box.rows, ui->box.nrows, ui->k.text.cursor) : 0;
+	out->scroll = ui->box.scroll;
+	out->scrolling = ui->box.anim.on;
+	out->up = ui->box.up;
+	out->down = ui->box.down;
+	return 0;
 }
 
 static void sync(kbdui *ui, int fresh) {

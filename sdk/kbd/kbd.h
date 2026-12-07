@@ -360,6 +360,20 @@ int kbd_set_lexicon(kbd *k, const kbd_lexicon *lex);
 int kbd_key_label(const kbd *k, int i, char *out, size_t size);
 /* Takes candidate i in place of the word being typed. */
 int kbd_pick(kbd *k, int i);
+/* The cursor to byte `at` of the text (the text's end when past it, back to
+ * a character's start), as KBD_LEFT moves it: the letter or word being
+ * formed settles first, and the candidates follow. A UI that lays the text
+ * out in rows moves by them with this (kbdui's text box: the Wii Menu's
+ * moveCursorUp/Down by displayed rows). KBD_EV_CHANGED. */
+int kbd_set_cursor(kbd *k, size_t at);
+/* The text's end cut at byte `len` (back to a character's start; nothing
+ * when the text is no longer): the Wii Menu's setLength, which its input
+ * form calls when the text lays out into more rows than its row limit
+ * (kbdui does the same). The cursor, and a letter or word being formed past
+ * the cut, come back to the new end (the span settles). limit_hits does not
+ * count it: the caller says why it cut. KBD_EV_CHANGED, or KBD_EV_NONE when
+ * nothing was cut. */
+int kbd_cut(kbd *k, size_t len);
 
 #ifdef __cplusplus
 }

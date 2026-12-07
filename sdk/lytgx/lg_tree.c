@@ -166,6 +166,16 @@ int lg_shift(lg_layout *l, const char *name, float dx, float dy, float fade) {
 	return 0;
 }
 
+int lg_text_offset(lg_layout *l, const char *name, float dx, float dy) {
+	lg_pane *q = lg_find(l, name);
+
+	if (!q)
+		return -1;
+	q->text_off[0] = dx;   // the drawing reads it: nothing to lay out again
+	q->text_off[1] = dy;
+	return 0;
+}
+
 int lg_place(lg_layout *l, const char *name, float x, float y, float w) {
 	return lg_place_box(l, name, x, y, w, 0);
 }

@@ -145,11 +145,12 @@ static int word_wraps(const wrap_in *w, wrap_state *st, size_t i, float x) {
 	return 0;
 }
 
-static void push(ku_row *rows, int max, int *n, size_t start, size_t end, int brk) {
+static void push(ku_row *rows, int max, int *n, size_t start, size_t end, int brk, int word) {
 	if (*n < max) {
 		rows[*n].start = (uint16_t) start;
 		rows[*n].end = (uint16_t) end;
 		rows[*n].brk = (uint8_t) brk;
+		rows[*n].word = (uint8_t) word;
 	}
 	++*n;
 }
@@ -170,18 +171,18 @@ int ku_wrap_rows(const char *s, size_t len, uint32_t mask, float width, int wrap
 		float a = measure(&w, c);
 
 		if (adv && wrap && i >= st.next && word_wraps(&w, &st, i, x)) {
-			push(rows, max, &n, row, i, KU_ROW_WRAP);
+			push(rows, max, &n, row, i, KU_ROW_WRAP, 1);
 			row = i;
 			x = KU_ROW_X0;
 		}
 		if (adv && x + a >= width) {
 			// isOverLine, at a row's start too: a character wider than the box gets a row of its own.
-			push(rows, max, &n, row, i, KU_ROW_WRAP);
+			push(rows, max, &n, row, i, KU_ROW_WRAP, 0);
 			row = i;
 			x = KU_ROW_X0;
 		}
 		if (c == '\n') {   // the Menu draws its return mark (U+E056), then feeds the line
-			push(rows, max, &n, row, i, KU_ROW_LF);
+			push(rows, max, &n, row, i, KU_ROW_LF, 0);
 			row = i + 1;
 			x = KU_ROW_X0;
 		} else {
@@ -189,7 +190,7 @@ int ku_wrap_rows(const char *s, size_t len, uint32_t mask, float width, int wrap
 		}
 		i += (size_t) k;
 	}
-	push(rows, max, &n, row, len, KU_ROW_END);
+	push(rows, max, &n, row, len, KU_ROW_END, 0);
 	return n;
 }
 
@@ -215,15 +216,115 @@ static float box_advance(void *ctx, uint32_t code) {
 	return m->art->advance(m->art->caret_ctx, m->p, code);
 }
 
-int ku_box_rows(kbdui *ui, int part, ku_row *rows, int max) {
+/* The text of part's box as ku_box_rows reads and measures it: the normal
+ * text box's pane with the art's advance, else nothing measured (adv NULL,
+ * only the line feeds break). */
+static wrap_in box_in(kbdui *ui, int part, box_metrics *m) {
 	const kbd_text *t = &ui->k.text;
 	lg_layout *l = ku_layout(ui, part);
-	const lg_pane *p = l ? lg_find(l, KU_BOX_TEXT) : NULL;
-	box_metrics m = { ui->art, p };
-	uint32_t mask = ui->cfg->secret ? KU_SECRET_CHAR : 0;
+	wrap_in w = { t->buf, t->len > KU_TEXT_BYTES ? KU_TEXT_BYTES : t->len, ui->cfg->secret ? KU_SECRET_CHAR : 0,
+	              NULL, m, 0 };
 
-	if (part != KBDUI_PART_TEXTBOX || !p || !ui->art->advance)
-		return ku_wrap_rows(t->buf, t->len, mask, 0, 0, NULL, NULL, rows, max);
+	m->art = ui->art;
+	m->p = l ? lg_find(l, KU_BOX_TEXT) : NULL;
+	if (part == KBDUI_PART_TEXTBOX && m->p && ui->art->advance) {
+		w.adv = box_advance;
+		w.width = m->p->size[0];
+	}
+	return w;
+}
+
+int ku_box_rows(kbdui *ui, int part, ku_row *rows, int max) {
+	box_metrics m;
+	wrap_in w = box_in(ui, part, &m);
+
 	// Word wrap or not: isOverLine runs either way, so without it a row breaks at the character.
-	return ku_wrap_rows(t->buf, t->len, mask, p->size[0], ui->cfg->wrap, box_advance, &m, rows, max);
+	return ku_wrap_rows(w.s, w.len, w.mask, w.width, w.adv && ui->cfg->wrap, w.adv, w.ctx, rows, max);
+}
+
+float ku_box_pen(kbdui *ui, int part, const ku_row *row, size_t at) {
+	box_metrics m;
+	wrap_in w = box_in(ui, part, &m);
+	float x = KU_ROW_X0;
+	size_t i = row->start;
+
+	while (i < at && i < row->end && i < w.len) {
+		uint32_t c;
+		int k = get(&w, i, &c);
+
+		x += measure(&w, c);
+		i += (size_t) k;
+	}
+	return x;
+}
+
+/* The start of the character before byte `at`. */
+static size_t back_one(const wrap_in *w, size_t at) {
+	if (at)
+		--at;
+	while (at && ((uint8_t) w->s[at] & 0xC0) == 0x80)
+		--at;
+	return at;
+}
+
+size_t ku_box_pos(kbdui *ui, int part, const ku_row *row, float x) {
+	box_metrics m;
+	wrap_in w = box_in(ui, part, &m);
+	float pen = KU_ROW_X0;
+	size_t i = row->start;
+
+	while (i < row->end && i < w.len) {
+		uint32_t c;
+		int k = get(&w, i, &c);
+		float a = measure(&w, c);
+
+		// x on this character's [left, right): it, or the one after it from its middle (lbl_81694D3C 0.5); x
+		// before the row's first character (left of the pen's start): the row's start.
+		if (x < pen + a)
+			return x >= pen + a * 0.5f ? i + (size_t) k : i;
+		pen += a;
+		i += (size_t) k;
+	}
+	// Past the row's last character. The next row starts by a word that moved: before the space that ends this
+	// row (calcCursorPos's i - 1 at the word's start, 0x8142074c); by a character over the edge: that character
+	// (the row's end); a line feed: the line feed itself; the text's end: the end.
+	if (row->brk == KU_ROW_WRAP && row->word && row->end)
+		return back_one(&w, row->end);
+	return row->end;
+}
+
+int ku_box_cut(kbdui *ui, int part, const ku_row *rows, int n, unsigned limit, size_t *at) {
+	box_metrics m;
+	wrap_in w = box_in(ui, part, &m);
+	const ku_row *last;
+	size_t i, end;
+	float x;
+
+	if (!limit || n <= (int) limit || (int) limit > KU_ROWS_MAX)
+		return 0;
+	last = &rows[limit - 1];
+	*at = last->end;
+	// A line feed: it and everything after it go. A character over the edge: it and everything after it.
+	if (last->brk != KU_ROW_WRAP || !last->word || !w.adv)
+		return 1;
+	// A word that moved to row limit + 1: the part of it that still fits the last row stays (the loop at
+	// 0x814272e4: each character from the word's start while the pen stays short of the edge), all of it but its
+	// last character when it would all fit (form+0x1B4 - 1).
+	for (end = last->end; end < w.len && w.s[end] != ' ' && w.s[end] != '\n'; ++end)
+		;
+	x = ku_box_pen(ui, part, last, last->end);
+	for (i = last->end; i < end;) {
+		uint32_t c;
+		int k = get(&w, i, &c);
+		float a = measure(&w, c);
+
+		if (x + a >= w.width) {
+			*at = i;
+			return 1;
+		}
+		x += a;
+		i += (size_t) k;
+	}
+	*at = back_one(&w, end);
+	return 1;
 }
