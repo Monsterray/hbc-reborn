@@ -1882,6 +1882,13 @@ class KbduiTest(unittest.TestCase):
         self.assertEqual([x["focus"] for x in s[-3:]], ["W_CPkey_02", "W_CPkey_01", "W_CPkey_01"])
         self.assertEqual(s[-1]["text"], "Aa")
 
+    def test_multitap_ending_while_disappearing_is_a_change(self):
+        """A multi-tap letter whose 90 frames end while the keyboard disappears (the app closed it) is a change the
+        update reports (KBDUI_EV_CHANGED), as at any other time."""
+        s = self.run_kbd(self.small, "controls:0", *self.PHONE_TAP, "a", "wait:1200", "close", "wait:400")
+        self.assertEqual(s[-1]["state"], "disappearing")
+        self.assertEqual(s[-1]["ret"] & 1, 1)
+
     # ---- kbdui's repeat_typing option (ours, not the Menu's): A held repeats every key that types ----
 
     def test_repeat_typing_is_off_in_every_preset(self):
@@ -1918,6 +1925,15 @@ class KbduiTest(unittest.TestCase):
             got = self.held_a(self.small, [on, f"start:{TYPES['numeric']}:0:987654321", "wait:20", f"p:{x}:{y}"],
                               steps, controls=controls)
             self.assertEqual([len(r["text"]) for r in got], [8, 8, 7, 7, 6, 6, 5], controls)
+
+    def test_held_a_repeats_after_hours(self):
+        """The repeat counts do not wrap: A held for 2.7 hours (65,536 repeats of 9 frames) still repeats every 9
+        frames, not on every frame."""
+        s = self.run_kbd(self.small, "opt:repeat=1", "controls:0", f"start:{TYPES['normal']}", "wait:20", "down:a",
+                         "wait:9831000", *["wait:17"] * 5)
+        typed = [len(x["text"]) for x in s[-6:]]
+        self.assertGreater(typed[0], 1, "it repeats at all")
+        self.assertLessEqual(typed[-1] - typed[0], 1)
 
     def test_held_a_repeat_typing_by_the_dpad_alone(self):
         """A GameCube pad or a Classic Controller has no pointer: under kbdui's controls the D-pad moves the focus,
@@ -2183,6 +2199,15 @@ class KbduiTest(unittest.TestCase):
         self.assertEqual(got, ['"Type here"', '""', '"Type here"', '""'])
         self.assertEqual(self.lines(self.small, "hint", "hint:Type here", f"{normal}:0:ab", "wait:20", "hint"), ['""'])
         self.assertEqual(self.lines(self.small, "hint", normal, "wait:20", "hint"), ['""'])
+
+    def test_hidden_after_the_disappear_answers_as_hidden(self):
+        """Once the disappear has ended (HIDDEN_AFTER_DISAPPEAR, until the caller stops it) the queries answer as for
+        a hidden keyboard: no hint, no focus, no modal part."""
+        normal = f"start:{TYPES['normal']}"
+        self.assertEqual(self.lines(self.small, "hint", "hint:Type here", normal, "wait:20", "close", "wait:600",
+                                    "hint"), ['""'])
+        s = self.run_kbd(self.small, normal, "wait:20", "close", "wait:600")
+        self.assertEqual((s[-1]["state"], s[-1]["focus"], s[-1]["modal"]), ("hidden_after", "-", -1))
 
     @REAL
     def test_real_hint_in_the_title(self):

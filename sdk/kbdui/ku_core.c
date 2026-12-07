@@ -328,10 +328,11 @@ int ku_press_button(kbdui *ui, int i, int back) {
 		return ku_dict_pick(ui, b->arg);
 	case KU_PRESS_BOX_SCROLL:
 		return ku_box_scroll(ui, b->arg);
-	default:
+	case KU_PRESS_ACTION:
 		ku_qwerty_cause(ui, b->arg, KU_CAUSE_KEY);   // Shift's or Caps's own key: its OFF is the Menu's event 11
 		return ku_act(ui, (kbd_action) b->arg);
 	}
+	return KBD_EV_NONE;
 }
 
 /* ---- The caller contract ---- */
@@ -425,7 +426,7 @@ int kbdui_start(kbdui *ui, const kbdui_setting *s, uint32_t now) {
 	kbd_board first;
 	int i;
 
-	if (ui->state != KBDUI_HIDDEN && ui->state != KBDUI_HIDDEN_AFTER_DISAPPEAR)
+	if (!ku_hidden(ui))
 		return KBDUI_E_STATE;
 	// The field's config, from its options: refused before anything changes.
 	if (ku_config_of(&s->opt, &ui->conf) != KBDUI_OK)
@@ -580,7 +581,7 @@ int kbdui_update(kbdui *ui, const kbdui_input *in, uint32_t now) {
 
 	++ku_count.update;
 	ui->now = now;
-	if (ui->state == KBDUI_HIDDEN || ui->state == KBDUI_HIDDEN_AFTER_DISAPPEAR)
+	if (ku_hidden(ui))
 		return 0;
 	ev = kbd_tick(&ui->k, now);
 	// The Menu's Appear runs every part's calc (pane animations go on as it slides in); its Disappear only the
@@ -600,8 +601,10 @@ int kbdui_update(kbdui *ui, const kbdui_input *in, uint32_t now) {
 	}
 	tr_pose(ui);
 	if (ui->state != KBDUI_VISIBLE) {
-		if (ev == KBD_EV_CHANGED)
+		if (ev == KBD_EV_CHANGED) {   // a multi-tap letter's time ends it: the caller hears of it as always
 			refresh(ui);
+			out |= KBDUI_EV_CHANGED;
+		}
 		return out;
 	}
 	// The parts' own timing (a dialog's fade has ended): what they show changed.
@@ -671,6 +674,10 @@ kbdui_state_t kbdui_state(const kbdui *ui) {
 	return ui->state;
 }
 
+int ku_hidden(const kbdui *ui) {
+	return ui->state == KBDUI_HIDDEN || ui->state == KBDUI_HIDDEN_AFTER_DISAPPEAR;
+}
+
 int kbdui_pressed_ok(const kbdui *ui) {
 	return ui->ok;
 }
@@ -684,7 +691,7 @@ int kbdui_dictionary(const kbdui *ui) {
 }
 
 const char *kbdui_hint(const kbdui *ui) {
-	return ui->state != KBDUI_HIDDEN && !ui->k.text.len ? ui->hint : "";
+	return !ku_hidden(ui) && !ui->k.text.len ? ui->hint : "";
 }
 
 void kbdui_options_get(const kbdui *ui, kbdui_options *out) {
@@ -692,7 +699,7 @@ void kbdui_options_get(const kbdui *ui, kbdui_options *out) {
 }
 
 int kbdui_modal(const kbdui *ui) {
-	return ui->state == KBDUI_HIDDEN ? -1 : ui->modal;
+	return ku_hidden(ui) ? -1 : ui->modal;
 }
 
 /* ---- Queries ---- */
@@ -707,7 +714,7 @@ int kbdui_focus(kbdui *ui, kbdui_focus_info *out) {
 	int count;
 
 	memset(out, 0, sizeof(*out));
-	if (ui->state == KBDUI_HIDDEN || ui->focus < 0 || ui->focus >= ui->n)
+	if (ku_hidden(ui) || ui->focus < 0 || ui->focus >= ui->n)
 		return -1;
 	b = &ui->b[ui->focus];
 	snprintf(out->name, sizeof(out->name), "%s", b->name);
@@ -729,8 +736,7 @@ void kbdui_anims(const kbdui *ui, int *running, int *done) {
 int ku_draw_list(kbdui *ui, ku_op *ops, int max) {
 	int i, n = 0;
 
-	if (ui->state == KBDUI_HIDDEN || ui->state == KBDUI_HIDDEN_AFTER_DISAPPEAR ||
-		ui->suspended == KBDUI_SUSPENDED_HIDDEN)
+	if (ku_hidden(ui) || ui->suspended == KBDUI_SUSPENDED_HIDDEN)
 		return 0;
 	for (i = 0; i < COUNT(draw_order) && n < max; ++i) {
 		int p = draw_order[i];

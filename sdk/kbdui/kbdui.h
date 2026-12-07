@@ -407,7 +407,8 @@ int kbdui_preset_set(kbdui_setting *s, kbdui_preset p);
  * parts slide 200 units up into place and fade in, or back down and out.
  * Neither takes input or points a focus, and neither draws the symbols window
  * or the dictionary dialog; the pane animations go on while it appears and
- * stop where they are while it disappears. */
+ * stop where they are while it disappears. Both hidden states draw nothing,
+ * and the queries (hint, modal, focus, strip, text box) answer as for none. */
 typedef enum {
 	KBDUI_HIDDEN,
 	KBDUI_APPEARING,

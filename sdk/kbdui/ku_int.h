@@ -541,7 +541,7 @@ struct kbdui {
 		const ku_control *table;
 		uint32_t armed;
 		uint32_t down_at[KU_BUTTON_BITS];
-		uint16_t repeats[KU_BUTTON_BITS];
+		uint32_t repeats[KU_BUTTON_BITS];
 		/* The key A went down on, while A stays held (the Menu's
 		 * mbDragging): only it repeats. drag_name "" for none. Its repeats
 		 * count from drag_since, the pointed time they were counted on
@@ -549,11 +549,11 @@ struct kbdui {
 		int drag_part;
 		char drag_name[KU_NAME];
 		uint32_t drag_since;
-		uint16_t drag_repeats;
+		uint32_t drag_repeats;
 		/* A held on a text box arrow: the repeats made on the pointed time
 		 * that started at arrow_since (pt_since; a new one starts again). */
 		uint32_t arrow_since;
-		uint16_t arrow_repeats;
+		uint32_t arrow_repeats;
 	} ctl;
 
 	ku_player pl;
@@ -652,6 +652,9 @@ void ku_controls_reset(kbdui *ui);
 
 /* ku_core.c */
 lg_layout *ku_layout(kbdui *ui, int part);
+/* Not open: HIDDEN, or HIDDEN_AFTER_DISAPPEAR until the caller stops it. Nothing shows, takes input or answers a
+ * query then. */
+int ku_hidden(const kbdui *ui);
 /* kbd's events of one frame merged: OK or Cancel win over a change, a change over nothing. */
 int ku_merge(int a, int b);
 /* Action a, within what the config allows (ku_action_allowed) and the row limit: a kbd event. */

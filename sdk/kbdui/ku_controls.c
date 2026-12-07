@@ -135,12 +135,12 @@ static int bit_of(uint32_t button) {
 /* A repeat is due now: `first` frames after `since`, then every `next`, with
  * *done of them made so far. A late frame acts once, not once for each repeat
  * it missed. */
-static int repeat_due(const kbdui *ui, uint32_t since, uint16_t *done, int first, int next) {
+static int repeat_due(const kbdui *ui, uint32_t since, uint32_t *done, int first, int next) {
 	int frames = (int) ((ui->now - since) * KU_FRAMES_PER_MS);
 
-	if (frames < first + next * *done)
+	if (frames < first + next * (int) *done)
 		return 0;
-	*done = (uint16_t) ((frames - first) / next + 1);
+	*done = (uint32_t) ((frames - first) / next + 1);
 	return 1;
 }
 

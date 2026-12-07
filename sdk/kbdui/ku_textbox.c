@@ -424,8 +424,7 @@ int ku_box_over(kbdui *ui, size_t *at) {
 
 int kbdui_textbox(const kbdui *ui, kbdui_textbox_info *out) {
 	memset(out, 0, sizeof(*out));
-	if (ui->state == KBDUI_HIDDEN || ui->state == KBDUI_HIDDEN_AFTER_DISAPPEAR ||
-			ku_box_part(ui) < 0)
+	if (ku_hidden(ui) || ku_box_part(ui) < 0)
 		return -1;
 	out->rows = ui->box.nrows;
 	out->held = ui->box.nrows ? ui->box.held : 0;

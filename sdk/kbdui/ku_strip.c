@@ -375,7 +375,7 @@ static void sync(kbdui *ui, int fresh) {
 
 int kbdui_strip(const kbdui *ui, kbdui_strip_info *out) {
 	memset(out, 0, sizeof(*out));
-	if (ui->state == KBDUI_HIDDEN || !ku_part_shown(ui, P))
+	if (ku_hidden(ui) || !ku_part_shown(ui, P))
 		return -1;
 	out->count = ui->strip.count;
 	out->first = ui->strip.base;
