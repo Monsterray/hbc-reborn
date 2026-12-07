@@ -5,8 +5,15 @@ nothing), and the presets (each of the Menu's 14 configs against its row of
 the research's table, with only the limits the config sets, and kbdui's own
 Mii name and PIN with theirs); the per-pane state machine (the Menu's
 transition table for buttons and toggles: Focus-IN then Roll-over,
-Focus-OUT, Pushed, the lit tab and dictionary, Cancel taking the focus out)
-and the file each state plays, the five-state caller contract, the D-pad and
+Focus-OUT, Pushed, the lit tab and dictionary, Cancel taking the focus out;
+Shift and Caps by the layout's own toggle animations: Pushed, lit at rest
+after toggleON_Focus-OUT, toggle-OFF when a letter uses Shift up, Caps lit
+across a new board) and the file each state plays, the five-state caller
+contract, the appear and the disappear (500 ms each: the parts slide up from
+200 units lower and fade in, the toolbar's halves a third as far, the
+background fades in place; the disappear freezes every pane's animation where
+it was; neither takes a button or the pointer, and a close while appearing
+turns back from where it is), the D-pad and
 the pointer (B_ hit panes paired with their visuals), the parts' buttons and
 a scene of each board (the panes a frame draws, in drawing order, with their
 colours); the big box (the number presets' and the big text presets': its
@@ -28,7 +35,12 @@ the pointer or the D-pad's focus alone, but not Shift, OK or a phone letter
 key); a key typed into a full field (the Menu's rule: mid-text it goes in
 and the last character is cut, whole characters only; kbdui's own
 refuse_past_limit option refuses it; TYPE then REFUSED either way); the
-events an app plays its sounds and rumble by (kbdui_feedback_next); and the user's files (kbdui_user): the learned words
+events an app plays its sounds and rumble by (kbdui_feedback_next: OPEN,
+FOCUS by the pointer or the D-pad, TYPE, DELETE, REFUSED, the limit's TYPE
+then REFUSED, a word picked at the limit, MODE on every press of a phone pad
+tab, the windows', the strip's and the dictionary's; every focus rumbles, so
+the app pulses the controller that moved it); and the user's files
+(kbdui_user): the learned words
 and the memo, from an older shared file once, from a cut-off save's .part,
 and written only when they changed.
 

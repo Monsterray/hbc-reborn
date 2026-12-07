@@ -67,17 +67,24 @@ def secret_check(p):
         SECRET["leaks"].append(f"{k.get('field')}: text {k.get('text')!r}, focus {f}")
 
 
+def settled(wii):
+    """HBCS's "kbdplay" once an open keyboard is past "appearing": while it appears (500 ms) it takes no input and
+    its panes, the focus's place with them, are still sliding up, so one still appearing is waited for once."""
+    p = play(wii)
+    k = p.get("keyboard", {})
+    if k.get("open") is True and k.get("state") == "appearing":
+        time.sleep(0.6)
+        p = play(wii)
+    return p
+
+
 def send(wii, keys, keyboard, focus=None):
     """Buttons, only while the playground is open with its keyboard open (keyboard True) or closed (False), and with
     want, its focus on that box or tab (keyboard closed) or key (open). Else the test stops: a press on the app list
     would launch an app. A key for the keyboard goes only while it is "visible": it takes no input while it appears
-    or disappears (500 ms each), so one still appearing is waited for once."""
-    p = play(wii)
+    or disappears (500 ms each), so one still appearing is waited for once (settled)."""
+    p = settled(wii) if keyboard else play(wii)
     k = p.get("keyboard", {})
-    if keyboard and k.get("open") is True and k.get("state") == "appearing":
-        time.sleep(0.6)
-        p = play(wii)
-        k = p.get("keyboard", {})
     if keyboard and k.get("open") is True and k.get("state") != "visible":
         print(f"FAIL the keyboard is {k.get('state')!r}, not visible: nothing pressed ({keys!r})", flush=True)
         raise Stop(1)
@@ -103,10 +110,11 @@ def field(p, title):
 
 
 def steer(wii, want, xy):
-    """D-pad toward xy until the open keyboard's focus is `want` (wii_kbdtest's steering)."""
+    """D-pad toward xy until the open keyboard's focus is `want` (wii_kbdtest's steering), its place read only once
+    the keyboard has appeared (settled)."""
     trail, visits = [], {}
     for _ in range(STEER_STEPS):
-        f = play(wii).get("keyboard", {}).get("focus", {})
+        f = settled(wii).get("keyboard", {}).get("focus", {})
         if f.get("name") == want:
             return True
         if "x" not in f:

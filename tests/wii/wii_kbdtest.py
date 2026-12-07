@@ -132,6 +132,18 @@ class Closed(SystemExit):
     """The keyboard is not open: nothing more is pressed."""
 
 
+def settled(wii, k=None):
+    """The keyboard's status (`k`, else read now) once it is past "appearing":
+    while it appears (500 ms) it takes no input and its panes, the focus's
+    place with them, are still sliding up (y 185 at the start against -15 at
+    rest for q), so one still appearing is waited for once."""
+    k = keyboard(wii) if k is None else k
+    if k.get("state", "visible") == "appearing":
+        time.sleep(0.6)
+        k = keyboard(wii)
+    return k
+
+
 def send(wii, keys, want=None):
     """Buttons to the Wii, only while the keyboard test is open (and, with
     want, its focus is on that pane). Closed, a D-pad or A press would act on
@@ -139,16 +151,15 @@ def send(wii, keys, want=None):
     minutes that way): the test stops with a FAIL instead. "k" opens it.
     A key for the keyboard goes only while it is "visible": it takes no input
     while it appears or disappears (500 ms each), so one still appearing is
-    waited for once. HBC's own (1: Cancel, c: the other controls, s: suspend)
-    go in any state."""
+    waited for once (settled). HBC's own (1: Cancel, c: the other controls,
+    s: suspend) go in any state."""
     if keys != "k":
         k = keyboard(wii)
         if k.get("open") is not True:
             print(f"FAIL the keyboard is not open, nothing pressed ({keys!r})", flush=True)
             raise Closed(1)
-        if set(keys) - set("1cs") and k.get("state", "visible") == "appearing":
-            time.sleep(0.6)
-            k = keyboard(wii)
+        if set(keys) - set("1cs"):
+            k = settled(wii, k)
         if set(keys) - set("1cs") and k.get("state", "visible") != "visible":
             print(f"FAIL the keyboard is {k.get('state')!r}, not visible: nothing pressed ({keys!r})", flush=True)
             raise Closed(1)
@@ -185,11 +196,13 @@ def steer_key(focus, xy, tries):
 def steer(wii, want, xy, check, steps=STEER_STEPS):
     """D-pad toward xy until the focused button is `want` (its name).
 
-    xy only picks the direction (steer_key); the loop ends on the name."""
+    xy only picks the direction (steer_key); the loop ends on the name. The
+    focus's place is read only once the keyboard has appeared (settled): while
+    it slides up, the place is not the one xy is measured against."""
     trail = []
     visits = {}
     for _ in range(steps):
-        f = keyboard(wii).get("focus", {})
+        f = settled(wii).get("focus", {})
         if f.get("name") == want:
             return True
         if "x" not in f:
