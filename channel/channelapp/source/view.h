@@ -38,11 +38,16 @@ void view_free (view *v);
 void view_plot (view *v, u32 alpha, u32 *down, u32 *held, u32 *up);
 bool view_back (const view *v, u32 up);
 // One short pulse when the focus comes to a button (the next view_plot calls
-// end it), on the controller that moved it: the pointing remote (by_pointer),
-// else the one whose D-pad did (controls_rumble). True when a motor started;
+// start and end it), on the controller that moved it: the pointing remote
+// (by_pointer), else the one whose D-pad did (controls_rumble_pick). The Wii
+// Menu's pulse: the motor on from the next frame until 7/120 s from this
+// call, and no next pulse until period_ms from it, the Menu's own for its
+// buttons or for its keyboard's keys. True when it has a motor to start;
 // false while the last one runs or rests, when the console's rumble setting
-// is off, or when no motor could start.
-bool view_rumble (bool by_pointer);
+// is off, or when no controller has a motor to start.
+#define VIEW_RUMBLE_BUTTON_MS 200
+#define VIEW_RUMBLE_KEYBOARD_MS 300
+bool view_rumble (bool by_pointer, u32 period_ms);
 // The console's rumble setting (SYSCONF's motor mode) as read at the start.
 bool view_rumble_enabled (void);
 void view_fade (view *v, s16 z, u32 c1, u32 c2, u32 c3, u32 c4, u8 steps,

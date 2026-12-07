@@ -25,8 +25,17 @@
 #define FOCUS_FLAGS (WF_VISIBLE | WF_ENABLED | WF_FOCUSABLE)
 #define CURSOR_FLAGS (WF_VISIBLE | WF_ENABLED)
 
-#define RUMBLE_TIME 3
-#define RUMBLE_DELAY 12
+// HBC's rumble pulse is the Wii Menu's (4.3U, its controller code). The
+// request picks the controller and notes the time; the motor starts at the
+// next frame and runs until 7/120 s (58.3 ms) from the request (about 3
+// frames at 60 Hz, 2 at 50 Hz), then rests until the pulse's period
+// (VIEW_RUMBLE_BUTTON_MS, VIEW_RUMBLE_KEYBOARD_MS) is over; no new pulse
+// starts before. A pressed during a pulse stops the motor at once and keeps
+// the next one away until RUMBLE_A_MS from the request. Measured with the
+// time base, not in frames, and checked once a frame in view_plot, as the
+// Menu does.
+#define RUMBLE_ON_120THS 7
+#define RUMBLE_A_MS 300
 
 u8 *cursor_data;
 u32 cursor_data_size;
@@ -49,7 +58,12 @@ static bool throbber_enabled;
 
 static gfx_queue_entry cur[2];
 
-static s8 rumble_timeout = -RUMBLE_DELAY;
+// The pulse asked for, running or resting: its request's time, its period
+// (0: none), its motors, and whether they are still to start.
+static u64 rumble_start;
+static u32 rumble_period_ms;
+static controls_motors rumble_motors;
+static bool rumble_pending;
 
 bool view_bubbles = false;
 
@@ -390,6 +404,33 @@ static void remote_turn(void) {
 	gfx_frame_push(&entry, 1);
 }
 
+// The pulse's frame, before this frame's focus changes can ask for the next,
+// in the Menu's order: the first frame after the request starts the motor if
+// its 7/120 s are not over yet; then A (bd) stops it, and once its time is
+// over it stops; the gate opens once the period is over. With no pulse it
+// keeps every motor off, as before.
+static void rumble_frame (u32 bd) {
+	u64 ms;
+	bool on = false;
+
+	if (rumble_period_ms) {
+		ms = ticks_to_millisecs (diff_ticks (rumble_start, gettime ()));
+		on = ms * 120 < RUMBLE_ON_120THS * 1000;
+		if (rumble_pending && on)
+			controls_rumble_start (&rumble_motors);
+		rumble_pending = false;
+		if (bd & PADS_A) {
+			rumble_period_ms = RUMBLE_A_MS;
+			on = false;
+		}
+		if (ms >= rumble_period_ms)
+			rumble_period_ms = 0;
+	}
+
+	if (!on)
+		controls_rumble (CONTROLS_RUMBLE_STOP);
+}
+
 void view_plot (view *v, u32 alpha, u32 *down, u32 *held, u32 *up) {
 	u32 bd, bh, bu;
 	bool wm;
@@ -404,6 +445,7 @@ void view_plot (view *v, u32 alpha, u32 *down, u32 *held, u32 *up) {
 #endif
 
 	controls_scan (&bd, &bh, &bu);
+	rumble_frame (bd);
 	wm = controls_ir (&x, &y, &roll);
 	w = view_widget_at_xy (v, x - v->coords.x, y - v->coords.y);
 	ct = CUR_STD;
@@ -452,7 +494,7 @@ void view_plot (view *v, u32 alpha, u32 *down, u32 *held, u32 *up) {
 				v->cursor = w;
 
 				if ((c != w) && (ct != CUR_DRAG) && (v->widgets[w].flags & WF_RUMBLE))
-					view_rumble(true);
+					view_rumble(true, VIEW_RUMBLE_BUTTON_MS);
 			}
 
 			if ((v->widgets[w].flags & FOCUS_FLAGS) == FOCUS_FLAGS)
@@ -527,28 +569,24 @@ void view_plot (view *v, u32 alpha, u32 *down, u32 *held, u32 *up) {
 
 	if (up)
 		*up = bu;
-
-	if (rumble_timeout > -RUMBLE_DELAY)
-		rumble_timeout--;
-
-	if (rumble_timeout < 1)
-		controls_rumble(CONTROLS_RUMBLE_STOP);
 }
 
-// The pulse the focus coming to a button gives: the motor on for RUMBLE_TIME
-// frames, then none for RUMBLE_DELAY more (view_plot turns it off and counts
-// them down). Not while the last one runs or rests, nor when the console's
-// rumble setting is off. True when a motor started (controls_rumble: the
-// remote that moved the focus, or the GameCube controller with HOME's
-// GameCube rumble on); with none to start nothing is counted and no rest
-// follows.
-bool view_rumble (bool by_pointer) {
-	if (!rumble_enabled || (rumble_timeout != -RUMBLE_DELAY))
+// The pulse the focus coming to a button gives: picks its motors now
+// (controls_rumble_pick: the remote that moved the focus, or the GameCube
+// controller with HOME's GameCube rumble on); view_plot's rumble_frame starts
+// them the next frame and ends the pulse. Not while the last one runs or
+// rests, nor when the console's rumble setting is off. True when there was a
+// motor to pick; with none nothing is counted and no rest follows.
+bool view_rumble (bool by_pointer, u32 period_ms) {
+	if (!rumble_enabled || rumble_period_ms)
 		return false;
 
-	if (!controls_rumble(by_pointer ? CONTROLS_RUMBLE_POINTER : CONTROLS_RUMBLE_DPAD))
+	if (!controls_rumble_pick(by_pointer ? CONTROLS_RUMBLE_POINTER : CONTROLS_RUMBLE_DPAD,
+							  &rumble_motors))
 		return false;
-	rumble_timeout = RUMBLE_TIME;
+	rumble_start = gettime ();
+	rumble_period_ms = period_ms;
+	rumble_pending = true;
 	return true;
 }
 
@@ -591,7 +629,7 @@ void view_set_focus (view *v, s8 new_focus) {
 
 void view_dpad_focused (const view *v, s8 was) {
 	if (v->focus >= 0 && v->focus != was && (v->widgets[v->focus].flags & WF_RUMBLE))
-		view_rumble(false);
+		view_rumble(false, VIEW_RUMBLE_BUTTON_MS);
 }
 
 u8 view_set_focus_prev (view *v) {

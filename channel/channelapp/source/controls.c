@@ -291,9 +291,56 @@ static void remote_motor_stop(void) {
 	}
 }
 
-bool controls_rumble(controls_rumble_to to) {
-	s32 remote = -1, gc = -1;
+bool controls_rumble_pick(controls_rumble_to to, controls_motors *m) {
+	m->remote = m->gc = -1;
+
+	// The controller that moved the focus, and only it: not every remote
+	// connected nor every GameCube pad plugged in (a second player's, or one
+	// lying on the floor).
+	if (to == CONTROLS_RUMBLE_POINTER) {
+		m->remote = pointer_owner;
+	} else if (to == CONTROLS_RUMBLE_DPAD) {
+		m->remote = dpad_remote;
+		m->gc = dpad_gc;
+	}
+
+	// A remote, unless HOME > Controller settings turned its rumble off (the
+	// agent would stop the motor at once).
+	if (m->remote >= 0 && !hbc_agent_remote_rumble(m->remote))
+		m->remote = -1;
+
+	// A GameCube controller, with Controller settings > GameCube rumble on.
+	if (m->gc >= 0 && !(hbc_agent_gc_rumble() && gc_motor(m->gc)))
+		m->gc = -1;
+
+	return m->remote >= 0 || m->gc >= 0;
+}
+
+bool controls_rumble_start(const controls_motors *m) {
 	bool started = false;
+
+	if (m->remote >= 0) {
+		if (remote_rumbling != m->remote)
+			remote_motor_stop();
+		if (WPAD_Rumble(m->remote, 1) == WPAD_ERR_NONE) {
+			remote_rumbling = m->remote;
+			started = true;
+		}
+	}
+
+	if (m->gc >= 0) {
+		if (gc_rumbling != m->gc)
+			gc_motor_stop();
+		PAD_ControlMotor(m->gc, PAD_MOTOR_RUMBLE);
+		gc_rumbling = m->gc;
+		started = true;
+	}
+
+	return started;
+}
+
+bool controls_rumble(controls_rumble_to to) {
+	controls_motors m;
 
 	if (to == CONTROLS_RUMBLE_STOP) {
 		remote_motor_stop();
@@ -301,37 +348,7 @@ bool controls_rumble(controls_rumble_to to) {
 		return false;
 	}
 
-	// The controller that moved the focus, and only it: not every remote
-	// connected nor every GameCube pad plugged in (a second player's, or one
-	// lying on the floor).
-	if (to == CONTROLS_RUMBLE_POINTER) {
-		remote = pointer_owner;
-	} else {
-		remote = dpad_remote;
-		gc = dpad_gc;
-	}
-
-	// A remote, unless HOME > Controller settings turned its rumble off (the
-	// agent would stop the motor at once).
-	if (remote >= 0 && hbc_agent_remote_rumble(remote)) {
-		if (remote_rumbling != remote)
-			remote_motor_stop();
-		if (WPAD_Rumble(remote, 1) == WPAD_ERR_NONE) {
-			remote_rumbling = remote;
-			started = true;
-		}
-	}
-
-	// A GameCube controller, with Controller settings > GameCube rumble on.
-	if (gc >= 0 && hbc_agent_gc_rumble() && gc_motor(gc)) {
-		if (gc_rumbling != gc)
-			gc_motor_stop();
-		PAD_ControlMotor(gc, PAD_MOTOR_RUMBLE);
-		gc_rumbling = gc;
-		started = true;
-	}
-
-	return started;
+	return controls_rumble_pick(to, &m) && controls_rumble_start(&m);
 }
 
 static s32 wpad_sticky(int chan) {

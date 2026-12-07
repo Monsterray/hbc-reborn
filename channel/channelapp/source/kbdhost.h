@@ -19,7 +19,7 @@ typedef struct {
 	kbdui *ui;              // NULL: the art is not on the card, or a layout did not open
 	unsigned fb_count[KBDUI_FB_KINDS];   // the feedback since the load, by kind
 	unsigned rumble_asks;   // the pulses that feedback asked for (the console's rumble setting on)
-	unsigned rumbles;       // those that started a motor
+	unsigned rumbles;       // those that went to a controller's motor (it starts the next frame)
 	gfx_entity ent;         // the keyboard, drawn under HBC's view (kbdhost_under)
 	gfx_queue_entry qe;
 } kbdhost;

@@ -31,8 +31,8 @@
 // counted in the status ("feedback", by kind): the focus coming to a button
 // gives HBC's rumble pulse, as the Wii Menu's pointer does, when the
 // console's rumble setting allows it ("rumble"; "rumble_asks" counts these),
-// on the controller that moved it, when a motor started ("rumbles" counts
-// only those): the pointing remote, or the one whose D-pad did it. A press
+// on the controller that moved it, when it has a motor to start ("rumbles"
+// counts only those): the pointing remote, or the one whose D-pad did it. A press
 // from the PC moves no controller, so it asks for a pulse and starts none.
 // HBC plays no sounds.
 //

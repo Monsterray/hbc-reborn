@@ -1,7 +1,8 @@
 // Host test for HBC's rumble pulse (channel/channelapp/source/controls.c):
-// which motors controls_rumble starts and stops for the pointer's focus and
-// the D-pad's (the controller that moved it), and whether it says one
-// started (view_rumble's count, issue 32). Runs fixed cases and prints one
+// which motors controls_rumble (and its pick, then start) starts and stops
+// for the pointer's focus and the D-pad's (the controller that moved it), and
+// whether it says there is one (view_rumble's count, issue 32). Runs fixed
+// cases and prints one
 // "case: started=N calls=..." line each for tests/host/test_controls_rumble.py;
 // calls are W<remote>:<on> for WPAD_Rumble and G<port>:<cmd> for
 // PAD_ControlMotor (1 rumble, 2 stop hard).
@@ -256,6 +257,39 @@ int main(void) {
 	scan(0);
 	rumble("pc-press", DPAD);
 	scan(0);   // its release
+
+	// view_rumble picks at the focus change and starts a frame later, as the
+	// Wii Menu does: the pick calls nothing, and the start goes to the pad
+	// picked though its D-pad is let go by then.
+	reset();
+	gc_setting = true;
+	remote_on[1] = true;
+	gc_pad(2, SI_GC_CONTROLLER);
+	scan_with(1u << 2, PAD_BUTTON_DOWN, 1u << 1, WPAD_BUTTON_DOWN);
+	{
+		controls_motors m;
+		bool picked;
+
+		calls[0] = 0;
+		picked = controls_rumble_pick(DPAD, &m);
+		printf("pick: started=%d calls=%s\n", picked, calls);
+		scan(0);
+		calls[0] = 0;
+		picked = controls_rumble_start(&m);
+		printf("pick-start: started=%d calls=%s\n", picked, calls);
+
+		reset();
+		gc_setting = true;
+		gc_pad(2, SI_GC_CONTROLLER);
+		controls_queue_press(PADS_DOWN);
+		scan(0);
+		calls[0] = 0;
+		picked = controls_rumble_pick(DPAD, &m);
+		printf("pick-pc-press: started=%d calls=%s\n", picked, calls);
+		picked = controls_rumble_start(&m);
+		printf("pick-pc-press-start: started=%d calls=%s\n", picked, calls);
+		scan(0);   // its release
+	}
 
 	reset();
 	gc_setting = true;

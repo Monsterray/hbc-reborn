@@ -42,9 +42,22 @@ typedef enum {
 	CONTROLS_RUMBLE_DPAD
 } controls_rumble_to;
 
-// Starts HBC's pulse on that controller, a remote only unless HOME >
-// Controller settings turned its rumble off; or stops it. True when a motor
-// started.
+// The motors of one pulse: a Wii Remote's channel and a GameCube port, -1
+// for none.
+typedef struct {
+	s32 remote;
+	s32 gc;
+} controls_motors;
+
+// Picks the motors for a pulse now, while the last controls_scan still says
+// which controller moved the focus: that controller's, a remote only unless
+// HOME > Controller settings turned its rumble off. True when there is one.
+// Starts nothing (view.c starts them a frame later, as the Wii Menu does).
+bool controls_rumble_pick(controls_rumble_to to, controls_motors *m);
+// Starts the motors picked. True when one started.
+bool controls_rumble_start(const controls_motors *m);
+// Stops the motors started (CONTROLS_RUMBLE_STOP), or picks and starts them
+// at once. True when a motor started.
 bool controls_rumble(controls_rumble_to to);
 s32 controls_sticky(void);
 void controls_set_ir_threshold(int on);

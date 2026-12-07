@@ -7,9 +7,10 @@ and with HOME > Controller settings > GameCube rumble on the GameCube
 controller whose D-pad is (never a WaveBird's, one unplugged, one that only
 pressed A or lies plugged in). A remote whose rumble Controller settings
 turned off is never started; the PC's presses rumble nothing. STOP stops
-what started, once, and controls_deinit stops a running one. It returns
-whether a motor started, which view_rumble and the keyboard status's
-"rumbles" count (issue 32)."""
+what started, once, and controls_deinit stops a running one. The pick
+(controls_rumble_pick, at the focus change) says whether there is a motor,
+which view_rumble and the keyboard status's "rumbles" count (issue 32); the
+start (controls_rumble_start, the next frame) goes to the motors picked."""
 
 import os
 import pathlib
@@ -97,6 +98,15 @@ class ControlsRumbleTest(unittest.TestCase):
     def test_pc_press_rumbles_nothing(self):
         """A press from the PC (hbc.py buttons) moves no controller: nothing in the user's hands rumbles."""
         self.assertEqual(self.case("pc-press"), (False, []))
+
+    def test_pick_now_start_next_frame(self):
+        """view_rumble picks the motors at the focus change and view_plot starts them the next frame, as the Wii
+        Menu's controller code does: the pick calls nothing and says there is a motor, and the start goes to the
+        controllers picked though their D-pads were let go in between. The PC's press picks none and starts none."""
+        self.assertEqual(self.case("pick"), (True, []))
+        self.assertEqual(self.case("pick-start"), (True, ["W1:1", "G2:1"]))
+        self.assertEqual(self.case("pick-pc-press"), (False, []))
+        self.assertEqual(self.case("pick-pc-press-start"), (False, []))
 
     def test_deinit_stops_the_motor(self):
         """Leaving HBC (an app, the System Menu, a shutdown) mid-pulse leaves no motor running."""

@@ -196,8 +196,9 @@ then off until 0.3 s have passed, so one pulse per 300 ms at most; A pressed
 during a pulse stops it. `kbdui_feedback_rumbles` is true for every FOCUS,
 the pointer's (arg 1) and the D-pad's (arg 0); the setting, the pacing and
 which controller to pulse are the app's. HBC's keyboard test gives HBC's own
-pulse (`view_rumble`: 3 frames on, 12 resting) and counts the events in its
-status.
+pulse, timed as the Menu's (`view_rumble` with `VIEW_RUMBLE_KEYBOARD_MS`: the
+motor on from the next frame until 7/120 s from the request, one pulse per
+300 ms at most, A stops it), and counts the events in its status.
 
 **The D-pad's focus is kbdui's choice, not the Menu's, and so is its
 rumble.** The Menu's keyboard has no D-pad focus: only the pointer moves it

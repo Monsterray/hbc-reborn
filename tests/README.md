@@ -11,7 +11,7 @@ test's own docstring: edit the docstring, then run the script.
 | Test | What it covers |
 | --- | --- |
 | [`bootlog_host/`](host/bootlog_host/) | HBC's start-up call log (channel/channelapp/source/bootlog.c) on the host: a poll repeated before the first frame takes one row, the kept calls leave room for later ones, and a thread id that a new thread reuses names each call by the thread that made it. |
-| [`controls_host/`](host/controls_host/) | Host test for HBC's rumble pulse (channel/channelapp/source/controls.c): which motors controls_rumble starts and stops for the pointer's focus and the D-pad's (the controller that moved it), and whether it says one started (view_rumble's count, issue 32). |
+| [`controls_host/`](host/controls_host/) | Host test for HBC's rumble pulse (channel/channelapp/source/controls.c): which motors controls_rumble (and its pick, then start) starts and stops for the pointer's focus and the D-pad's (the controller that moved it), and whether it says there is one (view_rumble's count, issue 32). |
 | [`host_bounds.sh`](host/host_bounds.sh) | WiiPAX and wiiload refuse malformed input: a section name outside .shstrtab, and arguments that leave no room for the terminator. |
 | [`kbd_host/`](host/kbd_host/) | kbd_host - sdk/kbd on a PC, for tests/host/test_kbd.py. |
 | [`kbdui_host/`](host/kbdui_host/) | A command-line front end to sdk/kbdui's logic for tests/host/test_kbdui.py. |
