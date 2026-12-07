@@ -93,11 +93,24 @@ int kbd_text_replace(kbd_text *t, size_t from, const char *s) {
 	head = fit(t->buf, from, &bytes, &chars, t->max_chars != 0, &full);
 	mid = fit(s, n, &bytes, &chars, t->max_chars != 0, &full);
 	tail = fit(t->buf + t->cursor, t->len - t->cursor, &bytes, &chars, t->max_chars != 0, &full);
+	if (full && t->refuse_past_limit) {
+		// kbdui's other rule, the option: a change that does not fit is refused whole. A text already past
+		// max_chars (set so, as a prefilled field's) takes a change that leaves it no longer, uncut: a Backspace
+		// deletes it back under the limit. The bytes cannot be past it already (the buffer holds no more).
+		size_t was = count_chars(t->buf, t->len);
+		size_t will = was - count_chars(t->buf + from, gone) + count_chars(s, n);
+
+		if (from + n + (t->len - t->cursor) > t->cap - 1 || will > was) {
+			++t->limit_hits;
+			return KBD_E_SPACE;
+		}
+		head = from;
+		mid = n;
+		tail = t->len - t->cursor;
+		full = 0;
+	}
 	if (full) {
 		++t->limit_hits;
-		// kbdui's other rule, the option: a change that does not fit is refused whole.
-		if (t->refuse_past_limit)
-			return KBD_E_SPACE;
 		// Nothing would change (a character typed at the end of a full text): refused, as before.
 		if (head == from && !mid && !gone && tail == t->len - t->cursor)
 			return KBD_E_SPACE;

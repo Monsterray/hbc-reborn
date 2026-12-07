@@ -235,7 +235,10 @@ static int script(setup *s) {
 			ev = kbd_set_cursor(&k, (size_t) strtoul(arg, NULL, 10));
 		else if (!strcmp(cmd, "cut") && n >= 2)   /* kbd_cut at byte ARG */
 			ev = kbd_cut(&k, (size_t) strtoul(arg, NULL, 10));
-		else if (!strcmp(cmd, "mode") && n >= 2)
+		else if (!strcmp(cmd, "limit") && n >= 2) {   /* max_chars to ARG: the text typed so far may be past it */
+			k.text.max_chars = (size_t) strtoul(arg, NULL, 10);
+			ev = KBD_EV_NONE;
+		} else if (!strcmp(cmd, "mode") && n >= 2)
 			ev = kbd_set_phone_mode(&k, atoi(arg));
 		else if (!strcmp(cmd, "lexicon") && n >= 2)   /* "dict": the options' word sources; "none": no word list */
 			ev = kbd_set_lexicon(&k, !strcmp(arg, "dict") ? &s->lx : &bare);

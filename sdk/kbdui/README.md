@@ -497,11 +497,15 @@ option, after every command that changed the text, Enter or any other key:
   character over the box's edge, that character on; at a word moved by word
   wrap, the part of the word that no longer fits the last row. Typed
   mid-text, the text's end falls off, as under the character limit.
-- **1, kbdui's own rule.** The command is undone whole: the text, the caret
-  and a letter or a word being formed stay as they were.
+- **1, kbdui's own rule.** A command that takes the text past the limit, or
+  further past it (more rows than before), is undone whole: the text, the
+  caret and a letter or a word being formed stay as they were.
 
 Either way the key gives its own event, then REFUSED `KBDUI_REFUSED_INPUT`.
-The caller's initial text is not cut to the row limit (To do).
+The caller's initial text is not cut to the row limit (To do). Under rule 1
+a prefilled text over it takes every change that leaves it no more rows,
+uncut, so Backspace deletes it back under the limit, and refuses one that
+adds a row; under rule 0 the first change cuts it.
 
 ### The text box
 
@@ -758,9 +762,9 @@ the Wii's come from eZiText.
   gives the focus to the word beside it.
 - **The scroll.** A press slides the line to the page in 15 frames
   (`StartScrollToIdx`, :1264-1305) and the first word changes at its end.
-  The easing is linear by inference: the decomp does not name the
-  `util::Animation` curve, and its `getValue` is 8 instructions, too short
-  for a call to `hermiteInterporation`. While it runs the strip's buttons
+  It eases as the text box's scroll does: `util::Animation::getValue` (4.3U
+  0x8141F30C) calls `hermiteInterporation` with both slopes 0, a smoothstep
+  (`ku_ease`). While it runs the strip's buttons
   take no press and prediction cannot be turned on or off (`isInScroll`).
 - **Hold.** A held on an arrow scrolls on: after each scroll, every frame of
   the arrow's pointed time but each 20th presses again (`UIButton`'s hold,
@@ -946,9 +950,10 @@ checked on a Wii with `tests/wii/wii_kbdtest.py`.
       the 15-frame scroll, A held on an arrow, words pointed only inside the
       text area, U+E057 for a leading space only, and `kbdui_strip` for
       tests.
-- [ ] The scroll's easing is linear by inference (`util::Animation`'s
-      `getValue` is 8 instructions); a frame-by-frame recording of a page
-      scroll would settle it.
+- [x] The strip's scroll eases by the Menu's smoothstep (kbdui 0.20.0):
+      `util::Animation::getValue` (4.3U 0x8141F30C) calls
+      `hermiteInterporation` with both slopes 0, the text box scroll's curve;
+      0.19.0 and before slid it linearly, by a wrong inference.
 - [ ] Scroll the strip to the chosen word when the T9 `-` moves the choice
       off the line. The Menu's `ScrollToSelectedText` is called only by
       `onPressUp`/`onPressDown` on the Japanese (ATOK) path (4.3U 0x81422afc,
@@ -1127,8 +1132,10 @@ checked on a Wii with `tests/wii/wii_kbdtest.py`.
 - [ ] The caller's initial text is not cut to the row limit (only to the
       character limit): a prefilled text over `rows` opens whole, and the
       first change to the text cuts it (the Menu's check after a command
-      would do the same); with `refuse_past_limit` every change that leaves
-      it over the limit is refused, a deletion too.
+      would do the same). With `refuse_past_limit` (kbdui 0.20.0) only a
+      change that adds a row is refused: one that leaves it no more rows goes
+      in uncut, so Backspace deletes it back under the limit (0.18.0 and
+      0.19.0 refused every change that left it over, a deletion too).
 - [ ] The Menu buzzes (SE 8) for a cut after command 0, 5, 6, 7, 21 or 38
       only (0x81426ec8); a multi-tap letter (command 3) typed mid-text is
       cut silently there by inference (not run). kbdui gives REFUSED for

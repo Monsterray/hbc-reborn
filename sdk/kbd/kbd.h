@@ -198,7 +198,10 @@ typedef struct {
 	 *    limit at its end, a whole character at a time. Typed mid-text, the
 	 *    new character stays and the last one falls off; at the end the new
 	 *    one is cut (the text stays as it was: KBD_E_SPACE).
-	 * 1: refused whole, the text as it was (KBD_E_SPACE). */
+	 * 1: refused whole, the text as it was (KBD_E_SPACE), when it would take
+ *    the text past the limit or further past it (a text set longer than
+ *    max_chars). A change that leaves such a text no longer goes in uncut,
+ *    so a Backspace deletes it back under the limit. */
 	int refuse_past_limit;
 	unsigned limit_hits;   /* counts the changes the limit cut back or refused: a UI's cue for its "full" sound */
 } kbd_text;
@@ -364,7 +367,8 @@ int kbd_pick(kbd *k, int i);
  * a character's start), as KBD_LEFT moves it: the letter or word being
  * formed settles first, and the candidates follow. A UI that lays the text
  * out in rows moves by them with this (kbdui's text box: the Wii Menu's
- * moveCursorUp/Down by displayed rows). KBD_EV_CHANGED. */
+ * moveCursorUp/Down by displayed rows). KBD_EV_CHANGED, or KBD_EV_NONE when
+ * the cursor stays where it is and nothing is being formed. */
 int kbd_set_cursor(kbd *k, size_t at);
 /* The text's end cut at byte `len` (back to a character's start; nothing
  * when the text is no longer): the Wii Menu's setLength, which its input

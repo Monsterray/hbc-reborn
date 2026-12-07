@@ -317,7 +317,7 @@ static uint32_t tr_elapsed(const kbdui *ui) {
 
 /* The fraction of the keyboard shown, 0..1. */
 static float tr_shown(const kbdui *ui) {
-	float u = (float) tr_elapsed(ui) / TR_MS, s = u * u * (3 - 2 * u);
+	float s = ku_ease((float) tr_elapsed(ui) / TR_MS);
 
 	return ui->state == KBDUI_APPEARING ? s : ui->state == KBDUI_DISAPPEARING ? 1 - s : 1;
 }

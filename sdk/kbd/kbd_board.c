@@ -592,8 +592,11 @@ static size_t char_start(const kbd_text *t, size_t at) {
 }
 
 int kbd_set_cursor(kbd *k, size_t at) {
+	at = char_start(&k->text, at);
+	if (at == k->text.cursor && !k->composing)
+		return KBD_EV_NONE;   /* the caret stays (Up on the first row at the start): nothing changes */
 	settle(k);
-	k->text.cursor = char_start(&k->text, at);
+	k->text.cursor = at;
 	refresh(k);
 	return KBD_EV_CHANGED;
 }

@@ -158,6 +158,10 @@ int ku_state_lit(ku_state st) {
 	return st == PUSHED || st == TOGGLE_ON || st == ON_FOCUS_IN || st == ON_FOCUS_OUT || st == ON_NORMAL;
 }
 
+float ku_ease(float u) {
+	return u * u * (3 - 2 * u);
+}
+
 /* ---- The kinds ---- */
 
 #define ASC "fs_VK_ascii_keytop_a_"

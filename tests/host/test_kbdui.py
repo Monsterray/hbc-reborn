@@ -1163,6 +1163,24 @@ class KbduiTest(unittest.TestCase):
         s = self.run_kbd(self.boxed, "opt:rows=2", f"start:{PRESETS['default']}:0:ab%0Acd", "wait:20", enter, "a")
         self.assertEqual(s[-1]["text"], "ab\\ncd")
 
+    def test_row_limit_refuse_lets_a_prefilled_text_shrink(self):
+        """A caller's text over the row limit (not cut at the start) under refuse_past_limit: rows=1 (word wrap off,
+        48 characters a row) and a text of two rows. - (Backspace under the Menu's controls) deletes, the text still
+        over the limit and not cut, DELETE alone; Enter, which would start a third row, is refused whole, TYPE then
+        REFUSED. Under the Menu's rule the first change cuts the text to its first row."""
+        enter = f"p:{-ENG_XY[0]}:{ENG_XY[1]}"
+        b47 = f"{'a' * 40} {'b' * 47}"
+        start = ["advance:fake", "controls:1", "opt:rows=1", "opt:refuse=1", f"start:{PRESETS['default']}:0:{b47}",
+                 "wait:20"]
+        s = self.run_kbd(self.boxed, *start, "-", "-")
+        self.assertEqual((s[-1]["text"], s[-1]["cursor"]), (b47[:-2], len(b47) - 2))
+        s = self.run_kbd(self.boxed, *start, "-", enter, "a")
+        self.assertEqual((s[-1]["text"], s[-1]["cursor"]), (b47[:-1], len(b47) - 1))
+        fb = self.fb(*start, "fb", "-", "fb", enter, "fb", "a", "fb", arc=self.boxed)
+        self.assertEqual((fb[1], fb[3]), (["delete:0"], ["type:0", "refused:1"]))
+        s = self.run_kbd(self.boxed, *start[:3], "opt:refuse=0", *start[4:], "-")
+        self.assertEqual(s[-1]["text"], b47[:48])
+
     @REAL
     @unittest.skipUnless(os.environ.get("WIIFMT_FONT"), "set WIIFMT_FONT to the Wii's wbf1.brfna")
     def test_real_box_scrolls_by_its_rows(self):
@@ -2706,26 +2724,31 @@ class KbduiTest(unittest.TestCase):
 
     @REAL
     def test_real_strip_scroll_takes_15_frames(self):
-        """A press on the right arrow slides the line a page (three words, 3 x 120) to the left over 15 frames, in
-        a straight line (util::Animation's value as decompiled), then the next page is at rest. The left arrow
-        goes back the same way."""
+        """A press on the right arrow slides the line a page (three words, 3 x 120) to the left over 15 frames, eased
+        by the smoothstep 3u^2 - 2u^3 (util::Animation::getValue, 4.3U 0x8141F30C: hermiteInterporation with both
+        slopes 0, the text box scroll's curve), then the next page is at rest. The left arrow goes back the same
+        way."""
+        def ease(frames):
+            u = frames / 15
+            return u * u * (3 - 2 * u)
+
         right = self.arrow_xy(self.LONG, "P_prdc_scrl_Rght")
         # the press at T; then updates at T + 120 (7.2 frames), T + 240 (14.4) and T + 260 (15.6)
         s = self.strip_run(self.LONG, right, "a", "wait:100", "strip", "wait:100", "strip", "wait:0", "strip")
         mid, late, done = (x["strip"] for x in s[-3:])
         self.assertEqual((mid["scrolling"], mid["first"]), (1, 0))
-        self.assertAlmostEqual(mid["offset"], -360 * 7.2 / 15, 1)
+        self.assertAlmostEqual(mid["offset"], -360 * ease(7.2), 1)
         self.assertEqual(late["scrolling"], 1)
-        self.assertAlmostEqual(late["offset"], -360 * 14.4 / 15, 1)
+        self.assertAlmostEqual(late["offset"], -360 * ease(14.4), 1)
         self.assertEqual((done["scrolling"], done["first"], done["offset"]), (0, 3, 0.0))
         # back: the left arrow's page ends at the right one's start
         left = self.arrow_xy(self.LONG, "P_prdc_scrl_Left", right, "a", "wait:300")
         s = self.strip_run(self.LONG, right, "a", "wait:300", left, "a", "wait:100", "strip", "wait:200", "strip")
         self.assertEqual(s[-4]["focus"], "P_prdc_scrl_Left")
-        self.assertAlmostEqual(s[-2]["strip"]["offset"], 360 * 7.2 / 15, 1)
+        self.assertAlmostEqual(s[-2]["strip"]["offset"], 360 * ease(7.2), 1)
         self.assertEqual((s[-1]["strip"]["first"], s[-1]["strip"]["left"]), (0, 0))
         # the words slide in the area: mid-scroll the first word is partly out at the left, still cut to the area
-        s = self.strip_run(self.LONG, right, "a", "wait:20", "scene")   # 2.4 frames: offset -57.6
+        s = self.strip_run(self.LONG, right, "a", "wait:20", "scene")   # 2.4 frames: offset -24.7
         words = {it["pane"]: it for it in s[-1]["scene"] if it["pane"].startswith("T_prdc_Text_")}
         area = words["T_prdc_Text_01"]["clip"]
         self.assertLess(words["T_prdc_Text_00"]["rect"][0], area[0])

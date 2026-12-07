@@ -271,19 +271,21 @@ static int caret_right(kbdui *ui) {
 	return ku_act(ui, KBD_RIGHT);
 }
 
-/* What a command may have to be undone to: the keyboard and its text, kept
- * only where the row limit refuses a key whole (refuse_past_limit). */
+/* What a command may have to be undone to: the keyboard and its text, and the
+ * rows the text laid out into, kept only where the row limit refuses a key
+ * whole (refuse_past_limit). */
 typedef struct {
-	int kept;
+	int kept, rows;
 	kbd k;
 	char text[KU_TEXT_BYTES];
 } ku_undo;
 
-static void undo_save(const kbdui *ui, ku_undo *u) {
+static void undo_save(kbdui *ui, ku_undo *u) {
 	u->kept = ui->cfg->rows && ui->cfg->refuse_past_limit;
 	if (u->kept) {
 		u->k = ui->k;
 		memcpy(u->text, ui->text, ui->k.text.len + 1);
+		u->rows = ku_box_count(ui);
 	}
 }
 
@@ -293,8 +295,11 @@ static void undo_save(const kbdui *ui, ku_undo *u) {
  * cut where the next row would start (the character limit's rule: typed
  * mid-text, the end falls off), and the limit's REFUSED follows the key's
  * own event, as for the character limit. With refuse_past_limit the
- * command's change is undone whole instead. kbd's limit_hits counts either
- * (ku_feedback_after's cue). */
+ * command's change is undone whole instead, when it took the text past the
+ * limit or further past it (more rows than before): a text already over it
+ * (a prefilled field's) takes a change that leaves it no more rows, uncut,
+ * so a Backspace deletes it back under the limit. kbd's limit_hits counts
+ * a cut or a refusal (ku_feedback_after's cue). */
 static void row_limit(kbdui *ui, const ku_snap *before, const ku_undo *u) {
 	ku_snap now;
 	size_t at;
@@ -303,6 +308,8 @@ static void row_limit(kbdui *ui, const ku_snap *before, const ku_undo *u) {
 		return;
 	ku_snap_take(ui, &now);
 	if ((now.text == before->text && now.len == before->len) || !ku_box_over(ui, &at))
+		return;
+	if (u->kept && ku_box_count(ui) <= u->rows)
 		return;
 	if (u->kept) {
 		ui->k = u->k;   // its text.buf is ui->text still

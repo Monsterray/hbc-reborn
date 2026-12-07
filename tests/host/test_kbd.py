@@ -360,6 +360,20 @@ class KbdTest(unittest.TestCase):
         self.assertEqual(s[-1][1], "dolphinabc|")
         self.assertEqual(self.hits(*lines, args=("--max-chars", 10, "--refuse")), 2)
 
+    def test_limit_refuse_lets_a_text_past_it_shrink(self):
+        """A text already past max_chars (set so, as a prefilled field's) under refuse_past_limit: a change that
+        leaves it no longer goes in uncut, so Backspace deletes it back under the limit; one that makes it longer is
+        refused (limit_hits counts only those). Under the Menu's rule the first change cuts it to the limit."""
+        lines = (*self.typed("dolphinabcxy"), "limit 10", "do backspace", "type 7a", "do backspace", "type 7a",
+                 "do left", "do backspace")
+        s = self.script(*lines, args=("--refuse",))
+        self.assertEqual([(x[0], x[1]) for x in s[13:]],
+                         [(EV_CHANGED, "dolphinabcx|"), (EV_NONE, "dolphinabcx|"), (EV_CHANGED, "dolphinabc|"),
+                          (EV_NONE, "dolphinabc|"), (EV_CHANGED, "dolphinab|c"), (EV_CHANGED, "dolphina|c")])
+        self.assertEqual(self.hits(*lines, args=("--refuse",)), 2)
+        s = self.script(*self.typed("dolphinabcxy"), "limit 10", "do backspace")
+        self.assertEqual(s[-1][1], "dolphinabc|")
+
     def test_limit_cuts_whole_characters(self):
         """The cut never splits a UTF-8 character: by bytes (a 7-byte buffer holds 6), "abéé" with x after the a
         drops the whole last é; by characters (3), an arrow (3 bytes) after the a drops the last é; a 2-byte é typed
@@ -408,15 +422,19 @@ class KbdTest(unittest.TestCase):
 
     def test_set_cursor_and_cut(self):
         """kbd_set_cursor (kbdui's Up and Down by displayed rows) puts the cursor at a byte, back to a character's
-        start, the end when past it; kbd_cut (the Menu's setLength, kbdui's row limit) cuts the text's end at a
-        character, the cursor coming back with it, and does nothing when the text is no longer. Either settles a
-        letter or T9 word being formed."""
+        start, the end when past it, and reports no change when the cursor stays (Up on the first row at the start);
+        kbd_cut (the Menu's setLength, kbdui's row limit) cuts the text's end at a character, the cursor coming back
+        with it, and does nothing when the text is no longer. Either settles a letter or T9 word being formed."""
         s = self.script("type e9", "type 62", "type 63", "cursor 1", "cursor 3", "cursor 99", "cut 3", "cut 9",
-                        "cursor 0", "cut 1")
+                        "cursor 0", "cursor 0", "cursor 1", "cut 1")
         self.assertEqual([(x[0], x[1]) for x in s[3:]],
-                         [(1, "|ébc"), (1, "éb|c"), (1, "ébc|"), (1, "éb|"), (0, "éb|"), (1, "|éb"), (1, "|")])
+                         [(1, "|ébc"), (1, "éb|c"), (1, "ébc|"), (1, "éb|"), (0, "éb|"), (1, "|éb"), (0, "|éb"),
+                          (0, "|éb"), (1, "|")])
         s = self.script("do phone", "press 1 0", "cursor 0")
         self.assertEqual([x[1] for x in s[1:]], ["[A|", "|A"])
+        # A letter being formed settles even where the cursor stays (a change), then the same place is none.
+        s = self.script("do phone", "press 1 0", "cursor 99", "cursor 99")
+        self.assertEqual([(x[0], x[1]) for x in s[2:]], [(1, "A|"), (0, "A|")])
         s = self.script("do phone", "press 0 0", "press 1 100", "cut 1")
         self.assertEqual([x[1] for x in s[2:]], ["[.a|", ".|"])
 

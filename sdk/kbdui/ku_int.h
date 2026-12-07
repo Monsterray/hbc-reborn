@@ -99,6 +99,11 @@ extern const uint8_t ku_next[KU_MACHINES][KU_STATES][KU_INPUTS];
 /* A toggle in state st shows it lit (Pushed ends lit; ON_PUSHED and
  * ON_FOCUS_OUT_OFF are already off). */
 int ku_state_lit(ku_state st);
+/* The easing of every animation kbdui runs in code (the memo's appear and
+ * disappear, the text box's scroll, the suggestion strip's): the Menu's
+ * util::Animation::getValue (4.3U 0x8141F30C), hermiteInterporation with
+ * both slopes 0, the smoothstep 3u^2 - 2u^3 of u in [0, 1]. */
+float ku_ease(float u);
 
 /* The kinds of pane, each a row of ku_kinds. */
 enum {
@@ -732,6 +737,8 @@ int ku_box_row_move(kbdui *ui, int dir);
  * rows, else its lines): 1 and in *at where the Menu's isOverRowLimit
  * (0x8142706C) cuts it, else 0. */
 int ku_box_over(kbdui *ui, size_t *at);
+/* The rows ku_box_over counts, for the text as it is now. */
+int ku_box_count(kbdui *ui);
 
 /* ku_wrap.c: the text box's rows (ku_row, above), as the Wii Menu's input
  * form lays its text out (textinput::inputform::Base, 4.3U:

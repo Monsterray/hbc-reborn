@@ -304,9 +304,9 @@ static int busy(const kbdui *ui) {
 }
 
 /* Each update: a new list lays the line out again; a scroll moves the line
- * (util::Animation from one offset to the other in 15 frames; its easing is
- * not decompiled, and getValue's 8 instructions hold a straight
- * interpolation, not a call to hermiteInterporation) and at its end moves the
+ * (util::Animation from one offset to the other in 15 frames: getValue,
+ * 4.3U 0x8141F30C, calls hermiteInterporation with both slopes 0, the
+ * smoothstep ku_ease, as the text box's scroll) and at its end moves the
  * base (UITextArea::onAnmEvent). */
 static int tick(kbdui *ui) {
 	ku_strip_scroll *s = &ui->strip.scroll;
@@ -322,7 +322,7 @@ static int tick(kbdui *ui) {
 		ui->strip.base = ui->strip.base + s->diff < 0 ? 0 : ui->strip.base + s->diff;
 		ui->strip.offset = 0;
 	} else {
-		ui->strip.offset = s->from + (s->to - s->from) * f / KU_STRIP_SCROLL_FRAMES;
+		ui->strip.offset = s->from + (s->to - s->from) * ku_ease(f / KU_STRIP_SCROLL_FRAMES);
 	}
 	return 1;
 }

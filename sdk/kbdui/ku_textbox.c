@@ -277,7 +277,7 @@ int ku_box_calc(kbdui *ui) {
 			ui->box.scroll = ui->box.anim.to;
 			ui->box.anim.on = 0;
 		} else {
-			ui->box.scroll = ui->box.anim.from + u * u * (3 - 2 * u) * (ui->box.anim.to - ui->box.anim.from);
+			ui->box.scroll = ui->box.anim.from + ku_ease(u) * (ui->box.anim.to - ui->box.anim.from);
 		}
 	} else if (ui->box.follow) {
 		// autoScroll 0x81420CA8, only while no scroll runs: the caret row's middle kept inside the box, by the
@@ -360,8 +360,17 @@ int ku_box_row_move(kbdui *ui, int dir) {
 	return kbd_set_cursor(&ui->k, ku_box_pos(ui, KBDUI_PART_TEXTBOX, &ui->box.rows[to], x));
 }
 
+/* The box whose rows the row limit counts: the text box when it shows, else the big box. */
+static int limit_part(const kbdui *ui) {
+	return ku_part_shown(ui, KBDUI_PART_TEXTBOX) ? KBDUI_PART_TEXTBOX : KBDUI_PART_BIGBOX;
+}
+
+int ku_box_count(kbdui *ui) {
+	return ku_box_rows(ui, limit_part(ui), NULL, 0);
+}
+
 int ku_box_over(kbdui *ui, size_t *at) {
-	int part = ku_part_shown(ui, KBDUI_PART_TEXTBOX) ? KBDUI_PART_TEXTBOX : KBDUI_PART_BIGBOX, n;
+	int part = limit_part(ui), n;
 	lg_layout *l = ku_layout(ui, part);
 
 	if (!ui->cfg->rows)
