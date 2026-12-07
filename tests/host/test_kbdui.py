@@ -1338,6 +1338,18 @@ class KbduiTest(unittest.TestCase):
                       arc=MENU_U8)
         self.assertEqual(got[1:], [["predict:1"], ["focus:1", "scroll:1"], ["focus:1", "scroll:-1"], ["word:0"]])
 
+    @REAL
+    def test_real_feedback_word_at_the_limit(self):
+        """A candidate picked into a field at its limit (sdk/kbd's kbd_pick): "th" and "them" at limit 4 is "them",
+        the space after it refused; at limit 3 the word is cut to "the". Each is WORD then REFUSED 1."""
+        x, y = wii_kbdtest.STRIP_WORD_XY
+        for limit, text in ((4, "them"), (3, "the")):
+            tokens = [f"start:{TYPES['normal']}:{limit}:th", "wait:20", "2", "wait:1000", "cands:them", "wait:20",
+                      f"p:{x}:{y}", "fb", "a", "fb"]
+            self.assertEqual(self.fb(*tokens, arc=MENU_U8)[-1], ["word:0", "refused:1"], limit)
+            s = self.run_kbd(MENU_U8, *tokens)
+            self.assertEqual((s[-1]["text"], s[-1]["cursor"]), (text, len(text)), limit)
+
     # ---- the caller's settings: the hint, suspend, presets and rules, the memo ----
 
     def lines(self, arc, word, *tokens):

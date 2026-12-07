@@ -263,6 +263,17 @@ class KbdTest(unittest.TestCase):
         self.assertEqual(s[1][2][:3], ["the/0/0/0", "they/0/0/0", "them/0/0/0"])
         self.assertEqual(s[-1][1], "them |")
 
+    def test_pick_at_the_limit(self):
+        """kbd_pick into a text at its limit: the word goes in and the text changed, though the space after it does
+        not fit ("th", "them" at 4 is "them|"); a word longer than the room is cut to the limit ("the|" at 3). The
+        limit counts its hits (sdk/kbd's limit_hits: the cut word and the space)."""
+        for limit, text, hits in ((4, "them|", 1), (3, "the|", 2)):
+            lines = ("type 74", "type 68", "pick 2")
+            s = self.script(*lines, args=("--max-chars", limit))
+            self.assertEqual(s[1][2][2], "them/0/0/0", limit)
+            self.assertEqual((s[-1][0], s[-1][1]), (EV_CHANGED, text), limit)
+            self.assertEqual(self.hits(*lines, args=("--max-chars", limit)), hits, limit)
+
     def test_set_lexicon(self):
         """Another dictionary (kbdui's dialog behind the Eng key): the candidates are found again from it, and a T9
         word being formed stays as it stands, as ordinary text."""
