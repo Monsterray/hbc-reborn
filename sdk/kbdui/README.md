@@ -154,7 +154,11 @@ and `ku_feedback_after` reads what changed in the light of what the command
 asked for: a backspace that deleted is DELETE, one that changed nothing
 REFUSED. So a key, a toolbar button, the D-pad and B held give the same
 event for the same thing, and the parts report nothing themselves. The
-focus, the start and the close push theirs directly.
+focus, the start and the close push theirs directly. A held on Backspace or
+Space (Controls) repeats the key's press, and each repeat reports what that
+press does: DELETE, REFUSED (`KBDUI_REFUSED_DELETE`, the Menu's SE 8, every 9
+frames on an empty text) or TYPE, and no rumble, as in the Menu, where a
+repeat calls the same `onKey` as a press.
 
 | Kind (`KBDUI_FB_*`) | arg | When | The Wii Menu's SE (id): its sound (`WIPL_SE_*`) |
 |---|---|---|---|
@@ -203,7 +207,7 @@ acts, command) in `ku_controls.c`, run in order each frame.
 | Button | kbdui's own (`KBDUI_CONTROLS_KBDUI`, 0) | The Wii Menu's (`KBDUI_CONTROLS_MENU`) |
 |---|---|---|
 | Pointer | the focus | the focus (with no window open, the only way to move it) |
-| A | press the focused button; held on a strip arrow, it scrolls on | the same |
+| A | press the focused button; held on Backspace or Space, it presses again; held on a strip arrow, it scrolls on | the same |
 | D-pad | the focus, to the nearest button that way | the caret, repeating while held; Up and Down a line of the text, in the same column; Right at the end of a letter (`KBDUI_LETTER`'s `space_by_right`, with nothing being formed) types a space |
 | - | T9: the next candidate | backspace, repeating while held |
 | B | backspace | held on QWERTY: Shift while held (the Shift key lit), off when let go; on a phone pad key: its characters backward |
@@ -214,6 +218,35 @@ A repeat acts when the button goes down, again 29 frames later (483 ms),
 then every 9 frames (150 ms), as the Menu's `updateRepeatInput`. A button
 counts as held only while it stays down from a press the same table took:
 one held when a dialog opens or closes acts again only after it is let go.
+
+A held on a key repeats by another rule, the Menu's keyboards' own
+(`pctype::EventHandler::onTiEvent` and `cellphonetype::EventHandler::
+onTiEvent`, 4.3U 0x81415c38 and 0x8141b8e0; `KU_KEY_REPEAT_*`), under both
+controls:
+
+- Only Backspace and Space repeat: QWERTY's `P_key_DELETE` and
+  `P_key_SPACE`, and the phone pad's and the number pad's `W_CPkey_DELETE`.
+  Letters, digits, symbols, Enter, Shift, Caps, the toolbar and the phone
+  pad's letter keys press once however long A is held.
+- The key is pressed again on each frame its pointed time is at least 30
+  frames and a multiple of 9: 36 frames after A went down on it (600 ms),
+  then every 9 (150 ms). Its pointed time is the Menu's flight
+  (`GUIComponent`'s, `pt_since` here): it starts when A goes down on the key.
+- Only the key A went down on repeats (the Menu's `mbDragging`), until A is
+  let go. The pointer off it (onto another key, over no button, or off the
+  picture) stops the repeats; back on it with A still held, they start again
+  36 frames later. The pointer sliding onto another key with A held presses
+  nothing there.
+- Each repeat is a fresh press: the same command and the same feedback
+  (DELETE, or REFUSED with nothing to delete, so an empty text gives a
+  REFUSED every 9 frames; Space a TYPE), no rumble, and the key's Pushed
+  starts again from its frame 0 (Pushed is 20 frames long, so while the
+  repeats run the key shows its first 9 frames again and again).
+
+A dialog's table has no key repeat. The strip's arrows keep their own (The
+candidate strip, Hold). The PC tests (`test_kbdui.py`) check the key repeat
+with `kbdui_host`'s `down:a` held across `wait`s; it is not checked on a Wii
+yet, since `hbc.py key` presses a button for one frame only.
 
 B on a phone key starts, on a new key, at the last entry of its cycle, which
 includes the digit: key 2 ("ABC2") gives 2, then C, then B; on the key it is
@@ -689,9 +722,24 @@ checked on a Wii with `tests/wii/wii_kbdtest.py`.
 - [ ] The text box shows only the text's tail (`ku_textbox.c`'s
       `TAIL_BYTES`, 70): a caret moved back past it is not shown. What the
       Menu's box shows then is not recorded yet.
-- [ ] A held on a phone key repeats in the Menu (its drag time from 30
-      frames, every 9: `cellphonetype::EventHandler::onTiEvent`); kbdui
-      presses once.
+- [x] A held on a key repeats as the Menu's (kbdui 0.9.0): Backspace and
+      Space only (QWERTY), Backspace (phone pad, number pad), 36 frames
+      after A went down on the key, then every 9, each repeat a fresh press
+      with its Pushed from frame 0; only the key A went down on, and the
+      wait starting over when the pointer comes back to it
+      (the research note `held_a_repeat_2026-12-06.md`: the Menu's phone
+      letter keys do not repeat, as the old note here had it). Host tests
+      only.
+- [ ] The text box's scroll arrows (`P_txtScrll_UP`/`_DOWN`) repeat in the
+      Menu by a third rule, 60 frames then every 20, while the box can
+      scroll (`inputform::EventHandler::onTiEvent`, 4.3U 0x8142772c); not
+      checked in Dolphin, and not checked against kbdui, whose box has no
+      arrows yet.
+- [ ] The phone pad's multi-tap letter is committed by the Menu 90 frames
+      (1.5 s) after the last press while the pointer stays on the key
+      (`cellphonetype::EventHandler::onTiEvent`, 4.3U 0x8141b988); kbd ends
+      it after `KBD_TAP_MS` (1000 ms) whatever the pointer does. Not
+      checked against kbdui yet.
 - [ ] B on a phone key in T9 is not traced in the Menu: kbdui takes the
       key as A does (T9 has no cycle to step back through).
 - [ ] Right while a phone key's letter or a T9 word is being formed goes to
