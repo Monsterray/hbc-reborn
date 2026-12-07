@@ -14,7 +14,11 @@ centre, in layout units) toward each key's known place, and also saves
 keyboard_shift.png, keyboard_symbols.png and keyboard_phone.png, each after
 checking the status shows that state, and keyboard_strip_word.png with the
 strip's first word pointed (grown, drawn over the rest, cut only at the
-text area's right). Then "erm..." typed after "th" until the candidates do
+text area's right). Shift and Caps are each turned on by A on the key
+(keyboard_shift_key.png, keyboard_caps_key.png: lit and pointed), shown lit
+at rest with the focus on a (keyboard_shift_lit.png, keyboard_caps_lit.png:
+the layout's own toggle animations, kbdui 0.14.0) and turned off again by A
+on them. Then "erm..." typed after "th" until the candidates do
 not fit the strip's text area (status "strip": "right"): A on the right arrow
 scrolls a page (keyboard_strip_scroll.png straight after the press,
 keyboard_strip_page2.png at rest: "first" past 0, the left arrow shown), the
@@ -272,6 +276,29 @@ def steer_press(wii, check, name, xy, what, key, want, settle=1.5):
     k = press(wii, "a", settle, want=name)
     check(k.get(key) == want, f"{what} gives {key} {want} ({k.get(key)})")
     return k if k.get(key) == want else None
+
+
+SHIFT_XY, CAPS_XY = (-227, 55), (-232, 20)
+
+
+def shift_caps(wii, out, check):
+    """Shift and Caps by the D-pad and A, lit by the layout's own animations (kbdui 0.14.0): A on Shift lights it
+    pointed (keyboard_shift_key.png), the focus moved to a: lit at rest (keyboard_shift_lit.png); A on it again puts
+    it out. The same for Caps (keyboard_caps_key.png, keyboard_caps_lit.png)."""
+    for name, xy, key, png in (("P_key_SHIFT", SHIFT_XY, "shift", "shift"), ("P_key_CAPS", CAPS_XY, "caps", "caps")):
+        if not steer_press(wii, check, name, xy, f"the {png.title()} key", key, 1):
+            return
+        snap(wii, out, f"keyboard_{png}_key.png")
+        ok = steer(wii, "P_key_21", key_xy("a"), None)
+        check(ok, "steered to a")
+        if not ok:
+            return
+        time.sleep(1.5)
+        k = keyboard(wii)
+        check(k.get(key) == 1, f"{png.title()} stays on with the focus off it ({k.get(key)})")
+        snap(wii, out, f"keyboard_{png}_lit.png")
+        if not steer_press(wii, check, name, xy, f"the {png.title()} key again", key, 0):
+            return
 
 
 def mii_name(wii, out, check):
@@ -715,6 +742,7 @@ def main():
                 break
             k = press(wii, "+", 1)
         check(k.get("shift") == 0, f"shift goes off again ({k.get('shift')})")
+        shift_caps(wii, out, check)
         ok = steer(wii, "W_USEU_Chng_sign", (186, 129), None)
         check(ok, "steered to the Symbols button")
         if not ok:

@@ -389,9 +389,20 @@ class KbduiTest(unittest.TestCase):
                 "phone_tab": "fs_VK_cellPhone_a_Roll_over", "sign_key": "fs_signWindow_a_SGN_Roll_over",
                 "strip_word": "fs_VK_predictInput_a_Roll_over", "strip_button": "fs_VK_predictInput_a_Roll_over",
                 "tool_button": "fs_VK_toolbar_a_Roll_over", "tool_switch": "fs_VK_toolbar_a_Roll_over",
-                "dict_plate": "fs_prdicSelWidw_a_PRDC_Roll_over"}
+                "dict_plate": "fs_prdicSelWidw_a_PRDC_Roll_over", "qwerty_toggle": "fs_VK_ascii_keytop_a_Roll_over"}
         self.assertEqual({k: table[k, "roll_over"] for k in machine}, roll)
         self.assertEqual({k for k, m in machine.items() if m == "toggle"}, {"phone_tab", "dict_plate"})
+        # Shift and Caps: the Menu's ShiftCapsAnmPane, animations 0 to 6 and 8 to 11 of fs_VK_ascii_keytop_a
+        self.assertEqual({k for k, m in machine.items() if m == "shift_caps"}, {"qwerty_toggle"})
+        asc = "fs_VK_ascii_keytop_a_"
+        self.assertEqual({s: table["qwerty_toggle", s] for s in ("toggle_on", "toggle_off", "on_focus_in", "on_focus_out",
+                                                                  "on_normal", "on_pushed", "on_focus_out_off")},
+                         {"toggle_on": asc + "toggle-ON", "toggle_off": asc + "toggle-OFF",
+                          "on_focus_in": asc + "toggleON_Focus-IN", "on_focus_out": asc + "toggleON_Focus-OUT",
+                          "on_normal": asc + "normal_toggle-ON", "on_pushed": asc + "toggleON_Pushed",
+                          "on_focus_out_off": asc + "toggleON_Focus-OUT"})
+        # the other kinds have nothing for the Shift and Caps states
+        self.assertTrue(all(table[k, "on_normal"] == "-" for k in machine if k != "qwerty_toggle"))
 
     def seq(self, kind, *inputs):
         return self.host("seq", kind, *inputs).split()
@@ -433,6 +444,38 @@ class KbduiTest(unittest.TestCase):
         self.assertEqual(self.seq("qwerty_key", "in", "finished", "close"), ["focus_in", "roll_over", "focus_out"])
         self.assertEqual(self.seq("tool_button", "press", "close"), ["pushed", "focus_out"])
         self.assertEqual(self.seq("dict_plate", "press", "close"), ["pushed", "toggle_on"])
+
+    def test_shift_caps_transitions(self):
+        """The Menu's ShiftCapsAnmPane::onAnmEvent (4.3U 0x81415f58): a press does nothing (the key's action sends on
+        or off); on is Pushed when pointed, else toggleON_Focus-OUT to the lit rest; off by its own key is
+        toggleON_Pushed when pointed, else Focus-OUT; release (anything else turned it off) plays toggle-OFF from the
+        lit rest, Roll-over when pointed, and only changes the state while toggleON_Focus-OUT plays ("+")."""
+        k = "qwerty_toggle"
+        # pointed: its own key on, then off
+        self.assertEqual(self.seq(k, "in", "finished", "press", "on", "finished", "off", "finished", "out", "finished"),
+                         ["focus_in", "roll_over", "-", "pushed", "toggle_on", "on_pushed", "roll_over", "focus_out",
+                          "normal"])
+        # not pointed (B held): lit at rest; pointed and left it stays lit; then a quiet off
+        self.assertEqual(self.seq(k, "on", "finished", "in", "finished", "out", "finished", "release", "finished"),
+                         ["on_focus_out", "on_normal", "on_focus_in", "toggle_on", "on_focus_out", "on_normal",
+                          "toggle_off", "normal"])
+        # off while toggleON_Focus-OUT plays: it plays on, and ends at rest; nothing points it meanwhile
+        self.assertEqual(self.seq(k, "on", "release", "in", "finished"),
+                         ["on_focus_out", "+on_focus_out_off", "-", "normal"])
+        # on again while lit (B going down): the animation again
+        self.assertEqual(self.seq(k, "on", "finished", "on"), ["on_focus_out", "on_normal", "on_focus_out"])
+        self.assertEqual(self.seq(k, "in", "on", "on"), ["focus_in", "pushed", "pushed"])
+        # a quiet off while pointed and lit; off by its own key when not pointed
+        self.assertEqual(self.seq(k, "in", "finished", "on", "finished", "release"),
+                         ["focus_in", "roll_over", "pushed", "toggle_on", "roll_over"])
+        self.assertEqual(self.seq(k, "on", "finished", "off", "finished"),
+                         ["on_focus_out", "on_normal", "focus_out", "normal"])
+        # OK and Cancel (cancelStateFocusIn's ShiftCaps table): a lit one goes toggleON_Focus-OUT, else Focus-OUT
+        self.assertEqual(self.seq(k, "in", "on", "close"), ["focus_in", "pushed", "on_focus_out"])
+        self.assertEqual(self.seq(k, "in", "on", "off", "close"), ["focus_in", "pushed", "on_pushed", "focus_out"])
+        # the other machines take none of Shift's and Caps's inputs
+        for kind in ("qwerty_fn", "phone_tab"):
+            self.assertEqual(self.seq(kind, "on", "off", "release"), ["-", "-", "-"])
 
     # ---- the caller contract ----
 
@@ -906,14 +949,20 @@ class KbduiTest(unittest.TestCase):
 
     @REAL
     def test_real_menu_b_held_lights_shift(self):
-        """On the Wii's QWERTY board B held lights the Shift key (KU_LIT_TINT) and its release puts it out."""
-        s = self.menu(f"start:{TYPES['normal']}", "wait:20", "down:b", "scene", "up:b", "scene", arc=MENU_U8)
-
-        def tints(step):
-            return [it["tint"] for it in step["scene"] if it["pane"] == "P_key_SHIFT"]
-
-        self.assertEqual(tints(s[2]), ["9ce0b8ff"])
-        self.assertNotIn("9ce0b8ff", tints(s[3]))
+        """On the Wii's QWERTY board B held lights the Shift key by its own animations: toggleON_Focus-OUT to the lit
+        rest (normal_toggle-ON: the white's blue 32, scale 1); let go, toggle-OFF back to the blue 255. B going down
+        again over a Shift its key lit plays toggleON_Focus-OUT again (the Menu's updateInput, event 10), and let go
+        while that plays, it plays on to rest. No tint."""
+        sh = self.SHIFT
+        got = self.toggle_looks(sh, "down:b", sh, "wait:300", sh, "scene", "up:b", sh, "wait:300", sh, "scene",
+                                controls=1)
+        self.assertEqual(got, [("P_key_SHIFT", "normal"), ("P_key_SHIFT", "on_focus_out"), ("P_key_SHIFT", "on_normal"),
+                               ("look", "P_key_SHIFT", 32, 94.0, "00000000"), ("P_key_SHIFT", "toggle_off"),
+                               ("P_key_SHIFT", "normal"), ("look", "P_key_SHIFT", 255, 94.0, "00000000")])
+        # Shift's own key lights it (the pointer on it), the pointer goes, then B
+        got = self.toggle_looks("p:-227:55", "a", "wait:400", "p:-232:-15", "wait:300", sh, "down:b", sh, "up:b", sh,
+                                "wait:300", sh, controls=1)
+        self.assertEqual([s for _, s in got], ["on_normal", "on_focus_out", "on_focus_out_off", "normal"])
 
     @REAL
     def test_real_menu_symbols_window_takes_the_dpad_and_minus_deletes(self):
@@ -1654,6 +1703,71 @@ class KbduiTest(unittest.TestCase):
         """The "st:P:PANE" answers after the tokens on the Wii's files: [(pane, state)]."""
         out = self.host("run", MENU_U8, f"start:{TYPES['normal']}", *tokens)
         return [tuple(line.split()[1:3]) for line in out.splitlines() if line.startswith("st ")]
+
+    SHIFT, CAPS = f"st:{PART_QWERTY}:P_key_SHIFT", f"st:{PART_QWERTY}:P_key_CAPS"
+
+    def toggle_looks(self, *tokens, controls=0, look="P_key_SHIFT"):
+        """Shift and Caps on the Wii's files under the controls (0 kbdui's: the D-pad moves the focus, as on a Classic
+        Controller or a GameCube pad; 1 the Wii Menu's): the "st:" answers as (pane, state), and for each "scene"
+        pane look's look as ("look", pane, the white's blue, its width, its tint)."""
+        out = self.host("run", MENU_U8, f"controls:{controls}", f"start:{TYPES['normal']}", "wait:20", *tokens)
+        got = []
+        for line in out.splitlines():
+            if line.startswith("st "):
+                got.append(tuple(line.split()[1:3]))
+                continue
+            m = ITEM_RE.match(line)
+            if m and m.group(2) == look:
+                got.append(("look", m.group(2), int(m.group(14)), float(m.group(7)), m.group(11)))
+        return got
+
+    @REAL
+    def test_real_shift_one_shot_by_the_dpad(self):
+        """The D-pad (no pointer) to Shift and A: Pushed (its white's blue 255 to 32), then the lit pointed rest
+        (toggle-ON: blue 32, grown); the focus off it: toggleON_Focus-OUT, the lit rest (scale 1); back on it:
+        toggleON_Focus-IN. A letter uses Shift up: a quiet off, toggle-OFF from the lit rest. A again on a lit Shift:
+        toggleON_Pushed (its own key: off), then Roll-over."""
+        sh = self.SHIFT
+        got = self.toggle_looks("d", "d", "wait:200", "a", sh, "wait:400", sh, "scene", "u", sh, "wait:300", sh,
+                                "scene", "d", sh, "wait:300", sh, "u", "u", "wait:300", "a", sh, "wait:300", sh, "scene")
+        self.assertEqual(got, [("P_key_SHIFT", "pushed"), ("P_key_SHIFT", "toggle_on"),
+                               ("look", "P_key_SHIFT", 32, 122.2, "00000000"),
+                               ("P_key_SHIFT", "on_focus_out"), ("P_key_SHIFT", "on_normal"),
+                               ("look", "P_key_SHIFT", 32, 94.0, "00000000"),
+                               ("P_key_SHIFT", "on_focus_in"), ("P_key_SHIFT", "toggle_on"),
+                               ("P_key_SHIFT", "toggle_off"), ("P_key_SHIFT", "normal"),
+                               ("look", "P_key_SHIFT", 255, 94.0, "00000000")])
+        s = self.real("d", "d", "wait:200", "a", "wait:400", "u", "u", "wait:300", "a", "a")
+        self.assertEqual([(x["layer"], x["text"]) for x in s[-2:]], [(0, "Q"), (0, "Qq")])
+        # A again on a lit Shift: off by its own key
+        got = self.toggle_looks("d", "d", "wait:200", "a", "wait:400", "a", sh, "wait:400", sh, "scene")
+        self.assertEqual(got, [("P_key_SHIFT", "on_pushed"), ("P_key_SHIFT", "roll_over"),
+                               ("look", "P_key_SHIFT", 255, 122.2, "00000000")])
+
+    @REAL
+    def test_real_shift_used_up_while_it_shrinks(self):
+        """A letter typed while the lit Shift's toggleON_Focus-OUT still plays: that animation plays on (the Menu's
+        state 9 with its lit flag cleared) and ends at the unlit rest."""
+        sh = self.SHIFT
+        got = self.toggle_looks("d", "d", "wait:200", "a", "wait:400", "u", "u", "a", sh, "wait:300", sh, "scene")
+        self.assertEqual(got, [("P_key_SHIFT", "on_focus_out_off"), ("P_key_SHIFT", "normal"),
+                               ("look", "P_key_SHIFT", 255, 94.0, "00000000")])
+
+    @REAL
+    def test_real_caps_stays_lit(self):
+        """Caps by the D-pad and A stays lit while letters are typed (capitals), across the symbols window (a new
+        board: it settles lit at rest), and its own key puts it out; A held on Caps presses it once."""
+        cp = self.CAPS
+        got = self.toggle_looks("d", "wait:200", "a", "wait:400", "u", "a", "a", "wait:300", cp, "scene",
+                                "p:186:129", "a", "wait:1000", "p:160:168", "a", "wait:1000", cp, "scene",
+                                look="P_key_CAPS")
+        self.assertEqual(got, [("P_key_CAPS", "on_normal"), ("look", "P_key_CAPS", 32, 84.0, "00000000"),
+                               ("P_key_CAPS", "on_normal"), ("look", "P_key_CAPS", 32, 84.0, "00000000")])
+        s = self.real("d", "wait:200", "a", "wait:400", "u", "a", "a", "d", "a")
+        self.assertEqual([x["text"] for x in s[-4:]], ["Q", "QQ", "QQ", "QQ"])
+        self.assertEqual(s[-1]["layer"], 0, "Caps off")
+        got = self.toggle_looks("d", "wait:200", "down:a", "wait:1000", "wait:400", "up:a", cp)
+        self.assertEqual(got, [("P_key_CAPS", "toggle_on")])
 
     @REAL
     def test_real_pane_states(self):

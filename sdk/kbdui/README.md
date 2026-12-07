@@ -667,12 +667,15 @@ visual.
 ## Animations: one state machine for every pane
 
 Every pane is in one of the Menu's states (`ku_state`): NORMAL, FOCUS_IN,
-FOCUS_OUT, ROLL_OVER, PUSHED, TOGGLE_ON and TOGGLE_OFF. Its inputs
-(`ku_input`) are the Menu's pane events: PRESS (A on it), POINT_IN and
-POINT_OUT (the focus comes and goes), FINISHED (its state's animation has
-ended), and CLOSE (OK or Cancel, the Menu's `cancelStateFocusIn`). One
+FOCUS_OUT, ROLL_OVER, PUSHED, TOGGLE_ON and TOGGLE_OFF, and for Shift and
+Caps also ON_FOCUS_IN, ON_FOCUS_OUT, ON_NORMAL and ON_PUSHED (and
+ON_FOCUS_OUT_OFF, below). Its inputs (`ku_input`) are the Menu's pane events:
+PRESS (A on it), POINT_IN and POINT_OUT (the focus comes and goes), FINISHED
+(its state's animation has ended), CLOSE (OK or Cancel, the Menu's
+`cancelStateFocusIn`), and for Shift and Caps ON, OFF and RELEASE. One
 transition table, `ku_next` in `ku_anim.c`, gives the next state for each
-*machine*, after the Menu's `NormalButtonAnmPane` and `ToggleButtonAnmPane`:
+*machine*, after the Menu's `NormalButtonAnmPane`, `ToggleButtonAnmPane` and
+pctype's `ShiftCapsAnmPane` (4.3U 0x81415f58):
 
 - a button: pointed it goes Focus-IN, then Roll-over (the kind's one-frame
   `*_Roll_over`, holding the Focus-IN pose); left it goes Focus-OUT, then
@@ -681,8 +684,24 @@ transition table, `ku_next` in `ku_anim.c`, gives the next state for each
   when it is neither lit nor Pushed, and Pushed ends lit (TOGGLE_ON); nothing
   moves a lit toggle but its part, which turns it off (TOGGLE_OFF, then
   Normal, or Focus-IN when pointed);
+- Shift and Caps (the QWERTY board's `P_key_SHIFT` and `P_key_CAPS`, kind
+  `qwerty_toggle`): a press does nothing; the QWERTY part sends ON when kbd
+  turns one on (its key, B going down: again when Shift is lit already),
+  OFF when its own key turns it off, and RELEASE when anything else does (a
+  letter used Shift up, B let go, kbdui's +). ON is Pushed when pointed
+  (the white's blue 255 to 32 over 20 frames), ending in toggle-ON (lit,
+  grown); not pointed, toggleON_Focus-OUT, ending in normal_toggle-ON (lit at
+  rest: blue 32, scale 1). A lit one pointed and left plays
+  toggleON_Focus-IN and toggleON_Focus-OUT. OFF is toggleON_Pushed when
+  pointed (blue back to 255), else Focus-OUT. RELEASE plays toggle-OFF from
+  the lit rest and Roll-over when pointed; while toggleON_Focus-OUT plays it
+  only changes the state (ON_FOCUS_OUT_OFF, a `KU_KEEP` cell): that
+  animation goes on and ends at rest, as the Menu's state 9 with its lit
+  flag cleared. A new board (the symbols window closed, say) settles a lit
+  one at ON_NORMAL. The same for the pointer and the D-pad's focus;
 - CLOSE takes whatever is pointed or pressed to Focus-OUT (a pressed toggle
-  to lit), so the keyboard closes with no key left grown.
+  to lit, a lit Shift or Caps to toggleON_Focus-OUT), so the keyboard closes
+  with no key left grown.
 
 `ku_pane_input(pane, kind, input)` moves a pane through the table;
 `ku_pane_set` puts it in a state whatever it was (the Menu's
@@ -692,7 +711,11 @@ a toolbar button, ...) is one row of `ku_kinds`: its machine, the file each
 state plays, and the pane whose entries stand for the whole family (the files
 animate `P_key_00` for every letter key). A state's file plays once on the
 caller's clock (60 frames a second, frame 0 at once) and its end is the
-pane's FINISHED; a finished one keeps its last values. A state with no file
+pane's FINISHED; it shows frames 0 to frames-1, and a finished or settled
+one keeps frame frames-1 (the Menu's `AnmPane::calc`, 4.3U 0x814371bc: a
+one-frame file such as normal_toggle-ON is its frame 0, the lit rest, where
+its frame 1 is the unlit pointed look). The part animations (appear,
+disappear, a dialog's fade, the strip's) keep frame `frames`. A state with no file
 for the kind counts as finished at once (a candidate word has no Pushed). A
 focused pane whose kind has no Focus-IN animation gets a flat focus tint
 instead. Roll-over starts in the update that ends Focus-IN, so a focused
@@ -863,7 +886,23 @@ checked on a Wii with `tests/wii/wii_kbdtest.py`.
 - [ ] The Menu's "only QWERTY" (pctype+0x3C) matters only for the Japanese,
       Chinese and Korean boards, which kbdui does not have: it is not an
       option.
-- [ ] Shift and Caps lit by the file's toggle animations instead of a tint.
+- [x] Shift and Caps lit by the file's toggle animations instead of a tint
+      (kbdui 0.14.0; research note `shift_caps_toggle_2026-12-06.md`): their
+      own kind and machine after pctype's `ShiftCapsAnmPane`, ON, OFF and
+      RELEASE from the QWERTY part (Animations); `KU_LIT_TINT` is gone. A
+      pane state's animation now ends at frame frames-1 as the Menu's.
+- [ ] The Menu's Shift and Caps keys turn each other off (`onKey`, 4.3U
+      0x8141342c: each key sends the other a quiet off first; only B held
+      plus Caps gives both); sdk/kbd lets both be on (`kbd_do`'s
+      `KBD_SHIFT`/`KBD_CAPS`), and kbdui lights both. Monty's decision (Q31)
+      whether kbd follows the Menu.
+- [ ] Whether the Menu keeps Caps across keyboard opens
+      (`changeCapsLock` in LayoutGather) is not checked; kbdui starts with
+      Caps off.
+- [ ] Only pane-state animations end at frames-1; the part animations
+      (appear, disappear, the dictionary dialog's fade, the symbols window)
+      still keep frame `frames`, which differs a little from the Menu's
+      last frame where a file's last two keys differ.
 - [x] Sounds and rumble through one observer (kbdui 0.7.0): the Menu's `onSE`
       events as `kbdui_feedback_next`'s queue, the strip's scroll and the
       symbols window's arrows too; HBC's keyboard test rumbles for the focus.

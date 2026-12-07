@@ -41,8 +41,17 @@
 #define PUSHED KU_ST_PUSHED
 #define TOGGLE_ON KU_ST_TOGGLE_ON
 #define TOGGLE_OFF KU_ST_TOGGLE_OFF
+#define ON_FOCUS_IN KU_ST_ON_FOCUS_IN
+#define ON_FOCUS_OUT KU_ST_ON_FOCUS_OUT
+#define ON_NORMAL KU_ST_ON_NORMAL
+#define ON_PUSHED KU_ST_ON_PUSHED
+#define ON_FOCUS_OUT_OFF KU_ST_ON_FOCUS_OUT_OFF
+/* The Shift and Caps inputs, and the Shift and Caps states, for a button or a
+ * toggle: nothing. */
+#define NO_SC NONE, NONE, NONE
+#define NO_ROW { NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE }
 
-/* Columns: PRESS, POINT_IN, POINT_OUT, FINISHED, CLOSE (ku_input).
+/* Columns: PRESS, POINT_IN, POINT_OUT, FINISHED, CLOSE, ON, OFF, RELEASE (ku_input).
  *
  * A button: a press is Pushed from any state (again from Pushed); pointed it
  * goes Focus-IN, then Roll-over; left (from Focus-IN, Roll-over or Pushed) it
@@ -51,27 +60,65 @@
  * lit nor Pushed; Pushed ends lit, and nothing moves a lit toggle but the
  * part that turns it off (Toggle-OFF, then Normal, or Focus-IN if pointed).
  * CLOSE is cancelStateFocusIn: whatever is pointed or pressed goes Focus-OUT,
- * a pressed toggle lit. Every cell is given: an unlisted one would be NORMAL. */
+ * a pressed toggle lit.
+ *
+ * Shift and Caps (pctype's ShiftCapsAnmPane::onAnmEvent, 4.3U 0x81415f58;
+ * its states are the animation ids: NORMAL 0, FOCUS_IN 1, FOCUS_OUT 2,
+ * ROLL_OVER 3, PUSHED 4, TOGGLE_ON 5, TOGGLE_OFF 6, ON_FOCUS_IN 8,
+ * ON_FOCUS_OUT 9, ON_NORMAL 10, ON_PUSHED 11): a press does nothing (the
+ * key's action sends ON or OFF). ON goes Pushed when pointed, else
+ * toggleON_Focus-OUT, which ends lit at rest; OFF goes toggleON_Pushed when
+ * pointed, else Focus-OUT. RELEASE (turned off by something else) from the
+ * lit rest plays toggle-OFF, a pointed lit one goes Roll-over, and while
+ * toggleON_Focus-OUT plays it changes only the state: that animation goes on
+ * and ends at rest (KU_KEEP). Pointed or left, a lit one keeps lit
+ * (toggleON_Focus-IN, toggleON_Focus-OUT).
+ *
+ * Every cell is given: an unlisted one would be NORMAL. */
 const uint8_t ku_next[KU_MACHINES][KU_STATES][KU_INPUTS] = {
 	[KU_M_BUTTON] = {
-		[NORMAL] =     { PUSHED, FOCUS_IN, NONE,      NONE,      NONE },
-		[FOCUS_IN] =   { PUSHED, NONE,     FOCUS_OUT, ROLL_OVER, FOCUS_OUT },
-		[FOCUS_OUT] =  { PUSHED, FOCUS_IN, NONE,      NORMAL,    NONE },
-		[ROLL_OVER] =  { PUSHED, NONE,     FOCUS_OUT, NONE,      FOCUS_OUT },
-		[PUSHED] =     { PUSHED, NONE,     FOCUS_OUT, ROLL_OVER, FOCUS_OUT },
-		[TOGGLE_ON] =  { PUSHED, NONE,     NONE,      NONE,      NONE },
-		[TOGGLE_OFF] = { PUSHED, NONE,     NONE,      NONE,      NONE },
+		[NORMAL] =     { PUSHED, FOCUS_IN, NONE,      NONE,      NONE,      NO_SC },
+		[FOCUS_IN] =   { PUSHED, NONE,     FOCUS_OUT, ROLL_OVER, FOCUS_OUT, NO_SC },
+		[FOCUS_OUT] =  { PUSHED, FOCUS_IN, NONE,      NORMAL,    NONE,      NO_SC },
+		[ROLL_OVER] =  { PUSHED, NONE,     FOCUS_OUT, NONE,      FOCUS_OUT, NO_SC },
+		[PUSHED] =     { PUSHED, NONE,     FOCUS_OUT, ROLL_OVER, FOCUS_OUT, NO_SC },
+		[TOGGLE_ON] =  { PUSHED, NONE,     NONE,      NONE,      NONE,      NO_SC },
+		[TOGGLE_OFF] = { PUSHED, NONE,     NONE,      NONE,      NONE,      NO_SC },
+		[ON_FOCUS_IN] = NO_ROW, [ON_FOCUS_OUT] = NO_ROW, [ON_NORMAL] = NO_ROW, [ON_PUSHED] = NO_ROW,
+		[ON_FOCUS_OUT_OFF] = NO_ROW,
 	},
 	[KU_M_TOGGLE] = {
-		[NORMAL] =     { PUSHED, FOCUS_IN, NONE,      NONE,      NONE },
-		[FOCUS_IN] =   { PUSHED, NONE,     FOCUS_OUT, ROLL_OVER, FOCUS_OUT },
-		[FOCUS_OUT] =  { PUSHED, FOCUS_IN, NONE,      NORMAL,    NONE },
-		[ROLL_OVER] =  { PUSHED, NONE,     FOCUS_OUT, NONE,      FOCUS_OUT },
-		[PUSHED] =     { NONE,   NONE,     NONE,      TOGGLE_ON, TOGGLE_ON },
-		[TOGGLE_ON] =  { NONE,   NONE,     NONE,      NONE,      NONE },
-		[TOGGLE_OFF] = { PUSHED, FOCUS_IN, NONE,      NORMAL,    NONE },
+		[NORMAL] =     { PUSHED, FOCUS_IN, NONE,      NONE,      NONE,      NO_SC },
+		[FOCUS_IN] =   { PUSHED, NONE,     FOCUS_OUT, ROLL_OVER, FOCUS_OUT, NO_SC },
+		[FOCUS_OUT] =  { PUSHED, FOCUS_IN, NONE,      NORMAL,    NONE,      NO_SC },
+		[ROLL_OVER] =  { PUSHED, NONE,     FOCUS_OUT, NONE,      FOCUS_OUT, NO_SC },
+		[PUSHED] =     { NONE,   NONE,     NONE,      TOGGLE_ON, TOGGLE_ON, NO_SC },
+		[TOGGLE_ON] =  { NONE,   NONE,     NONE,      NONE,      NONE,      NO_SC },
+		[TOGGLE_OFF] = { PUSHED, FOCUS_IN, NONE,      NORMAL,    NONE,      NO_SC },
+		[ON_FOCUS_IN] = NO_ROW, [ON_FOCUS_OUT] = NO_ROW, [ON_NORMAL] = NO_ROW, [ON_PUSHED] = NO_ROW,
+		[ON_FOCUS_OUT_OFF] = NO_ROW,
+	},
+	/* Columns: PRESS, IN, OUT, FINISHED, CLOSE, ON, OFF, RELEASE. */
+	[KU_M_SHIFT_CAPS] = {
+		[NORMAL] =       { NONE, FOCUS_IN,    NONE,         NONE,      NONE,         ON_FOCUS_OUT, FOCUS_OUT, NONE },
+		[FOCUS_IN] =     { NONE, NONE,        FOCUS_OUT,    ROLL_OVER, FOCUS_OUT,    PUSHED,       ON_PUSHED, NONE },
+		[FOCUS_OUT] =    { NONE, FOCUS_IN,    NONE,         NORMAL,    NONE,         ON_FOCUS_OUT, FOCUS_OUT, NONE },
+		[ROLL_OVER] =    { NONE, NONE,        FOCUS_OUT,    NONE,      FOCUS_OUT,    PUSHED,       ON_PUSHED, NONE },
+		[PUSHED] =       { NONE, NONE,        ON_FOCUS_OUT, TOGGLE_ON, ON_FOCUS_OUT, PUSHED,       ON_PUSHED, ROLL_OVER },
+		[TOGGLE_ON] =    { NONE, NONE,        ON_FOCUS_OUT, NONE,      ON_FOCUS_OUT, PUSHED,       ON_PUSHED, ROLL_OVER },
+		[TOGGLE_OFF] =   { NONE, FOCUS_IN,    NONE,         NORMAL,    NONE,         ON_FOCUS_OUT, FOCUS_OUT, NONE },
+		[ON_FOCUS_IN] =  { NONE, NONE,        ON_FOCUS_OUT, TOGGLE_ON, ON_FOCUS_OUT, PUSHED,       ON_PUSHED, ROLL_OVER },
+		[ON_FOCUS_OUT] = { NONE, ON_FOCUS_IN, NONE,         ON_NORMAL, NONE,         ON_FOCUS_OUT, FOCUS_OUT,
+						   KU_KEEP | ON_FOCUS_OUT_OFF },
+		[ON_NORMAL] =    { NONE, ON_FOCUS_IN, NONE,         NONE,      NONE,         ON_FOCUS_OUT, FOCUS_OUT, TOGGLE_OFF },
+		[ON_PUSHED] =    { NONE, NONE,        FOCUS_OUT,    ROLL_OVER, FOCUS_OUT,    PUSHED,       ON_PUSHED, NONE },
+		[ON_FOCUS_OUT_OFF] = { NONE, NONE,    NONE,         NORMAL,    NONE,         ON_FOCUS_OUT, FOCUS_OUT, NONE },
 	},
 };
+
+int ku_state_lit(ku_state st) {
+	return st == PUSHED || st == TOGGLE_ON || st == ON_FOCUS_IN || st == ON_FOCUS_OUT || st == ON_NORMAL;
+}
 
 /* ---- The kinds ---- */
 
@@ -82,12 +129,23 @@ const uint8_t ku_next[KU_MACHINES][KU_STATES][KU_INPUTS] = {
 #define BAR "fs_VK_toolbar_a_"
 #define PRDC "fs_prdicSelWidw_a_PRDC_"
 
-/* Columns: NORMAL, FOCUS_IN, FOCUS_OUT, ROLL_OVER, PUSHED, TOGGLE_ON, TOGGLE_OFF (ku_state). */
+/* Columns: NORMAL, FOCUS_IN, FOCUS_OUT, ROLL_OVER, PUSHED, TOGGLE_ON, TOGGLE_OFF (ku_state); the Shift and
+ * Caps states after them have no file. */
 #define ROW(p) { p "normal", p "Focus-IN", p "Focus-OUT", p "Roll_over", p "Pushed", p "toggle-ON", p "toggle-OFF" }
 
 const ku_kind ku_kinds[KU_KINDS] = {
 	[KU_K_QWERTY_KEY] = { "qwerty_key", KU_M_BUTTON, ROW(ASC), "P_key_00" },
 	[KU_K_QWERTY_FN] = { "qwerty_fn", KU_M_BUTTON, ROW(ASC), NULL },
+	/* Shift and Caps: the files have each one's own entries (the Menu's
+	 * createAnmPane_ table, 4.3U 0x816595a0, entries 53 and 54). Lit, the
+	 * white's blue is 32 (yellow) against 255; pointed it grows to 1.3.
+	 * toggle-ON is the lit pointed rest, normal_toggle-ON the lit rest. Turned
+	 * off while toggleON_Focus-OUT plays, that one goes on. */
+	[KU_K_QWERTY_TOGGLE] = { "qwerty_toggle", KU_M_SHIFT_CAPS,
+		{ ASC "normal", ASC "Focus-IN", ASC "Focus-OUT", ASC "Roll_over", ASC "Pushed", ASC "toggle-ON",
+		  ASC "toggle-OFF", ASC "toggleON_Focus-IN", ASC "toggleON_Focus-OUT", ASC "normal_toggle-ON",
+		  ASC "toggleON_Pushed", ASC "toggleON_Focus-OUT" },
+		NULL },
 	/* The files animate W_CPkey_00 for the pad's keys, DELETE and LF too. */
 	[KU_K_PHONE_KEY] = { "phone_key", KU_M_BUTTON, ROW(CP), "W_CPkey_00" },
 	[KU_K_PHONE_FN] = { "phone_fn", KU_M_BUTTON, ROW(CP), NULL },
@@ -170,16 +228,28 @@ int ku_running(const ku_player *pl, int tag) {
 	return c;
 }
 
-int ku_settle(ku_player *pl, lg_layout *l, const char *file, const char *pane, const char *family) {
+/* The frame a run of `frames` keeps at its end: a pane state's frames-1 (the
+ * Menu shows frames 0 to frames-1: normal_toggle-ON's frame 0 is the lit rest,
+ * its frame 1 the unlit pointed look), any other's `frames`. */
+static float end_frame(int frames, int pane_state) {
+	return (float) (pane_state && frames > 0 ? frames - 1 : frames);
+}
+
+static int settle(ku_player *pl, lg_layout *l, const char *file, const char *pane, const char *family,
+				  int pane_state) {
 	lg_anim *a = lg_anim_bind(l, pl->arc, file, pane);
 
 	if (!a && family && strcmp(family, pane))
 		a = lg_anim_bind_as(l, pl->arc, file, family, pane);
 	if (!a)
 		return 0;
-	lg_anim_frame(a, (float) lg_anim_frames(a));
+	lg_anim_frame(a, end_frame(lg_anim_frames(a), pane_state));
 	lg_anim_free(a);
 	return 1;
+}
+
+int ku_settle(ku_player *pl, lg_layout *l, const char *file, const char *pane, const char *family) {
+	return settle(pl, l, file, pane, family, 0);
 }
 
 /* ---- Panes away from rest ---- */
@@ -223,35 +293,36 @@ static void keep(ku_player *pl, lg_layout *l, int kind, const char *pane, ku_sta
 /* State st entered: what played on the pane stops, and st's file plays (or
  * settles) on it, its own entries first, else its family's. 1 if the file had
  * something for it. */
-static int enter(ku_player *pl, lg_layout *l, int kind, const char *pane, ku_state st, int settle, uint32_t now) {
+static int enter(ku_player *pl, lg_layout *l, int kind, const char *pane, ku_state st, int do_settle,
+				 uint32_t now) {
 	const char *file = ku_kinds[kind].file[st], *family = ku_kinds[kind].family;
 	int bound = 0;
 
 	stop_on(pl, l, pane);
-	if (file && settle) {
-		bound = ku_settle(pl, l, file, pane, family);
+	if (file && do_settle) {
+		bound = settle(pl, l, file, pane, family, 1);
 	} else if (file) {
 		bound = ku_play(pl, l, file, pane, NULL, now) ||
 				(family && strcmp(family, pane) && ku_play(pl, l, file, pane, family, now));
 		if (bound)
 			ku_tag_last(pl, KU_TAG_PANE);
 	}
-	keep(pl, l, kind, pane, st, bound && !settle);
+	keep(pl, l, kind, pane, st, bound && !do_settle);
 	return bound;
 }
 
 /* Enters st, and goes on through FINISHED while a state has nothing to play
- * (or settles). Every FINISHED chain ends (in NORMAL, ROLL_OVER or
- * TOGGLE_ON), within KU_STATES steps. Returns whether st itself had a file. */
-static int go(ku_player *pl, lg_layout *l, int kind, const char *pane, ku_state st, int settle, uint32_t now) {
+ * (or settles). Every FINISHED chain ends (in NORMAL, ROLL_OVER, TOGGLE_ON or
+ * ON_NORMAL), within KU_STATES steps. Returns whether st itself had a file. */
+static int go(ku_player *pl, lg_layout *l, int kind, const char *pane, ku_state st, int do_settle, uint32_t now) {
 	int first = -1, steps;
 
 	for (steps = 0; steps < KU_STATES; ++steps) {
-		int bound = enter(pl, l, kind, pane, st, settle, now);
+		int bound = enter(pl, l, kind, pane, st, do_settle, now);
 
 		if (first < 0)
 			first = bound;
-		if (bound && !settle)
+		if (bound && !do_settle)
 			break;   // it plays: ku_tick gives its FINISHED
 		st = (ku_state) ku_next[ku_kinds[kind].machine][st][KU_IN_FINISHED];
 		if (st == KU_STATES)
@@ -260,13 +331,34 @@ static int go(ku_player *pl, lg_layout *l, int kind, const char *pane, ku_state 
 	return first;
 }
 
+/* An animation of pane's state runs on it. */
+static int pane_playing(const ku_player *pl, const lg_layout *l, const char *pane) {
+	int i;
+
+	for (i = 0; i < pl->n; ++i)
+		if (pl->run[i].tag == KU_TAG_PANE && pl->run[i].l == l && !strcmp(pl->run[i].only, pane))
+			return 1;
+	return 0;
+}
+
 int ku_pane_input(ku_player *pl, lg_layout *l, int kind, const char *pane, ku_input in, uint32_t now) {
-	ku_state to;
+	int to;
 
 	if (!l || kind < 0 || kind >= KU_KINDS || (int) in < 0 || in >= KU_INPUTS)
 		return -1;
-	to = (ku_state) ku_next[ku_kinds[kind].machine][ku_pane_state(pl, l, pane)][in];
-	return to == KU_STATES ? -1 : go(pl, l, kind, pane, to, 0, now);
+	to = ku_next[ku_kinds[kind].machine][ku_pane_state(pl, l, pane)][in];
+	if (to == KU_STATES)
+		return -1;
+	if (to & KU_KEEP) {
+		to &= ~KU_KEEP;
+		// Only the state changes: the animation playing goes on, and its end is the new state's FINISHED.
+		// With none playing (never, as the table is), the new state plays its own file.
+		if (pane_playing(pl, l, pane)) {
+			keep(pl, l, kind, pane, (ku_state) to, 1);
+			return 1;
+		}
+	}
+	return go(pl, l, kind, pane, (ku_state) to, 0, now);
 }
 
 int ku_pane_set(ku_player *pl, lg_layout *l, int kind, const char *pane, ku_state st, int settle, uint32_t now) {
@@ -312,6 +404,7 @@ void ku_tick(ku_player *pl, uint32_t now) {
 
 	for (i = 0; i < pl->n; ++i) {
 		float f = (float) (now - pl->run[i].t0) * KU_FRAMES_PER_MS;
+		float last = end_frame(pl->run[i].frames, pl->run[i].tag == KU_TAG_PANE);
 
 		if (f >= pl->run[i].frames) {
 			lg_layout *l = pl->run[i].l;
@@ -319,14 +412,16 @@ void ku_tick(ku_player *pl, uint32_t now) {
 			int tag = pl->run[i].tag;
 
 			snprintf(pane, sizeof(pane), "%s", pl->run[i].only);
-			lg_anim_frame(pl->run[i].a, (float) pl->run[i].frames);   // a finished one keeps its last values
+			lg_anim_frame(pl->run[i].a, last);   // a finished one keeps its last values
 			++pl->done;
 			drop(pl, i--);
 			// The next state's animation joins the list and is ticked below at frame 0.
 			if (tag == KU_TAG_PANE)
 				finished(pl, l, pane, now);
 		} else {
-			lg_anim_frame(pl->run[i].a, f);
+			// A pane state's never shows past frames-1 (the Menu's frames are whole: a one-frame file is its
+			// frame 0 until it ends).
+			lg_anim_frame(pl->run[i].a, f < last ? f : last);
 		}
 	}
 }

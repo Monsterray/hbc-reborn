@@ -320,8 +320,12 @@ static void run(frame *f, ku_cmd cmd, int held, int down) {
 			kbd_event(f, ku_act(ui, KBD_SHIFT));
 		break;
 	case KU_CMD_HOLD_SHIFT:
-		// Let go, or no longer on QWERTY (the symbols window, the phone pad): Shift goes off.
-		kbd_event(f, kbd_hold_shift(&ui->k, held && ui->k.board == KBD_QWERTY && ku_action_allowed(ui, KBD_SHIFT)));
+		// Let go, or no longer on QWERTY (the symbols window, the phone pad): Shift goes off. B going down turns
+		// it on even when it is lit already (the Menu's updateInput sends event 10 again).
+		held = held && ui->k.board == KBD_QWERTY && ku_action_allowed(ui, KBD_SHIFT);
+		if (held && down)
+			ku_qwerty_cause(ui, KBD_SHIFT, KU_CAUSE_B);
+		kbd_event(f, kbd_hold_shift(&ui->k, held));
 		break;
 	case KU_CMD_PREDICT:
 		kbd_event(f, ku_act(ui, KBD_PREDICT));
@@ -351,6 +355,8 @@ int ku_controls_run(kbdui *ui, const kbdui_input *in, int *ev) {
 	frame f = { ui, *ev, 0, 0 };
 	int i;
 
+	// What turned Shift or Caps on or off is this frame's: one no refresh took (nothing changed) is stale.
+	memset(ui->qwerty.cause, 0, sizeof(ui->qwerty.cause));
 	// The Menu's EditMemoState::updateInput: a dialog open takes the whole frame; the symbols window lets - delete
 	// first, then takes the rest.
 	if (ku_dialog(ui))

@@ -42,8 +42,16 @@ typedef enum {
 	KU_ST_FOCUS_OUT,     /* left: it shrinks back */
 	KU_ST_ROLL_OVER,     /* still pointed after Focus-IN: the one-frame *_Roll_over holds the pose */
 	KU_ST_PUSHED,        /* pressed */
-	KU_ST_TOGGLE_ON,     /* a toggle lit */
+	KU_ST_TOGGLE_ON,     /* a toggle lit (and, for Shift and Caps, pointed) */
 	KU_ST_TOGGLE_OFF,    /* a toggle going out */
+	/* Shift and Caps only (pctype's ShiftCapsAnmPane, its animations 8 to 11). */
+	KU_ST_ON_FOCUS_IN,   /* lit, pointed: it grows (toggleON_Focus-IN) */
+	KU_ST_ON_FOCUS_OUT,  /* lit, left: it shrinks back (toggleON_Focus-OUT) */
+	KU_ST_ON_NORMAL,     /* lit at rest (normal_toggle-ON) */
+	KU_ST_ON_PUSHED,     /* pressed off while pointed (toggleON_Pushed) */
+	/* Turned off while ON_FOCUS_OUT plays: that animation goes on and ends at
+	 * rest (the Menu's state 9 with its lit flag cleared). */
+	KU_ST_ON_FOCUS_OUT_OFF,
 	KU_STATES
 } ku_state;
 
@@ -55,26 +63,38 @@ typedef enum {
 	KU_IN_POINT_OUT,     /* PE_2: the focus leaves it */
 	KU_IN_FINISHED,      /* PE_4: its state's animation has ended */
 	KU_IN_CLOSE,         /* OK or Cancel: LayoutByNW4R::cancelStateFocusIn (tiToolBar.cpp:162-193) */
+	/* Shift and Caps (pctype::LayoutByNW4R, 4.3U): */
+	KU_IN_ON,            /* event 10: turned on (its key, B going down: onKey, updateInput) */
+	KU_IN_OFF,           /* event 11: turned off by its own key (onKey) */
+	KU_IN_RELEASE,       /* event 5: turned off by anything else (a letter used Shift up, B let go: refreshState) */
 	KU_INPUTS
 } ku_input;
 
 /* How a kind answers the inputs: the Menu's NormalButtonAnmPane and
- * ToggleButtonAnmPane (tiToolBar.cpp:275-373). */
+ * ToggleButtonAnmPane (tiToolBar.cpp:275-373), and pctype's
+ * ShiftCapsAnmPane (4.3U 0x81415f58). */
 typedef enum {
 	KU_M_BUTTON,
 	KU_M_TOGGLE,
+	KU_M_SHIFT_CAPS,
 	KU_MACHINES
 } ku_machine;
 
 /* The transition table (ku_anim.c): the state an input takes a pane to in
  * each state, KU_STATES for none. A state with nothing to play for the pane
- * counts as finished at once. */
+ * counts as finished at once. A cell with KU_KEEP changes the state and lets
+ * the animation playing go on (the Menu changing a flag, not the animation). */
+#define KU_KEEP 0x80
 extern const uint8_t ku_next[KU_MACHINES][KU_STATES][KU_INPUTS];
+/* A toggle in state st shows it lit (Pushed ends lit; ON_PUSHED and
+ * ON_FOCUS_OUT_OFF are already off). */
+int ku_state_lit(ku_state st);
 
 /* The kinds of pane, each a row of ku_kinds. */
 enum {
 	KU_K_QWERTY_KEY,     /* P_key_00..49 */
-	KU_K_QWERTY_FN,      /* P_key_DELETE, _LF, _SHIFT, _CAPS, _SPACE, W_USEU_* */
+	KU_K_QWERTY_FN,      /* P_key_DELETE, _LF, _SPACE, W_USEU_* */
+	KU_K_QWERTY_TOGGLE,  /* P_key_SHIFT, P_key_CAPS */
 	KU_K_PHONE_KEY,      /* W_CPkey_00..11, _DELETE, _LF */
 	KU_K_PHONE_FN,       /* W_prdcModeBT_EU, W_othersBT_EU */
 	KU_K_PHONE_TAB,      /* W_ChngTag_00..03 */
@@ -141,10 +161,13 @@ const char *ku_state_file(int kind, ku_state st);
  * runs on the same pane; frame 0 shows at once. entry: another pane's
  * entries played on it. 1 if the file had something for the pane. */
 int ku_play(ku_player *pl, lg_layout *l, const char *file, const char *only, const char *entry, uint32_t now);
-/* The file's last frame put on pane (or its family's entries), for good. */
+/* The file's end (frame `frames`) put on pane (or its family's entries), for
+ * good. */
 int ku_settle(ku_player *pl, lg_layout *l, const char *file, const char *pane, const char *family);
 /* Every running animation to the clock's frame; finished ones drop, and a
- * pane's ends is its KU_IN_FINISHED. */
+ * pane's ends is its KU_IN_FINISHED. A pane state's animation shows frames 0
+ * to frames-1 and keeps frames-1 (the Menu's AnmPane::calc, 4.3U 0x814371bc);
+ * any other keeps frame `frames`. */
 void ku_tick(ku_player *pl, uint32_t now);
 /* Every animation stops and every pane is at rest (NORMAL). */
 void ku_stop_all(ku_player *pl);
@@ -158,7 +181,7 @@ int ku_running(const ku_player *pl, int tag);
  * state's file had something for the pane, 0 if not. */
 int ku_pane_input(ku_player *pl, lg_layout *l, int kind, const char *pane, ku_input in, uint32_t now);
 /* Puts the pane in state st whatever it was (the Menu's changeAnimation):
- * plays its file, or with settle shows its last frame at once (a rest pose,
+ * plays its file, or with settle shows its last frame (frames-1) at once (a rest pose,
  * a lit toggle as a board appears), which then counts as finished. Returns
  * as ku_pane_input. */
 int ku_pane_set(ku_player *pl, lg_layout *l, int kind, const char *pane, ku_state st, int settle, uint32_t now);
@@ -457,6 +480,11 @@ struct kbdui {
 		int tab_last;            /* the lit tab whose pose was settled, -1 for none */
 	} phone;
 	struct {
+		/* KU_CAUSE_* bits for Shift [0] and Caps [1] since the last QWERTY
+		 * refresh (ku_qwerty_cause), cleared by it and at each frame's start. */
+		uint8_t cause[2];
+	} qwerty;
+	struct {
 		/* The Menu's UITextArea: the first candidate at rest (mnBaseIdx), the
 		 * scroll's offset in the area's units (mfXOffset, 0 at rest), and the
 		 * line laid out from them. */
@@ -548,9 +576,15 @@ void ku_hide_all(lg_layout *l, const char *const *names, int count);
 
 /* What the US Wii writes on the symbols button (recording 2026-11-27). */
 #define KU_LABEL_OTHERS "More"
-/* Shift and Caps while lit, and the lit tab before the files' toggle poses:
- * green as the Wii's (a guess from the reference frames, 2026-11-23). */
-#define KU_LIT_TINT 0x9CE0B8FFu
+
+/* ku_qwerty.c: why Shift or Caps changed (a ku_qwerty_cause bit): its own key
+ * was pressed (the Menu's event 11 when that turns it off), or B went down
+ * (event 10 even when Shift is lit already). Anything else that turns one off
+ * is the quiet event 5. */
+enum { KU_CAUSE_KEY = 1, KU_CAUSE_B = 2 };
+/* Notes cause for action a (KBD_SHIFT or KBD_CAPS; others are ignored): the
+ * next QWERTY refresh plays the toggle's animation by it. */
+void ku_qwerty_cause(kbdui *ui, int a, int cause);
 
 /* ku_focus.c */
 /* Adds the button `name` of part's layout, unless another part is modal or

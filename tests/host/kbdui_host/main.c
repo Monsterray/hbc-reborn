@@ -304,9 +304,10 @@ static int opt_report(const kbdui_options *o) {
 
 int main(int argc, char **argv) {
 	static const char *const states[KU_STATES] = { "normal", "focus_in", "focus_out", "roll_over", "pushed",
-		"toggle_on", "toggle_off" };
-	static const char *const inputs[KU_INPUTS] = { "press", "in", "out", "finished", "close" };
-	static const char *const machines[KU_MACHINES] = { "button", "toggle" };
+		"toggle_on", "toggle_off", "on_focus_in", "on_focus_out", "on_normal", "on_pushed", "on_focus_out_off" };
+	static const char *const inputs[KU_INPUTS] = { "press", "in", "out", "finished", "close", "on", "off",
+		"release" };
+	static const char *const machines[KU_MACHINES] = { "button", "toggle", "shift_caps" };
 	kbdui_art art;
 	kbd_learned learned;
 	kbd_dict empty;                    // a word list with no words: "has one" for the dialog
@@ -389,7 +390,8 @@ int main(int argc, char **argv) {
 	}
 	if (!strcmp(argv[1], "seq") && argc >= 3) {
 		// seq KIND INPUT...: the states ku_next takes a pane of the kind through from NORMAL, one an input
-		// (as if every state had its file: a FINISHED comes only as an input)
+		// (as if every state had its file: a FINISHED comes only as an input). A KU_KEEP cell (only the state
+		// changes, the animation goes on) prints its state with a "+" before it.
 		int k, st = KU_ST_NORMAL;
 
 		for (k = 0; k < KU_KINDS && strcmp(ku_kinds[k].name, argv[2]); ++k)
@@ -405,8 +407,9 @@ int main(int argc, char **argv) {
 				return 2;
 			to = ku_next[ku_kinds[k].machine][st][in];
 			if (to != KU_STATES)
-				st = to;
-			printf("%s%s", i > 3 ? " " : "", to == KU_STATES ? "-" : states[st]);
+				st = to & ~KU_KEEP;
+			printf("%s%s%s", i > 3 ? " " : "", to != KU_STATES && (to & KU_KEEP) ? "+" : "",
+				   to == KU_STATES ? "-" : states[st]);
 		}
 		printf("\n");
 		return 0;

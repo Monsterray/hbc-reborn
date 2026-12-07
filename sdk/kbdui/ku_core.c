@@ -274,6 +274,7 @@ int ku_press_button(kbdui *ui, int i, int back) {
 	case KU_PRESS_DICT:
 		return ku_dict_pick(ui, b->arg);
 	default:
+		ku_qwerty_cause(ui, b->arg, KU_CAUSE_KEY);   // Shift's or Caps's own key: its OFF is the Menu's event 11
 		return ku_act(ui, (kbd_action) b->arg);
 	}
 }

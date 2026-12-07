@@ -11,16 +11,48 @@
 
 #define P KBDUI_PART_QWERTY
 
-/* The board's own buttons: what they do, in the order they are added. */
+#define FN KU_K_QWERTY_FN
+#define TOGGLE KU_K_QWERTY_TOGGLE
+
+/* The board's own buttons: what they do and their kind, in the order they are added. */
 static const struct {
 	const char *pane;
 	kbd_action act;
+	int kind;
 } own[] = {
-	{ "P_key_DELETE", KBD_BACKSPACE }, { "P_key_LF", KBD_ENTER }, { "P_key_SHIFT", KBD_SHIFT },
-	{ "P_key_CAPS", KBD_CAPS }, { "P_key_SPACE", KBD_SPACE },
-	{ "W_USEU_Chng_sign", KBD_TO_SYMBOLS },    // "More": the symbols window
-	{ "W_USEU_prdc_lang", KBD_LANGUAGE },      // "Eng": the dictionary dialog (prediction on or off is 2 and the strip's button)
+	{ "P_key_DELETE", KBD_BACKSPACE, FN }, { "P_key_LF", KBD_ENTER, FN }, { "P_key_SHIFT", KBD_SHIFT, TOGGLE },
+	{ "P_key_CAPS", KBD_CAPS, TOGGLE }, { "P_key_SPACE", KBD_SPACE, FN },
+	{ "W_USEU_Chng_sign", KBD_TO_SYMBOLS, FN },    // "More": the symbols window
+	{ "W_USEU_prdc_lang", KBD_LANGUAGE, FN },      // "Eng": the dictionary dialog (prediction on or off is 2 and the strip's button)
 };
+
+/* Shift [0] and Caps [1]: their panes. */
+static const char *const toggles[2] = { "P_key_SHIFT", "P_key_CAPS" };
+
+void ku_qwerty_cause(kbdui *ui, int a, int cause) {
+	if (a == KBD_SHIFT || a == KBD_CAPS)
+		ui->qwerty.cause[a == KBD_CAPS] |= (uint8_t) cause;
+}
+
+/* Shift or Caps (t: 0, 1) shows whether it is on by its own animations (the
+ * Menu's onKey, updateInput and refreshState, 4.3U 0x8141342c, 0x81414efc,
+ * 0x81415618): a new board settles it lit at rest; else turned on (or on
+ * again by B going down) it gets ON, turned off by its own key OFF, by
+ * anything else RELEASE (a letter used Shift up, B let go, kbdui's +). */
+static void light(kbdui *ui, lg_layout *l, int fresh, int t, int on) {
+	const char *pane = toggles[t];
+	int lit = ku_state_lit(ku_pane_state(&ui->pl, l, pane)), cause = ui->qwerty.cause[t];
+
+	ui->qwerty.cause[t] = 0;
+	if (fresh) {
+		if (on)
+			ku_pane_set(&ui->pl, l, TOGGLE, pane, KU_ST_ON_NORMAL, 1, ui->now);
+	} else if (on && (!lit || (cause & KU_CAUSE_B))) {
+		ku_pane_input(&ui->pl, l, TOGGLE, pane, KU_IN_ON, ui->now);
+	} else if (!on && lit) {
+		ku_pane_input(&ui->pl, l, TOGGLE, pane, cause & KU_CAUSE_KEY ? KU_IN_OFF : KU_IN_RELEASE, ui->now);
+	}
+}
 
 /* What the layout carries for other languages: the Japanese mode keys and
  * grid, the Korean mode select, kana conversion, the hit panes' group (they
@@ -46,7 +78,7 @@ static void rest(kbdui *ui, lg_layout *l, int keys) {
 		ku_pane_set(&ui->pl, l, KU_K_QWERTY_KEY, nm, KU_ST_NORMAL, 1, ui->now);
 	}
 	for (i = 0; i < (int) (sizeof(own) / sizeof(own[0])); ++i)
-		ku_pane_set(&ui->pl, l, KU_K_QWERTY_FN, own[i].pane, KU_ST_NORMAL, 1, ui->now);
+		ku_pane_set(&ui->pl, l, own[i].kind, own[i].pane, KU_ST_NORMAL, 1, ui->now);
 }
 
 static void sync(kbdui *ui, int fresh) {
@@ -77,15 +109,13 @@ static void sync(kbdui *ui, int fresh) {
 	lg_text(l, "T_USEU_Chng_sign", KU_LABEL_OTHERS);
 	lg_text(l, "T_USEU_prdc_lang", ku_lang_label(ui));
 	lg_hide(l, ui->k.predict ? "P_prdc_OFF" : "P_prdc_ON", 1);
-	if (kbd_layer(&ui->k) & KBD_LAYER_SHIFT)
-		lg_tint(l, "P_key_SHIFT", KU_LIT_TINT);
-	if (ui->k.caps)
-		lg_tint(l, "P_key_CAPS", KU_LIT_TINT);
+	light(ui, l, fresh, 0, (kbd_layer(&ui->k) & KBD_LAYER_SHIFT) != 0);
+	light(ui, l, fresh, 1, ui->k.caps != 0);
 	// A button whose action the field does not allow is not there (More without the symbols, Eng without
 	// prediction).
 	for (i = 0; i < (int) (sizeof(own) / sizeof(own[0])); ++i)
 		if (ku_action_allowed(ui, own[i].act))
-			ku_button_add(ui, P, own[i].pane, KU_K_QWERTY_FN, KU_PRESS_ACTION, own[i].act);
+			ku_button_add(ui, P, own[i].pane, own[i].kind, KU_PRESS_ACTION, own[i].act);
 		else
 			lg_hide(l, own[i].pane, 1);
 }
