@@ -538,13 +538,16 @@ void view_plot (view *v, u32 alpha, u32 *down, u32 *held, u32 *up) {
 // The pulse a pointer coming to a button gives: the motor on for RUMBLE_TIME
 // frames, then none for RUMBLE_DELAY more (view_plot turns it off and counts
 // them down). Not while the last one runs or rests, nor when the console's
-// rumble setting is off. True when it started one.
+// rumble setting is off. True when a motor started (controls_rumble: a
+// remote, or a GameCube controller with HOME's GameCube rumble on); with none
+// to start nothing is counted and no rest follows.
 bool view_rumble (void) {
 	if (!rumble_enabled || (rumble_timeout != -RUMBLE_DELAY))
 		return false;
 
+	if (!controls_rumble(1))
+		return false;
 	rumble_timeout = RUMBLE_TIME;
-	controls_rumble(1);
 	return true;
 }
 

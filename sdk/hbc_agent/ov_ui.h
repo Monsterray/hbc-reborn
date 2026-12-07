@@ -72,6 +72,8 @@ typedef struct {
 	char auto_off[12];    /* "5 min", "Never" */
 	bool rumble_all;
 	bool sideways;        /* Sideways remote: the D-pad turns with the remote */
+	bool gc_rumble;       /* GameCube rumble: the app rumbles GameCube controllers too */
+	bool can_gc_rumble;   /* the app has that setting (cfg.gc_rumble_setting) */
 	bool searching;      /* Connect remote in progress */
 	bool reconnecting;    /* Reconnect: remotes take players 1-4 in the order they join */
 	bool can_reconnect;   /* libogc 3 only (WPAD_Search) */
@@ -124,7 +126,8 @@ enum {
 	OVA_SYNC_CLOCK,       /* DEV: set the Wii's clock from NTP */
 	OVA_INFO,             /* DEV > Info: a page opened (arg); gather them all */
 	OVA_RECONNECT,        /* arg: 1 start, 0 done */
-	OVA_SIDEWAYS          /* arg: 1 on, 0 off */
+	OVA_SIDEWAYS,         /* arg: 1 on, 0 off */
+	OVA_GC_RUMBLE         /* arg: 1 on, 0 off */
 };
 
 typedef void (*ov_act_fn)(int action, int arg, void *user);

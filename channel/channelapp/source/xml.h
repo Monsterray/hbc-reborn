@@ -44,6 +44,9 @@ typedef struct {
 	int new_badges;
 	// HOME > Controller settings > Sideways remote, kept here (home.c).
 	int sideways_remotes;
+	// HOME > Controller settings > GameCube rumble, kept here too: off, as
+	// before it existed (controls_rumble).
+	int gc_rumble;
 	// A hung network cleanup reloads the channel (netrecovery.h) instead of
 	// leaving the network off: developers only, `hbc.py net-hang`, no menu.
 	int net_hang_reload;

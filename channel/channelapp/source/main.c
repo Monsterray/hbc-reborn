@@ -1022,6 +1022,7 @@ void main_real(void) {
 	theme_deinit();
 
 	settings.sideways_remotes = hbc_agent_sideways_remotes();
+	settings.gc_rumble = hbc_agent_gc_rumble();
 	settings_save();
 
 	if (network_reload) {

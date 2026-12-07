@@ -261,6 +261,11 @@ typedef struct {
 	/* Start with HOME's Controller settings > Sideways remote on (see
 	   hbc_agent_remote_buttons()). */
 	bool sideways_remotes;
+	/* Show HOME's Controller settings > GameCube rumble, for an app that
+	   rumbles a GameCube controller where it rumbles a remote and asks
+	   hbc_agent_gc_rumble() first (HBC does). gc_rumble starts it on. */
+	bool gc_rumble_setting;
+	bool gc_rumble;
 	/* Exit's choices, HBC_AGENT_EXIT_*. hide_exit_choices is a mask of
 	   (1 << choice) to leave out. on_exit_choice, if set, runs in the app's
 	   thread once the overlay has closed; returning true means the app took
@@ -532,6 +537,18 @@ u32 hbc_agent_remote_buttons(int chan, u32 buttons);
 bool hbc_agent_sideways_remotes(void);
 /* Whether remote chan's D-pad is being turned now (HBC shows it). */
 bool hbc_agent_remote_sideways(int chan);
+
+/* Whether Controller settings let remote chan rumble: Rumble, all and the
+ * remote's own WiiMote > Rumble turn it off for the session, and the agent
+ * then stops its motor whenever the app starts it. Ask before starting a
+ * motor to know whether one will run. */
+bool hbc_agent_remote_rumble(int chan);
+/* Controller settings > GameCube rumble (shown only with
+ * cfg.gc_rumble_setting; off unless cfg.gc_rumble): whether the app should
+ * rumble a GameCube controller where it rumbles a remote. The agent never
+ * runs a GameCube controller's motor itself. Lasts until the app exits; read
+ * it to keep it longer. False when cfg.gc_rumble_setting is not set. */
+bool hbc_agent_gc_rumble(void);
 
 #ifdef __cplusplus
 }

@@ -4,6 +4,7 @@
 
 #include <ogcsys.h>
 #include <ogc/lwp_watchdog.h>
+#include <ogc/si.h>
 
 #include "../config.h"
 
@@ -18,6 +19,13 @@ static s32 pointer_owner = -1;
 WPADData *wpads[WPAD_MAX_WIIMOTES];
 
 static int rumbling = 0;
+
+// GameCube controllers for HBC's pulse (controls_rumble): the ports PAD_ScanPads
+// last found, the one that last pressed a button (-1: none yet), and the one
+// whose motor runs (-1: none).
+static u32 gc_connected;
+static s32 gc_owner = -1;
+static s32 gc_rumbling = -1;
 
 #define QUEUED_MAX 64
 static u32 queued[QUEUED_MAX];
@@ -53,6 +61,8 @@ void controls_init (void) {
 }
 
 void controls_deinit (void) {
+	// No motor left running into the app, the System Menu or the shutdown.
+	controls_rumble (0);
 	keyboard_shutdown ();
 	if(!usbstart_remotes_off ())	// never started: its BTE shutdown asks USB
 		WPAD_Shutdown ();
@@ -130,12 +140,16 @@ void controls_scan (u32 *down, u32 *held, u32 *up) {
 	int i;
 	s32 last_owner;
 
-	PAD_ScanPads ();
+	gc_connected = PAD_ScanPads ();
 
 	// Every GameCube port, as the HOME overlay reads them.
 	bd = bh = bu = 0;
 	for(i=0;i<PAD_CHANMAX;i++) {
-		bd |= PAD_ButtonsDown (i);
+		u32 d = PAD_ButtonsDown (i);
+
+		if (d)
+			gc_owner = i;
+		bd |= d;
 		bh |= PAD_ButtonsHeld (i);
 		bu |= PAD_ButtonsUp (i);
 	}
@@ -208,8 +222,10 @@ void controls_scan (u32 *down, u32 *held, u32 *up) {
 
 	if(last_owner >= 0 && last_owner != pointer_owner && rumbling) {
 		WPAD_Rumble (last_owner, 0);
-		if(pointer_owner >= 0)
+		if(pointer_owner >= 0 && hbc_agent_remote_rumble(pointer_owner))
 			WPAD_Rumble(pointer_owner, 1);
+		else
+			rumbling = 0;
 	}
 
 	if (down)
@@ -247,10 +263,55 @@ bool controls_ir (s32 *x, s32 *y, f32 *roll) {
 	}
 }
 
-void controls_rumble(int rumble) {
-	if(pointer_owner >= 0)
-		WPAD_Rumble(pointer_owner, rumble);
-	rumbling = rumble;
+// Whether GameCube port chan has a controller with a motor: found by the last
+// scan, and not a WaveBird (SI_GetType answers from its cache, at once).
+static bool gc_motor(s32 chan) {
+	u32 type;
+
+	if (chan < 0 || !(gc_connected & (1 << chan)))
+		return false;
+	type = SI_GetType(chan);
+	return (type & SI_TYPE_MASK) == SI_TYPE_GC && !(type & SI_GC_NOMOTOR);
+}
+
+static void gc_motor_stop(void) {
+	if (gc_rumbling >= 0) {
+		PAD_ControlMotor(gc_rumbling, PAD_MOTOR_STOP_HARD);
+		gc_rumbling = -1;
+	}
+}
+
+bool controls_rumble(int rumble) {
+	bool started = false;
+
+	if (!rumble) {
+		if(pointer_owner >= 0)
+			WPAD_Rumble(pointer_owner, 0);
+		rumbling = 0;
+		gc_motor_stop();
+		return false;
+	}
+
+	// The remote pointing at the screen, unless HOME > Controller settings
+	// turned its rumble off (the agent would stop the motor at once).
+	if (pointer_owner >= 0 && hbc_agent_remote_rumble(pointer_owner) &&
+		WPAD_Rumble(pointer_owner, 1) == WPAD_ERR_NONE) {
+		rumbling = 1;
+		started = true;
+	}
+
+	// The GameCube controller last used, with Controller settings >
+	// GameCube rumble on: the one in the user's hands, not every one plugged
+	// in (a second player's, or one lying on the floor).
+	if (hbc_agent_gc_rumble() && gc_motor(gc_owner)) {
+		if (gc_rumbling != gc_owner)
+			gc_motor_stop();
+		PAD_ControlMotor(gc_owner, PAD_MOTOR_RUMBLE);
+		gc_rumbling = gc_owner;
+		started = true;
+	}
+
+	return started;
 }
 
 static s32 wpad_sticky(int chan) {

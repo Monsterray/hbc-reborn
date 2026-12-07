@@ -38,6 +38,8 @@ class OverlayUITest(unittest.TestCase):
         self.assertIn("act 6 0", out)                 # Shot
         self.assertIn("act 31 1", out)                # Reconnect started
         self.assertIn("act 31 0", out)                # and Done
+        self.assertRegex(out, r"(?m)^12c-gc-rumble: .* focus 191 ")  # GameCube rumble, the last row
+        self.assertIn("act 33 1", out)                # turned on
         self.assertIn("hover 104", out)               # the pointer over WiiMote
         self.assertEqual(menu("16-pointer-press"), 3)  # A with it opened WiiMote
         self.assertIn("closed after HOME: yes", out)

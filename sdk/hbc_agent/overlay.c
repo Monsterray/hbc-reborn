@@ -276,9 +276,20 @@ static struct {
 	int sensor_above;       // -1: the Wii's own setting
 	int auto_off;           // index into auto_off_s
 	int sideways;           // -1: cfg.sideways_remotes
+	int gc_rumble;          // -1: cfg.gc_rumble
 	bool finding[4];
 	wiimote *applied[4];    // handles the settings were last applied to
-} ses = { .sensor_above = -1, .auto_off = 1, .sideways = -1 };
+} ses = { .sensor_above = -1, .auto_off = 1, .sideways = -1, .gc_rumble = -1 };
+
+bool hbc_agent_remote_rumble(int chan) {
+	return chan >= 0 && chan < 4 && !ses.rumble_all_off && !ses.rumble_off[chan];
+}
+
+bool hbc_agent_gc_rumble(void) {
+	const hbc_agent_config *cfg = agent_cfg();
+
+	return cfg->gc_rumble_setting && (ses.gc_rumble < 0 ? cfg->gc_rumble : ses.gc_rumble);
+}
 
 // Sideways remote: one state per remote, shared by the overlay and the app's
 // menus, so both agree which way a remote is held.
@@ -1272,6 +1283,8 @@ static void poll(ov_run *r) {
 	snprintf(e->auto_off, sizeof(e->auto_off), "%s", auto_off_names[ses.auto_off]);
 	e->rumble_all = !ses.rumble_all_off;
 	e->sideways = hbc_agent_sideways_remotes();
+	e->can_gc_rumble = cfg->gc_rumble_setting;
+	e->gc_rumble = hbc_agent_gc_rumble();
 	snprintf(e->slot[0], sizeof(e->slot[0]), "%s", agent_slot_label(0));
 	snprintf(e->slot[1], sizeof(e->slot[1]), "%s", agent_slot_label(1));
 	for (chan = 0; chan < 2; ++chan) {
@@ -1535,6 +1548,9 @@ static void act(int action, int arg, void *user) {
 		break;
 	case OVA_SIDEWAYS:
 		ses.sideways = arg;
+		break;
+	case OVA_GC_RUMBLE:
+		ses.gc_rumble = arg;
 		break;
 	}
 }

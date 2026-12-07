@@ -132,6 +132,8 @@ include to get only the crash block and kept-log layouts, as HBC itself does.
 | `u32 hbc_agent_remote_buttons(int chan, u32 buttons)` | Passes a remote's buttons (down, held or up) through the sideways turn. The remote's data format needs the accelerometer (`WPAD_FMT_BTNS_ACC` or `_ACC_IR`). |
 | `bool hbc_agent_sideways_remotes(void)` | Whether the setting is on; read it to keep it longer than the session. |
 | `bool hbc_agent_remote_sideways(int chan)` | Whether remote `chan`'s D-pad is being turned now (HBC shows it). |
+| `bool hbc_agent_remote_rumble(int chan)` | Whether Controller settings let remote `chan` rumble (Rumble, all and WiiMote > Rumble); when not, the agent stops its motor whenever the app starts it. |
+| `bool hbc_agent_gc_rumble(void)` | Controller settings > GameCube rumble: whether to rumble a GameCube controller where the app rumbles a remote. False without `gc_rumble_setting`. |
 
 ### hbc_agent_config
 
@@ -151,6 +153,7 @@ Leave any field 0 (or NULL, false) for its default.
 | `bool no_network` | For a host with its own network server, such as HBC: no listener thread and no network start-up. DEV then leaves out the `hbc.py` connection and Log to PC switches. Hand HBCK and HBCP requests to `hbc_agent_handle()` to keep `hbc.py key` and `screen` working. |
 | `bool gc_pads` | Also reads GameCube controllers in the overlay (START closes it, as HOME does). Set it only if the app called `PAD_Init()`. |
 | `bool sideways_remotes` | Starts with Controller settings > Sideways remote on. |
+| `bool gc_rumble_setting`, `gc_rumble` | Shows Controller settings > GameCube rumble, for an app that rumbles GameCube controllers when `hbc_agent_gc_rumble()` says so; `gc_rumble` starts it on. |
 | `unsigned hide_exit_choices` | A mask of `(1 << choice)` for Exit choices (`HBC_AGENT_EXIT_*`) to leave out. |
 | `bool (*on_exit_choice)(int choice, void *user)` | Runs in the app's thread once the overlay has closed. Returning true means the app took care of it (for example through its own shutdown); false lets the agent do it. |
 | `void (*on_frame)(void *user)` | Runs once per overlay frame in the app's thread, for work the app's loop would do each frame (HBC keeps its network server accepting). Keep it short. |
@@ -389,7 +392,7 @@ it. The overlay always follows it; an app's own menus can too, by calling
 `hbc_agent_remotes_scanned()` after `WPAD_ScanPads()` and passing a remote's
 buttons through `hbc_agent_remote_buttons(chan, buttons)`, as HBC's app list
 does, with a data format that includes the accelerometer. Classic and
-GameCube controllers are never turned. HBC keeps this one setting in its
+GameCube controllers are never turned. HBC keeps this setting in its
 settings.xml.
 
 ### Controller settings
@@ -401,6 +404,16 @@ new order. Reconnect works like the Wii Menu's: every remote disconnects, then
 each one you press 1 and 2 on (any button, for a paired one) becomes the next
 player, 1 to 4; Done, a fourth remote, or closing the overlay ends it (libogc
 3 builds only).
+
+Rumble, all and a remote's WiiMote > Rumble turn its rumble off: the agent
+stops its motor whenever the app starts it. An app that counts or times its
+own pulses asks `hbc_agent_remote_rumble(chan)` first, as HBC does.
+
+GameCube rumble is shown only for an app that sets `gc_rumble_setting`: one
+that rumbles a GameCube controller where it rumbles a remote, after asking
+`hbc_agent_gc_rumble()` (the agent never runs a GameCube motor itself). HBC
+does: on, its pulse also rumbles the GameCube controller that last pressed a
+button, and it keeps the setting in its settings.xml, as Sideways remote.
 
 While open, the overlay borrows three framebuffers, about 1.8 MB at 640x480
 (none with `hbc_agent_home_fb()`).
@@ -465,8 +478,8 @@ installs nothing, and changes no settings and no NAND files of its own.
   runs alone.
 - On libogc2 and libogc 1.x, the overlay's Connect asks for the Wii's SYNC
   button, and Reconnect in player order is libogc 3 only.
-- The overlay's Controller settings are for the session only (the sideways
-  setting aside, which HBC keeps in its settings.xml).
+- The overlay's Controller settings are for the session only (Sideways
+  remote and GameCube rumble aside, which HBC keeps in its settings.xml).
 
 ## Licence
 

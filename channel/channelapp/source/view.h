@@ -37,9 +37,11 @@ void view_free (view *v);
 
 void view_plot (view *v, u32 alpha, u32 *down, u32 *held, u32 *up);
 bool view_back (const view *v, u32 up);
-// One short Wii Remote pulse, as the pointer coming to a button gives (the
-// next view_plot calls end it): true when it started, false while the last
-// one runs or rests or when the console's rumble setting is off.
+// One short pulse, as the pointer coming to a button gives (the next
+// view_plot calls end it), on the pointing remote and, with HOME's GameCube
+// rumble on, the GameCube controller last used: true when a motor started;
+// false while the last one runs or rests, when the console's rumble setting
+// is off, or when no motor could start.
 bool view_rumble (void);
 // The console's rumble setting (SYSCONF's motor mode) as read at the start.
 bool view_rumble_enabled (void);

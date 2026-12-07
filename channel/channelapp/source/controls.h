@@ -30,7 +30,12 @@ void controls_deinit (void);
 
 void controls_scan (u32 *down, u32 *held, u32 *up);
 bool controls_ir (s32 *x, s32 *y, f32 *roll);
-void controls_rumble(int rumble);
+// 1 starts HBC's pulse: the remote pointing at the screen (unless HOME >
+// Controller settings turned its rumble off) and, with Controller settings >
+// GameCube rumble on, the GameCube controller that last pressed a button
+// (not a WaveBird, which has no motor). 0 stops both. True when a motor
+// started.
+bool controls_rumble(int rumble);
 s32 controls_sticky(void);
 void controls_set_ir_threshold(int on);
 

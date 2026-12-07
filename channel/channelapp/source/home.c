@@ -123,6 +123,7 @@ static bool save(void *user) {
 		return false;
 	}
 	settings.sideways_remotes = hbc_agent_sideways_remotes();
+	settings.gc_rumble = hbc_agent_gc_rumble();
 	if (!settings_changed()) {
 		hbc_agent_toast("Settings are already saved");
 		return true;
@@ -210,6 +211,11 @@ void home_init(void) {
 	// Controller settings > Sideways remote turns the app list's D-pad too
 	// (controls.c); HBC keeps it in settings.xml (main.c, save()).
 	cfg.sideways_remotes = settings.sideways_remotes;
+	// Controller settings > GameCube rumble: HBC's pulse also rumbles the
+	// GameCube controller last used (controls_rumble); off by default, kept
+	// in settings.xml like Sideways remote.
+	cfg.gc_rumble_setting = true;
+	cfg.gc_rumble = settings.gc_rumble;
 	// "Exit to The Homebrew Channel" from inside HBC would only restart it.
 	cfg.hide_exit_choices = 1 << HBC_AGENT_EXIT_HBC;
 	cfg.on_exit_choice = exit_choice;

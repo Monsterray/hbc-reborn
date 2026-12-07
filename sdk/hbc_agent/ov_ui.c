@@ -38,7 +38,7 @@ enum {
 	ID_FIND = 140, ID_MORE = 150, ID_SETTINGS = 160,
 	ID_RUMBLE = 170, ID_TEST, ID_CAL, ID_DISC, ID_VOL_MINUS, ID_VOL_PLUS, ID_SND_ADPCM, ID_SND_PCM, ID_SND_WAV,
 	ID_CONNECT = 180, ID_DISC_ALL, ID_BAR_BELOW, ID_BAR_ABOVE, ID_IR_MINUS, ID_IR_PLUS,
-	ID_OFF_MINUS, ID_OFF_PLUS, ID_RUMBLE_ALL, ID_RECONNECT, ID_SIDEWAYS,
+	ID_OFF_MINUS, ID_OFF_PLUS, ID_RUMBLE_ALL, ID_RECONNECT, ID_SIDEWAYS, ID_GC_RUMBLE,
 	ID_SLOT_ITEM = 200    // + slot * 16 + item
 };
 
@@ -440,6 +440,10 @@ static int build_wm(ov_ui *ui, const ov_ext *e) {
 		toggle(ui, ID_RUMBLE_ALL, y, "Rumble, all", e->rumble_all, 0);
 		y += BH + GAP;
 		toggle(ui, ID_SIDEWAYS, y, "Sideways remote", e->sideways, 0);
+		if (e->can_gc_rumble) {
+			y += BH + GAP;
+			toggle(ui, ID_GC_RUMBLE, y, "GameCube rumble", e->gc_rumble, 0);
+		}
 		return y + BH;
 	}
 }
@@ -855,6 +859,7 @@ static void press(ov_ui *ui, const ov_ext *e, ov_act_fn act, void *user) {
 	case ID_OFF_PLUS: act(OVA_AUTO_OFF, 1, user); break;
 	case ID_RUMBLE_ALL: act(OVA_RUMBLE_ALL, !e->rumble_all, user); break;
 	case ID_SIDEWAYS: act(OVA_SIDEWAYS, !e->sideways, user); break;
+	case ID_GC_RUMBLE: act(OVA_GC_RUMBLE, !e->gc_rumble, user); break;
 	}
 }
 
