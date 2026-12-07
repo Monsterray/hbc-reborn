@@ -53,24 +53,65 @@ size_t kbd_text_chars(const kbd_text *t) {
 	return count_chars(t->buf, t->len);
 }
 
+/* How many bytes of s[0..n) fit in what is left of the limits (*bytes, and
+ * *chars when limited): whole characters only, stopping at the first that
+ * does not fit. Takes what it keeps off the budgets; *full once one did not. */
+static size_t fit(const char *s, size_t n, size_t *bytes, size_t *chars, int limited, int *full) {
+	size_t at = 0;
+	uint32_t cp;
+	int k;
+
+	while (!*full && at < n && (k = kbd_utf8_get(s + at, n - at, &cp)) > 0) {
+		if ((size_t) k > *bytes || (limited && !*chars)) {
+			*full = 1;
+			break;
+		}
+		*bytes -= (size_t) k;
+		*chars -= limited;
+		at += (size_t) k;
+	}
+	return at;
+}
+
+/* The limit: the result held to cap - 1 bytes and max_chars characters. Every
+ * change of the text comes through here, so this is the one place the rule
+ * past the limit lives (kbd_text.refuse_past_limit). */
 int kbd_text_replace(kbd_text *t, size_t from, const char *s) {
-	size_t n = strlen(s), gone, chars;
+	size_t n = strlen(s), gone, bytes, chars, head, mid, tail;
+	int full = 0;
 
 	if (from > t->cursor || valid_prefix(s, n) != n ||
 			(t->digits && strspn(s, t->dot ? "0123456789." : "0123456789") != n))
 		return KBD_E_FORMAT;
 	gone = t->cursor - from;
-	if (t->len - gone + n > t->cap - 1)
-		return KBD_E_SPACE;
-	if (t->max_chars) {
-		chars = kbd_text_chars(t) - count_chars(t->buf + from, gone) + count_chars(s, n);
-		if (chars > t->max_chars)
+	// What the text would be: head [0, from), then s, then the tail [cursor, len). The Wii Menu puts all of
+	// it in and then cuts the text to its limit (inputform::Base's setLength, 4.3U 0x81426d9c and 0x81426e44):
+	// whatever goes past the limit falls off the end, at a character. Typed mid-text the new character stays
+	// and the last one goes; at the end the new one is the one cut, as if refused.
+	bytes = t->cap - 1;
+	chars = t->max_chars;
+	head = fit(t->buf, from, &bytes, &chars, t->max_chars != 0, &full);
+	mid = fit(s, n, &bytes, &chars, t->max_chars != 0, &full);
+	tail = fit(t->buf + t->cursor, t->len - t->cursor, &bytes, &chars, t->max_chars != 0, &full);
+	if (full) {
+		++t->limit_hits;
+		// kbdui's other rule, the option: a change that does not fit is refused whole.
+		if (t->refuse_past_limit)
+			return KBD_E_SPACE;
+		// Nothing would change (a character typed at the end of a full text): refused, as before.
+		if (head == from && !mid && !gone && tail == t->len - t->cursor)
 			return KBD_E_SPACE;
 	}
-	memmove(t->buf + from + n, t->buf + t->cursor, t->len - t->cursor + 1);
-	memcpy(t->buf + from, s, n);
-	t->len = t->len - gone + n;
-	t->cursor = from + n;
+	// The tail moves first: s may be longer than what it replaces and overwrite the tail's start. A head cut
+	// short (a text already past its limit) leaves nothing of s or the tail (fit stops at the first that does
+	// not fit): the text is its own start, cut in place.
+	if (head == from) {
+		memmove(t->buf + from + mid, t->buf + t->cursor, tail);
+		memcpy(t->buf + from, s, mid);
+	}
+	t->len = head + mid + tail;
+	t->buf[t->len] = 0;
+	t->cursor = head + mid;   // after what went in of s: the end when s was cut too
 	return KBD_OK;
 }
 

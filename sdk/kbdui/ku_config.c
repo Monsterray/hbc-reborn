@@ -65,6 +65,7 @@ int kbdui_options_effective(const kbdui_options *o, kbdui_options *out) {
 	e.wrap = !!e.wrap;
 	e.space_by_right = !!e.space_by_right;
 	e.repeat_typing = !!e.repeat_typing;
+	e.refuse_past_limit = !!e.refuse_past_limit;
 	e.secret = !!e.secret;
 	*out = e;
 	return KBDUI_OK;
@@ -107,6 +108,7 @@ int ku_config_of(const kbdui_options *o, ku_config *c) {
 	c->separators = e.separators;
 	c->space_by_right = e.space_by_right;
 	c->repeat_typing = e.repeat_typing;
+	c->refuse_past_limit = e.refuse_past_limit;
 	c->cancel = e.cancel;
 	c->rows = e.rows;
 	// No appear or disappear animations yet: the keyboard opens and closes at once, as the keyboard test

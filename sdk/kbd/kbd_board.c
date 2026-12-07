@@ -574,5 +574,6 @@ int kbd_pick(kbd *k, int i) {
 	if (kbd_text_replace(&k->text, from, k->cand[i].word) != KBD_OK)
 		return KBD_EV_NONE;
 	settle(k);
-	return kbd_type(k, ' ', 0);
+	kbd_type(k, ' ', 0);   /* the word went in (perhaps cut to the limit), whether the space fits or not */
+	return KBD_EV_CHANGED;
 }

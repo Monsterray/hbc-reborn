@@ -52,7 +52,7 @@ typedef struct {
 	kbd_words extra[KBD_EXTRA_MAX];
 	kbd_learned learned;
 	kbd_lexicon lx;
-	int keys, max, learn, multiline, digits, dot;
+	int keys, max, learn, multiline, digits, dot, refuse;
 	size_t cap, max_chars;
 	const char *save;
 } setup;
@@ -108,6 +108,8 @@ static int options(setup *s, int argc, char **argv, int i) {
 			s->digits = 1;
 		} else if (!strcmp(o, "--dot")) {
 			s->dot = 1;
+		} else if (!strcmp(o, "--refuse")) {   /* kbd_text.refuse_past_limit */
+			s->refuse = 1;
 		} else {
 			fprintf(stderr, "unknown option %s\n", o);
 			exit(2);
@@ -205,6 +207,7 @@ static int script(setup *s) {
 	k.text.max_chars = s->max_chars;
 	k.text.digits = s->digits;
 	k.text.dot = s->dot;
+	k.text.refuse_past_limit = s->refuse;
 	while (fgets(line, sizeof(line), stdin)) {
 		char cmd[32], arg[64];
 		unsigned long t = 0;
@@ -236,6 +239,9 @@ static int script(setup *s) {
 
 			kbd_key_label(&k, atoi(arg), lab, sizeof(lab));
 			printf("label %s page %d/%d\n", lab, k.page + 1, kbd_symbol_pages());
+			continue;
+		} else if (!strcmp(cmd, "hits")) {   /* kbd_text.limit_hits */
+			printf("hits %u\n", k.text.limit_hits);
 			continue;
 		} else if (!strcmp(cmd, "layer")) {   /* the QWERTY layer Shift, a held Shift and Caps select */
 			printf("layer %d\n", kbd_layer(&k));

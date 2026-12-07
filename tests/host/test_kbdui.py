@@ -25,8 +25,10 @@ Pushed; the pointer leaving stops them, coming back restarts the wait; host
 only, as hbc.py presses a button for one frame), and kbdui's own
 repeat_typing option (off in every preset; every key that types repeats, by
 the pointer or the D-pad's focus alone, but not Shift, OK or a phone letter
-key); the events an app plays its
-sounds and rumble by (kbdui_feedback_next); and the user's files (kbdui_user): the learned words
+key); a key typed into a full field (the Menu's rule: mid-text it goes in
+and the last character is cut, whole characters only; kbdui's own
+refuse_past_limit option refuses it; TYPE then REFUSED either way); the
+events an app plays its sounds and rumble by (kbdui_feedback_next); and the user's files (kbdui_user): the learned words
 and the memo, from an older shared file once, from a cut-off save's .part,
 and written only when they changed.
 
@@ -1189,16 +1191,57 @@ class KbduiTest(unittest.TestCase):
     def test_feedback_limit_is_type_then_refused(self):
         """The Wii Menu's field limit: the key that reaches it is TYPE alone, the key that would go past it TYPE then
         REFUSED 1 (SE 10, then SE 8: 4.3U inputform::LayoutByNW4R::onCommand), at the end and mid-text alike, under
-        either controls. The text keeps kbdui's rule: the key is refused (the Menu's keeps it mid-text and drops the
-        last character, an open decision in the README)."""
+        either controls and either limit rule (refuse_past_limit). Mid-text the Menu's rule keeps the key and drops
+        the last character; kbdui's other rule refuses the key."""
         for controls in (0, 1):
             tokens = [f"controls:{controls}", f"start:{TYPES['normal']}:3:ab", "wait:20", "fb", "a", "fb", "a", "fb"]
             self.assertEqual(self.fb(*tokens)[1:], [["type:0"], ["type:0", "refused:1"]], controls)
             self.assertEqual(self.run_kbd(self.small, *tokens)[-1]["text"], "abq", controls)
-        tokens = ["controls:1", f"start:{TYPES['normal']}:3:abc", "wait:20", "l", "fb", "a", "fb"]
-        self.assertEqual(self.fb(*tokens)[1:], [["type:0", "refused:1"]])
-        s = self.run_kbd(self.small, *tokens)
-        self.assertEqual((s[-1]["text"], s[-1]["cursor"]), ("abc", 2))
+        for refuse, text, cursor in ((0, "abq", 3), (1, "abc", 2)):
+            tokens = ["controls:1", f"opt:refuse={refuse}", f"start:{TYPES['normal']}:3:abc", "wait:20", "l", "fb",
+                      "a", "fb"]
+            self.assertEqual(self.fb(*tokens)[1:], [["type:0", "refused:1"]], refuse)
+            s = self.run_kbd(self.small, *tokens)
+            self.assertEqual((s[-1]["text"], s[-1]["cursor"]), (text, cursor), refuse)
+
+    # ---- the limit's rule (refuse_past_limit: 0 the Menu's, 1 kbdui's own) ----
+
+    def test_refuse_past_limit_is_off_in_every_preset(self):
+        """refuse_past_limit is kbdui's own: every preset keeps the Menu's rule (0), and a caller turns it on for
+        either base."""
+        for name, (_, o) in self.presets().items():
+            self.assertEqual(o["refuse"], 0, name)
+        for preset in ("big", "letter", "pin"):
+            words = self.host("options", PRESETS[preset], "refuse=1").split()
+            self.assertEqual(self.options_of(words[1:])["refuse"], 1, preset)
+
+    def test_limit_mid_text_the_menus_rule(self):
+        """The Menu's Console Nickname in Dolphin (the big box, limit 10): "dolphinabc", the caret left 5, a key
+        typed: it goes in, the caret after it, and the last character falls off ("dolphzinab" in the Menu; q here,
+        the small layouts' first key). The same key at the end then changes nothing. Each is TYPE then REFUSED."""
+        start = ["controls:1", f"start:{TYPES['big']}:10:dolphinabc", "wait:20", *["l"] * 5]
+        s = self.run_kbd(self.small, *start, "a")
+        self.assertEqual((s[-1]["text"], s[-1]["cursor"]), ("dolphqinab", 6))
+        self.assertEqual(self.fb(*start, "fb", "a", "fb")[1:], [["type:0", "refused:1"]])
+        end = [f"start:{TYPES['big']}:10:dolphinabc", "wait:20", "fb", "a", "fb"]
+        self.assertEqual(self.run_kbd(self.small, *end)[-1]["text"], "dolphinabc")
+        self.assertEqual(self.fb(*end)[1:], [["type:0", "refused:1"]])
+
+    def test_limit_mid_text_refused_with_the_option(self):
+        """refuse_past_limit 1: the same key mid-text is refused whole, the text and caret as they were; TYPE then
+        REFUSED as under the Menu's rule."""
+        start = ["controls:1", "opt:refuse=1", f"start:{TYPES['big']}:10:dolphinabc", "wait:20", *["l"] * 5]
+        s = self.run_kbd(self.small, *start, "a")
+        self.assertEqual((s[-1]["text"], s[-1]["cursor"]), ("dolphinabc", 5))
+        self.assertEqual(self.fb(*start, "fb", "a", "fb")[1:], [["type:0", "refused:1"]])
+
+    def test_limit_cut_keeps_whole_characters(self):
+        """The cut drops whole characters, never half of one's UTF-8: "aéé" (limit 3) with a key after the a gives
+        "aqé" (the caret after the q); at the end of "a→" (limit 2, the arrow 3 bytes) a key changes nothing."""
+        s = self.run_kbd(self.small, "controls:1", f"start:{TYPES['big']}:3:a%C3%A9%C3%A9", "wait:20", "l", "l", "a")
+        self.assertEqual((s[-1]["text"], s[-1]["cursor"]), ("aqé", 2))
+        s = self.run_kbd(self.small, f"start:{TYPES['big']}:2:a%E2%86%92", "wait:20", "a")
+        self.assertEqual((s[-1]["text"], s[-1]["cursor"]), ("a→", 4))
 
     def test_feedback_rumbles_only_for_the_pointer(self):
         """kbdui_feedback_rumbles: the pointer bringing the focus to a button rumbles (the Wii Menu's point-in); a

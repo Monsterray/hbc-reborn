@@ -7,9 +7,11 @@
  * then says what it asked for (ku_ask): the events come from what changed,
  * read in the light of the ask. A backspace that changed the text is DELETE,
  * one that changed nothing is REFUSED; a caret move that moved nothing is
- * CARET_EDGE; a key the text did not take is TYPE then REFUSED, as the
- * Menu's key past the limit; a phone tab is MODE even when it was lit. So the parts and sdk/kbd report nothing themselves, and every
- * way of doing a thing (a key, a toolbar button, the D-pad, B held) gives the
+ * CARET_EDGE; a key the text did not take, or one that went in mid-text
+ * and made the limit cut the text's end (sdk/kbd's limit_hits), is TYPE
+ * then REFUSED, as the Menu's key past the limit; a phone tab is MODE even
+ * when it was lit. So the parts and sdk/kbd report nothing themselves (kbd
+ * only counts its limit's hits), and every way of doing a thing (a key, a toolbar button, the D-pad, B held) gives the
  * same event. The focus (ku_set_focus), the start (OPEN) and the close (OK,
  * CANCEL) push theirs directly.
  */
@@ -145,6 +147,7 @@ void ku_snap_take(const kbdui *ui, ku_snap *s) {
 	s->text = hash(&k->text);
 	s->len = k->text.len;
 	s->cursor = k->text.cursor;
+	s->limit_hits = k->text.limit_hits;
 	s->board = k->board;
 	s->layer = kbd_layer(k);
 	s->mode = k->mode;
@@ -156,10 +159,12 @@ void ku_snap_take(const kbdui *ui, ku_snap *s) {
 
 void ku_feedback_after(kbdui *ui, const ku_snap *was, ku_ask ask) {
 	ku_snap now;
-	int typed;
+	int typed, limited;
 
 	ku_snap_take(ui, &now);
 	typed = now.text != was->text || now.len != was->len;
+	// The limit cut the text back (the Menu's rule) or refused the change (refuse_past_limit): sdk/kbd counts it.
+	limited = now.limit_hits != was->limit_hits;
 	// What was asked for first: it is what the user did; the rest follows from it.
 	if (typed) {
 		if (ask == KU_ASK_WORD)
@@ -170,14 +175,19 @@ void ku_feedback_after(kbdui *ui, const ku_snap *was, ku_ask ask) {
 			ku_feedback_push(ui, KBDUI_FB_TYPE, 0);   // a key, Right's space, Enter's line feed
 	} else if (ask == KU_ASK_INPUT) {
 		// The Menu plays a key's SE 10 before it inserts, then SE 8 when the text went past its limit and was cut
-		// back (inputform::LayoutByNW4R::onCommand, 4.3U 0x81426d9c): TYPE, then REFUSED.
+		// back (inputform::LayoutByNW4R::onCommand, 4.3U 0x81426d9c): TYPE, then REFUSED. The same for a key the
+		// text refused whole (refuse_past_limit, or the row limit's Enter).
 		ku_feedback_push(ui, KBDUI_FB_TYPE, 0);
-		ku_feedback_push(ui, KBDUI_FB_REFUSED, KBDUI_REFUSED_INPUT);
+		limited = 1;
 	} else if (ask == KU_ASK_DELETE) {
 		ku_feedback_push(ui, KBDUI_FB_REFUSED, KBDUI_REFUSED_DELETE);
 	} else if (ask == KU_ASK_CARET) {
 		ku_feedback_push(ui, now.cursor != was->cursor ? KBDUI_FB_CARET : KBDUI_FB_CARET_EDGE, 0);
 	}
+	// After the key's own event: typed mid-text the character went in and the end was cut (the Menu's SE 8 for the
+	// cut), at the end or under refuse_past_limit nothing changed. A candidate cut to the limit is WORD then this.
+	if (limited)
+		ku_feedback_push(ui, KBDUI_FB_REFUSED, KBDUI_REFUSED_INPUT);
 	// On QWERTY only (another board sets its own case: that is the board's change). A letter typed uses up a
 	// one-shot Shift: that is the key's, not a Shift of its own.
 	if (!typed && now.layer != was->layer && now.board == KBD_QWERTY && was->board == KBD_QWERTY)

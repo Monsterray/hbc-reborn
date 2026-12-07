@@ -170,7 +170,7 @@ repeat calls the same `onKey` as a press.
 | TYPE | 0 | a key that types: the text took a character (a symbol key's too), a space, a line feed, or a phone key's next letter; or it did not, and REFUSED follows | `SE_CHAR_INPUT` (10): `CHAR_INPUT` |
 | DELETE | 0 | a backspace deleted | `SE_CHAR_DELETE` (7): `CHAR_DELETE` |
 | REFUSED | `KBDUI_REFUSED_DELETE` (0) | a backspace with nothing before the caret | `SE_CHAR_DELETE_ERROR` (8): `CHAR_DELETE_ERROR` |
-| REFUSED | `KBDUI_REFUSED_INPUT` (1) | a key the text did not take: the limit, the row limit, a non-digit; always after that key's TYPE | SE 8 too: the Menu's key past the limit plays `SE_CHAR_INPUT` (10), then `SE_CHAR_DELETE_ERROR` (8) |
+| REFUSED | `KBDUI_REFUSED_INPUT` (1) | a key the text did not take (the limit, the row limit, a non-digit), or one that went in mid-text and made the limit cut the text's end ([Limits](#limits)); after that key's TYPE (WORD for a candidate) | SE 8 too: the Menu's key past the limit plays `SE_CHAR_INPUT` (10), then `SE_CHAR_DELETE_ERROR` (8) |
 | CARET | 0 | the caret moved | `SE_CHAR_CURSOR` (5): `CHAR_CURSOR` |
 | CARET_EDGE | 0 | the caret was asked to move and could not | `SE_CHAR_CURSOR_FIX` (6): `CHAR_CURSOR_FIX` |
 | SHIFT | the QWERTY layer now (`KBD_LAYER_*` bits; 0 off) | Shift or Caps on or off, B held and let go | `SE_KETAI_MODE_SWITCHING` (13): `SK_SWITCHING_02`; nothing when B is let go |
@@ -358,6 +358,7 @@ s.opt.limit = 15;                                 // the field's own limit, as t
 | `wrap` | 0/1: word wrap; a row limit of 1 turns it off | both | `doWordWrap` |
 | `space_by_right` | 0/1: Right at the end of the text types a space (the Menu's controls) | both | `enableSpaceByRight` |
 | `repeat_typing` | 0/1: A held repeats every key that types, not only Backspace and Space ([Controls](#controls)); 0 in every preset | both | kbdui's (the Menu has none) |
+| `refuse_past_limit` | 0/1: a key typed into a full field; 0, the Menu's rule, puts it in and cuts the text's end back to the limit, 1 refuses it whole ([Limits](#limits)); 0 in every preset | both | kbdui's (0 is the Menu's `setLength` after the insert) |
 | `secret` | 0/1: a '*' for each character, nothing predicted or learned | both | `setSecretInputMode` (the caller's) |
 | `cancel` | the toolbar's cancel caption; NULL is "Quit"; copied at the start (63 bytes), as the hint is | both | `setCancelButtonCaption` |
 | `limit`, `rows` | characters and lines, 0 for none | both | `limitStringLength`, `limitRowNum` |
@@ -412,6 +413,43 @@ A digits field takes only the digits 0-9 (and '.' with `dot`): `kbd_text`
 refuses anything else at the text itself, so the caller's initial text keeps
 only those, and shift and caps do nothing. The initial text is also cut to
 the limit.
+
+### Limits
+
+`limit` counts characters (code points, as `kbd_text.max_chars`), and the
+keyboard's buffer (`KU_TEXT_BYTES`, 512 bytes of UTF-8) limits too. What a key
+typed into a full field does is the `refuse_past_limit` option; the rule
+lives in one place, sdk/kbd's `kbd_text_replace`, which every kind of typing
+goes through.
+
+- **0, the Menu's rule (every preset).** The character goes in, then the text
+  is cut back to the limit at its end, a whole character at a time (never half
+  of a UTF-8 sequence): the Menu's `inputform::LayoutByNW4R::onCommand` (4.3U
+  0x81426d9c-0x81426f0c) calls `setLength(limit)` after the insert. At the end
+  of the text the new character is the one cut, so the text stays as it was.
+  Typed mid-text the new character stays, the caret after it, and the last
+  character falls off: the Console Nickname (limit 10) holding "dolphinabc",
+  caret after "dolph", `z` gives "dolphzinab".
+- **1, kbdui's own rule.** The key is refused whole, mid-text too: the text
+  and the caret stay as they were, and nothing the user typed is ever cut.
+
+Either way the key gives TYPE then REFUSED `KBDUI_REFUSED_INPUT` (the Menu's
+SE 10, then SE 8), mid-text as at the end; under the Menu's rule the TYPE is
+for the character that went in and the REFUSED for the cut.
+
+What goes in more than one character at a time follows the same rule: a
+candidate taken from the strip, or a T9 word, is cut where it reaches the
+limit at the end of the text, and each phone key pressed in a T9 word
+typed mid-text cuts one more character off the end (a backspace in the word
+does not bring it back). A multi-tap letter's first press is one character
+typed; its next presses change that letter in place and cut nothing. A
+number field and the PIN take the same rule (the digits filter comes first:
+a non-digit is refused, whatever the option).
+
+The row limit (`rows`) is kbdui's own check on Enter: Enter on the last row is
+refused under both rules (TYPE, REFUSED). The Menu cuts there too
+(0x81426f10-0x81426fd4, rows counted after word wrap), which kbdui does not
+draw yet (To do).
 
 ### The big box
 
@@ -833,16 +871,23 @@ checked on a Wii with `tests/wii/wii_kbdtest.py`.
       20/21 belong to `B_smlCptChngeBT`, a key the US/EU pad does not show);
       a D-pad focus no longer rumbles (kbdui's choice, Feedback). Under the
       Menu's controls - deletes with the symbols window open (#31).
-- [ ] Decision for Monty: the Menu's text at the limit. The Menu inserts
-      the key's character, then cuts the text back to the limit
-      (`inputform::LayoutByNW4R::onCommand`, 4.3U 0x81426d9c-0x81426f0c;
-      the row limit the same, 0x81426f10). At the end that looks like a
-      refusal; mid-text the new character stays and the last one falls off
-      (Dolphin, Console Nickname, limit 10: "dolphinabc", caret left 5, `z`
-      gives "dolphzinab"). kbd refuses the whole insert (`kbd_text_replace`'s
-      `KBD_E_SPACE`), which keeps the user's last character. Taking the
-      Menu's rule would make `kbd_text_replace` trim the tail instead; the
-      feedback (TYPE, REFUSED) stays the same either way.
+- [x] The Menu's text at the limit (kbdui 0.12.0, Monty's decision: an
+      option, the Menu's rule by default): a key typed into a full field
+      goes in and the text's end is cut back to the limit
+      (`inputform::LayoutByNW4R::onCommand`, 4.3U 0x81426d9c-0x81426f0c), so
+      mid-text the last character falls off ("dolphinabc", limit 10, caret
+      left 5, `z`: "dolphzinab"); `refuse_past_limit` keeps kbdui's old rule
+      (the key refused whole). One place: sdk/kbd's `kbd_text_replace`. Host
+      tests only; not tried on a Wii yet.
+- [ ] The row limit's cut (4.3U 0x81426f10-0x81426fd4: `isOverRowLimit`,
+      then the text cut there, SE 8 for any command): kbdui refuses Enter on
+      the last row under both rules and counts rows by line feeds only, as
+      it draws no word wrap. Typed mid-text, the Menu's Enter would push the
+      last row off; kbdui's does nothing.
+- [ ] The Menu buzzes (SE 8) for a cut after command 0, 5, 6, 7, 21 or 38
+      only (0x81426ec8); a multi-tap letter (command 3) typed mid-text is
+      cut silently there by inference (not run). kbdui gives REFUSED for
+      every cut.
 - [ ] WINDOW_CLOSE of the dictionary dialog has no Menu sound found
       (`tiPredictLang.cpp` plays only SE 19 on open, SE 4 on point, SE 3 on a
       pick).

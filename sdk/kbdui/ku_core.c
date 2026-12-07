@@ -348,6 +348,7 @@ int kbdui_start(kbdui *ui, const kbdui_setting *s, uint32_t now) {
 	ui->k.learn = ui->words && c->learn;
 	ui->k.multiline = c->linefeed;
 	ui->k.text.max_chars = s->opt.limit;
+	ui->k.text.refuse_past_limit = c->refuse_past_limit;
 	ui->k.text.digits = c->digits;
 	ui->k.text.dot = c->dot;
 	// The memo: prediction, the phone pad's tab and the symbols page (both kept while other boards show:

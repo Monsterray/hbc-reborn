@@ -16,7 +16,7 @@
 //                 or (aspect:16x9 first) a 16:9 one (kbdui_art.aspect), one update per token:
 //     start:P[:LIMIT[:INITIAL]]   kbdui_start with preset P's options (kbdui_preset_set), the opt: changes, a
 //                 limit of LIMIT characters (if given) and the initial text INITIAL (the learned words "the then
-//                 there they" predict)
+//                 there they" predict; %HH in it is the byte HH, for UTF-8)
 //     preset:P[:INITIAL]   the same with the preset's own limit
 //     opt:KEY=VAL every later start's option KEY changed after its preset (the names of "presets"); opt: alone
 //                 drops the changes
@@ -262,6 +262,8 @@ static int opt_set(kbdui_options *o, const char *kv) {
 		o->space_by_right = (uint8_t) v;
 	else if (IS("repeat"))
 		o->repeat_typing = (uint8_t) v;
+	else if (IS("refuse"))
+		o->refuse_past_limit = (uint8_t) v;
 	else if (IS("secret"))
 		o->secret = (uint8_t) v;
 	else if (IS("cancel"))
@@ -278,9 +280,10 @@ static int opt_set(kbdui_options *o, const char *kv) {
 
 static void opt_print(const kbdui_options *o) {
 	printf("base=%d box=%d first=%d switch=%d linefeed=%d predict=%d dict=%d symbols=%d learn=%d dot=%d bars=%d "
-		   "wrap=%d right=%d repeat=%d secret=%d cancel=%s limit=%u rows=%u", o->base, o->box, o->first,
+		   "wrap=%d right=%d repeat=%d refuse=%d secret=%d cancel=%s limit=%u rows=%u", o->base, o->box, o->first,
 		   o->board_switch, o->linefeed, o->predict, o->dictionary, o->symbols, o->learn, o->dot, o->separators,
-		   o->wrap, o->space_by_right, o->repeat_typing, o->secret, o->cancel ? o->cancel : "-", o->limit, o->rows);
+		   o->wrap, o->space_by_right, o->repeat_typing, o->refuse_past_limit, o->secret, o->cancel ? o->cancel : "-",
+		   o->limit, o->rows);
 }
 
 // "OPTIONS CONFIG" of options o (the effective ones), or "error R".
@@ -566,8 +569,22 @@ int main(int argc, char **argv) {
 					s.opt.limit = (unsigned) atoi(limit + 1);
 				initial = limit ? strchr(limit + 1, ':') : NULL;
 			}
-			if (initial)
-				s.initial = initial + 1;
+			if (initial) {
+				// %HH is byte HH, so a test can give UTF-8 whatever the console's code page does to argv.
+				static char text[512];
+				size_t n = 0;
+				unsigned hex;
+
+				for (++initial; *initial && n + 1 < sizeof(text); ++initial)
+					if (*initial == '%' && sscanf(initial + 1, "%2x", &hex) == 1 && initial[1] && initial[2]) {
+						text[n++] = (char) hex;
+						initial += 2;
+					} else {
+						text[n++] = *initial;
+					}
+				text[n] = 0;
+				s.initial = text;
+			}
 			// The caption from a buffer of the caller's that is gone after the start (kbdui copies it).
 			static char caption[96];
 			if (s.opt.cancel) {

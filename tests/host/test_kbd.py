@@ -243,7 +243,7 @@ class KbdTest(unittest.TestCase):
         out = self.host("script", "--dict", self.zsd, *args, stdin="".join(x + "\n" for x in lines))
         states = []
         for line in out.split("\n"):
-            if not line or line.startswith(("dict", "learned", "save", "label", "layer")):
+            if not line or line.startswith(("dict", "learned", "save", "label", "layer", "hits")):
                 continue
             ev, rest = line.split(" ", 1)
             text, cands = rest[1:].split("\" ", 1)
@@ -319,6 +319,57 @@ class KbdTest(unittest.TestCase):
         self.assertEqual([x[1] for x in s], ["a|", "aé|", "aé|"])
         s = self.script("type 61", "type e9", "type 62", args=("--cap", 4))
         self.assertEqual([x[1] for x in s], ["a|", "aé|", "aé|"])
+
+    def typed(self, text):
+        return ["type %x" % ord(c) for c in text]
+
+    def hits(self, *lines, args=()):
+        out = self.host("script", "--dict", self.zsd, *args, stdin="".join(x + "\n" for x in lines) + "hits\n")
+        return int(out.split("hits ")[-1])
+
+    def test_limit_mid_text_cuts_the_end(self):
+        """The Wii Menu's rule (kbd_text.refuse_past_limit 0, the default): a character typed into a full text goes
+        in and the end is cut back to the limit. Mid-text the new character stays, the cursor after it, and the last
+        one falls off (the Menu's Console Nickname in Dolphin: "dolphinabc", caret left 5, z: "dolphzinab"); at the
+        end the text stays as it was (KBD_EV_NONE). limit_hits counts both."""
+        lines = (*self.typed("dolphinabc"), *["do left"] * 5, "type 7a", "do end", "type 78")
+        s = self.script(*lines, args=("--max-chars", 10))
+        self.assertEqual(s[15][1], "dolphz|inab")
+        self.assertEqual(s[15][0], EV_CHANGED)
+        self.assertEqual((s[-1][0], s[-1][1]), (EV_NONE, "dolphzinab|"))
+        self.assertEqual(self.hits(*lines, args=("--max-chars", 10)), 2)
+        self.assertEqual(self.hits(*self.typed("dolphinabc"), args=("--max-chars", 10)), 0, "reaching it is no hit")
+
+    def test_limit_refused_whole_with_the_option(self):
+        """kbd_text.refuse_past_limit 1 (kbdui's old rule): the character is refused, mid-text too, the text and the
+        cursor as they were; limit_hits counts it."""
+        lines = (*self.typed("dolphinabc"), *["do left"] * 5, "type 7a", "do end", "type 78")
+        s = self.script(*lines, args=("--max-chars", 10, "--refuse"))
+        self.assertEqual((s[15][0], s[15][1]), (EV_NONE, "dolph|inabc"))
+        self.assertEqual(s[-1][1], "dolphinabc|")
+        self.assertEqual(self.hits(*lines, args=("--max-chars", 10, "--refuse")), 2)
+
+    def test_limit_cuts_whole_characters(self):
+        """The cut never splits a UTF-8 character: by bytes (a 7-byte buffer holds 6), "abéé" with x after the a
+        drops the whole last é; by characters (3), an arrow (3 bytes) after the a drops the last é; a 2-byte é typed
+        at the end of a buffer with one byte left changes nothing."""
+        s = self.script(*self.typed("abéé"), *["do left"] * 3, "type 78", args=("--cap", 7))
+        self.assertEqual(s[-1][1], "ax|bé")
+        s = self.script(*self.typed("aéé"), *["do left"] * 2, "type 2192", args=("--max-chars", 3))
+        self.assertEqual(s[-1][1], "a→|é")
+        s = self.script(*self.typed("ab"), "type e9", args=("--cap", 4))
+        self.assertEqual((s[-1][0], s[-1][1]), (EV_NONE, "ab|"))
+
+    def test_limit_phone_letters_mid_text(self):
+        """The phone pad mid-text in a full text: a multi-tap letter's first press cuts the last character, its next
+        presses change it in place and cut nothing more; each key of a T9 word cuts one more."""
+        tap = ("type 61", "type 62", "type 63", "do left", "do phone", "do predict", "press 1 0", "press 1 100")
+        s = self.script(*tap, args=("--max-chars", 3))
+        self.assertEqual([x[1] for x in s[-2:]], ["ab[A|", "ab[B|"])
+        self.assertEqual(self.hits(*tap, args=("--max-chars", 3)), 1)
+        t9 = (*self.typed("xyzw"), "do left", "do left", "do phone", "press 3 0", "press 5 0", "press 5 0", "press 2 0")
+        s = self.script(*t9, args=("--max-chars", 6))
+        self.assertEqual([x[1] for x in s[-4:]], ["xy[I|zw", "xy[Go|zw", "xy[Goo|z", "xy[Good|"])
 
     def test_number_field_takes_only_digits(self):
         """kbd_text.digits (kbdui's NUMERIC and PIN): a letter, a space, a line feed and a full-width digit stay

@@ -193,12 +193,24 @@ typedef struct {
 	size_t max_chars;   /* 0: only the buffer limits it */
 	int digits;         /* a number field: only the digits 0-9 go in */
 	int dot;            /* with digits: '.' goes in too (an IP address) */
+	/* A change that would go past the limit (cap - 1 bytes, max_chars):
+	 * 0, the Wii Menu's rule: it goes in, then the text is cut back to the
+	 *    limit at its end, a whole character at a time. Typed mid-text, the
+	 *    new character stays and the last one falls off; at the end the new
+	 *    one is cut (the text stays as it was: KBD_E_SPACE).
+	 * 1: refused whole, the text as it was (KBD_E_SPACE). */
+	int refuse_past_limit;
+	unsigned limit_hits;   /* counts the changes the limit cut back or refused: a UI's cue for its "full" sound */
 } kbd_text;
 
 int kbd_text_init(kbd_text *t, char *buf, size_t cap, const char *initial);
 size_t kbd_text_chars(const kbd_text *t);
 int kbd_text_insert(kbd_text *t, uint32_t cp);
-/* Replaces the bytes [from, cursor) with UTF-8 s; the cursor goes after it. */
+/* Replaces the bytes [from, cursor) with UTF-8 s; the cursor goes after it
+ * (after what is left of it, when the limit cut into s). KBD_OK when the
+ * text changed, KBD_E_SPACE when the limit left it as it was (see
+ * refuse_past_limit), KBD_E_FORMAT for bad UTF-8 or a non-digit in a digits
+ * field. Every kbd function that types goes through here. */
 int kbd_text_replace(kbd_text *t, size_t from, const char *s);
 int kbd_text_backspace(kbd_text *t);
 int kbd_text_delete(kbd_text *t);

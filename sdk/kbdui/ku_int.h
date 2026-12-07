@@ -368,7 +368,8 @@ typedef struct {
 	uint8_t separators;    /* the big box's bars */
 	uint8_t space_by_right;
 	uint8_t repeat_typing; /* kbdui's own: A held repeats every key that types (ku_controls.c's repeats_held) */
-	const char *cancel;    /* the toolbar's cancel caption */
+	uint8_t refuse_past_limit; /* kbdui's own: a key past the limit is refused whole (kbd_text.refuse_past_limit) */
+	const char *cancel;   /* the toolbar's cancel caption */
 	unsigned rows;         /* the row limit, 0 for none */
 	/* What APPEARING and DISAPPEARING play; each state ends when its
 	 * animations have. NULL: none, the state lasts one update. */
@@ -611,6 +612,7 @@ typedef enum {
 typedef struct {
 	uint32_t text;     /* a hash of the text (a phone key's next letter changes no length) */
 	size_t len, cursor;
+	unsigned limit_hits;   /* kbd_text.limit_hits: the limit cut the text back or refused it */
 	int board, layer, mode, page, predict, scrolling, dict_phase;
 } ku_snap;
 

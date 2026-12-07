@@ -36,7 +36,7 @@
 extern "C" {
 #endif
 
-#define KBDUI_VERSION "0.11.0"
+#define KBDUI_VERSION "0.12.0"
 
 /* The layouts' plane (fs_VK_*.brlyt's lyt1 size): 608 x 456 units, origin in
  * the middle, y down. The Wii Menu stretches it over the whole picture, 4:3
@@ -199,7 +199,17 @@ typedef struct {
 	 * and the keys that change a state (Shift, Caps, a board, the toolbar)
 	 * do not (README.md's Controls). */
 	uint8_t repeat_typing;
-	uint8_t secret;          /* the text masked, a '*' a character; nothing predicted or learned */
+	/* kbdui's own, not the Wii Menu's (0, as in every preset: the Menu's
+	 * rule). What a character typed into a full field does (limit, or the
+	 * text buffer). The Menu's rule (0): it goes in, then the text is cut
+	 * back to the limit at its end, so typed mid-text the new character
+	 * stays and the last one falls off ("dolphinabc", limit 10, caret after
+	 * "dolph", z: "dolphzinab"); at the end the new one is cut, the text
+	 * unchanged. With 1 the key is refused whole, mid-text too, and the
+	 * text is never cut. Either way the key gives TYPE then REFUSED
+	 * KBDUI_REFUSED_INPUT (README.md's Limits). Every base, every board. */
+	uint8_t refuse_past_limit;
+	uint8_t secret;         /* the text masked, a '*' a character; nothing predicted or learned */
 	/* The toolbar's cancel caption; NULL: "Quit" (the Menu's, but for letters'
 	 * "Back"). kbdui_start copies it (63 bytes at most, cut at a character),
 	 * as it does the hint: the string need not outlive the start. */
