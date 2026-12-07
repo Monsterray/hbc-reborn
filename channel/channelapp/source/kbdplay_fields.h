@@ -28,6 +28,9 @@ typedef struct {
 	// Nothing is predicted or learned (kp_setting), and the status keeps its
 	// text and focus to itself (kbdplay.c, kp_focus_show).
 	bool secret;
+	// kbdui's repeat_typing option (ours, not the Menu's): A held repeats
+	// every key that types, not only Backspace and Space.
+	bool repeat_typing;
 } kp_field;
 
 #define KP_FIELDS_MAX 32

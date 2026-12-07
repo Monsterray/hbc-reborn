@@ -13,28 +13,34 @@ const char *const kp_tab_names[KP_TABS] = { N_("Names"), N_("Text"), N_("Numbers
 
 // The Wii Menu's text fields, one row each: the keyboard config the Menu
 // gives the field, and its caller's limits and title text (the keyboard
-// research's survey of the Menu's callers). Samples are placeholders.
+// research's survey of the Menu's callers). Samples are placeholders. The
+// last Text row is kbdui's own, not the Menu's: a full keyboard with the
+// repeat_typing option, to try every key's repeat.
 const kp_field kp_fields[] = {
-	{ KP_TAB_NAMES, N_("Wii name"), KBDUI_PRESET_BIG, 10, 1, N_("Enter a nickname for your Wii."), "Wii", false },
-	{ KP_TAB_NAMES, N_("Mii name"), KBDUI_PRESET_MII_NAME, 10, 1, NULL, "Mii", false },
+	{ KP_TAB_NAMES, N_("Wii name"), KBDUI_PRESET_BIG, 10, 1, N_("Enter a nickname for your Wii."), "Wii", false,
+	  false },
+	{ KP_TAB_NAMES, N_("Mii name"), KBDUI_PRESET_MII_NAME, 10, 1, NULL, "Mii", false, false },
 	{ KP_TAB_NAMES, N_("Address Book nickname"), KBDUI_PRESET_BIG_SIGN, 10, 1, N_("Enter a nickname."), "Friend",
+	  false, false },
+	{ KP_TAB_TEXT, N_("Message Board letter"), KBDUI_PRESET_LETTER, 256, 16, NULL, "Hello!\nSee you soon.", false,
 	  false },
-	{ KP_TAB_TEXT, N_("Message Board letter"), KBDUI_PRESET_LETTER, 256, 16, NULL, "Hello!\nSee you soon.", false },
-	{ KP_TAB_TEXT, N_("Photo letter"), KBDUI_PRESET_PHOTO_LETTER, 256, 16, NULL, "A photo from today.", false },
+	{ KP_TAB_TEXT, N_("Photo letter"), KBDUI_PRESET_PHOTO_LETTER, 256, 16, NULL, "A photo from today.", false, false },
 	{ KP_TAB_TEXT, N_("E-mail address"), KBDUI_PRESET_ONLY_QWERTY, 99, 5, N_("Enter the mail address."),
-	  "name@example.com", false },
+	  "name@example.com", false, false },
 	{ KP_TAB_TEXT, N_("Network name (SSID)"), KBDUI_PRESET_ONLY_QWERTY, 32, 2, N_("Enter your SSID."), "MyNetwork",
-	  false },
-	{ KP_TAB_TEXT, N_("Wireless key"), KBDUI_PRESET_ONLY_QWERTY, 64, 4, N_("Enter the key."), NULL, true },
+	  false, false },
+	{ KP_TAB_TEXT, N_("Wireless key"), KBDUI_PRESET_ONLY_QWERTY, 64, 4, N_("Enter the key."), NULL, true, false },
 	{ KP_TAB_TEXT, N_("Proxy server"), KBDUI_PRESET_ONLY_QWERTY, 255, 16, N_("Enter the name of your proxy server."),
-	  "proxy.example.com", false },
+	  "proxy.example.com", false, false },
 	{ KP_TAB_TEXT, N_("Secret answer"), KBDUI_PRESET_NORMAL_SIGN, 32, 2,
-	  N_("Enter the answer to your secret question."), NULL, true },
-	{ KP_TAB_NUMBERS, N_("Wii Number"), KBDUI_PRESET_WII_NUMBER, 16, 2, NULL, "1234567890123456", false },
+	  N_("Enter the answer to your secret question."), NULL, true, false },
+	{ KP_TAB_TEXT, N_("Every key repeats"), KBDUI_PRESET_DEFAULT, 0, 0, N_("Hold A on a key to repeat it."), NULL,
+	  false, true },
+	{ KP_TAB_NUMBERS, N_("Wii Number"), KBDUI_PRESET_WII_NUMBER, 16, 2, NULL, "1234567890123456", false, false },
 	{ KP_TAB_NUMBERS, N_("IP address"), KBDUI_PRESET_NUMERIC_DOT_BIG, 15, 1, N_("Enter your IP Address."),
-	  "192.168.1.10", false },
-	{ KP_TAB_NUMBERS, N_("Port"), KBDUI_PRESET_NUMERIC, 5, 1, N_("Enter the port number."), "8080", false },
-	{ KP_TAB_NUMBERS, N_("PIN"), KBDUI_PRESET_PIN, 4, 1, N_("Enter your PIN."), NULL, true },
+	  "192.168.1.10", false, false },
+	{ KP_TAB_NUMBERS, N_("Port"), KBDUI_PRESET_NUMERIC, 5, 1, N_("Enter the port number."), "8080", false, false },
+	{ KP_TAB_NUMBERS, N_("PIN"), KBDUI_PRESET_PIN, 4, 1, N_("Enter your PIN."), NULL, true, false },
 };
 const int kp_field_count = sizeof(kp_fields) / sizeof(kp_fields[0]);
 
@@ -70,6 +76,7 @@ int kp_setting(const kp_texts *t, int f, kbdui_setting *s) {
 		s->opt.limit = k->limit;
 	if (k->rows)
 		s->opt.rows = k->rows;
+	s->opt.repeat_typing = k->repeat_typing;
 	s->hint = k->hint;
 	s->initial = k->secret ? "" : t->text[f];
 	if (k->secret) {

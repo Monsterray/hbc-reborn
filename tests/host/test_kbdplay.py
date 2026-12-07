@@ -1,5 +1,6 @@
 """The keyboard playground's fields (channel/channelapp/source/kbdplay_fields.c), on the PC: the table (a preset each,
-the secret fields with no sample, only the PIN masked inside its keyboard), what a box shows (a secret field's "****"
+the secret fields with no sample, only the PIN masked inside its keyboard, one field with kbdui's repeat_typing option
+on and no preset with it), what a box shows (a secret field's "****"
 once it holds text, and never its text), the keyboard's setting for a field (the preset with the field's limits and
 hint, a secret field opening empty and with prediction and learning off and no learned words), what the status may
 say of a field's focus (a secret field's never its character, and its key only until someone at the Wii uses the
@@ -36,7 +37,7 @@ static int field(const char *title) {
 
 static void table(void) {
     int f, tab, n = 0, masked = 0;
-    assert(kp_field_count == 14);
+    assert(kp_field_count == 15);
     for (tab = 0; tab < KP_TABS; ++tab) {
         assert(kp_tab_names[tab][0]);
         assert(kp_tab_count(tab) > 0);
@@ -52,10 +53,14 @@ static void table(void) {
         assert(!k->secret || !k->sample);   // a secret field starts empty
         assert(!k->hint || k->hint[0]);
         masked += o.secret;
+        assert(!o.repeat_typing);   // every preset keeps the Menu's rule; only a field turns kbdui's repeat on
         if (o.secret)
             assert(!strcmp(k->title, "PIN") && k->secret);   // only the PIN is masked inside its keyboard
     }
     assert(masked == 1);
+    for (f = 0; f < kp_field_count; ++f)   // one field tries kbdui's repeat_typing: the full keyboard, not secret
+        if (kp_fields[f].repeat_typing)
+            assert(f == field("Every key repeats") && !kp_fields[f].secret && kp_fields[f].preset == KBDUI_PRESET_DEFAULT);
     assert(kp_fields[field("Wireless key")].secret && kp_fields[field("Secret answer")].secret);
 }
 
@@ -113,6 +118,11 @@ static void setting(void) {
     assert(s.opt.limit == 255 && s.opt.rows == 16 && !kp_fields[field("Proxy server")].secret);
     assert(!strcmp(s.hint, "Enter the name of your proxy server.") && !strcmp(s.initial, "proxy.example.com"));
     assert(kp_tab_field(KP_TAB_TEXT, 5) == field("Proxy server"));
+
+    memset(&s, 0, sizeof(s));   // kbdui's repeat option on for that field alone
+    assert(kp_setting(&t, field("Every key repeats"), &s) == KBDUI_OK && s.opt.repeat_typing && s.opt.linefeed);
+    memset(&s, 0, sizeof(s));
+    assert(kp_setting(&t, letter, &s) == KBDUI_OK && !s.opt.repeat_typing);
 
     s.hint = "kept";
     assert(kp_setting(&t, -1, &s) == KBDUI_E_UNSUPPORTED && !strcmp(s.hint, "kept"));
@@ -178,7 +188,7 @@ static void pages(void) {
     assert(kp_pages(KP_TAB_NAMES, 4) == 1);
     assert(kp_pages(KP_TAB_TEXT, 4) == 2);
     assert(kp_pages(KP_TAB_NUMBERS, 4) == 1);
-    assert(kp_pages(KP_TAB_TEXT, 1) == 7 && kp_pages(KP_TAB_TEXT, 0) == 1);
+    assert(kp_pages(KP_TAB_TEXT, 1) == 8 && kp_pages(KP_TAB_TEXT, 0) == 1);
     assert(kp_tab_field(KP_TAB_NAMES, 0) == field("Wii name"));
     assert(kp_tab_field(KP_TAB_NUMBERS, 3) == field("PIN"));
     assert(kp_tab_field(KP_TAB_NUMBERS, 4) == -1 && kp_tab_field(KP_TAB_NUMBERS, -1) == -1);
@@ -202,13 +212,13 @@ static void nav(void) {
     assert(n.on_tabs && n.at == KP_TAB_TEXT);
     kp_nav_step(&n, KP_UP);   // up from the tabs: the last box
     assert(!n.on_tabs && n.at == 3);
-    kp_nav_step(&n, KP_RIGHT);   // the next page has three boxes: the focus on its last
-    assert(n.page == 1 && n.at == 2 && kp_nav_boxes(&n) == 3 && kp_nav_field(&n) == field("Secret answer"));
-    assert(kp_nav_slot_field(&n, 1) == field("Proxy server") && kp_nav_slot_field(&n, 3) == -1);
+    kp_nav_step(&n, KP_RIGHT);   // the next page has four boxes: the focus keeps its slot
+    assert(n.page == 1 && n.at == 3 && kp_nav_boxes(&n) == 4 && kp_nav_field(&n) == field("Every key repeats"));
+    assert(kp_nav_slot_field(&n, 1) == field("Proxy server") && kp_nav_slot_field(&n, 4) == -1);
     kp_nav_step(&n, KP_RIGHT);   // round to the first page, the slot kept
-    assert(n.page == 0 && n.at == 2);
+    assert(n.page == 0 && n.at == 3);
     kp_nav_step(&n, KP_LEFT);
-    assert(n.page == 1 && n.at == 2);
+    assert(n.page == 1 && n.at == 3);
     kp_nav_step(&n, KP_DOWN);
     kp_nav_step(&n, KP_RIGHT);   // on the tabs, Right goes to the next tab, which is not opened
     assert(n.on_tabs && n.at == KP_TAB_NUMBERS && n.tab == KP_TAB_TEXT && n.page == 1);
@@ -217,6 +227,13 @@ static void nav(void) {
     kp_nav_step(&n, KP_LEFT);
     kp_nav_step(&n, KP_LEFT);
     assert(n.at == KP_TAB_TEXT);
+    n.per_page = 5;   // the Text tab's 8 boxes as 5, then 3
+    kp_nav_open(&n, KP_TAB_TEXT);
+    for (i = 0; i < 4; ++i)
+        kp_nav_step(&n, KP_DOWN);
+    kp_nav_step(&n, KP_RIGHT);   // a page with fewer boxes: the focus on its last
+    assert(n.page == 1 && n.at == 2 && kp_nav_boxes(&n) == 3 && kp_nav_field(&n) == field("Every key repeats"));
+    n.per_page = 4;
     kp_nav_open(&n, KP_TAB_NUMBERS);
     assert(n.tab == KP_TAB_NUMBERS && n.page == 0 && !n.on_tabs && n.at == 0);
     kp_nav_step(&n, KP_LEFT);   // one page: Left and Right keep it
