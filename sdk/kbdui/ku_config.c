@@ -111,8 +111,6 @@ int ku_config_of(const kbdui_options *o, ku_config *c) {
 	c->refuse_past_limit = e.refuse_past_limit;
 	c->cancel = e.cancel;
 	c->rows = e.rows;
-	// No appear or disappear animations yet: the keyboard opens and closes at once, as the keyboard test
-	// always has (README.md's to-do list).
 	return KBDUI_OK;
 }
 

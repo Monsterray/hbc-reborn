@@ -160,6 +160,13 @@ const char *kbdhost_type_name(const kbdhost *h) {
 	return o.base != KBDUI_BASE_NUMBER ? "normal" : o.secret ? "pin" : "numeric";
 }
 
+const char *kbdhost_state_name(const kbdhost *h) {
+	static const char *const names[] = { "hidden", "appearing", "visible", "disappearing", "hidden_after" };
+	unsigned s = h->ui ? (unsigned) kbdui_state(h->ui) : 0;
+
+	return s < sizeof(names) / sizeof(names[0]) ? names[s] : "hidden";
+}
+
 int kbdhost_focus_json(const kbdhost *h, char *buf, int size, bool ch) {
 	kbdui_focus_info f;
 	int n;

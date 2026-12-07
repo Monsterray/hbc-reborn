@@ -35,7 +35,7 @@ static float pv(const lg_pane *q, int slot, float base) {
 
 static void place(lg_layout *l, lg_pane *q) {
 	const lg_pane *parent = q->p.parent >= 0 && q->p.parent < (int) (q - l->pane) ? &l->pane[q->p.parent] : NULL;
-	float tx = pv(q, 0, q->p.trans[0]), ty = pv(q, 1, q->p.trans[1]);
+	float tx = pv(q, 0, q->p.trans[0]) + q->shift[0], ty = pv(q, 1, q->p.trans[1]) + q->shift[1];
 	float rad = pv(q, 5, q->p.rot[2]) * 3.14159265f / 180.0f, c = cosf(rad), s = sinf(rad);
 	float sx = pv(q, 6, q->p.scale[0]), sy = pv(q, 7, q->p.scale[1]);
 	float alpha = q->p.alpha / 255.0f;
@@ -76,7 +76,7 @@ static void place(lg_layout *l, lg_pane *q) {
 	else if (l->opaque)
 		alpha = 1.0f;
 	alpha = alpha < 0 ? 0 : alpha > 1 ? 1 : alpha;
-	q->alpha = (parent ? parent->alpha : 1.0f) * alpha;
+	q->alpha = (parent ? parent->alpha : 1.0f) * alpha * q->fade;
 }
 
 int lg_open(lg_layout *l, const wf_u8 *arc, const char *name, int opaque) {
@@ -110,6 +110,7 @@ int lg_open(lg_layout *l, const wf_u8 *arc, const char *name, int opaque) {
 	for (i = 0; i < l->count && wf_lyt_next(&l->lyt, &c, &l->pane[i].p) == WF_OK; ++i) {
 		l->pane[i].material = -1;
 		l->pane[i].clip_by = -1;
+		l->pane[i].fade = 1.0f;
 		place(l, &l->pane[i]);
 	}
 	l->count = i;
@@ -143,6 +144,23 @@ int lg_scale(lg_layout *l, const char *name, float sx, float sy) {
 	q->p.scale[0] = sx;
 	q->p.scale[1] = sy;
 	l->dirty = 1;
+	for (i = (int) (q - l->pane); i < l->count; ++i)
+		place(l, &l->pane[i]);
+	return 0;
+}
+
+int lg_shift(lg_layout *l, const char *name, float dx, float dy, float fade) {
+	lg_pane *q = name ? lg_find(l, name) : l->count ? &l->pane[0] : NULL;
+	int i;
+
+	if (!q)
+		return -1;
+	fade = fade < 0 ? 0 : fade > 1 ? 1 : fade;
+	if (q->shift[0] == dx && q->shift[1] == dy && q->fade == fade)
+		return 0;   // as it is: nothing to lay out again (an identity every frame costs nothing)
+	q->shift[0] = dx;
+	q->shift[1] = dy;
+	q->fade = fade;
 	for (i = (int) (q - l->pane); i < l->count; ++i)
 		place(l, &l->pane[i]);
 	return 0;

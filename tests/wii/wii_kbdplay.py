@@ -70,9 +70,17 @@ def secret_check(p):
 def send(wii, keys, keyboard, focus=None):
     """Buttons, only while the playground is open with its keyboard open (keyboard True) or closed (False), and with
     want, its focus on that box or tab (keyboard closed) or key (open). Else the test stops: a press on the app list
-    would launch an app."""
+    would launch an app. A key for the keyboard goes only while it is "visible": it takes no input while it appears
+    or disappears (500 ms each), so one still appearing is waited for once."""
     p = play(wii)
     k = p.get("keyboard", {})
+    if keyboard and k.get("open") is True and k.get("state") == "appearing":
+        time.sleep(0.6)
+        p = play(wii)
+        k = p.get("keyboard", {})
+    if keyboard and k.get("open") is True and k.get("state") != "visible":
+        print(f"FAIL the keyboard is {k.get('state')!r}, not visible: nothing pressed ({keys!r})", flush=True)
+        raise Stop(1)
     if p.get("open") is not True or k.get("open") is not keyboard:
         print(f"FAIL the playground is {'open' if p.get('open') else 'closed'}, its keyboard "
               f"{'open' if k.get('open') else 'closed'}: nothing pressed ({keys!r})", flush=True)

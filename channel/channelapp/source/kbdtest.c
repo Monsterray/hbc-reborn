@@ -171,9 +171,11 @@ static int status_json(char *buf, int size) {
 	const kbd *k = ui ? kbdui_kbd(ui) : &kt->k;
 	int n, i, run = 0, done = 0;
 
-	n = snprintf(buf, size, ",\"keyboard\":{\"open\":true,\"board\":%d,\"shift\":%d,\"caps\":%d,\"mode\":%d,\"page\":%d,"
-				 "\"predict\":%d,\"dictionary\":\"%s\",\"learned\":%d,\"learned_file\":\"%s\",\"cursor\":%u,\"text\":\"",
-				 k->board, k->shift, k->caps, k->mode, k->page,
+	// "state": the widgets keyboard has no appear or disappear, it is visible while open.
+	n = snprintf(buf, size, ",\"keyboard\":{\"open\":true,\"state\":\"%s\",\"board\":%d,\"shift\":%d,\"caps\":%d,"
+				 "\"mode\":%d,\"page\":%d,\"predict\":%d,\"dictionary\":\"%s\",\"learned\":%d,\"learned_file\":\"%s\","
+				 "\"cursor\":%u,\"text\":\"", ui ? kbdhost_state_name(&kt->h) : "visible", k->board, k->shift, k->caps,
+				 k->mode, k->page,
 				 k->predict, kbdhost_dict_name(&kt->h, ui ? kbdui_dictionary(ui) : kt->h.lex.set.first),
 				 kt->h.user.learned.count, kt->h.user.learned_path, (unsigned) k->text.cursor);
 	if (n < size)

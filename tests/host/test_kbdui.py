@@ -480,17 +480,137 @@ class KbduiTest(unittest.TestCase):
     # ---- the caller contract ----
 
     def test_five_states(self):
-        s = self.run_kbd(self.small, "wait:20", f"start:{TYPES['normal']}", "wait:20", f"start:{TYPES['normal']}",
-                         "close", "wait:20", "wait:20", "stop", f"start:{TYPES['normal']}", "wait:20")
+        """The appear and the disappear last 500 ms each (the Menu's 30 frames). Each token's update is 20 ms after
+        the one before, a wait:MS's MS after that: the start at T, its updates at T, + 440, + 480, + 500."""
+        s = self.run_kbd(self.small, "appear:1", "wait:20", f"start:{TYPES['normal']}", "wait:0", "wait:420",
+                         "wait:20", "wait:0", f"start:{TYPES['normal']}", "close", "wait:440", "wait:0", "wait:0",
+                         "stop", f"start:{TYPES['normal']}", "wait:500")
         self.assertEqual(s[0]["state"], "hidden", "an update before start does nothing")
         self.assertEqual((s[1]["ret"], s[1]["state"]), (0, "appearing"))
-        self.assertEqual(s[2]["state"], "visible", "no appear animation: one update")
-        self.assertEqual((s[3]["ret"], s[3]["state"]), (-3, "visible"), "start while in use is refused")
-        self.assertEqual(s[4]["state"], "disappearing")
-        self.assertEqual(s[5]["state"], "hidden_after")
-        self.assertEqual(s[6]["state"], "hidden_after", "it waits for the caller")
-        self.assertEqual(s[7]["state"], "hidden")
-        self.assertEqual([x["state"] for x in s[8:]], ["appearing", "visible"])
+        self.assertEqual([x["state"] for x in s[2:6]], ["appearing", "appearing", "appearing", "visible"])
+        self.assertEqual(s[5]["ret"] & 8, 8, "KBDUI_EV_STATE as it turns VISIBLE")
+        self.assertEqual((s[6]["ret"], s[6]["state"]), (-3, "visible"), "start while in use is refused")
+        # closed at the clock of the last update (T + 500): its updates at + 960, + 980, + 1000
+        self.assertEqual([x["state"] for x in s[7:11]], ["disappearing", "disappearing", "disappearing",
+                                                          "hidden_after"])
+        self.assertEqual(s[10]["ret"] & 8, 8, "KBDUI_EV_STATE as it is gone")
+        self.assertEqual(s[11]["state"], "hidden", "stop")
+        self.assertEqual([x["state"] for x in s[12:]], ["appearing", "visible"])
+        # kbdui_host's default (appear:0) runs each start's appear through: the keyboard is VISIBLE at once.
+        s = self.run_kbd(self.small, f"start:{TYPES['normal']}", "close", "wait:20", "wait:500")
+        self.assertEqual([x["state"] for x in s], ["visible", "disappearing", "disappearing", "hidden_after"])
+
+    # ---- the appear and the disappear (the Menu's memo AppearMemoState and DisappearMemoState) ----
+    #
+    # 30 frames (500 ms) each: v = s(t / 500 ms), s(u) = 3u^2 - 2u^3, the shown fraction (1 - s for the disappear).
+    # The parts sit 200 (1 - v) units lower (y down here) at alpha int(255 v) / 255; the toolbar's N_DOWN a third
+    # of that lower, its N_UP a third higher at its own alpha; the background fades in place. At 250 ms v = 0.5.
+
+    HALF_DROP, HALF_ALPHA = 100.0, 127 / 255
+
+    def appear_log(self, *tokens):
+        """kbdui_host's lines after the tokens, in order: ("state", state, focus, text), ("st", pane, state) and
+        ("fb", [name:arg ...])."""
+        got = []
+        for line in self.host("run", *tokens).splitlines():
+            m = STATE_RE.match(line)
+            if m:
+                got.append(("state", STATES[int(m.group(3))], m.group(4), m.group(21)))
+            elif line.startswith("st "):
+                got.append(("st", *line.split()[1:3]))
+            elif line.startswith("fb"):
+                got.append(("fb", [] if line == "fb -" else line.split()[1:]))
+        return got
+
+    def test_appear_takes_no_input(self):
+        """While it appears no button and no pointer does anything, under either controls (kbdui_input's buttons:
+        the same for a Wii Remote, a Classic Controller and a GameCube pad), and no focus is pointed (the Menu's
+        Appear updateInput returns 0; its first Focus-IN is one frame after t = 30). As it turns VISIBLE the
+        pointer, still over w, focuses w in that update."""
+        k11, k12 = f"st:{PART_QWERTY}:P_key_11", f"st:{PART_QWERTY}:P_key_12"
+        for controls in (0, 1):
+            got = self.appear_log(self.small, "appear:1", f"controls:{controls}", f"start:{TYPES['normal']}", "fb",
+                                  "a", "r", "2", "-", "b", SMALL_W, "a", k11, k12, "fb", "wait:380", k12, "fb")
+            states = [g for g in got if g[0] == "state"]
+            self.assertEqual({(s, f, t) for _, s, f, t in states[:-1]}, {("appearing", "P_key_11", "")}, controls)
+            self.assertEqual(states[-1][1:], ("visible", "P_key_12", ""), controls)
+            sts = [g[1:] for g in got if g[0] == "st"]
+            # pointed at last (the small layouts have no Focus-IN file: it ends at once, in Roll-over)
+            self.assertEqual(sts, [("P_key_11", "normal"), ("P_key_12", "normal"), ("P_key_12", "roll_over")],
+                             controls)
+            fbs = [g[1] for g in got if g[0] == "fb"]
+            self.assertEqual(fbs[1], [], f"nothing typed, pressed or focused while it appears ({controls})")
+            self.assertNotIn("type:0", fbs[2], controls)
+
+    def test_close_while_appearing_turns_back_from_where_it_is(self):
+        """kbdui_close during the appear (kbdui's own case: the Menu's appear takes no OK): the disappear starts
+        at the pose the appear reached and lasts as long as the appear had run (150 ms here)."""
+        cut = [g for g in self.appear_log(self.small, "appear:1", f"start:{TYPES['normal']}", "wait:150", "close",
+                                          "wait:0", "wait:90", "wait:0") if g[0] == "state"]
+        # the close at T + 150 (the last update's clock): its updates at T + 170, + 280, + 300
+        self.assertEqual([g[1] for g in cut], ["appearing", "appearing", "disappearing", "disappearing",
+                                                "disappearing", "hidden_after"])
+
+    def test_caret_moves_and_fades_with_the_box(self):
+        """The caret is no pane of the layout: it follows the box down and takes the fade on its own."""
+        def caret(*tokens):
+            scene = self.run_kbd(self.small, *tokens, "scene")[-1]["scene"]
+            return [it for it in scene if it["pane"] == "(caret)"][0]
+        rest = caret(f"start:{TYPES['big']}:0:ab", "wait:20")
+        half = caret("appear:1", f"start:{TYPES['big']}:0:ab", "wait:250")
+        self.assertEqual((rest["tint"], half["tint"]), ("c8203cff", "c8203c7f"))
+        self.assertAlmostEqual(half["rect"][1], rest["rect"][1] + self.HALF_DROP, delta=0.006)
+        self.assertEqual((half["rect"][0], half["rect"][2:]), (rest["rect"][0], rest["rect"][2:]))
+
+    def real_items(self, *tokens, wide=False):
+        """The last step's scene on the Wii's files: {(part, pane): item}."""
+        steps = self.run_kbd(MENU_U8, *tokens, "scene", wide=wide)
+        return {(it["part"], it["pane"]): it for it in steps[-1]["scene"]}
+
+    @REAL
+    def test_real_appear_slides_and_fades(self):
+        """Half way (250 ms): the board and the text box 100 units lower at alpha 127 / 255, the toolbar's buttons
+        a third of that lower, its top mask a third higher at its own alpha, the background faded in place; at
+        4:3 and 16:9 alike (the drop is in y, which the widescreen rule leaves)."""
+        for wide in (False, True):
+            rest = self.real_items(f"start:{TYPES['normal']}", "wait:20", wide=wide)
+            half = self.real_items("appear:1", f"start:{TYPES['normal']}", "wait:250", wide=wide)
+            for key, dy, fades in ((("qwerty", "P_key_13"), self.HALF_DROP, 1),
+                                   (("textbox", "W_TextBox_00"), self.HALF_DROP, 1),
+                                   (("toolbar", "P_BT_confirm"), self.HALF_DROP / 3, 1),
+                                   (("toolbar", "P_toolbar_mskUP"), -self.HALF_DROP / 3, 0),
+                                   (("bg", "BC_white"), 0, 1)):
+                a, b = rest[key], half[key]
+                msg = (key, wide)
+                self.assertAlmostEqual(b["rect"][1], a["rect"][1] + dy, delta=0.006, msg=msg)   # printed to 0.01
+                self.assertAlmostEqual(b["rect"][0], a["rect"][0], delta=0.006, msg=msg)
+                self.assertEqual(b["rect"][2:], a["rect"][2:], msg)
+                self.assertAlmostEqual(b["alpha"], a["alpha"] * (self.HALF_ALPHA if fades else 1), places=4, msg=msg)
+        # t = 0: only the toolbar's top mask shows (N_UP keeps its alpha); the background's fill is at alpha 0
+        first = self.real_items("appear:1", f"start:{TYPES['normal']}")
+        seen = {k for k, it in first.items() if (int(it["tint"][6:], 16) if it["kind"] < 0 else it["alpha"]) > 0}
+        self.assertEqual(seen, {("toolbar", "P_toolbar_mskUP")})
+        self.assertEqual(first[("bg", "BC_white")]["alpha"], 0.0)
+
+    @REAL
+    def test_real_disappear_freezes_the_panes(self):
+        """OK pointed (grown) and pressed: the keyboard goes down and out with OK in that pose, every pane animation
+        stopped where it was (the Menu's Disappear runs no part's calc); the symbols window is not drawn."""
+        s = self.run_kbd(MENU_U8, f"start:{TYPES['normal']}", "p:198:185", "wait:200", "a", "scene", "wait:230",
+                         "scene", "wait:300", "scene")
+        at_close, half, gone = s[-3], s[-2], s[-1]
+        self.assertEqual([x["state"] for x in (at_close, half, gone)], ["disappearing", "disappearing", "hidden_after"])
+        self.assertEqual((half["running"], half["done"]), (at_close["running"], at_close["done"]), "frozen")
+        a = {it["pane"]: it for it in at_close["scene"]}["P_BT_confirm"]
+        b = {it["pane"]: it for it in half["scene"]}["P_BT_confirm"]
+        self.assertEqual(b["rect"][2:], a["rect"][2:], "OK keeps its size")
+        self.assertAlmostEqual(b["rect"][1], a["rect"][1] + self.HALF_DROP / 3, delta=0.006)
+        self.assertAlmostEqual(b["alpha"], a["alpha"] * self.HALF_ALPHA, places=4)
+        self.assertEqual(gone["scene"], [], "nothing drawn once it has gone")
+        # The symbols window (opened by its button, W_USEU_Chng_sign) shows while VISIBLE, not once it closes.
+        s = self.run_kbd(MENU_U8, f"start:{TYPES['normal']}", "p:186:129", "a", "wait:400", "scene", "close", "scene")
+        self.assertIn("symbols", {it["part"] for it in s[-2]["scene"]})
+        self.assertNotIn("symbols", {it["part"] for it in s[-1]["scene"]})
 
     def test_an_unknown_base_or_box_is_refused(self):
         """kbdui_start refuses options with a base or a box out of range (KBDUI_E_UNSUPPORTED) and stays hidden;
@@ -505,7 +625,7 @@ class KbduiTest(unittest.TestCase):
         """The toolbar's OK (B_BT_confirm, centre 198, 185) and Back (B_BT_cancel, -195, 185): the text and
         pressOK when the keyboard has gone."""
         for at, ok in (("p:198:185", 1), ("p:-195:185", 0)):
-            s = self.real("p:-60:-15", "a", at, "a", "wait:20")
+            s = self.real("p:-60:-15", "a", at, "a", "wait:480")   # the disappear: 500 ms
             self.assertEqual([x["state"] for x in s[-2:]], ["disappearing", "hidden_after"], at)
             self.assertEqual((s[-1]["ok"], s[-1]["text"]), (ok, "t"), at)
 
@@ -628,7 +748,7 @@ class KbduiTest(unittest.TestCase):
             self.assertEqual(self.text_of(PART_TOOLBAR, "T_BT_cancel", *start), cancel, kind)
             self.assertEqual(self.text_of(PART_TOOLBAR, "T_BT_confirm", *start), "OK", kind)
         for at, ok in (("p:-60:185", 0), ("p:20:185", 1)):
-            s = self.number(*self.digits("7"), at, "a", "wait:20")
+            s = self.number(*self.digits("7"), at, "a", "wait:480")   # the disappear: 500 ms
             self.assertEqual((s[-1]["state"], s[-1]["ok"], s[-1]["text"]), ("hidden_after", ok, "7"), at)
 
     def test_cancel_caption_is_copied(self):
@@ -1772,12 +1892,13 @@ class KbduiTest(unittest.TestCase):
     @REAL
     def test_real_pane_states(self):
         """The machine on the Wii's files and clock: Focus-IN (5 frames) ends in Roll-over; the D-pad's move is out
-        for one key and in for the next; Pushed ends in Roll-over; Cancel takes the focused key out to rest."""
+        for one key and in for the next; Pushed ends in Roll-over; Cancel takes the focused key out (Focus-OUT), and
+        there it stays: the disappear runs no pane's animation (the Menu's DisappearMemoState)."""
         k11, k12 = f"st:{PART_QWERTY}:P_key_11", f"st:{PART_QWERTY}:P_key_12"
         got = self.real_states(k11, "wait:200", k11, "r", k11, k12, "wait:300", k11, k12, "a", k12, "wait:400", k12,
                                "close", k12, "wait:300", k12)
         self.assertEqual([s for _, s in got], ["focus_in", "roll_over", "focus_out", "focus_in", "normal", "roll_over",
-                                               "pushed", "roll_over", "focus_out", "normal"])
+                                               "pushed", "roll_over", "focus_out", "focus_out"])
         # The phone pad's tabs are toggles: a press lights one (Pushed, then lit), the lit one goes off, and the
         # pointer leaving the lit tab leaves it lit.
         t0, t2 = "st:3:W_ChngTag_00", "st:3:W_ChngTag_02"

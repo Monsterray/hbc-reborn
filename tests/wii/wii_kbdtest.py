@@ -136,11 +136,21 @@ def send(wii, keys, want=None):
     """Buttons to the Wii, only while the keyboard test is open (and, with
     want, its focus is on that pane). Closed, a D-pad or A press would act on
     HBC's app list and launch an app (devwii sat in USB Loader GX for 70
-    minutes that way): the test stops with a FAIL instead. "k" opens it."""
+    minutes that way): the test stops with a FAIL instead. "k" opens it.
+    A key for the keyboard goes only while it is "visible": it takes no input
+    while it appears or disappears (500 ms each), so one still appearing is
+    waited for once. HBC's own (1: Cancel, c: the other controls, s: suspend)
+    go in any state."""
     if keys != "k":
         k = keyboard(wii)
         if k.get("open") is not True:
             print(f"FAIL the keyboard is not open, nothing pressed ({keys!r})", flush=True)
+            raise Closed(1)
+        if set(keys) - set("1cs") and k.get("state", "visible") == "appearing":
+            time.sleep(0.6)
+            k = keyboard(wii)
+        if set(keys) - set("1cs") and k.get("state", "visible") != "visible":
+            print(f"FAIL the keyboard is {k.get('state')!r}, not visible: nothing pressed ({keys!r})", flush=True)
             raise Closed(1)
         if want and k.get("focus", {}).get("name") != want:
             print(f"FAIL the focus is on {k.get('focus', {}).get('name')!r}, not {want!r}: nothing pressed", flush=True)

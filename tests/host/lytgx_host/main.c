@@ -1,6 +1,7 @@
 // A command-line front end to sdk/lytgx's tree (lg_tree.c) for tests/host/test_lytgx.py.
 //   lytgx_host all  ARC LAYOUT              every pane: "index kind name x y w h alpha"
 //   lytgx_host rect ARC LAYOUT PANE...      "name x y w h" or "name missing"
+//   lytgx_host shift ARC LAYOUT (NAME|- DX DY FADE)...   lg_shift each pane (- the root), lg_reset, then as "all"
 //   lytgx_host hit  ARC LAYOUT PANE X Y     1 or 0
 //   lytgx_host text ARC LAYOUT PANE [FILE]  the pane's text (after lg_text with FILE's UTF-8 if given)
 //   lytgx_host anim ARC LAYOUT ANIM ONLY|- FRAME PANE...   the panes with that frame of the animation shown
@@ -79,7 +80,15 @@ int main(int argc, char **argv) {
 		return 1;
 	}
 	lg_set_aspect(&l, aspect);
-	if (!strcmp(argv[1], "all") || !strcmp(argv[1], "opaque")) {
+	if (!strcmp(argv[1], "shift")) {
+		// shift ARC LAYOUT (NAME|- DX DY FADE)...: lg_shift each (- the root), then lg_reset (which leaves them)
+		for (i = 4; i + 3 < argc; i += 4)
+			if (lg_shift(&l, strcmp(argv[i], "-") ? argv[i] : NULL, (float) atof(argv[i + 1]),
+						 (float) atof(argv[i + 2]), (float) atof(argv[i + 3])))
+				printf("%s missing\n", argv[i]);
+		lg_reset(&l);
+	}
+	if (!strcmp(argv[1], "all") || !strcmp(argv[1], "opaque") || !strcmp(argv[1], "shift")) {
 		for (i = 0; i < l.count; ++i) {
 			lg_rect rc = lg_pane_rect(&l.pane[i]);
 

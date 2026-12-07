@@ -43,7 +43,7 @@
 extern "C" {
 #endif
 
-#define LYTGX_VERSION "0.2.0"
+#define LYTGX_VERSION "0.3.0"
 
 /* A rectangle in layout units. */
 typedef struct {
@@ -76,6 +76,8 @@ typedef struct {
 	int clip_by;             /* lg_clip: the pane whose rectangle clips this subtree, -1 for none */
 	uint8_t clip_edges;      /* lg_clip's LG_CLIP_* edges, and those for its panes drawn last */
 	uint8_t clip_last;
+	float shift[2];          /* lg_shift: added to the position (file units, y up) */
+	float fade;              /* lg_shift: the pane's alpha times this, 1 from lg_open */
 } lg_pane;
 
 /* A pane's flags as NW4R stores them (pan1's first byte; nw4r::lyt::Pane's
@@ -293,6 +295,15 @@ int lg_place(lg_layout *l, const char *name, float x, float y, float w);
 /* A pane's scale as the file stores it (the Wii Menu keeps some panes in a
  * focus pose; its *_normal animation holds the rest value). Like lg_place. */
 int lg_scale(lg_layout *l, const char *name, float sx, float sy);
+/* Code's pose on top of the file and its animations: pane `name` (NULL: the
+ * root, the first pane) moved by dx, dy from where the file or an animation
+ * puts it (file units, y UP like lg_place) and its alpha times fade (0..1),
+ * which its subtree takes as it takes the pane's own alpha. The Wii Menu
+ * slides and fades whole layouts that way in code (the keyboard's appear and
+ * disappear, textinput's memo states). Like lg_place, not an override:
+ * lg_reset leaves it; lg_shift(l, name, 0, 0, 1) takes it away. Returns 0,
+ * or -1 if there is no such pane. */
+int lg_shift(lg_layout *l, const char *name, float dx, float dy, float fade);
 /* The same as lg_place, and its height when h > 0. */
 int lg_place_box(lg_layout *l, const char *name, float x, float y, float w, float h);
 /* A text pane's lines centred in its box, across (the file's tab labels are

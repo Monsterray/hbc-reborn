@@ -120,10 +120,10 @@ static int keyboard_json(char *buf, int size) {
 	k = &kp_fields[kp->field];
 	text = kbdui_text(kp->h.ui);
 	fs = kp_focus_show(kp->field, kp->local);
-	n = snprintf(buf, size, ",\"keyboard\":{\"open\":true,\"field\":\"%s\",\"preset\":\"%s\",\"type\":\"%s\","
-				 "\"secret\":%s,\"board\":%d,\"length\":%d,\"text\":\"", k->title, kbdui_preset_name(k->preset),
-				 kbdhost_type_name(&kp->h), k->secret ? "true" : "false", kbdui_kbd(kp->h.ui)->board,
-				 kp_length(text));
+	n = snprintf(buf, size, ",\"keyboard\":{\"open\":true,\"state\":\"%s\",\"field\":\"%s\",\"preset\":\"%s\","
+				 "\"type\":\"%s\",\"secret\":%s,\"board\":%d,\"length\":%d,\"text\":\"", kbdhost_state_name(&kp->h),
+				 k->title, kbdui_preset_name(k->preset), kbdhost_type_name(&kp->h), k->secret ? "true" : "false",
+				 kbdui_kbd(kp->h.ui)->board, kp_length(text));
 	if (n < size && !k->secret)
 		n += kbdhost_json_str(buf + n, size - n, text);
 	if (n < size)

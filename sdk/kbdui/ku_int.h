@@ -128,10 +128,10 @@ typedef struct {
 	int tag;                /* KU_TAG_*: what waits for it */
 } ku_run;
 
-/* What waits for an animation: TRANSITION, APPEARING or DISAPPEARING; DIALOG,
- * the dictionary dialog's fade in or out; PANE, a pane's state machine (its
- * end is the pane's KU_IN_FINISHED). */
-enum { KU_TAG_NONE, KU_TAG_TRANSITION, KU_TAG_DIALOG, KU_TAG_PANE };
+/* What waits for an animation: DIALOG, the dictionary dialog's fade in or
+ * out; PANE, a pane's state machine (its end is the pane's KU_IN_FINISHED).
+ * APPEARING and DISAPPEARING are no file: a pose of the clock (ku_core.c). */
+enum { KU_TAG_NONE, KU_TAG_DIALOG, KU_TAG_PANE };
 
 /* A pane away from rest: its kind and state. A pane without one is NORMAL. */
 typedef struct {
@@ -369,12 +369,6 @@ typedef struct ku_control ku_control;
 
 /* ---- The config: what a start's options come to (ku_config.c) ------------------------ */
 
-/* An animation of a whole part's layout (the appear and disappear lists). */
-typedef struct {
-	int part;              /* KBDUI_PART_*, -1 ends a list */
-	const char *file;      /* the BRLAN: "fs_VK_textBox_a_Fade_IN" */
-} ku_part_anim;
-
 /* The options a start was given (kbdui_options_effective's), as the parts
  * read them: which parts show, which boards may be used, and the flags. */
 typedef struct {
@@ -394,9 +388,6 @@ typedef struct {
 	uint8_t refuse_past_limit; /* kbdui's own: a key past the limit is refused whole (kbd_text.refuse_past_limit) */
 	const char *cancel;   /* the toolbar's cancel caption */
 	unsigned rows;         /* the row limit, 0 for none */
-	/* What APPEARING and DISAPPEARING play; each state ends when its
-	 * animations have. NULL: none, the state lasts one update. */
-	const ku_part_anim *appear, *disappear;
 } ku_config;
 
 /* The config of options o (kbdui_options_effective's, which it calls). */
@@ -424,6 +415,11 @@ struct kbdui {
 	char text[KU_TEXT_BYTES];
 	kbd k;
 	uint32_t now;                /* the clock of this update */
+	/* APPEARING and DISAPPEARING (the Menu's memo AppearMemoState and
+	 * DisappearMemoState): the clock when the state's t was 0, and the alpha
+	 * the parts are shown at now (1 outside them; the caret takes it). */
+	uint32_t tr_t0;
+	float tr_fade;
 
 	/* The refresh pass. */
 	kbd_board under;             /* the board the symbols window opens over */
@@ -554,8 +550,8 @@ const ku_part *ku_dialog(const kbdui *ui);
  * dictionary dialog, prediction. A part leaves out (and hides) the buttons
  * of actions it does not. */
 int ku_action_allowed(const kbdui *ui, kbd_action a);
-/* The focus is shown as pointed (Focus-IN): not while the keyboard closes or
- * is suspended. */
+/* The focus is shown as pointed (Focus-IN): only while VISIBLE and not
+ * suspended (not while the keyboard appears or disappears). */
 int ku_pointing(const kbdui *ui);
 /* Two units: lytgx's world, the screen (the projection: the plane widened by
  * the layout's stretch at 16:9, lg_set_aspect), and the layouts' plane

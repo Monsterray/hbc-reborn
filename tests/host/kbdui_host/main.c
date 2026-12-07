@@ -34,6 +34,9 @@
 //     learned     prints how many words are learned (four at first): "learned N"
 //     suspend:H   kbdui_suspend (H 1: hidden)    resume   kbdui_resume    (each prints the state, suspended S)
 //     controls:C  the next start's controls (kbdui_controls: 0 kbdui's, 1 the Wii Menu's)
+//     appear:1    later starts leave the keyboard APPEARING for the tokens after (the clock is theirs); appear:0
+//                 (the default) runs each start's appear through: one update 500 ms on, nothing pressed or pointed
+
 //     u d l r a b + - 2   a button: down and held for one update          p:X:Y   the pointer at (X, Y), layout units; p:- none
 //     down:K      button K goes down and stays held, through every later update (wait too), until up:K
 //     up:K        button K is let go: one update without it
@@ -322,6 +325,7 @@ int main(int argc, char **argv) {
 	kbdui_input pt = { 0 };             // the pointer, sent with every update as a remote does, until p:-
 	size_t n;
 	int i, t, first = 3;
+	int appear = 0;                     // appear:1: a start leaves the keyboard APPEARING
 
 	if (argc < 2)
 		return 2;
@@ -491,6 +495,9 @@ int main(int argc, char **argv) {
 		} else if (!strncmp(a, "controls:", 9)) {
 			next.controls = (kbdui_controls) atoi(a + 9);
 			continue;
+		} else if (!strncmp(a, "appear:", 7)) {
+			appear = atoi(a + 7);
+			continue;
 		} else if (!strncmp(a, "opt:", 4)) {
 			kbdui_options probe;
 
@@ -599,6 +606,13 @@ int main(int argc, char **argv) {
 			caption[sizeof(caption) - 1] = 0;
 			fb_drain(ui);
 			printf("start %d\n", r);
+			if (!r && !appear) {
+				// The appear (500 ms, no input) run through with one update and nothing pressed or pointed:
+				// the keyboard is VISIBLE for the next token.
+				now += 500;
+				kbdui_update(ui, NULL, now);
+				fb_drain(ui);
+			}
 		} else if (!strncmp(a, "suspend:", 8)) {
 			kbdui_suspend(ui, atoi(a + 8));
 			printf("suspended %d\n", kbdui_suspended(ui));

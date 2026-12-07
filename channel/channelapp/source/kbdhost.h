@@ -49,6 +49,10 @@ const char *kbdhost_dict_name(const kbdhost *h, int d);
 // The open keyboard's kind for a status: "numeric", "pin" (a secret number
 // pad) or "normal" (the text keyboard).
 const char *kbdhost_type_name(const kbdhost *h);
+// The keyboard's state (kbdui_state) for a status: "appearing" and
+// "disappearing" (500 ms each, no input), "visible" (it takes input),
+// "hidden_after" (gone, until the caller reads it) or "hidden".
+const char *kbdhost_state_name(const kbdhost *h);
 // The open keyboard's focus as ,"focus":{"name","x","y","ch"} ("ch", the
 // key's character, only with ch), or nothing.
 int kbdhost_focus_json(const kbdhost *h, char *buf, int size, bool ch);

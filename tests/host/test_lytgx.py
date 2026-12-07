@@ -235,6 +235,24 @@ class LytgxTest(unittest.TestCase):
     def visit(self, *steps):
         return self.run_host("visit", self.arc, "order", *steps).splitlines()
 
+    def test_shift_moves_and_fades_a_subtree(self):
+        """lg_shift: a pane and its subtree moved from the file's place (dx right, dy up as in the file: the world's
+        y is down) and their alpha times fade; the rest stays. The root's (NULL) moves everything. lg_reset leaves
+        it, and 0, 0, 1 takes it away."""
+        def panes(*steps):
+            out = self.run_host("shift", self.arc, "order", *steps)
+            return {f[2]: (float(f[3]), float(f[4]), float(f[7])) for f in (line.split() for line in out.splitlines())}
+        rest = panes()
+        self.assertEqual(rest["N_w0"], (-25.0, -10.0, 1.0))
+        got = panes("N_box", 5, 7, 0.5)
+        self.assertEqual((got["N_w0"], got["N_w1"]), ((-20.0, -17.0, 0.5), (10.0, -17.0, 0.5)))
+        self.assertEqual((got["N_area"], got["N_par"]), (rest["N_area"], rest["N_par"]), "the rest stays")
+        got = panes("-", 0, -200, 0.25, "N_box", 0, 10, 0.5)
+        self.assertEqual(got["N_area"], (rest["N_area"][0], rest["N_area"][1] + 200, 0.25))
+        self.assertEqual(got["N_w0"], (-25.0, -10.0 + 200 - 10, 0.125), "a shift inside a shift adds up")
+        self.assertEqual(panes("N_box", 5, 7, 0.5, "N_box", 0, 0, 1), rest)
+        self.assertIn("N_none missing", self.run_host("shift", self.arc, "order", "N_none", 0, 0, 1))
+
     def test_draw_last_order(self):
         """lg_draw_last: the panes drawn after the rest, the oldest first; a pane pushed again moves to the newest
         end, a sixth drops the oldest, and lg_reset keeps the list."""

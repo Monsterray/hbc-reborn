@@ -36,7 +36,7 @@
 extern "C" {
 #endif
 
-#define KBDUI_VERSION "0.14.0"
+#define KBDUI_VERSION "0.15.0"
 
 /* The layouts' plane (fs_VK_*.brlyt's lyt1 size): 608 x 456 units, origin in
  * the middle, y down. The Wii Menu stretches it over the whole picture, 4:3
@@ -372,6 +372,11 @@ int kbdui_preset_set(kbdui_setting *s, kbdui_preset p);
 
 /* ---- The keyboard ----------------------------------------------------------- */
 
+/* APPEARING and DISAPPEARING last 500 ms each (the Menu's 30 frames): the
+ * parts slide 200 units up into place and fade in, or back down and out.
+ * Neither takes input or points a focus, and neither draws the symbols window
+ * or the dictionary dialog; the pane animations go on while it appears and
+ * stop where they are while it disappears. */
 typedef enum {
 	KBDUI_HIDDEN,
 	KBDUI_APPEARING,
@@ -433,7 +438,8 @@ int kbdui_start(kbdui *ui, const kbdui_setting *s, uint32_t now_ms);
 /* One frame: the state machine, then (VISIBLE only) the input. */
 int kbdui_update(kbdui *ui, const kbdui_input *in, uint32_t now_ms);
 /* Closes it as Cancel (or OK when ok): DISAPPEARING. The memo is taken now,
- * as the user leaves it (kbdui_memo_get). */
+ * as the user leaves it (kbdui_memo_get). Closed while APPEARING, the
+ * disappear starts from the pose the appear had reached. */
 void kbdui_close(kbdui *ui, int ok);
 void kbdui_stop(kbdui *ui);
 

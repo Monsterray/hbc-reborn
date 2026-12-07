@@ -130,6 +130,19 @@ lg_anim_free(a);          // the pane keeps the last values until another animat
 - Cost: only the entries bound are evaluated, and only when you call
   `lg_anim_frame`. `lg_anim_clear` drops every animated value of a layout.
 
+Some of the Menu's motion is code, not a file: its keyboard slides each
+layout 200 units up and fades it in as it opens (`textinput`'s memo states).
+`lg_shift` is that pose on top of the file and its animations:
+
+```c
+lg_shift(&board, NULL, 0, -200 * (1 - v), v);   // the root (NULL), y up as in the file; alpha times v
+lg_shift(&board, NULL, 0, 0, 1);                // back to the file's
+```
+
+The pane's subtree moves with it and takes the fade as it takes the pane's
+alpha. Like `lg_place`, `lg_reset` leaves it; the same values again cost
+nothing (lytgx 0.3.0).
+
 ## What it does and does not do
 
 - Shading, the same two TEV stages the Wii uses: `lerp(c0, c1, texture)`

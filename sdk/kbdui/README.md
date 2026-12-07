@@ -319,16 +319,36 @@ Controller adds only A, the D-pad and Minus, so a caller maps those the same.
 ### States
 
 ```
-HIDDEN --start--> APPEARING --appear animations done--> VISIBLE
-VISIBLE --OK / Cancel / kbdui_close--> DISAPPEARING --disappear animations done--> HIDDEN_AFTER_DISAPPEAR
+HIDDEN --start--> APPEARING --500 ms--> VISIBLE
+APPEARING / VISIBLE --OK / Cancel / kbdui_close--> DISAPPEARING --500 ms--> HIDDEN_AFTER_DISAPPEAR
 HIDDEN_AFTER_DISAPPEAR --stop--> HIDDEN
 ```
 
-Input is read only while VISIBLE. Each state lasts at least one update.
-The appear and disappear animations are those the config names; the
-current configs name none (the keyboard test has always opened at once), so
-APPEARING and DISAPPEARING last one update. The files' `Fade_IN`/`Fade_OUT`
-(`fs_VK_textBox_a`, `fs_VK_predictInput_a`) are the candidates for later.
+Input is read only while VISIBLE. APPEARING and DISAPPEARING are the 4.3U
+Menu's `memo::AppearMemoState` and `DisappearMemoState` (research note
+`fade_in_out_2026-12-06.md`): code, not animation files. Each lasts 30
+frames (500 ms on kbdui's clock); at time t the shown fraction is the
+smoothstep `v = s(t / 500 ms)`, `s(u) = 3u² - 2u³` (the Menu's
+`hermiteInterporation` with both slopes 0), `1 - s` while it disappears.
+Each part is posed with `lg_shift`:
+
+| Part | Moved (y up in the file) | Alpha |
+|---|---|---|
+| text box or big box, QWERTY board, phone pad, strip (their roots) | `-200 (1 - v)`: 200 units down at the start | `int(255 v) / 255` |
+| toolbar `N_DOWN` (Back, OK, the board switch, the back plates) | a third of that, down | the same |
+| toolbar `N_UP` (the mask at the top) | a third, up | its own |
+| background | none | the same |
+
+The caret moves with the box and takes the same alpha. Neither state takes
+input or points a focus: the first Focus-IN is in the update that turns
+VISIBLE, which reads input as usual (the Menu's first focus is the frame
+after t = 30). The pane animations go on while it appears (the Menu's
+Appear runs every part's `calc`) and stop where they are while it
+disappears (its Disappear runs only the text box's): OK stays in the pose
+it was pressed in as the keyboard goes. Neither draws the symbols window or
+the dictionary dialog. A close while it appears (kbdui's own case: the
+Menu's appear takes no OK) starts the disappear from the pose the appear
+reached, so it takes as long to go as it had run.
 
 ### Bases, options and presets
 
@@ -714,8 +734,9 @@ caller's clock (60 frames a second, frame 0 at once) and its end is the
 pane's FINISHED; it shows frames 0 to frames-1, and a finished or settled
 one keeps frame frames-1 (the Menu's `AnmPane::calc`, 4.3U 0x814371bc: a
 one-frame file such as normal_toggle-ON is its frame 0, the lit rest, where
-its frame 1 is the unlit pointed look). The part animations (appear,
-disappear, a dialog's fade, the strip's) keep frame `frames`. A state with no file
+its frame 1 is the unlit pointed look). The part animations (a dialog's
+fade, the strip's) keep frame `frames`; the appear and the disappear are
+no file (States). A state with no file
 for the kind counts as finished at once (a candidate word has no Pushed). A
 focused pane whose kind has no Focus-IN animation gets a flat focus tint
 instead. Roll-over starts in the update that ends Focus-IN, so a focused
@@ -869,7 +890,19 @@ checked on a Wii with `tests/wii/wii_kbdtest.py`.
 - [ ] Right while a phone key's letter or a T9 word is being formed goes to
       the Menu's `onHKBCtrlCode(32)`, not traced; kbdui settles the letter
       or word.
-- [ ] Appear and disappear animations (`Fade_IN`/`Fade_OUT`) in the configs.
+- [x] The appear and the disappear (kbdui 0.15.0; research note
+      `fade_in_out_2026-12-06.md`): the Menu's memo Appear and Disappear
+      states, 30 frames of a smoothstep slide (200 units) and fade in code,
+      with lytgx's `lg_shift`; no input or focus during either, pane
+      animations frozen while it disappears, the symbols window and the
+      dictionary dialog not drawn. The unused appear and disappear lists of
+      the config are gone.
+- [ ] The strip's and the text box's scroll arrows fading in and out: the
+      files' `Fade_IN`/`Fade_OUT` (`fs_VK_predictInput_a`'s arrows, OnBtn,
+      OffBtn and words; `fs_VK_textBox_a`'s `P_txtScrll_UP`) are played by
+      the Menu's `CandidateScrollAnmPane` (pane events 6 and 7) as there is
+      more to scroll, not at the open or close. kbdui shows and hides the
+      arrows at once.
 - [x] Two bases, options and presets (kbdui 0.8.0): the Menu's 14 configs
       as presets over `kbdui_options`, with kbdui's Mii name and PIN; the
       number pad's dot key, the big box's separator bars, Enter hidden
@@ -900,7 +933,7 @@ checked on a Wii with `tests/wii/wii_kbdtest.py`.
       (`changeCapsLock` in LayoutGather) is not checked; kbdui starts with
       Caps off.
 - [ ] Only pane-state animations end at frames-1; the part animations
-      (appear, disappear, the dictionary dialog's fade, the symbols window)
+      (the dictionary dialog's fade, the symbols window)
       still keep frame `frames`, which differs a little from the Menu's
       last frame where a file's last two keys differ.
 - [x] Sounds and rumble through one observer (kbdui 0.7.0): the Menu's `onSE`

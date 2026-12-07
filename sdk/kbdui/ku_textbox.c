@@ -76,7 +76,8 @@ int ku_box_draw(kbdui *ui, int part, ku_op *ops, int max) {
 		ops[n].pane = "(caret)";
 		// The caret's place is on the screen (the text's); its size is measured in the plane.
 		ops[n].r = (lg_rect) { c.x + CARET_DX * l->stretch, c.y, CARET_W * l->stretch, c.h };
-		ops[n++].rgba = CARET_RGBA;
+		// It fades with the box as the keyboard appears and disappears (its place moves with the box already).
+		ops[n++].rgba = (CARET_RGBA & ~0xFFu) | (uint32_t) ((CARET_RGBA & 0xFFu) * ui->tr_fade + 0.5f);
 	}
 	return n;
 }

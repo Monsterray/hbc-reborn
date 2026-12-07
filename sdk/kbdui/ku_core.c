@@ -80,8 +80,11 @@ int ku_action_allowed(const kbdui *ui, kbd_action a) {
 	}
 }
 
+/* Only while it takes input: the Menu's memo Appear and Disappear states take
+ * none, so its first focus points one frame after the appear ends (frames of
+ * the 4.3U Menu, fade_in_out_2026-12-06.md). */
 int ku_pointing(const kbdui *ui) {
-	return ui->state != KBDUI_DISAPPEARING && !ui->suspended;
+	return ui->state == KBDUI_VISIBLE && !ui->suspended;
 }
 
 int ku_board_keys(const kbdui *ui, kbd_board b, const kbd_key **keys) {
@@ -144,6 +147,7 @@ kbdui *kbdui_new(const kbdui_art *art) {
 			parts[i]->place(&ui->lay[i]);
 	}
 	ui->state = KBDUI_HIDDEN;
+	ui->tr_fade = 1;
 	ui->focus = -1;
 	ui->pt_part = -1;
 	ui->modal = -1;
@@ -281,16 +285,59 @@ int ku_press_button(kbdui *ui, int i, int back) {
 
 /* ---- The caller contract ---- */
 
-/* Starts a config's appear or disappear animations: 1 if any runs. */
-static int transition(kbdui *ui, const ku_part_anim *list) {
-	int any = 0;
+/* APPEARING and DISAPPEARING are the 4.3U Menu's memo AppearMemoState and
+ * DisappearMemoState (fade_in_out_2026-12-06.md in the keyboard research):
+ * code, not a file. Each lasts 30 frames; at t frames the shown fraction is
+ * the smoothstep s(t / 30) = 3u^2 - 2u^3 (hermiteInterporation with both
+ * slopes 0), 1 - s for the disappear. A part is then 200 units (y up in the
+ * file: down the picture) times 1 - v lower and its alpha the integer
+ * 255 v. The toolbar's two areas move a third of that: N_DOWN (the buttons)
+ * down with the fade, N_UP (the mask at the top) up without; the background
+ * only fades. The symbols window and the dictionary dialog are not drawn. */
+#define TR_MS 500          /* 30 frames */
+#define TR_DROP 200.0f
 
-	for (; list && list->part >= 0; ++list)
-		if (ku_layout(ui, list->part) && ku_play(&ui->pl, &ui->lay[list->part], list->file, NULL, NULL, ui->now)) {
-			ku_tag_last(&ui->pl, KU_TAG_TRANSITION);
-			any = 1;
-		}
-	return any;
+static const struct {
+	int part;
+	const char *pane;      /* NULL: the root */
+	float dy;              /* times the drop */
+	int fades;
+} tr_parts[] = {
+	{ KBDUI_PART_BG, NULL, 0, 1 },
+	{ KBDUI_PART_TEXTBOX, NULL, 1, 1 },
+	{ KBDUI_PART_BIGBOX, NULL, 1, 1 },
+	{ KBDUI_PART_QWERTY, NULL, 1, 1 },
+	{ KBDUI_PART_PHONE, NULL, 1, 1 },
+	{ KBDUI_PART_STRIP, NULL, 1, 1 },
+	{ KBDUI_PART_TOOLBAR, "N_DOWN", 1.0f / 3, 1 },
+	{ KBDUI_PART_TOOLBAR, "N_UP", -1.0f / 3, 0 },
+};
+
+static uint32_t tr_elapsed(const kbdui *ui) {
+	uint32_t el = ui->now - ui->tr_t0;
+
+	return el < TR_MS ? el : TR_MS;
+}
+
+/* The fraction of the keyboard shown, 0..1. */
+static float tr_shown(const kbdui *ui) {
+	float u = (float) tr_elapsed(ui) / TR_MS, s = u * u * (3 - 2 * u);
+
+	return ui->state == KBDUI_APPEARING ? s : ui->state == KBDUI_DISAPPEARING ? 1 - s : 1;
+}
+
+/* Every part posed for the clock (the identity outside the two states). */
+static void tr_pose(kbdui *ui) {
+	float v = tr_shown(ui), dy = -TR_DROP * (1 - v), fade = (float) (int) (255 * v + 0.001f) / 255;
+	int i;
+
+	ui->tr_fade = fade;
+	for (i = 0; i < COUNT(tr_parts); ++i) {
+		lg_layout *l = ku_layout(ui, tr_parts[i].part);
+
+		if (l)
+			lg_shift(l, tr_parts[i].pane, 0, dy * tr_parts[i].dy, tr_parts[i].fades ? fade : 1);
+	}
 }
 
 /* The caller's initial text as the field takes it: in a digits field only its
@@ -384,9 +431,10 @@ int kbdui_start(kbdui *ui, const kbdui_setting *s, uint32_t now) {
 	ui->phone.tab_last = -1;
 	memset(&ui->strip, 0, sizeof(ui->strip));
 	ui->ok = 0;
-	refresh(ui);
+	refresh(ui);   // not pointed yet: nothing is until the appear ends (ku_pointing)
 	ui->state = KBDUI_APPEARING;
-	transition(ui, c->appear);
+	ui->tr_t0 = now;
+	tr_pose(ui);   // t = 0: 200 units down, alpha 0
 	ku_feedback_clear(ui);
 	ku_feedback_push(ui, KBDUI_FB_OPEN, 0);   // Manager::start's WIPL_SE_SK_OPEN
 	return KBDUI_OK;
@@ -413,12 +461,15 @@ void kbdui_close(kbdui *ui, int ok) {
 	if (ui->state != KBDUI_APPEARING && ui->state != KBDUI_VISIBLE)
 		return;
 	ui->ok = ok;
+	// Closed while it appears (kbdui's case: the Menu's appear takes no input), the disappear starts where
+	// the appear is (1 - s(u) = s(1 - u)), so nothing jumps.
+	ui->tr_t0 = ui->state == KBDUI_APPEARING ? ui->now - (TR_MS - tr_elapsed(ui)) : ui->now;
 	ui->state = KBDUI_DISAPPEARING;
 	ui->suspended = 0;
 	// The Menu's onOK and onCancel (tiToolBar.cpp:195-215), and ok() and cancel()'s doSave and sound.
 	release(ui);
 	ku_memo_take(ui);
-	transition(ui, ui->cfg->disappear);
+	tr_pose(ui);
 	ku_feedback_push(ui, ok ? KBDUI_FB_OK : KBDUI_FB_CANCEL, 0);
 }
 
@@ -426,6 +477,7 @@ void kbdui_stop(kbdui *ui) {
 	ku_stop_all(&ui->pl);
 	ui->state = KBDUI_HIDDEN;
 	ui->suspended = 0;
+	tr_pose(ui);
 }
 
 void kbdui_suspend(kbdui *ui, int hidden) {
@@ -466,15 +518,22 @@ int kbdui_update(kbdui *ui, const kbdui_input *in, uint32_t now) {
 	if (ui->state == KBDUI_HIDDEN || ui->state == KBDUI_HIDDEN_AFTER_DISAPPEAR)
 		return 0;
 	ev = kbd_tick(&ui->k, now);
-	ku_tick(&ui->pl, now);
-	// The five states: a transition ends when its animations have.
-	if (ui->state == KBDUI_APPEARING && !ku_running(&ui->pl, KU_TAG_TRANSITION)) {
+	// The Menu's Appear runs every part's calc (pane animations go on as it slides in); its Disappear only the
+	// text box's, which has none of its own here: every pane stays where it is (OK keeps its pointed pose).
+	if (ui->state != KBDUI_DISAPPEARING)
+		ku_tick(&ui->pl, now);
+	// The five states: the appear and the disappear end after 30 frames (the Menu's t >= 30).
+	if (ui->state == KBDUI_APPEARING && tr_elapsed(ui) >= TR_MS) {
 		ui->state = KBDUI_VISIBLE;
 		out |= KBDUI_EV_STATE;
-	} else if (ui->state == KBDUI_DISAPPEARING && !ku_running(&ui->pl, KU_TAG_TRANSITION)) {
+		tr_pose(ui);
+		refresh(ui);   // the focus is pointed now (ku_pointing)
+	} else if (ui->state == KBDUI_DISAPPEARING && tr_elapsed(ui) >= TR_MS) {
 		ui->state = KBDUI_HIDDEN_AFTER_DISAPPEAR;
+		tr_pose(ui);
 		return out | KBDUI_EV_STATE;
 	}
+	tr_pose(ui);
 	if (ui->state != KBDUI_VISIBLE) {
 		if (ev == KBD_EV_CHANGED)
 			refresh(ui);
@@ -601,6 +660,9 @@ int ku_draw_list(kbdui *ui, ku_op *ops, int max) {
 
 		if (!ku_part_shown(ui, p))
 			continue;
+		// The Menu's Appear and Disappear draw neither the symbols window nor the dictionary dialog.
+		if (parts[p]->modal && ui->state != KBDUI_VISIBLE)
+			continue;
 		if (parts[p]->draw) {
 			n += parts[p]->draw(ui, ops + n, max - n);
 		} else {
@@ -695,6 +757,9 @@ int kbdui_scene(kbdui *ui, void (*fn)(void *ctx, const kbdui_scene_item *it), vo
 			it.kind = p->p.kind;
 			it.fill = 1;
 			it.r = picture;
+			if (l->dirty)
+				lg_relayout(l);
+			it.alpha = p->alpha;   // as lg_draw_fill draws it: the appear's fade
 			it.vtx = p->vtx[0];
 			lg_material_colours(l, p, p->p.material, (int16_t[4]) { 0 }, it.white);
 		} else {

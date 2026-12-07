@@ -586,6 +586,8 @@ void lg_draw_fill(lg_layout *l, const char *name) {
 
 	if (!p || p->p.kind != WF_PIC)
 		return;
+	if (l->dirty)
+		lg_relayout(l);   /* its alpha as it is now (an animation, lg_shift's fade) */
 	use_material(l, p, p->material >= 0 ? p->material : p->p.material);
 	/* a pane whose rectangle is the whole window, on the identity */
 	memset(&flat, 0, sizeof(flat));
