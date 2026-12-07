@@ -68,6 +68,7 @@ void kbdhost_free(kbdhost *h) {
 static void draw(void *ctx, const gfx_rect *r) {
 	kbdhost *h = ctx;
 	lg_view v;
+	u64 t0 = gettime();
 
 	if (!h || !h->ui)
 		return;
@@ -79,6 +80,8 @@ static void draw(void *ctx, const gfx_rect *r) {
 	v.win_w = KBDUI_W;
 	v.win_h = KBDUI_H;
 	kbdui_draw(h->ui, &v);
+	h->draw_ticks += gettime() - t0;
+	++h->draws;
 	gfx_depth_fill(r);
 }
 

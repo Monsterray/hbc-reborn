@@ -868,6 +868,8 @@ def main():
         k = press(wii, "a", 2, want="P_kyChng_QWERTY")
         check(k.get("board") == 0, f"the QWERTY button goes back to QWERTY ({k.get('board')})")
         dictionary(wii, out, check)
+        # The field's CPU time per frame so far (kbdui_update and kbdui_draw, ms): the clean-up's before and after.
+        print(f"cost: {keyboard(wii).get('cost')}", flush=True)
         break
     before = last = None
     if wii_look:

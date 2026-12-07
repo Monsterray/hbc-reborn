@@ -164,6 +164,14 @@ lg_aspect lg_console_aspect(void);
 /* The pane called name (the first, if the file reuses one), or NULL. */
 lg_pane *lg_find(const lg_layout *l, const char *name);
 
+/* Calls counted since the start, every layout's together, for a host test's
+ * per-frame figures (tests/host/test_kbdui.py's cost): lg_find, lg_relayout,
+ * and texts lg_text allocated. A caller may zero it. */
+typedef struct {
+	unsigned long find, relayout, text_alloc;
+} lg_counts;
+extern lg_counts lg_count;
+
 /* A picture's colour, as the Wii shades it with no TEV stages of its own in
  * the material (what the Wii Menu's keys, plates and buttons are): stage 0 is
  * lerp(c0, c1, texture) for colour and alpha each, c0 the material's "black"

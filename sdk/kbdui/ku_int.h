@@ -808,6 +808,14 @@ typedef float (*ku_advance_fn)(void *ctx, uint32_t code);
 int ku_wrap_rows(const char *s, size_t len, uint32_t mask, float width, int wrap, ku_advance_fn adv, void *ctx,
                  ku_row *rows, int max);
 
+/* Calls counted since the start, every keyboard's together, for a host
+ * test's per-frame figures (lytgx's lg_count holds the layouts'):
+ * kbdui_update, refresh (ku_core.c) and ku_wrap_rows. A caller may zero it. */
+typedef struct {
+	unsigned long update, refresh, wrap;
+} ku_counts;
+extern ku_counts ku_count;
+
 /* The rows of the text in part's box as kbdui draws them: the Menu's in the
  * normal text box with the art's advance (at words with the config's wrap,
  * at the character without it), the text's lines otherwise (the big box, or

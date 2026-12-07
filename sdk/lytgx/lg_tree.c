@@ -205,6 +205,7 @@ int lg_text_center(lg_layout *l, const char *name) {
 void lg_relayout(lg_layout *l) {
 	int i;
 
+	++lg_count.relayout;
 	for (i = 0; i < l->count; ++i)
 		place(l, &l->pane[i]);
 	l->dirty = 0;
@@ -428,9 +429,12 @@ void lg_close(lg_layout *l) {
 	memset(l, 0, sizeof(*l));
 }
 
+lg_counts lg_count;
+
 lg_pane *lg_find(const lg_layout *l, const char *name) {
 	int i;
 
+	++lg_count.find;
 	for (i = 0; i < l->count; ++i)
 		if (!strcmp(l->pane[i].p.name, name))
 			return &l->pane[i];
@@ -672,6 +676,7 @@ int lg_text(lg_layout *l, const char *name, const char *utf8) {
 		return 0;
 	if (!(copy = malloc(strlen(utf8) + 1)))
 		return -1;
+	++lg_count.text_alloc;
 	strcpy(copy, utf8);
 	free(p->text);
 	p->text = copy;

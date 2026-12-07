@@ -177,10 +177,13 @@ void kbdui_free(kbdui *ui) {
 
 /* Every part's overrides and buttons for what the keyboard shows now, then
  * the focus found again. A new board starts its parts from rest. */
+ku_counts ku_count;
+
 static void refresh(kbdui *ui) {
 	int board = ui->k.board, fresh, i;
 	const char *first = NULL;
 
+	++ku_count.refresh;
 	if (board != KBD_SYMBOLS)
 		ui->under = board;
 	for (i = 0; i < KBDUI_PARTS; ++i)
@@ -575,6 +578,7 @@ static int on_picture(float x, float y) {
 int kbdui_update(kbdui *ui, const kbdui_input *in, uint32_t now) {
 	int out = 0, ev, i, changed = 0;
 
+	++ku_count.update;
 	ui->now = now;
 	if (ui->state == KBDUI_HIDDEN || ui->state == KBDUI_HIDDEN_AFTER_DISAPPEAR)
 		return 0;

@@ -163,6 +163,7 @@ int ku_wrap_rows(const char *s, size_t len, uint32_t mask, float width, int wrap
 	float x = KU_ROW_X0;
 	int n = 0;
 
+	++ku_count.wrap;
 	if (len > KU_TEXT_BYTES)
 		len = w.len = KU_TEXT_BYTES;
 	while (i < len) {

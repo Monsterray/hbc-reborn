@@ -20,7 +20,11 @@ typedef struct {
 	unsigned fb_count[KBDUI_FB_KINDS];   // the feedback since the load, by kind
 	unsigned rumble_asks;   // the pulses that feedback asked for (the console's rumble setting on)
 	unsigned rumbles;       // those that went to a controller's motor (it starts the next frame)
-	gfx_entity ent;         // the keyboard, drawn under HBC's view (kbdhost_under)
+	// The keyboard's CPU time (kbdtest's status "cost"): kbdui_update's and kbdui_draw's time base ticks, and how
+	// many of each, since the caller zeroed them.
+	u64 update_ticks, draw_ticks;
+	u32 updates, draws;
+	gfx_entity ent;        // the keyboard, drawn under HBC's view (kbdhost_under)
 	gfx_queue_entry qe;
 } kbdhost;
 

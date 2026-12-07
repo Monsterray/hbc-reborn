@@ -44,6 +44,7 @@
 #include <stdlib.h>
 
 #include <ogcsys.h>
+#include <ogc/lwp_watchdog.h>
 
 #include "../config.h"
 #include "controls.h"
@@ -162,6 +163,13 @@ static int status_wii_json(char *buf, int size) {
 	if (n < size)
 		n += snprintf(buf + n, size - n, "},\"rumble_asks\":%u,\"rumbles\":%u,\"rumble\":%s", kt->h.rumble_asks,
 					  kt->h.rumbles, view_rumble_enabled() ? "true" : "false");
+	// The field's CPU time per frame so far (ms): kbdui_update's and kbdui_draw's averages.
+	if (n < size)
+		n += snprintf(buf + n, size - n, ",\"cost\":{\"updates\":%lu,\"update_ms\":%.3f,\"draws\":%lu,\"draw_ms\":%.3f}",
+					  (unsigned long) kt->h.updates,
+					  kt->h.updates ? ticks_to_microsecs(kt->h.update_ticks / kt->h.updates) / 1000.0 : 0.0,
+					  (unsigned long) kt->h.draws,
+					  kt->h.draws ? ticks_to_microsecs(kt->h.draw_ticks / kt->h.draws) / 1000.0 : 0.0);
 	return n < size ? n : size - 1;
 }
 
@@ -240,6 +248,7 @@ static field_end run_type(view *v) {
 	while (kbdui_state(kt->h.ui) != KBDUI_HIDDEN_AFTER_DISAPPEAR) {
 		kbdui_input in;
 		u32 bd, bh, bu;
+		u64 t0;
 
 		view_plot(v, 0, &bd, &bh, &bu);
 		loader_signal_threads();
@@ -265,7 +274,10 @@ static field_end run_type(view *v) {
 				kbdui_suspend(kt->h.ui, 1);
 		}
 		kbdhost_input(&in, bd, bh);
+		t0 = gettime();
 		kbdui_update(kt->h.ui, &in, kbdhost_now_ms());
+		kt->h.update_ticks += gettime() - t0;
+		++kt->h.updates;
 		kbdhost_feedback(&kt->h);   // the update's, and a close's above
 		status_take();
 	}
@@ -296,6 +308,7 @@ static bool run_wii(void) {
 		asks_clear();   // a k, s or c sent while no keyboard was open does not act on this one
 		if (kbdui_start(kt->h.ui, &s, kbdhost_now_ms()) != KBDUI_OK)
 			break;
+		kt->h.update_ticks = kt->h.draw_ticks = kt->h.updates = kt->h.draws = 0;   // the status's cost is this field's
 		kbdhost_feedback(&kt->h);   // its OPEN
 		if (!v) {
 			v = view_new(1, NULL, 0, 0, TEX_LAYER_DIALOGS, 0);   // HBC's frame: the keyboard is drawn under it

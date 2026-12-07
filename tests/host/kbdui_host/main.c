@@ -70,6 +70,8 @@
 //     fb          the feedback (kbdui_feedback_next) drained after every start, update and close since the last
 //                 fb, oldest first: "fb NAME:ARG ..." (kbdui_feedback_name), or "fb -" for none
 //     rumbles     how many of the events drained since the last rumbles rumble (kbdui_feedback_rumbles): "rumbles N"
+//     count       the calls since the last count, then zeroed (kbdui's ku_count, lytgx's lg_count; this program's
+//                 own queries left out): "count updates U find F relayout R refresh S wrap W alloc A"
 //   kbdui_host user LEARNED MEMO FROM|- TOKEN...   the user's files (kbdui_user): loaded, the tokens, saved:
 //     learn:WORD (kbd_learn)  memo:D:P:PG:B:M (the memo as a keyboard leaves it)  save (a save now);
 //     "load D P PG B M WORD,..." after the load, "save R" after each save
@@ -178,6 +180,9 @@ static void unescape(const char *in, char *out, size_t size) {
 		}
 	out[n] = 0;
 }
+
+/* x with lytgx's and kbdui's call counts (the count token) left as they were: the harness's own queries. */
+#define QUIET(x) do { lg_counts lc_ = lg_count; ku_counts kc_ = ku_count; x; lg_count = lc_; ku_count = kc_; } while (0)
 
 static void print_state(kbdui *ui) {
 	const kbd *k = kbdui_kbd(ui);
@@ -825,15 +830,15 @@ int main(int argc, char **argv) {
 			for (f = 0; f < frames; ++f) {
 				kbdui_strip_info before, after;
 				kbdui_textbox_info box_before, box_after;
-				int box = !kbdui_textbox(ui, &box_before);
+				int box;
 
+				QUIET(box = !kbdui_textbox(ui, &box_before); kbdui_strip(ui, &before));
 				in.held = KBDUI_IN_A | holding;
 				now = t + (uint32_t) (f * 1000 / 60);
-				kbdui_strip(ui, &before);
 				kbdui_update(ui, &in, now);
 				fb_drain(ui);
-				kbdui_strip(ui, &after);
-				box = box && !kbdui_textbox(ui, &box_after) && box_after.scrolling && !box_before.scrolling;
+				QUIET(kbdui_strip(ui, &after);
+					  box = box && !kbdui_textbox(ui, &box_after) && box_after.scrolling && !box_before.scrolling);
 				if ((after.scrolling && (!before.scrolling || after.offset == 0)) || box)
 					printf("%s%d", starts++ ? "," : "", f);
 			}
@@ -842,6 +847,12 @@ int main(int argc, char **argv) {
 			r = 0;
 		} else if (!strcmp(a, "nav")) {
 			nav(ui);
+			continue;
+		} else if (!strcmp(a, "count")) {
+			printf("count updates %lu find %lu relayout %lu refresh %lu wrap %lu alloc %lu\n", ku_count.update,
+				   lg_count.find, lg_count.relayout, ku_count.refresh, ku_count.wrap, lg_count.text_alloc);
+			memset(&lg_count, 0, sizeof(lg_count));
+			memset(&ku_count, 0, sizeof(ku_count));
 			continue;
 		} else if (!strcmp(a, "fb")) {
 			printf("fb%s\n", fb_seen[0] ? fb_seen : " -");
@@ -884,7 +895,7 @@ int main(int argc, char **argv) {
 			now += 20;   // a frame and a bit: the next token is a later frame
 		}
 		printf("%s -> %d ", a, r);
-		print_state(ui);
+		QUIET(print_state(ui));
 	}
 	kbdui_free(ui);
 	free(art.arc_data);
