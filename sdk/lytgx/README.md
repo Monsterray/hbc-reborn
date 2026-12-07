@@ -152,6 +152,14 @@ nothing (lytgx 0.3.0).
 - Text: a gradient from the pane's top and bottom colours, the text origin
   and line alignment, `\n`, character and line spacing. Glyph sheets are
   unpacked as they are needed, 16 at a time.
+- Measuring text the way it is drawn: `lg_text_advance` (lytgx 0.4.0) gives
+  the pen's advance over one code point in a text pane, in the pane's own
+  units, from the font as wiifmt reads it (`lg_font_wf`). It is pure C, so a
+  PC test measures what a frame draws.
 - Not done: texture animations, the window's 6 and 8 frame modes, masks,
   palette textures, clipping of text to its own pane (`lg_clip` clips to
-  another pane's rectangle), kerning, wrapping.
+  another pane's rectangle), kerning, wrapping. NW4R's TextBox does not wrap
+  either; the Wii Menu's keyboard lays its text box out itself
+  (`textinput::inputform::Base::doWordWrap`), and kbdui does the same
+  (its `ku_wrap.c`), measuring with `lg_text_advance` and giving lytgx the
+  rows as lines.

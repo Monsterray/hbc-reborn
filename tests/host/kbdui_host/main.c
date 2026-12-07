@@ -9,6 +9,11 @@
 //                                     "options error R"
 //   kbdui_host width FONT SIZE TEXT...   each TEXT's width in a font (a BRFNT/BRFNA file) drawn SIZE layout units
 //                                     wide, as lytgx advances the pen (no character spacing): "width TEXT W"
+//   kbdui_host wrap WIDTH WRAP MASK TEXT [FONT FONT_W CHAR_SPACE]   the text box's rows (ku_wrap_rows) of TEXT
+//                                     (%HH a byte) in a box WIDTH wide, word wrap WRAP (0/1), each character as
+//                                     code point MASK (0: itself): every code point 10 units wide, or its advance
+//                                     in FONT at a font size FONT_W across with that spacing: "rows N", then
+//                                     "row START END end|lf|wrap" for each
 //   kbdui_host kinds                  each kind and state: "kind state file|- button|toggle"
 //   kbdui_host seq KIND INPUT...      the states the transition table (ku_next) takes a pane of KIND through
 //                 from rest, one an input (press in out finished close): "STATE ..." (- for no change)
@@ -45,7 +50,12 @@
 //     nav         each button, its rectangle in the plane and where each D-pad way goes from it:
 //                 "nav PART NAME x y w h UP DOWN LEFT RIGHT" (- for nowhere)
 //     text:P:PANE what pane PANE of part P (KBDUI_PART_*) is set to show:  "text PANE "..."" (any kind of
-//                 pane, so the small layouts' empty panes show what a part writes)
+//                 pane, so the small layouts' empty panes show what a part writes; a line feed as \n)
+//     advance:fake  advance:FONT   the art's advance (kbdui_art.advance) from then on: every code point 10 of the
+//                 pane's units, or lytgx's lg_text_advance in FONT (a BRFNT/BRFNA file); before it, none (the text
+//                 box does not wrap)
+//     rows        the text box's rows at the last sync and the caret in what it shows: "rows N S-E:B ... caret C"
+//                 (B e for the text's end, l a line feed, w a wrap; N 0 without word wrap)
 //     st:P:PANE   the animation state of pane PANE of part P:  "st PANE STATE"
 //     shown:P:PANE  whether the part hides pane PANE of part P (lg_hide):  "shown PANE 1|0" (- for no such pane)
 //     cands:W,W,...  the keyboard's candidates replaced (a test's list; the strip lays it out on the next update)
@@ -63,8 +73,8 @@
 //   After each token: "state S focus NAME X Y ch CH board B shift S mode M page P predict P anims R D
 //   modal M buttons N ok O dict D cursor C layer L text "..." cands W,W,..." (cursor: kbd's, a byte offset;
 //   layer: kbd_layer)
-// Text metrics are a stand-in: every code point is 10 of the text pane's own units wide. Exit 2 with no
-// arguments.
+// Text metrics are a stand-in: every code point is 10 of the text pane's own units wide (the caret; the
+// advance after advance:fake). Exit 2 with no arguments.
 
 #include <stdint.h>
 #include <stdio.h>
@@ -111,6 +121,46 @@ static int fake_caret(void *ctx, lg_layout *l, const char *pane, int pos, lg_rec
 	return 0;
 }
 
+// The text box's advance as a stand-in: every code point CHAR_W of the pane's own units, as fake_caret.
+static float fake_advance(void *ctx, const lg_pane *p, uint32_t code) {
+	(void) ctx;
+	(void) p;
+	(void) code;
+	return CHAR_W;
+}
+
+// The advance in a real font (advance:FONT): lytgx's own measure, as the Wii's draw moves the pen.
+static float font_advance(void *ctx, const lg_pane *p, uint32_t code) {
+	return lg_text_advance(ctx, p, code);
+}
+
+// ku_wrap_rows' measure for the wrap command: the advance in a stand-in text pane (font size, spacing).
+typedef struct {
+	const wf_font *f;
+	lg_pane p;
+} wrap_metrics;
+
+static float wrap_advance(void *ctx, uint32_t code) {
+	wrap_metrics *m = ctx;
+
+	return m->f ? lg_text_advance(m->f, &m->p, code) : CHAR_W;
+}
+
+// %HH in a token is byte HH (UTF-8 and line feeds whatever the console's code page does to argv).
+static void unescape(const char *in, char *out, size_t size) {
+	size_t n = 0;
+	unsigned hex;
+
+	for (; *in && n + 1 < size; ++in)
+		if (*in == '%' && in[1] && in[2] && sscanf(in + 1, "%2x", &hex) == 1) {
+			out[n++] = (char) hex;
+			in += 2;
+		} else {
+			out[n++] = *in;
+		}
+	out[n] = 0;
+}
+
 static void print_state(kbdui *ui) {
 	const kbd *k = kbdui_kbd(ui);
 	kbdui_focus_info f;
@@ -136,11 +186,16 @@ static void print_state(kbdui *ui) {
 }
 
 static void scene_item(void *ctx, const kbdui_scene_item *it) {
+	const char *s = it->text;
+
 	(void) ctx;
-	printf("item %s %s %d %d %.2f %.2f %.2f %.2f %.3f %08x %08x %d,%d,%d,%d clip %.2f %.2f %.2f %.2f \"%s\"\n",
+	printf("item %s %s %d %d %.2f %.2f %.2f %.2f %.3f %08x %08x %d,%d,%d,%d clip %.2f %.2f %.2f %.2f \"",
 		   it->part, it->pane, it->kind, it->fill, it->r.x, it->r.y, it->r.w, it->r.h, it->alpha, (unsigned) it->vtx,
 		   (unsigned) it->tint, it->white[0], it->white[1], it->white[2], it->white[3], it->clip.x, it->clip.y,
-		   it->clip.w, it->clip.h, it->text);
+		   it->clip.w, it->clip.h);
+	for (; s && *s; ++s)   // a line feed as \n: one line an item
+		printf(*s == '\n' ? "\\n" : "%c", *s);
+	printf("\"\n");
 }
 
 // The KBDUI_IN_* bit of a button token ("u", "+", ...), 0 for none.
@@ -383,6 +438,36 @@ int main(int argc, char **argv) {
 		free(d);
 		return 0;
 	}
+	if (!strcmp(argv[1], "wrap") && (argc == 6 || argc == 9)) {
+		// wrap WIDTH WRAP MASK TEXT [FONT FONT_W CHAR_SPACE]: ku_wrap_rows on TEXT (%HH a byte), every code point
+		// CHAR_W wide or in FONT at FONT_W (the pane's font size across) with that spacing; MASK a code point,
+		// 0 for none: "rows N" then "row START END BRK" for each (BRK end, lf or wrap)
+		static const char *const brk[] = { "end", "lf", "wrap" };
+		static ku_row rows[KU_ROWS_MAX];
+		static char text[KU_TEXT_BYTES + 1];
+		wrap_metrics m;
+		wf_font f;
+		uint8_t *d = NULL;
+		int nr;
+
+		memset(&m, 0, sizeof(m));
+		if (argc == 9) {
+			if (!(d = slurp(argv[6], &n)) || wf_font_open(&f, d, n) != WF_OK || !f.width)
+				return 3;
+			m.f = &f;
+			m.p.p.kind = WF_TXT;
+			m.p.p.font_size[0] = (float) atof(argv[7]);
+			m.p.p.char_space = (float) atof(argv[8]);
+		}
+		unescape(argv[5], text, sizeof(text));
+		nr = ku_wrap_rows(text, strlen(text), (uint32_t) strtoul(argv[4], NULL, 0), (float) atof(argv[2]),
+		                  atoi(argv[3]), wrap_advance, &m, rows, KU_ROWS_MAX);
+		printf("rows %d\n", nr);
+		for (i = 0; i < nr && i < KU_ROWS_MAX; ++i)
+			printf("row %u %u %s\n", rows[i].start, rows[i].end, brk[rows[i].brk]);
+		free(d);
+		return 0;
+	}
 	if (!strcmp(argv[1], "kinds")) {
 		for (t = 0; t < KU_KINDS; ++t)
 			for (i = 0; i < KU_STATES; ++i) {
@@ -619,11 +704,38 @@ int main(int argc, char **argv) {
 		} else if (!strcmp(a, "resume")) {
 			kbdui_resume(ui);
 			printf("suspended %d\n", kbdui_suspended(ui));
+		} else if (!strncmp(a, "advance:", 8)) {
+			// advance:fake (CHAR_W a code point) or advance:FONT (lytgx's lg_text_advance in that font): the
+			// text box's word wrap measures with it from the next update on (before it: none, no wrap)
+			static wf_font font;
+			static uint8_t *font_data;
+
+			if (!strcmp(a + 8, "fake")) {
+				art.advance = fake_advance;
+			} else if ((font_data = slurp(a + 8, &n)) && wf_font_open(&font, font_data, n) == WF_OK && font.width) {
+				art.advance = font_advance;
+				art.caret_ctx = &font;
+			} else {
+				printf("error token %s\n", a);
+				return 2;
+			}
+			continue;
+		} else if (!strcmp(a, "rows")) {
+			// the text box's rows at the last sync: "rows N S-E:BRK ..." (BRK e, l or w), "rows 0" without wrap
+			printf("rows %d", ui->box.nrows);
+			for (t = 0; t < ui->box.nrows; ++t)
+				printf(" %u-%u:%c", ui->box.rows[t].start, ui->box.rows[t].end, "elw"[ui->box.rows[t].brk]);
+			printf(" caret %d\n", ui->box.caret);
+			continue;
 		} else if (!strncmp(a, "text:", 5) && strchr(a + 5, ':')) {
 			lg_layout *l = ku_layout(ui, atoi(a + 5));
 			lg_pane *p = l ? lg_find(l, strchr(a + 5, ':') + 1) : NULL;
+			const char *s = p && p->text ? p->text : "";
 
-			printf("text %s \"%s\"\n", strchr(a + 5, ':') + 1, p && p->text ? p->text : "");
+			printf("text %s \"", strchr(a + 5, ':') + 1);
+			for (; *s; ++s)   // a line feed as \n: one line a token
+				printf(*s == '\n' ? "\\n" : "%c", *s);
+			printf("\"\n");
 			continue;
 		} else if (!strncmp(a, "shown:", 6) && strchr(a + 6, ':')) {
 			lg_layout *l = ku_layout(ui, atoi(a + 6));

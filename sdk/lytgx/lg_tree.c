@@ -703,6 +703,19 @@ int lg_utf8_put(uint32_t c, char *out) {
 	return 4;
 }
 
+float lg_text_advance(const wf_font *f, const lg_pane *p, uint32_t code) {
+	float ts = p->tscale > 0 ? p->tscale : 1.0f;
+	wf_glyph_width w;
+	int g;
+
+	if (!f || !f->width || p->p.kind != WF_TXT)
+		return 0;
+	g = wf_font_glyph(f, code, NULL);
+	if (g < 0 || wf_font_width(f, g, &w) < 0)
+		w.advance = 0;   // as lg_gx.c's pen: a glyph the font cannot give moves it by the spacing alone
+	return w.advance * (ts * p->p.font_size[0] / f->width) + p->p.char_space;
+}
+
 int lg_text_codes(const lg_pane *p, uint32_t *out, int max) {
 	int n = 0;
 

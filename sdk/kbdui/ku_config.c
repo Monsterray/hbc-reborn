@@ -111,6 +111,7 @@ int ku_config_of(const kbdui_options *o, ku_config *c) {
 	c->refuse_past_limit = e.refuse_past_limit;
 	c->cancel = e.cancel;
 	c->rows = e.rows;
+	c->wrap = e.wrap && e.box != KBDUI_BOX_BIG;   // the big box's one line fits by the fields' limits
 	return KBDUI_OK;
 }
 

@@ -39,8 +39,13 @@ events an app plays its sounds and rumble by (kbdui_feedback_next: OPEN,
 FOCUS by the pointer or the D-pad, TYPE, DELETE, REFUSED, the limit's TYPE
 then REFUSED, a word picked at the limit, MODE on every press of a phone pad
 tab, the windows', the strip's and the dictionary's; every focus rumbles, so
-the app pulses the controller that moved it); and the user's files
-(kbdui_user): the learned words
+the app pulses the controller that moved it); the text box's rows as the
+Menu lays them out (ku_wrap.c: a line feed ends a row, a character reaching
+the box's edge starts one with word wrap off too, and with it a word that
+does not fit moves to the next row unless it is as wide as the box, has a
+hyphen, or holds http:// or https://; a secret field's mask; the box showing
+the last two rows with the caret on its row, and with WIIFMT_FONT the same
+rows in the Wii's font); and the user's files (kbdui_user): the learned words
 and the memo, from an older shared file once, from a cut-off save's .part,
 and written only when they changed.
 
@@ -76,7 +81,8 @@ MENU_U8 = os.environ.get("LYTGX_MENU_U8")
 REAL = unittest.skipUnless(MENU_U8 and os.path.exists(MENU_U8), "LYTGX_MENU_U8 not set")
 
 # The library's pure files: everything but ku_gx.c and ku_files.c (libogc).
-PURE = ["ku_core", "ku_controls", "ku_config", "ku_memo", "ku_anim", "ku_focus", "ku_place", "ku_bg", "ku_textbox", "ku_qwerty", "ku_phone",
+PURE = ["ku_core", "ku_controls", "ku_config", "ku_memo", "ku_anim", "ku_focus", "ku_place", "ku_bg", "ku_textbox", "ku_wrap",
+        "ku_qwerty", "ku_phone",
         "ku_symbols", "ku_strip", "ku_toolbar", "ku_bigbox", "ku_dict", "ku_feedback", "ku_user"]
 LAYOUTS = ["fs_VK_bg_a", "fs_VK_textBox_a", "fs_VK_ascii_keytop_a", "fs_VK_cellPhone_a", "fs_signWindow_a",
            "fs_VK_predictInput_a", "fs_VK_toolbar_a", "fs_prdicSelWidw_a", "fs_VK_textBox_b"]
@@ -162,11 +168,14 @@ def layout(panes):
     return out[:8] + struct.pack(">I", len(out)) + out[12:]
 
 
-def small_keyboard():
+def small_keyboard(text_box=False):
     """The seven layouts, empty but for a 3 x 3 grid of QWERTY keys 40 apart round the middle (P_key_00-02 the
     digits' row, 11-13 q w e, 21-23 a s d) and B_key_13 apart from its key, at x 200, so the pointer shows which
-    pane it tests."""
+    pane it tests. text_box: the normal text box has its text pane, T_2l_TextBox, at the Wii's size (488 x 76,
+    a font 32 x 37: two rows), for word wrap."""
     files = {f"arc/blyt/{n}.brlyt": layout([]) for n in LAYOUTS}
+    if text_box:
+        files["arc/blyt/fs_VK_textBox_a.brlyt"] = layout([("T_2l_TextBox", (0.0, 160.0), (488.0, 76.0), 32.0, 37.0)])
     keys = []
     for row, first in enumerate((0, 11, 21)):
         for col in range(3):
@@ -224,6 +233,8 @@ class KbduiTest(unittest.TestCase):
             subprocess.run(base, check=True)
         cls.small = cls.dir / "small.u8"
         cls.small.write_bytes(small_keyboard())
+        cls.boxed = cls.dir / "boxed.u8"
+        cls.boxed.write_bytes(small_keyboard(text_box=True))
 
     @classmethod
     def tearDownClass(cls):
@@ -840,6 +851,126 @@ class KbduiTest(unittest.TestCase):
             got = float(line.split()[-1])
             self.assertLessEqual(got, 472, text)
             self.assertAlmostEqual(got, menu, delta=3, msg=text)
+
+    # ---- word wrap: the text box's rows (ku_wrap.c, the Menu's doWordWrap and isOverLine) ----
+
+    def rows(self, width, text, wrap=1, mask=0, font=None):
+        """ku_wrap_rows: [(start, end, brk)] in bytes, brk "end", "lf" or "wrap". Every code point is 10 units wide
+        (the pen starts a row at 1: 9 fit a 100-unit box), or font: (file, font width, char spacing)."""
+        out = self.host("wrap", width, wrap, mask, text, *(font or ())).splitlines()
+        n = int(out[0].split()[1])
+        got = [(int(s), int(e), b) for _, s, e, b in (line.split() for line in out[1:])]
+        self.assertEqual(len(got), n)
+        return got
+
+    def test_wrap_moves_the_word_that_crosses_the_edge(self):
+        """A word that does not fit what is left of its row starts the next one; the space before it stays at the
+        end of the row before. Without word wrap the row breaks at the character instead (the Menu's isOverLine
+        runs either way); a line feed ends its row; offsets are bytes."""
+        self.assertEqual(self.rows(100, "hello world foo"), [(0, 6, "wrap"), (6, 15, "end")])
+        self.assertEqual(self.rows(100, "hello world foo", wrap=0), [(0, 9, "wrap"), (9, 15, "end")])
+        self.assertEqual(self.rows(100, "ab%0Acd"), [(0, 2, "lf"), (3, 5, "end")])
+        self.assertEqual(self.rows(100, "h%C3%A9llo w%C3%B6rld"), [(0, 7, "wrap"), (7, 13, "end")])
+        self.assertEqual(self.rows(100, ""), [(0, 0, "end")])
+        # A space that reaches the edge itself starts the next row (it is no word's start).
+        self.assertEqual(self.rows(100, "abcdefghi jk"), [(0, 9, "wrap"), (9, 12, "end")])
+
+    def test_wrap_long_word_breaks_at_the_character(self):
+        """A word as wide as the box or wider is not moved: it goes on after the space and breaks where each row
+        is full."""
+        self.assertEqual(self.rows(100, "ab " + "c" * 20), [(0, 9, "wrap"), (9, 18, "wrap"), (18, 23, "end")])
+        self.assertEqual(self.rows(100, "c" * 9 + " d"), [(0, 9, "wrap"), (9, 11, "end")])
+
+    def test_wrap_hyphen_and_url(self):
+        """A word with a hyphen after its first character breaks after the hyphen instead of moving; a word with
+        http:// or https:// (any case) at its start or after a character that is no letter or digit never
+        moves."""
+        self.assertEqual(self.rows(100, "ab cdef-ghijkl"), [(0, 8, "wrap"), (8, 14, "end")])
+        self.assertEqual(self.rows(100, "abcdefg hxxp://x"), [(0, 8, "wrap"), (8, 16, "end")], "no URL: it moves")
+        for url in ("http://x", "HTTPS://", "(http://"):
+            self.assertEqual(self.rows(100, "abcdefg " + url)[0], (0, 9, "wrap"), url)
+        self.assertEqual(self.rows(100, "abcdefg ahttp://")[0], (0, 8, "wrap"), "after a letter: no URL")
+
+    def test_wrap_measures_the_mask(self):
+        """A secret field lays out what it shows: its mask has no spaces, so the text breaks at the character."""
+        self.assertEqual(self.rows(45, "ab cd"), [(0, 3, "wrap"), (3, 5, "end")])
+        self.assertEqual(self.rows(45, "ab cd", mask=0x2A), [(0, 4, "wrap"), (4, 5, "end")])
+
+    def box_rows(self, *tokens, arc=None):
+        """The text box after the tokens on the small layouts with a text box, measuring with the stand-in
+        advance (10 a code point: 48 fit the 488-unit row): (what T_2l_TextBox shows, the rows, the caret)."""
+        out = self.host("run", arc or self.boxed, "advance:fake", *tokens, "rows", f"text:{PART_TEXTBOX}:T_2l_TextBox")
+        m = re.search(r"^rows (\d+)(.*) caret (-?\d+)$", out, re.M)
+        rows = [(int(s), int(e), b) for s, e, b in re.findall(r"(\d+)-(\d+):(\w)", m.group(2))]
+        self.assertEqual(len(rows), int(m.group(1)))
+        return re.search(r'^text \S+ "(.*)"$', out, re.M).group(1), rows, int(m.group(3))
+
+    def test_text_box_draws_the_wrapped_rows(self):
+        """With word wrap (DEFAULT) the box shows the rows the Menu lays the text out in, one line each, and of
+        three rows the last two (the box holds two and does not scroll yet); the caret is on its row, at the
+        moved word's start on the next row. Without it (NORMAL_WITHOUT_LINEFEED, or a row limit of 1) the rows
+        break at the character that reaches the edge, as the Menu's isOverLine does either way. With no advance to
+        measure with, the box shows the text's last 70 bytes on one line."""
+        x, y, z = "x" * 40, "y" * 10, "z" * 45
+        text = f"{x} {y}"   # 41 + 10: the y's do not fit after the x's
+        shown, rows, caret = self.box_rows(f"start:{PRESETS['default']}:0:{text}", "wait:20")
+        self.assertEqual(rows, [(0, 41, "w"), (41, 51, "e")])
+        self.assertEqual(shown, f"{x} \\n{y}")
+        self.assertEqual(caret, 52, "the caret at the end, after the line between the rows")
+        # The caret moved back to the y's start is on the second row; one more, before the space, on the first.
+        _, _, caret = self.box_rows("controls:1", f"start:{PRESETS['default']}:0:{text}", "wait:20", *["l"] * 10)
+        self.assertEqual(caret, 42)
+        _, _, caret = self.box_rows("controls:1", f"start:{PRESETS['default']}:0:{text}", "wait:20", *["l"] * 11)
+        self.assertEqual(caret, 40)
+        # Three rows: the box shows the last two; the caret on the first is not shown.
+        three = f"{text} {z}"
+        shown, rows, caret = self.box_rows(f"start:{PRESETS['default']}:0:{three}", "wait:20")
+        self.assertEqual(rows, [(0, 41, "w"), (41, 52, "w"), (52, 97, "e")])
+        self.assertEqual(shown, f"{y} \\n{z}")
+        _, _, caret = self.box_rows("controls:1", f"start:{PRESETS['default']}:0:{three}", "wait:20", *["l"] * 60)
+        self.assertEqual(caret, -1)
+        # A typed line feed ends its row.
+        shown, rows, _ = self.box_rows(f"start:{PRESETS['default']}:0:ab%0Acd", "wait:20")
+        self.assertEqual((shown, rows), ("ab\\ncd", [(0, 2, "l"), (3, 5, "e")]))
+        # Word wrap off: 48 characters a row (the pen from 1, 10 each, short of 488), words or not; the last two.
+        for setup in ([f"start:{PRESETS['normal']}:0:{three}"], ["opt:rows=1", f"start:{PRESETS['default']}:0:{three}"]):
+            shown, rows, caret = self.box_rows(*setup, "wait:20")
+            self.assertEqual(rows, [(0, 48, "w"), (48, 96, "w"), (96, 97, "e")], setup)
+            self.assertEqual(shown, f"{three[48:96]}\\n{three[96:]}", setup)
+            self.assertEqual(caret, 50, setup)
+        # No advance to measure with (an app's own art without one): the tail as before.
+        out = self.host("run", self.boxed, f"start:{PRESETS['default']}:0:{three}", "wait:20", "rows")
+        self.assertIn("rows 0 caret 70", out)
+
+    @REAL
+    @unittest.skipUnless(os.environ.get("WIIFMT_FONT"), "set WIIFMT_FONT to the Wii's wbf1.brfna")
+    def test_real_wrap_in_the_wiis_font(self):
+        """In the Wii's T_2l_TextBox (488 units, the font at 32 with a spacing of -1) and font: each row ends
+        where the Menu's rule ends it. Every row fits (its pen, from 1, stays short of 488), and the word after a
+        wrapped row would have crossed the edge; a long word breaks at the character. The keyboard shows the
+        same rows."""
+        font = os.environ["WIIFMT_FONT"]
+        text = "The quick brown fox jumps over the lazy dog and keeps running far away from here"
+        rows = self.rows(488, text, font=(font, 32, -1))
+
+        def pen(s):   # where the pen ends after s from a row's start (the advances with the spacing)
+            w = float(self.host("width", font, 32, s).split()[-1]) if s else 0.0
+            return 1 + w - len(s)
+
+        self.assertGreater(len(rows), 1)
+        for (s, e, brk), nxt in zip(rows, rows[1:] + [None]):
+            self.assertLess(pen(text[s:e].rstrip(" ")), 488, text[s:e])
+            if brk == "wrap":
+                self.assertEqual(text[e - 1], " ", "a row ends after a space")
+                self.assertGreaterEqual(pen(text[s:e] + text[e:].split(" ")[0]), 488, text[s:e])
+        long = "x" * 60
+        rows = self.rows(488, long, font=(font, 32, -1))
+        self.assertGreater(len(rows), 1)
+        self.assertLess(pen(long[:rows[0][1]]), 488)
+        self.assertGreaterEqual(pen(long[:rows[0][1] + 1]), 488)
+        out = self.host("run", MENU_U8, f"advance:{font}", f"start:{PRESETS['default']}:0:{text}", "wait:20", "rows")
+        self.assertIn("rows %d %s " % (len(self.rows(488, text, font=(font, 32, -1))), " ".join(
+            f"{s}-{e}:{b[0]}" for s, e, b in self.rows(488, text, font=(font, 32, -1)))), out)
 
     def test_enter_only_with_line_feed(self):
         """A field without the line feed option has no Enter key (the Menu's setLineFeedButton(0)): hidden, not a

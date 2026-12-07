@@ -288,6 +288,10 @@ void lg_font_free(lg_font *f) {
 	free(f);
 }
 
+const wf_font *lg_font_wf(const lg_font *f) {
+	return f ? &f->f : NULL;
+}
+
 /* The sheet's data, unpacked into the cache, or NULL. */
 static const uint8_t *font_sheet(lg_font *f, int idx) {
 	int i, pick = -1;

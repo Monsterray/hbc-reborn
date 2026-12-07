@@ -37,3 +37,7 @@ void kbdui_draw(kbdui *ui, const lg_view *v) {
 int ku_font_caret(void *font, lg_layout *l, const char *pane, int pos, lg_rect *out) {
 	return lg_text_caret(l, font, pane, pos, out);
 }
+
+float ku_font_advance(void *font, const lg_pane *p, uint32_t code) {
+	return lg_text_advance(lg_font_wf(font), p, code);
+}

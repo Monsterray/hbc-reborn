@@ -383,7 +383,7 @@ s.opt.limit = 15;                                 // the field's own limit, as t
 | `learn` | 0/1: the words typed are learned; needs `predict` | text | kbdui's (an address or a name learns nothing) |
 | `dot` | 0/1: the '.' key right of the 0 | number | `doNumericWithDotMode` |
 | `separators` | 0/1: the three bars that split the big box in four | big box | `visibleSeparator` |
-| `wrap` | 0/1: word wrap; a row limit of 1 turns it off | both | `doWordWrap` |
+| `wrap` | 0/1: word wrap in the normal box; a row limit of 1 turns it off; without it rows break at the character ([The text box](#the-text-box)) | both | `doWordWrap` |
 | `space_by_right` | 0/1: Right at the end of the text types a space (the Menu's controls) | both | `enableSpaceByRight` |
 | `repeat_typing` | 0/1: A held repeats every key that types, not only Backspace and Space ([Controls](#controls)); 0 in every preset | both | kbdui's (the Menu has none) |
 | `refuse_past_limit` | 0/1: a key typed into a full field; 0, the Menu's rule, puts it in and cuts the text's end back to the limit, 1 refuses it whole ([Limits](#limits)); 0 in every preset | both | kbdui's (0 is the Menu's `setLength` after the insert) |
@@ -476,8 +476,38 @@ a non-digit is refused, whatever the option).
 
 The row limit (`rows`) is kbdui's own check on Enter: Enter on the last row is
 refused under both rules (TYPE, REFUSED). The Menu cuts there too
-(0x81426f10-0x81426fd4, rows counted after word wrap), which kbdui does not
-draw yet (To do).
+(0x81426f10-0x81426fd4, rows counted after word wrap); kbdui's check still
+counts the text's line feeds, not the rows the box draws (To do).
+
+### The text box
+
+`fs_VK_textBox_a`'s text pane, `T_2l_TextBox`, is 488 units wide and holds two
+rows (76 units high, the font 32 x 37). kbdui lays the text out into rows as
+the Menu's input form does while it draws (4.3U `doBeforeDrawProcess`
+0x8141FAB0, `doWordWrap` 0x8141F690, `isOverLine` 0x8141F9E4; the research
+note `word_wrap_2026-12-07.md`), in `ku_wrap.c`, measuring each character with
+the art's `advance` (lytgx's `lg_text_advance` in the system font: the pen's
+advance with the pane's spacing). The pen starts each row one unit in.
+
+- A line feed ends its row (the Menu draws its return mark there, To do).
+- A character whose advance would take the pen to the box's edge or past it
+  starts a new row (`isOverLine`). This runs with word wrap off too, so a
+  field without `wrap` breaks its rows at the character, as the Menu's do.
+- With `wrap`, at the start of each word (a run up to a space or a line
+  feed) the word goes to a new row when it does not fit what is left of its
+  row; the space before it stays at the end of the row before. A word as
+  wide as the box or wider stays and breaks at the character. A word with a
+  hyphen after its first character breaks after the hyphen instead of
+  moving, and a part after a hyphen moves even when it is wider than the box.
+  A word with `http://` or `https://` (any case) at its start or after a
+  character that is no ASCII letter or digit never moves (`findURL`).
+- A secret field lays out its mask, one asterisk a character.
+
+The box does not scroll yet: it shows the last two rows (as many as the pane
+holds), and the caret only when it stands on one of them. This is a stand-in
+until the scrolling text box (research note `textbox_window_2026-12-07.md`).
+An art with no `advance` (an app's own) gets the old view: the text's last 70
+bytes on one line. The big box is never broken into rows.
 
 ### The big box
 
@@ -773,14 +803,16 @@ reference values without a Wii.
 | `ku_user.c` | the user's files (`kbdui_user`): the learned words and the memo, written back when they changed | yes (stdio) |
 | `ku_place.c`, `ku_place.h` | where the panes the files lay out for another region or off the picture go (the phone pad's tabs, the toolbar's Cancel plate) and the strip's text area; the widescreen rule itself is lytgx's | yes |
 | `ku_bg.c`, `ku_textbox.c`, `ku_bigbox.c`, `ku_qwerty.c`, `ku_phone.c`, `ku_symbols.c`, `ku_strip.c`, `ku_toolbar.c`, `ku_dict.c` | the parts | yes |
+| `ku_wrap.c` | the text box's rows: the Menu's word wrap and break at the box's edge (The text box) | yes |
 | `ku_gx.c` | carries out the draw list with GX; the font's text metrics | no (libogc) |
 | `ku_files.c` | loads sofkeybd.ash, the font and the dictionaries from the SD card | no (libogc) |
 | `Makefile` | `libkbdui.a` (with liblytgx, libkbd and libwiifmt); HBC builds the files into its own link instead | |
 
 Tests: `tests/host/test_kbdui.py` (with `tests/host/kbdui_host/main.c`):
 the presets against the Menu's configs, the options' rules, the state machine, which animation each event plays, the focus
-moves, the parts' placement, a scene of each board, the feedback and the
-user's files; the real layouts when
+moves, the parts' placement, a scene of each board, the feedback, the
+user's files and the text box's rows (word wrap, in the Wii's font too with
+`WIIFMT_FONT`); the real layouts when
 `LYTGX_MENU_U8` names the unpacked `sofkeybd.ash`. The look itself is
 checked on a Wii with `tests/wii/wii_kbdtest.py`.
 
@@ -852,9 +884,10 @@ checked on a Wii with `tests/wii/wii_kbdtest.py`.
 - [ ] Up and Down move the caret by the text's lines (`'\n'`); the Menu's
       `moveCursorUp` goes by displayed rows, so in a line that wraps the
       Menu moves one row where kbdui moves the whole line.
-- [ ] The text box shows only the text's tail (`ku_textbox.c`'s
-      `TAIL_BYTES`, 70): a caret moved back past it is not shown. What the
-      Menu's box shows then is not recorded yet.
+- [ ] The text box shows its last two rows, not the caret's row: a caret
+      moved back past them is not shown (The text box). The Menu's box
+      scrolls to the caret's row (`textbox_window_2026-12-07.md`, the next
+      step).
 - [x] A held on a key repeats as the Menu's (kbdui 0.9.0): Backspace and
       Space only (QWERTY), Backspace (phone pad, number pad), 36 frames
       after A went down on the key, then every 9, each repeat a fresh press
@@ -914,10 +947,23 @@ checked on a Wii with `tests/wii/wii_kbdtest.py`.
       box's text blue as the Menu draws it. Replaces 0.7's `kbdui_type`,
       `kbdui_config` and the `boards` and `rules` of a setting.
 - [ ] The letter boxes (`KBDUI_BOX_LETTER`, `KBDUI_BOX_PHOTO_LETTER`: the
-      Menu's `my_Memo_a`, `my_LetterL` in `board.ash`) are drawn as the normal
-      box.
-- [ ] Word wrap (`wrap`) is kept and reported but not drawn: lytgx draws no
-      wrapped text.
+      Menu's `my_Memo_a`, `my_LetterL` in `sofkeybd.ash`) are drawn as the
+      normal box.
+- [x] Word wrap (kbdui 0.17.0; research note `word_wrap_2026-12-07.md`): the
+      text box's rows as the Menu lays them out (`ku_wrap.c`), at words with
+      `wrap` and at the character without it (`isOverLine` runs either way),
+      measured with the art's `advance` (lytgx 0.4.0's `lg_text_advance`); the
+      box shows the last two rows (The text box).
+- [ ] The Menu draws U+E056, its return mark, in grey (200,200,200) at each
+      line feed (`textdrawer::Base::draw`, 4.3U 0x81435408); kbdui draws
+      nothing there. Whether the mark's own width can push a full row's line
+      feed to the next row (its `isOverLine` measures the character) is not
+      checked.
+- [ ] Not modelled in the rows: the Menu's incremental draw (word counter
+      against `getDrawCacheStartPos`); a secret field is laid out as its mask
+      where the Menu scans the real text (its secret fields have one row);
+      lytgx draws a row at the pane's left edge where the Menu's pen starts one
+      unit in.
 - [ ] The Menu's "only QWERTY" (pctype+0x3C) matters only for the Japanese,
       Chinese and Korean boards, which kbdui does not have: it is not an
       option.
@@ -966,9 +1012,10 @@ checked on a Wii with `tests/wii/wii_kbdtest.py`.
       dialog's table lost its unused A-held key repeat.
 - [ ] The row limit's cut (4.3U 0x81426f10-0x81426fd4: `isOverRowLimit`,
       then the text cut there, SE 8 for any command): kbdui refuses Enter on
-      the last row under both rules and counts rows by line feeds only, as
-      it draws no word wrap. Typed mid-text, the Menu's Enter would push the
-      last row off; kbdui's does nothing.
+      the last row under both rules and counts rows by line feeds only
+      (`ku_core.c`), not by the rows the box draws (`ku_box_rows`). Typed
+      mid-text, the Menu's Enter would push the last row off; kbdui's does
+      nothing.
 - [ ] The Menu buzzes (SE 8) for a cut after command 0, 5, 6, 7, 21 or 38
       only (0x81426ec8); a multi-tap letter (command 3) typed mid-text is
       cut silently there by inference (not run). kbdui gives REFUSED for

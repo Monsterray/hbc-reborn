@@ -74,6 +74,7 @@ int kbdui_art_load(kbdui_art *a, const char *ash_path, const char *font_path) {
 		return KBDUI_E_FILE;
 	}
 	a->caret = ku_font_caret;
+	a->advance = ku_font_advance;
 	a->caret_ctx = a->font;
 	a->aspect = lg_console_aspect();
 	return KBDUI_OK;

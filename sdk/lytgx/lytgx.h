@@ -43,7 +43,7 @@
 extern "C" {
 #endif
 
-#define LYTGX_VERSION "0.3.0"
+#define LYTGX_VERSION "0.4.0"
 
 /* A rectangle in layout units. */
 typedef struct {
@@ -314,6 +314,17 @@ int lg_text_center(lg_layout *l, const char *name);
  * max), the end of the string not stored. */
 int lg_text_codes(const lg_pane *p, uint32_t *out, int max);
 
+/* How far lg_draw moves the pen over code point `code` in text pane p, in
+ * the pane's own units (before its matrix): the glyph's advance at the
+ * pane's font size (and lg_text_scale) plus the pane's character spacing,
+ * which may be negative. A code the font has no glyph for moves it by the
+ * spacing alone, as drawn. f is the font as wiifmt reads it (lg_font_wf of
+ * a loaded one, or a PC test's wf_font_open); 0 for a pane that is no text.
+ * lytgx draws a text's lines where its '\n's are and wraps nothing itself: a
+ * caller that wraps (kbdui's text box, by the Wii Menu's rule) measures its
+ * rows with this and puts the '\n's in. */
+float lg_text_advance(const wf_font *f, const lg_pane *p, uint32_t code);
+
 /* UTF-8 <-> code points; bad bytes decode as U+FFFD. Returns the bytes used
  * (decode) or written, without a terminator (encode). */
 int lg_utf8_get(const char *s, uint32_t *code);
@@ -364,6 +375,8 @@ typedef struct lg_font lg_font;
  * are unpacked as they are needed, about 16 at a time, 64 KiB each. */
 lg_font *lg_font_load(const void *file, size_t size);
 void lg_font_free(lg_font *f);
+/* The font as wiifmt reads it (for lg_text_advance). */
+const wf_font *lg_font_wf(const lg_font *f);
 
 /* The width of utf8 on one line, in layout units, at scale sx. */
 float lg_font_width(lg_font *f, const char *utf8, float sx, float char_space);

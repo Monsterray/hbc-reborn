@@ -240,8 +240,9 @@ typedef struct {
 /* What a frame draws, in order: the count (ku_core.c). */
 int ku_draw_list(kbdui *ui, ku_op *ops, int max);
 
-/* kbdui_art.caret for the system font (ku_gx.c): lg_text_caret. */
+/* kbdui_art.caret and .advance for the system font (ku_gx.c): lg_text_caret, lg_text_advance. */
 int ku_font_caret(void *font, lg_layout *l, const char *pane, int pos, lg_rect *out);
+float ku_font_advance(void *font, const lg_pane *p, uint32_t code);
 
 /* ---- Parts -------------------------------------------------------------------- */
 
@@ -388,10 +389,31 @@ typedef struct {
 	uint8_t refuse_past_limit; /* kbdui's own: a key past the limit is refused whole (kbd_text.refuse_past_limit) */
 	const char *cancel;   /* the toolbar's cancel caption */
 	unsigned rows;         /* the row limit, 0 for none */
+	uint8_t wrap;          /* the text box breaks its lines at words (ku_wrap.c) */
 } ku_config;
 
 /* The config of options o (kbdui_options_effective's, which it calls). */
 int ku_config_of(const kbdui_options *o, ku_config *out);
+
+/* ---- The text box's rows (ku_wrap.c) ---------------------------------------------- */
+
+/* One row the text box shows: bytes [start, end) of the text, and what ends
+ * it. A line feed that ends a row is not in it (it is byte `end`); the next
+ * row starts after it. */
+enum {
+	KU_ROW_END,    /* the text's end: the last row */
+	KU_ROW_LF,     /* a line feed (the text's '\n' at byte end) */
+	KU_ROW_WRAP    /* the next character did not fit: the next row starts at byte end */
+};
+
+typedef struct {
+	uint16_t start, end;
+	uint8_t brk;   /* KU_ROW_* */
+} ku_row;
+
+/* At most this many rows: each character starts at most two (an empty one when
+ * it is wider than the box), and the last one. */
+#define KU_ROWS_MAX (2 * KU_TEXT_BYTES + 1)
 
 /* ---- The keyboard --------------------------------------------------------------- */
 
@@ -471,6 +493,11 @@ struct kbdui {
 	/* The parts' own state. */
 	struct {
 		int caret;               /* code points into what the box shows, -1 for none (the text box or the big box) */
+		/* The text box's rows at the last sync (ku_box_rows), when the art
+		 * has an advance to measure with; nrows 0 otherwise (and for the
+		 * big box). */
+		ku_row rows[KU_ROWS_MAX];
+		int nrows;
 	} box;
 	struct {
 		int tab_last;            /* the lit tab whose pose was settled, -1 for none */
@@ -625,6 +652,49 @@ int ku_textbox_tail(const kbd_text *t, uint32_t mask, char *s, size_t size, int 
 void ku_box_sync(kbdui *ui, int part);
 /* part's layout, then the caret. */
 int ku_box_draw(kbdui *ui, int part, ku_op *ops, int max);
+
+/* ku_wrap.c: the text box's rows (ku_row, above), as the Wii Menu's input
+ * form lays its text out (textinput::inputform::Base, 4.3U:
+ * doBeforeDrawProcess 0x8141FAB0, doWordWrap 0x8141F690, isOverLine
+ * 0x8141F9E4; the research note word_wrap_2026-12-07.md). */
+
+/* The pen's advance over code point `code`, in the units of the box's width. */
+typedef float (*ku_advance_fn)(void *ctx, uint32_t code);
+
+/* Where the Menu's pen starts each row, in the box's own units: one unit
+ * in (draw and doLineFeed set the cursor to the text pane's scale, 1). */
+#define KU_ROW_X0 1.0f
+
+/* Lays the UTF-8 text s (len bytes) out into the rows the Menu draws in a
+ * box `width` wide:
+ *   - a line feed ends its row;
+ *   - a character whose advance would take the pen to the box's edge or past
+ *     it starts a new row (isOverLine, word wrap or not);
+ *   - with wrap, at the start of each word (a run up to a space or a line
+ *     feed) the word goes to a new row when it does not fit what is left of
+ *     its row and is no wider than the box (doWordWrap). A word wider than the
+ *     box stays and breaks at the character. A word with a hyphen after its
+ *     first character breaks after the hyphen instead of moving, and a part
+ *     after a hyphen moves even when it is wider than the box. A word with
+ *     "http://" or "https://" at its start or after a character that is no
+ *     ASCII letter or digit (findURL) never moves. The space before a moved
+ *     word stays at the end of the row before.
+ * mask (not 0): every character is laid out as that one (a secret field's).
+ * adv NULL: nothing is measured, only the line feeds break. Returns the
+ * number of rows (at least 1); the first max of them are stored. */
+int ku_wrap_rows(const char *s, size_t len, uint32_t mask, float width, int wrap, ku_advance_fn adv, void *ctx,
+                 ku_row *rows, int max);
+
+/* The rows of the text in part's box as kbdui draws them: the Menu's in the
+ * normal text box with the art's advance (at words with the config's wrap,
+ * at the character without it), the text's lines otherwise (the big box, or
+ * no advance: kbdui then draws a line as one row). The count, the first max
+ * stored. */
+int ku_box_rows(kbdui *ui, int part, ku_row *rows, int max);
+/* The row the caret before byte `at` of the text stands on: the row that
+ * holds that character (a line feed is held by the row it ends), or for the
+ * text's end the last row. */
+int ku_row_of(const ku_row *rows, int n, size_t at);
 /* ku_feedback.c: the events for the app's sounds and rumble. A command (a
  * button's row in ku_controls.c) takes a snapshot of what the user can see
  * changing, runs, and says what it asked for; the events come from what

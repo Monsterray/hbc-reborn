@@ -36,7 +36,7 @@
 extern "C" {
 #endif
 
-#define KBDUI_VERSION "0.16.0"
+#define KBDUI_VERSION "0.17.0"
 
 /* The layouts' plane (fs_VK_*.brlyt's lyt1 size): 608 x 456 units, origin in
  * the middle, y down. The Wii Menu stretches it over the whole picture, 4:3
@@ -68,7 +68,14 @@ typedef struct {
 	 * lg_text_caret gives it: 0, or -1. kbdui_art_load sets it to the
 	 * font's; a PC test sets its own. */
 	int (*caret)(void *ctx, lg_layout *l, const char *pane, int pos, lg_rect *out);
+	/* The context of both text metrics, caret and advance (the font). */
 	void *caret_ctx;
+	/* How far the pen moves over code point `code` in text pane p, in the
+	 * pane's own units, as lytgx's lg_text_advance gives it: what the text
+	 * box's word wrap measures. kbdui_art_load sets it to the font's; a PC
+	 * test sets its own. NULL: the text box breaks its lines at the text's
+	 * line feeds only. */
+	float (*advance)(void *ctx, const lg_pane *p, uint32_t code);
 	/* The console's aspect, which decides the Wii Menu's widescreen rule for
 	 * every layout (lg_set_aspect) when kbdui_new opens them. kbdui_art_load
 	 * reads it from the console's settings (lg_console_aspect); a PC test
@@ -160,7 +167,7 @@ typedef enum {
 typedef enum {
 	KBDUI_BOX_NORMAL,        /* fs_VK_textBox_a: two lines (the Menu's default form) */
 	KBDUI_BOX_BIG,           /* fs_VK_textBox_b: one line, big and blue (BigText, and every number field) */
-	/* The Message Board's paper (my_Memo_a, my_LetterL in board.ash, not in
+	/* The Message Board's paper (my_Memo_a, my_LetterL, layouts in
 	 * sofkeybd.ash): kbdui draws both as the normal box for now. */
 	KBDUI_BOX_LETTER,
 	KBDUI_BOX_PHOTO_LETTER,
@@ -187,9 +194,12 @@ typedef struct {
 	uint8_t learn;            /* TEXT, with predict: the words typed are learned (0: an address, a name) */
 	uint8_t dot;              /* NUMBER: a '.' key (an IP address; the Menu's doNumericWithDotMode) */
 	uint8_t separators;       /* BIG box: the three bars that split it in four (a Wii Number's groups) */
-	/* Word wrap (the Menu's doWordWrap): a long line breaks at a word. A row
-	 * limit of 1 turns it off, as in the Menu. Kept, reported and passed on;
-	 * the boxes do not draw wrapped lines yet (README.md's to-do). */
+	/* Word wrap (the Menu's doWordWrap): the normal text box breaks a line
+	 * that does not fit before the word that crosses its edge, as the Menu
+	 * lays it out (README.md, The text box). A row limit of 1 turns it off,
+	 * as in the Menu. Without it a line still breaks, at the character that
+	 * reaches the edge (the Menu's isOverLine runs either way). The big box
+	 * never breaks its line (its fields' limits make it fit). */
 	uint8_t wrap;
 	uint8_t space_by_right;   /* the Menu's controls: Right at the end of the text types a space */
 	/* kbdui's own, not the Wii Menu's (0, as in every preset: the Menu's

@@ -1,7 +1,10 @@
 /*
  * ku_textbox.c - kbdui's text box (fs_VK_textBox_a): the text being typed,
- * its end when it is long, and the Wii's red caret. The big box
- * (ku_bigbox.c) shows its text the same way. Public domain.
+ * its end when it is long, and the Wii's red caret. The box shows the last
+ * rows the Menu lays the text out in (ku_wrap.c: at words with word wrap,
+ * at the character without), one line each; with no advance to measure with
+ * (an app's own art), the text's last bytes. The big box (ku_bigbox.c) shows
+ * one line, never broken into rows. Public domain.
  */
 
 #include <string.h>
@@ -46,11 +49,71 @@ int ku_textbox_tail(const kbd_text *t, uint32_t mask, char *s, size_t size, int 
 	return (int) at;
 }
 
+/* How many rows the box's text pane holds: its height over the Menu's line
+ * height (getLineHeight 0x814356DC: the font's height plus the line spacing,
+ * times the pane's scale, 1 here), at least one. T_2l_TextBox: 76 / 37, two. */
+static int rows_held(const lg_pane *p) {
+	float lh = p->p.font_size[1] + p->p.line_space;
+	int n = lh > 0 ? (int) (p->size[1] / lh) : 1;
+
+	return n > 0 ? n : 1;
+}
+
+/* What the box shows with word wrap: rows first..n-1 of the text, each its
+ * own line (a '\n' between them), each character as mask when it is not 0,
+ * and where the caret is in that (code points, -1 when its row is not
+ * shown). The bytes written. */
+static int show_rows(const kbd_text *t, const ku_row *rows, int n, int first, uint32_t mask, char *s, size_t size,
+                     int *caret) {
+	int r, at_row = ku_row_of(rows, n, t->cursor), points = 0;
+	size_t at = 0;
+
+	*caret = -1;
+	for (r = first; r < n && at + 5 < size; ++r) {
+		size_t i;
+
+		if (r > first) {
+			s[at++] = '\n';
+			++points;
+		}
+		for (i = rows[r].start; i <= rows[r].end && at + 5 < size; ++i) {
+			int lead = i < rows[r].end && ((uint8_t) t->buf[i] & 0xC0) != 0x80;
+
+			if (r == at_row && i == t->cursor)
+				*caret = points;
+			if (i == rows[r].end)
+				break;
+			if (!mask)
+				s[at++] = t->buf[i];
+			else if (lead)
+				at += (size_t) kbd_utf8_put(mask, s + at);
+			points += lead;
+		}
+	}
+	s[at] = 0;
+	return (int) at;
+}
+
 void ku_box_sync(kbdui *ui, int part) {
 	lg_layout *l = ku_layout(ui, part);
-	char s[160];
+	lg_pane *p = lg_find(l, KU_BOX_TEXT);
+	uint32_t mask = ui->cfg->secret ? KU_SECRET_CHAR : 0;
+	char s[KU_TEXT_BYTES + 64];
 
-	ku_textbox_tail(&ui->k.text, ui->cfg->secret ? KU_SECRET_CHAR : 0, s, sizeof(s), &ui->box.caret);
+	ui->box.nrows = 0;
+	if (part == KBDUI_PART_TEXTBOX && ui->art->advance && p) {
+		// The rows the Menu lays the whole text out in (at words with word wrap, at the character without),
+		// and of them the last the box holds (the box does not scroll yet: as the tail below, it shows the
+		// text's end).
+		int n = ku_box_rows(ui, part, ui->box.rows, KU_ROWS_MAX), held = rows_held(p);
+
+		if (n > KU_ROWS_MAX)
+			n = KU_ROWS_MAX;   // cannot happen (KU_ROWS_MAX's bound); the stored ones only
+		ui->box.nrows = n;
+		show_rows(&ui->k.text, ui->box.rows, n, n > held ? n - held : 0, mask, s, sizeof(s), &ui->box.caret);
+	} else {
+		ku_textbox_tail(&ui->k.text, mask, s, 160, &ui->box.caret);
+	}
 	lg_text(l, KU_BOX_TEXT, s);
 	// The hint where the text goes, in the file's grey (T_title_text: 0xBEBEBE over 0xC4C4C4), while
 	// the text is empty: the Wii Menu's title text as its parental PIN uses it (iplParentalDialog.cpp,
