@@ -545,10 +545,8 @@ int kbd_do(kbd *k, kbd_action a, uint32_t now_ms) {
 		/* The symbols page stays across boards: the window opens again on the
 		 * page it was left on, as the Wii Menu keeps it (MemoSetting's
 		 * uSignPage). */
-		case KBD_TO_QWERTY:
-			if (k->board == KBD_PHONE)
-				k->shift = KBD_CASE_LOWER;
-			k->board = KBD_QWERTY; break;
+		/* QWERTY starts without Shift: the phone pad's case (ABC) is no Shift of its own, from the symbols too. */
+		case KBD_TO_QWERTY: k->board = KBD_QWERTY; k->shift = KBD_CASE_LOWER; break;
 		case KBD_TO_SYMBOLS: k->board = KBD_SYMBOLS; break;
 		case KBD_TO_PHONE: k->board = KBD_PHONE; k->shift = mode_shift(k->mode); break;
 		case KBD_TO_DIGITS: k->board = KBD_DIGITS; break;

@@ -545,6 +545,10 @@ class KbdTest(unittest.TestCase):
         self.assertEqual(self.script("do caps", "do shift", "press 11", "press 11")[-1][1], "Qq|", "Shift: Caps off")
         self.assertEqual(self.script("do shift", "do caps", "press 11", "press 11")[-1][1], "QQ|", "Caps: Shift off")
 
+    def test_qwerty_starts_without_the_phone_case(self):
+        """The phone pad's ABC is its case, no Shift: QWERTY reached through the symbols types small letters."""
+        self.assertEqual(self.script("do phone", "mode 2", "do symbols", "do qwerty", "press 11")[-1][1], "q|")
+
     def test_symbol_pages(self):
         pages = [self.chars(1, 0, p) for p in range(10)]
         self.assertEqual(pages, self.US_SIGNS)
