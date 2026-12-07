@@ -337,7 +337,8 @@ typedef struct ku_control ku_control;
  * down on is pressed again on each frame its flight (frames pointed since A
  * went down on it, or since the pointer came back to it) is at least 30 and a
  * multiple of 9. 30 is not one, so the first is 36 frames on, then every 9
- * (600 ms, 150 ms). Only Backspace and Space (ku_controls.c's repeat_keys). */
+ * (600 ms, 150 ms). Only Backspace and Space (ku_controls.c's repeat_keys),
+ * or with kbdui's repeat_typing option every key that types (repeats_held). */
 #define KU_KEY_REPEAT_MIN 30
 #define KU_KEY_REPEAT_EVERY 9
 #define KU_KEY_REPEAT_FIRST \
@@ -366,6 +367,7 @@ typedef struct {
 	uint8_t board_switch;  /* the toolbar's QWERTY / phone pad buttons */
 	uint8_t separators;    /* the big box's bars */
 	uint8_t space_by_right;
+	uint8_t repeat_typing; /* kbdui's own: A held repeats every key that types (ku_controls.c's repeats_held) */
 	const char *cancel;    /* the toolbar's cancel caption */
 	unsigned rows;         /* the row limit, 0 for none */
 	/* What APPEARING and DISAPPEARING play; each state ends when its

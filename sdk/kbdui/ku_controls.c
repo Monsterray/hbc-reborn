@@ -11,7 +11,8 @@
  * QWERTY) and cellphonetype::EventHandler::onTiEvent (B on a phone key steps
  * back through its letters). A held on Backspace or Space repeats under both
  * kbdui's and the Menu's (pctype and cellphonetype::EventHandler::onTiEvent,
- * KU_KEY_REPEAT_*).
+ * KU_KEY_REPEAT_*); kbdui's repeat_typing option, ours, adds every key that
+ * types (repeats_held).
  */
 
 #include <stdio.h>
@@ -32,7 +33,7 @@ typedef enum {
 	KU_CMD_PRESS,          /* the focused button */
 	KU_CMD_PRESS_BACK,     /* the focused phone key the other way (kbd_press_back) */
 	KU_CMD_ARROW_REPEAT,   /* held (not down) on a strip arrow: it scrolls on */
-	KU_CMD_KEY_REPEAT,     /* held (not down) on Backspace or Space, the key it went down on: pressed again */
+	KU_CMD_KEY_REPEAT,     /* held (not down) on a key that repeats (repeats_held), the one it went down on: pressed again */
 	KU_CMD_BACKSPACE,
 	KU_CMD_SHIFT,          /* Shift; on the phone pad the next tab of Abc, abc, ABC */
 	KU_CMD_HOLD_SHIFT,     /* held on QWERTY: Shift while held (kbd_hold_shift) */
@@ -82,7 +83,8 @@ static const ku_control menu_table[] = {
 
 /* A dialog (the dictionary dialog) under either controls, and under the
  * Menu's any window over the board (the symbols window): the D-pad between
- * its buttons, B its cancel (if it has one), A a press; nothing repeats. */
+ * its buttons, B its cancel (if it has one), A a press. Nothing repeats but,
+ * with kbdui's repeat_typing option, a symbol key A is held on. */
 static const ku_control dialog_table[] = {
 	{ KBDUI_IN_UP, KU_ON_DOWN, KU_CMD_FOCUS_UP },
 	{ KBDUI_IN_DOWN, KU_ON_DOWN, KU_CMD_FOCUS_DOWN },
@@ -90,6 +92,7 @@ static const ku_control dialog_table[] = {
 	{ KBDUI_IN_RIGHT, KU_ON_DOWN, KU_CMD_FOCUS_RIGHT },
 	{ KBDUI_IN_B, KU_ON_DOWN, KU_CMD_CANCEL },
 	{ KBDUI_IN_A, KU_ON_DOWN, KU_CMD_PRESS },
+	{ KBDUI_IN_A, KU_ON_HELD, KU_CMD_KEY_REPEAT },
 	{ 0, 0, 0 },
 };
 
@@ -129,18 +132,43 @@ static int repeats_now(kbdui *ui, int bit) {
 	return repeat_due(ui, ui->ctl.down_at[bit], &ui->ctl.repeats[bit], KU_REPEAT_FIRST, KU_REPEAT_NEXT);
 }
 
-/* The keys A held repeats (the Menu's strcmps, 4.3U 0x81415bac and table
+/* The keys A held repeats in the Menu (its strcmps, 4.3U 0x81415bac and table
  * entry 13 at 0x8165c050): QWERTY's Backspace and Space, the phone pad's and
  * the number pad's Backspace. */
 static const char *const repeat_keys[] = { "P_key_DELETE", "P_key_SPACE", "W_CPkey_DELETE" };
 
-static int repeats_held(const ku_button *b) {
+/* An action that types (or deletes) one character each time: Backspace,
+ * Space, and Enter where it types a line feed. */
+static int action_types(const kbdui *ui, kbd_action a) {
+	return a == KBD_BACKSPACE || a == KBD_SPACE || (a == KBD_ENTER && ui->k.multiline);
+}
+
+/* A held on b repeats it: the one place that says which keys do. The Menu's
+ * keys always (repeat_keys). With kbdui's repeat_typing option (not the
+ * Menu's) every key a press of which types one more character: a character
+ * key (QWERTY, the symbols, the number pad), a phone key on the 123 tab, and
+ * the actions that type (action_types). Not a phone key on a letter tab: a
+ * press there steps the key's letter on (multi-tap) or adds a key to the T9
+ * word, so repeating it would cycle letters every 9 frames, not type more.
+ * Nothing that changes a state rather than the text (Shift, Caps, a board or
+ * a tab, the toolbar, Eng, a strip word). */
+static int repeats_held(const kbdui *ui, const ku_button *b) {
+	const kbd_key *keys, *k;
 	size_t i;
 
 	for (i = 0; i < sizeof(repeat_keys) / sizeof(repeat_keys[0]); ++i)
 		if (!strcmp(b->name, repeat_keys[i]))
 			return 1;
-	return 0;
+	if (!ui->cfg->repeat_typing)
+		return 0;
+	if (b->press == KU_PRESS_ACTION)
+		return action_types(ui, (kbd_action) b->arg);
+	if (b->press != KU_PRESS_KEY || b->arg >= ku_board_keys(ui, ui->k.board, &keys))
+		return 0;
+	k = &keys[b->arg];
+	if (k->phone >= 0)
+		return ui->k.mode == KBD_MODE_123;
+	return k->ch || action_types(ui, k->act);
 }
 
 /* A held on b presses it again now: b is the key A went down on (only that
@@ -150,7 +178,7 @@ static int repeats_held(const ku_button *b) {
  * KU_KEY_REPEAT_EVERY. */
 static int key_repeats_now(kbdui *ui, const ku_button *b) {
 	if (ui->pt_away || !ui->ctl.drag_name[0] || b->part != ui->ctl.drag_part || strcmp(b->name, ui->ctl.drag_name) ||
-		!repeats_held(b))
+		!repeats_held(ui, b))
 		return 0;
 	if (ui->ctl.drag_since != ui->pt_since) {
 		ui->ctl.drag_since = ui->pt_since;   // pointed again since: the wait starts over

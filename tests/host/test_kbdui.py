@@ -22,7 +22,10 @@ focus stay in the plane at both aspects, and the strip's margin follows the
 screen's width; A held on a key (only Backspace and Space repeat, 36 frames
 after A went down on the key, then every 9, each a fresh press with its
 Pushed; the pointer leaving stops them, coming back restarts the wait; host
-only, as hbc.py presses a button for one frame); the events an app plays its
+only, as hbc.py presses a button for one frame), and kbdui's own
+repeat_typing option (off in every preset; every key that types repeats, by
+the pointer or the D-pad's focus alone, but not Shift, OK or a phone letter
+key); the events an app plays its
 sounds and rumble by (kbdui_feedback_next); and the user's files (kbdui_user): the learned words
 and the memo, from an older shared file once, from a cut-off save's .part,
 and written only when they changed.
@@ -1060,6 +1063,96 @@ class KbduiTest(unittest.TestCase):
                                                                  (100, "wait")])
         self.assertEqual(got[1]["focus"], "W_CPkey_DELETE")
         self.assertEqual([r["text"] for r in got], ["9876543213"] * 5)
+
+    # ---- kbdui's repeat_typing option (ours, not the Menu's): A held repeats every key that types ----
+
+    def test_repeat_typing_is_off_in_every_preset(self):
+        """repeat_typing is kbdui's own: no preset has it (each keeps the Menu's rule), and a caller turns it on for
+        either base."""
+        for name, (_, o) in self.presets().items():
+            self.assertEqual(o["repeat"], 0, name)
+        for preset in ("predict", "letter", "numeric"):
+            words = self.host("options", PRESETS[preset], "repeat=1").split()
+            self.assertEqual(self.options_of(words[1:])["repeat"], 1, preset)
+
+    def test_held_a_repeat_typing_repeats_what_types(self):
+        """With repeat_typing, A held on a letter types it again at 36, 45 and 54 (a TYPE each), under both controls;
+        so does a digit of the number pad, and Enter where it types a line feed. Backspace repeats as it does
+        without the option."""
+        steps = [(f, "wait") for f in self.REPEAT_FRAMES]
+        typed = [1, 1, 2, 2, 3, 3, 4]
+        on = "opt:repeat=1"
+        for controls in (1, 0):
+            got = self.held_a(self.small, [on, f"start:{TYPES['normal']}", "wait:20", "p:-40:0"], steps,
+                              controls=controls)
+            self.assertEqual([r["text"] for r in got], ["q" * n for n in typed], controls)
+            self.assertEqual([r["fb"] for r in got], [["type:0"], [], ["type:0"], [], ["type:0"], [], ["type:0"]],
+                             controls)
+            x, y = DIGIT_XY[3]
+            got = self.held_a(self.small, [on, f"start:{TYPES['numeric']}", "wait:20", f"p:{x}:{y}"], steps,
+                              controls=controls)
+            self.assertEqual([r["text"] for r in got], ["3" * n for n in typed], controls)
+            enter = f"p:{-ENG_XY[0]}:{ENG_XY[1]}"   # P_key_LF, shown with the default preset's line feed
+            got = self.held_a(self.small, [on, f"start:{PRESETS['default']}", "wait:20", enter], steps,
+                              controls=controls)
+            self.assertEqual([r["text"].count("\\n") for r in got], typed, controls)
+            x, y = DELETE_XY
+            got = self.held_a(self.small, [on, f"start:{TYPES['numeric']}:0:987654321", "wait:20", f"p:{x}:{y}"],
+                              steps, controls=controls)
+            self.assertEqual([len(r["text"]) for r in got], [8, 8, 7, 7, 6, 6, 5], controls)
+
+    def test_held_a_repeat_typing_by_the_dpad_alone(self):
+        """A GameCube pad or a Classic Controller has no pointer: under kbdui's controls the D-pad moves the focus,
+        and with repeat_typing A held on the focused key repeats it at 36, 45, 54 as with the pointer; the D-pad
+        taking the focus off stops the repeats, and back on the key they wait 36 frames again."""
+        on = "opt:repeat=1"
+        got = self.held_a(self.small, [on, f"start:{TYPES['normal']}", "wait:20", "r"],
+                          [(f, "wait") for f in self.REPEAT_FRAMES], controls=0)
+        self.assertEqual(got[0]["focus"], "P_key_12")
+        self.assertEqual([r["text"] for r in got], ["w", "w", "ww", "ww", "www", "www", "wwww"])
+        x = self.held_a(self.small, [on, f"start:{TYPES['normal']}", "wait:20", "r"],
+                        [(36, "wait"), (40, "r"), (45, "wait"), (60, "wait"), (70, "l"), (105, "wait"), (106, "wait")],
+                        controls=0)
+        self.assertEqual([r["focus"] for r in x[2:4]], ["P_key_13"] * 2)
+        self.assertEqual([r["text"] for r in x], ["w", "ww", "ww", "ww", "ww", "ww", "ww", "www"])
+        # Without the option the same hold types the letter once.
+        got = self.held_a(self.small, [f"start:{TYPES['normal']}", "wait:20", "r"], [(f, "wait") for f in (36, 54)],
+                          controls=0)
+        self.assertEqual([r["text"] for r in got], ["w"] * 3)
+
+    def test_held_a_repeat_typing_leaves_ok_and_phone_letters(self):
+        """With repeat_typing, OK presses once; a phone key on a letter tab types its letter once (a repeat would
+        only step on through the key's letters), while on the 123 tab it types its digit again at 36, 45, 54."""
+        steps = [(f, "wait") for f in (36, 45, 54)]
+        on = "opt:repeat=1"
+        got = self.held_a(self.small, [on, f"start:{TYPES['normal']}:0:ab", "wait:20", SMALL_OK], steps)
+        self.assertEqual(got[0]["focus"], "P_BT_confirm")
+        self.assertEqual([r["fb"] for r in got[1:]], [[]] * 3, "OK once")
+        x, y = DIGIT_XY[2]
+        for mode, texts in ((0, ["A"] * 4), (1, ["a"] * 4), (3, ["2", "22", "222", "2222"])):
+            phone = [on, f"memo:-1:0:0:{PHONE}:{mode}", "opt:first=-1", f"start:{TYPES['normal']}", "wait:20",
+                     f"p:{x}:{y}"]
+            got = self.held_a(self.small, phone, steps)
+            self.assertEqual(got[0]["focus"], "W_CPkey_01")
+            self.assertEqual([r["text"] for r in got], texts, mode)
+
+    @REAL
+    def test_real_held_a_repeat_typing_leaves_shift_and_repeats_symbols(self):
+        """On the Wii's files with repeat_typing: A held on Shift turns it on once, no repeat after; a key of the
+        symbols window types again at 36, 45, 54, under the Menu's controls too (the window takes the dialog's
+        table there)."""
+        steps = [(f, "wait") for f in (36, 45, 54)]
+        on = "opt:repeat=1"
+        for controls in (1, 0):
+            got = self.held_a(MENU_U8, [on, f"start:{TYPES['normal']}", "wait:20", "p:-227:55"], steps,
+                              controls=controls)
+            self.assertEqual(got[0]["focus"], "P_key_SHIFT")
+            self.assertNotEqual(got[0]["fb"], [], controls)
+            self.assertEqual([r["fb"] for r in got[1:]], [[]] * 3, controls)
+            symbols = [on, f"start:{TYPES['normal']}", "wait:20", "p:186:129", "a", "wait:400", "p:-215:-42"]
+            got = self.held_a(MENU_U8, symbols, steps, controls=controls)
+            self.assertEqual(got[0]["focus"], "P_SGNkey_00")
+            self.assertEqual([r["text"] for r in got], [".", "..", "...", "...."], controls)
 
     # ---- the feedback (kbdui_feedback_next): what happened, for the app's sounds and rumble ----
 

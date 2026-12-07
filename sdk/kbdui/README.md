@@ -86,7 +86,8 @@ plane (outside `KBDUI_W` x `KBDUI_H`) counts as no pointer.
 (those that went down too). What the buttons do is the setting's `controls`
 ([Controls](#controls)). `held` serves what goes on while a button stays
 down: as in the Menu, A on a strip arrow scrolls on and A on Backspace or
-Space repeats it, and under the Menu's controls the D-pad and - repeat and B
+Space repeats it (with kbdui's own `repeat_typing` option, any key that
+types), and under the Menu's controls the D-pad and - repeat and B
 is Shift. A caller that leaves it 0 loses only those. A pointer that is lost
 (`pointer` 0 after one was seen) or off the plane leaves the held key: its
 repeats stop until the pointer is back on it.
@@ -226,8 +227,8 @@ A held on a key repeats by another rule, the Menu's keyboards' own
 onTiEvent`, 4.3U 0x81415c38 and 0x8141b8e0; `KU_KEY_REPEAT_*`), under both
 controls:
 
-- Only Backspace and Space repeat: QWERTY's `P_key_DELETE` and
-  `P_key_SPACE`, and the phone pad's and the number pad's `W_CPkey_DELETE`.
+- Only Backspace and Space repeat (without kbdui's `repeat_typing`,
+  below): QWERTY's `P_key_DELETE` and `P_key_SPACE`, and the phone pad's and the number pad's `W_CPkey_DELETE`.
   Letters, digits, symbols, Enter, Shift, Caps, the toolbar and the phone
   pad's letter keys press once however long A is held.
 - The key is pressed again on each frame its pointed time is at least 30
@@ -245,8 +246,27 @@ controls:
   starts again from its frame 0 (Pushed is 20 frames long, so while the
   repeats run the key shows its first 9 frames again and again).
 
-A dialog's table has no key repeat. The strip's arrows keep their own (The
-candidate strip, Hold). The PC tests (`test_kbdui.py`) check the key repeat
+**kbdui's addition, not the Menu's:** the `repeat_typing` option (0 in
+every preset, so a preset keeps the Menu's rule) makes every key that types
+repeat by the same rule, with the same per-repeat Pushed and feedback:
+letters, digits and symbols (QWERTY, the symbols window, the number pad, a
+phone key on the 123 tab), Space, Backspace, and Enter where it types a line
+feed. One predicate decides (`ku_controls.c`'s `repeats_held`). Keys that
+change a state rather than the text never repeat: Shift, Caps, the board
+switches and More, the toolbar's OK and Back/Quit, Eng, the phone tabs, a
+strip word, a dictionary. Nor do the phone pad's letter keys (the Abc, abc
+and ABC tabs): a press there steps the key on to its next letter (multi-tap)
+or adds a key to the T9 word, so a repeat would cycle the letter every 9
+frames, not type more; on the 123 tab the same keys type digits and repeat.
+Shift is one-shot as for any press: a capital first, then small letters.
+The repeat follows the focus, not the pointer, so it works the same with a
+GameCube pad or a Classic Controller, whose D-pad moves the focus under
+kbdui's controls: A held on the focused key repeats it, and the D-pad taking
+the focus off and back restarts the 36-frame wait.
+
+A dialog's table has no key repeat, but for a symbol key of the symbols
+window (under the Menu's controls a dialog's table) with `repeat_typing`.
+The strip's arrows keep their own (The candidate strip, Hold). The PC tests (`test_kbdui.py`) check the key repeat
 with `kbdui_host`'s `down:a` held across `wait`s; it is not checked on a Wii
 yet, since `hbc.py key` presses a button for one frame only.
 
@@ -257,7 +277,8 @@ last non-zero entry", `cellphonetype::Base::onKey`); A steps forward from the
 first.
 
 A dialog takes its own table under both controls: the D-pad moves its
-focus, A presses, B is its cancel, and nothing repeats. Under the Menu's
+focus, A presses, B is its cancel, and nothing repeats (but a symbol key
+with `repeat_typing`). Under the Menu's
 controls the symbols window takes the dialog's table too (its B cancels
 nothing): the Menu feeds the text only with no window open over the board
 (`EditMemoState::updateInput`), so the D-pad moves the focus in the window and
@@ -318,6 +339,7 @@ s.opt.limit = 15;                                 // the field's own limit, as t
 | `separators` | 0/1: the three bars that split the big box in four | big box | `visibleSeparator` |
 | `wrap` | 0/1: word wrap; a row limit of 1 turns it off | both | `doWordWrap` |
 | `space_by_right` | 0/1: Right at the end of the text types a space (the Menu's controls) | both | `enableSpaceByRight` |
+| `repeat_typing` | 0/1: A held repeats every key that types, not only Backspace and Space ([Controls](#controls)); 0 in every preset | both | kbdui's (the Menu has none) |
 | `secret` | 0/1: a '*' for each character, nothing predicted or learned | both | `setSecretInputMode` (the caller's) |
 | `cancel` | the toolbar's cancel caption; NULL is "Quit"; copied at the start (63 bytes), as the hint is | both | `setCancelButtonCaption` |
 | `limit`, `rows` | characters and lines, 0 for none | both | `limitStringLength`, `limitRowNum` |
@@ -732,6 +754,12 @@ checked on a Wii with `tests/wii/wii_kbdtest.py`.
       (the research note `held_a_repeat_2026-12-06.md`: the Menu's phone
       letter keys do not repeat, as the old note here had it). Host tests
       only.
+- [x] kbdui's own addition on top of the Menu's rule (kbdui 0.10.0): the
+      `repeat_typing` option, off in every preset, repeats every key that
+      types (not the phone pad's letter keys, nor Shift, Caps, the board
+      switches or the toolbar), with the pointer or the D-pad's focus alike.
+      HBC's keyboard playground has it on in its "Every key repeats" field.
+      Host tests only; not tried on a Wii yet.
 - [ ] The text box's scroll arrows (`P_txtScrll_UP`/`_DOWN`) repeat in the
       Menu by a third rule, 60 frames then every 20, while the box can
       scroll (`inputform::EventHandler::onTiEvent`, 4.3U 0x8142772c); not

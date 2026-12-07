@@ -2,8 +2,8 @@
 //   kbdui_host presets                each preset's effective options and config (kbdui_preset_options,
 //                                     kbdui_options_effective, ku_config_of): "preset NAME MENU OPTIONS CONFIG", where
 //                                     OPTIONS is "base=B box=X first=F switch=S linefeed=L predict=P dict=D symbols=Y
-//                                     learn=N dot=O bars=R wrap=W right=G secret=C cancel=Q limit=M rows=W" and
-//                                     CONFIG "parts=HEX boards=HEX saved=F digits=D" ("-" for an empty MENU)
+//                                     learn=N dot=O bars=R wrap=W right=G repeat=T secret=C cancel=Q limit=M rows=W"
+//                                     and CONFIG "parts=HEX boards=HEX saved=F digits=D" ("-" for an empty MENU)
 //   kbdui_host options P KEY=VAL...   preset P's options with KEY=VAL changed (the names above; first=-1 for
 //                                     KBDUI_FIRST_SAVED), as presets prints them: "options OPTIONS CONFIG", or
 //                                     "options error R"
@@ -255,6 +255,8 @@ static int opt_set(kbdui_options *o, const char *kv) {
 		o->wrap = (uint8_t) v;
 	else if (IS("right"))
 		o->space_by_right = (uint8_t) v;
+	else if (IS("repeat"))
+		o->repeat_typing = (uint8_t) v;
 	else if (IS("secret"))
 		o->secret = (uint8_t) v;
 	else if (IS("cancel"))
@@ -271,9 +273,9 @@ static int opt_set(kbdui_options *o, const char *kv) {
 
 static void opt_print(const kbdui_options *o) {
 	printf("base=%d box=%d first=%d switch=%d linefeed=%d predict=%d dict=%d symbols=%d learn=%d dot=%d bars=%d "
-		   "wrap=%d right=%d secret=%d cancel=%s limit=%u rows=%u", o->base, o->box, o->first, o->board_switch,
-		   o->linefeed, o->predict, o->dictionary, o->symbols, o->learn, o->dot, o->separators, o->wrap,
-		   o->space_by_right, o->secret, o->cancel ? o->cancel : "-", o->limit, o->rows);
+		   "wrap=%d right=%d repeat=%d secret=%d cancel=%s limit=%u rows=%u", o->base, o->box, o->first,
+		   o->board_switch, o->linefeed, o->predict, o->dictionary, o->symbols, o->learn, o->dot, o->separators,
+		   o->wrap, o->space_by_right, o->repeat_typing, o->secret, o->cancel ? o->cancel : "-", o->limit, o->rows);
 }
 
 // "OPTIONS CONFIG" of options o (the effective ones), or "error R".

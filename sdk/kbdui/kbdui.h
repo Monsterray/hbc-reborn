@@ -36,7 +36,7 @@
 extern "C" {
 #endif
 
-#define KBDUI_VERSION "0.9.0"
+#define KBDUI_VERSION "0.10.0"
 
 /* The layouts' plane (fs_VK_*.brlyt's lyt1 size): 608 x 456 units, origin in
  * the middle, y down. The Wii Menu stretches it over the whole picture, 4:3
@@ -192,7 +192,14 @@ typedef struct {
 	 * the boxes do not draw wrapped lines yet (README.md's to-do). */
 	uint8_t wrap;
 	uint8_t space_by_right;   /* the Menu's controls: Right at the end of the text types a space */
-	uint8_t secret;           /* the text masked, a '*' a character; nothing predicted or learned */
+	/* kbdui's own, not the Wii Menu's (0, as in every preset: the Menu's
+	 * rule). A held on any key that types repeats it as A held on Backspace
+	 * or Space does (36 frames on the key, then every 9): letters, digits,
+	 * symbols, Enter where it types a line feed. The phone pad's letter keys
+	 * and the keys that change a state (Shift, Caps, a board, the toolbar)
+	 * do not (README.md's Controls). */
+	uint8_t repeat_typing;
+	uint8_t secret;          /* the text masked, a '*' a character; nothing predicted or learned */
 	/* The toolbar's cancel caption; NULL: "Quit" (the Menu's, but for letters'
 	 * "Back"). kbdui_start copies it (63 bytes at most, cut at a character),
 	 * as it does the hint: the string need not outlive the start. */
@@ -388,7 +395,8 @@ typedef struct {
 	/* KBDUI_IN_* held down this frame, those that went down too; 0 when the
 	 * caller does not track them. As in the Wii Menu, A held on a strip
 	 * arrow scrolls on, and A held on Backspace or Space repeats it (after 36
-	 * frames on the key, then every 9). Under the Menu's controls the D-pad
+	 * frames on the key, then every 9; with kbdui's repeat_typing option, any
+	 * key that types). Under the Menu's controls the D-pad
 	 * and - repeat (after 29 frames, then every 9) and B held is Shift. A button counts as held
 	 * only after it went down while the keyboard took input, and not across
 	 * a dialog's opening or closing. */
