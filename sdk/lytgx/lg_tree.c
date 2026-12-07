@@ -435,7 +435,7 @@ lg_pane *lg_find(const lg_layout *l, const char *name) {
 	int i;
 
 	++lg_count.find;
-	for (i = 0; i < l->count; ++i)
+	for (i = 0; name && i < l->count; ++i)
 		if (!strcmp(l->pane[i].p.name, name))
 			return &l->pane[i];
 	return NULL;
@@ -564,7 +564,8 @@ static void visit_range(lg_layout *l, int from, int to, int last, visit_fn fn, v
 
 /* Pane i (shown, its turn) and its subtree, as often as lg_repeat asks: each
  * copy moved by the step in the parent's frame (place's local matrix: y up in
- * the file is -y there), then the matrices put back. */
+ * the file is -y there), then the subtree placed again (subtracting the moves
+ * would leave float error, growing every frame). */
 static void visit_repeated(lg_layout *l, int i, int last, visit_fn fn, void *ctx) {
 	lg_pane *p = &l->pane[i];
 	int end = subtree_end(l, i), k, par = parent_of(l, i);
@@ -579,8 +580,8 @@ static void visit_repeated(lg_layout *l, int i, int last, visit_fn fn, void *ctx
 		fn(ctx, l, p, clip_of(l, i, last, &b));
 		visit_range(l, i + 1, end, last, fn, ctx);
 	}
-	if (p->rep > 1)
-		move_world(l, i, end, -wx * (p->rep - 1), -wy * (p->rep - 1));
+	for (k = i; k < end; ++k)
+		place(l, &l->pane[k]);
 }
 
 /* fn for panes from..to-1 in file order. A pane not shown hides its subtree,
@@ -670,7 +671,7 @@ int lg_text(lg_layout *l, const char *name, const char *utf8) {
 	lg_pane *p = lg_find(l, name);
 	char *copy;
 
-	if (!p)
+	if (!p || !utf8)
 		return -1;
 	if (p->text && !strcmp(p->text, utf8))
 		return 0;

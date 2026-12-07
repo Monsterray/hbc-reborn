@@ -324,6 +324,17 @@ class LytgxTest(unittest.TestCase):
         self.assertIn("N_area", self.visit("offset:N_area:1:-18.5", "offset:N_area:0:0"))
         self.assertEqual(self.visit("offset:nope:1:1")[0], "error offset:nope:1:1")
 
+    def test_repeat_leaves_the_panes_where_they_were(self):
+        """lg_repeat draws a subtree once per step; after each visit its panes are back where the layout puts them,
+        to the bit, however many frames are drawn (the letter's ruled lines do not creep)."""
+        at = [line for line in self.visit("repeat:N_box:7:13.7:-2.3", "at:N_w0", "visits:1000", "at:N_w0")
+              if line.startswith("at ")]
+        self.assertEqual(len(at), 2)
+        self.assertEqual(at[0], at[1])
+
+    def test_null_name_and_text_are_refused(self):
+        self.assertIn("null find 0 text -1", self.visit("null:N_area"))
+
     @unittest.skipUnless(MENU_U8 and os.path.exists(MENU_U8), "LYTGX_MENU_U8 not set")
     def test_real_keyboard(self):
         out = self.run_host("rect", MENU_U8, "fs_VK_ascii_keytop_a", *[f"B_key_{i:02d}" for i in range(50)])

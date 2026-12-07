@@ -58,6 +58,13 @@ static void visit_print(void *ctx, lg_layout *l, lg_pane *p, const lg_box *clip)
 	printf("\n");
 }
 
+static void visit_none(void *ctx, lg_layout *l, lg_pane *p, const lg_box *clip) {
+	(void) ctx;
+	(void) l;
+	(void) p;
+	(void) clip;
+}
+
 int main(int argc, char **argv) {
 	size_t n;
 	uint8_t *d;
@@ -262,7 +269,10 @@ int main(int argc, char **argv) {
 		// visit ARC LAYOUT STEP...: the steps in order, then lg_visit's panes, "NAME" or "NAME clip LEFT TOP RIGHT
 		// BOTTOM" (an open side as "-"). A step: last:PANE (lg_draw_last), clear (lg_draw_last_clear), hide:PANE, reset
 		// (lg_reset), clip:PANE:BY:EDGES:LAST (lg_clip, edges as numbers; BY - for none), offset:PANE:DX:DY
-		// (lg_text_offset; a pane with one prints "off DX DY" after its clip). A refused step prints "error STEP".
+		// (lg_text_offset; a pane with one prints "off DX DY" after its clip), repeat:PANE:N:DX:DY (lg_repeat),
+		// visits:N (lg_visit N times, nothing printed), at:PANE (its world origin: "at PANE X Y", %.9g), null:PANE
+		// (lg_find of NULL and lg_text of NULL on PANE: "null find FOUND text RESULT").
+		// A refused step prints "error STEP".
 		for (i = 4; i < argc; ++i) {
 			char step[96], *f[5], *t;
 			int k = 0, bad;
@@ -284,6 +294,15 @@ int main(int argc, char **argv) {
 				bad = lg_clip(&l, f[1], strcmp(f[2], "-") ? f[2] : NULL, (unsigned) atoi(f[3]), (unsigned) atoi(f[4]));
 			else if (!strcmp(f[0], "offset") && k == 4)
 				bad = lg_text_offset(&l, f[1], (float) atof(f[2]), (float) atof(f[3]));
+			else if (!strcmp(f[0], "repeat") && k == 5)
+				bad = lg_repeat(&l, f[1], atoi(f[2]), (float) atof(f[3]), (float) atof(f[4]));
+			else if (!strcmp(f[0], "visits") && k == 2)
+				for (bad = atoi(f[1]); bad > 0; --bad)
+					lg_visit(&l, visit_none, NULL);
+			else if (!strcmp(f[0], "null") && k == 2)
+				bad = (printf("null find %d text %d\n", lg_find(&l, NULL) != NULL, lg_text(&l, f[1], NULL)), 0);
+			else if (!strcmp(f[0], "at") && k == 2 && lg_find(&l, f[1]))
+				bad = (printf("at %s %.9g %.9g\n", f[1], lg_find(&l, f[1])->m[2], lg_find(&l, f[1])->m[5]), 0);
 			else
 				return 2;
 			if (bad)

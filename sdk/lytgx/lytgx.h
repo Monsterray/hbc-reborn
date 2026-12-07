@@ -161,7 +161,8 @@ void lg_set_aspect(lg_layout *l, lg_aspect a);
  * 16:9 when the Wii is set to widescreen, else 4:3. lg_gx.c, libogc. */
 lg_aspect lg_console_aspect(void);
 
-/* The pane called name (the first, if the file reuses one), or NULL. */
+/* The pane called name (the first, if the file reuses one), or NULL (a NULL
+ * name too: every setter by name below then refuses with -1). */
 lg_pane *lg_find(const lg_layout *l, const char *name);
 
 /* Calls counted since the start, every layout's together, for a host test's
@@ -286,7 +287,7 @@ int lg_hit(const lg_pane *p, float x, float y);
 
 /* Overrides. Each returns 0, or -1 if there is no such pane. lg_hide hides
  * the pane and its children. lg_text replaces a text pane's text (UTF-8; it
- * is copied, and only when it differs). lg_tint multiplies a picture's
+ * is copied, and only when it differs; NULL is refused). lg_tint multiplies a picture's
  * vertex colours (and a window's) by an RGBA colour, 0 for none; on a text
  * it replaces the colour (the Wii colours some texts in code). lg_material draws a picture or window with material number mat
  * (pane->p.material of another pane, for instance), -1 for its own. */
