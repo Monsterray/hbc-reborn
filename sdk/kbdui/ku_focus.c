@@ -113,6 +113,7 @@ void ku_focus_resolve(kbdui *ui, const char *first) {
 		ui->pt_part = f->part;
 		ui->pt_kind = f->kind;
 		ui->pt_since = ui->now;
+		ui->pt_away = 0;
 		snprintf(ui->pt_name, sizeof(ui->pt_name), "%s", f->name);
 	}
 	if (ui->pt_tint && ui->pt_part == f->part && !strcmp(f->name, ui->pt_name))

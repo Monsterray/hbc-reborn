@@ -19,8 +19,11 @@ lg_set_aspect, kbdui_host's aspect:16x9): at 16:9 the flagged panes (labels,
 captions, titles, the number box, the toolbar's plates) are 608 / 832 as
 wide in the plane as at 4:3 while the keys are not, the pointer and the
 focus stay in the plane at both aspects, and the strip's margin follows the
-screen's width; the events an app plays its sounds and rumble by
-(kbdui_feedback_next); and the user's files (kbdui_user): the learned words
+screen's width; A held on a key (only Backspace and Space repeat, 36 frames
+after A went down on the key, then every 9, each a fresh press with its
+Pushed; the pointer leaving stops them, coming back restarts the wait; host
+only, as hbc.py presses a button for one frame); the events an app plays its
+sounds and rumble by (kbdui_feedback_next); and the user's files (kbdui_user): the learned words
 and the memo, from an older shared file once, from a cut-off save's .part,
 and written only when they changed.
 
@@ -918,6 +921,141 @@ class KbduiTest(unittest.TestCase):
         self.assertEqual(s[6]["focus"], "P_SGNkey_00")
         self.assertTrue(all(x["text"] == "ab" and x["cursor"] == 2 for x in s))
         self.assertEqual(s[-1]["board"], 1)
+
+    # ---- A held on a key: Backspace and Space repeat (KU_KEY_REPEAT_*: 36 frames, then every 9) ----
+
+    def held_a(self, arc, setup, steps, controls=1):
+        """A goes down after the `setup` tokens (frame 0), and stays held through `steps`: (frame, token, query...),
+        each token one update on that frame after A went down ("wait" for just the update; another token such as
+        p:X:Y or up:a gets a wait before it to bring the clock there), then its queries (st:P:PANE). Returns a
+        record for A's going down and for each step: {"text", "focus", "st": {pane: state}, "fb": [name:arg]}."""
+        args, rel = [f"controls:{controls}", *setup, "fb", "down:a", "fb"], 20   # the host adds 20 ms an update
+        for frame, token, *queries in steps:
+            ms = frame * 1000 // 60 + 1   # just past the frame's start, so the float clock counts it
+            if token == "wait":
+                args.append(f"wait:{ms - rel}")
+            else:
+                self.assertGreaterEqual(ms - 20 - rel, 0, "steps too close")
+                args += [f"wait:{ms - 20 - rel}", token]
+            rel = ms + 20
+            args += [*queries, "fb"]
+        records, cur = [], {"st": {}}
+        for line in self.host("run", arc, *args).splitlines():
+            m = STATE_RE.match(line)
+            if m:
+                cur["text"], cur["focus"] = m.group(21), m.group(4)
+            elif line.startswith("st "):
+                cur["st"][line.split()[1]] = line.split()[2]
+            elif line.startswith("fb"):
+                cur["fb"] = [] if line == "fb -" else line.split()[1:]
+                records.append(cur)
+                cur = {"st": {}}
+        return records[1:]   # the setup's fb dropped
+
+    # The Wii's QWERTY Backspace and Space (centres in the plane), and the frames the tests look at: the one before
+    # the first repeat, the first, then each of the next two and the frame before it.
+    REAL_DELETE, REAL_SPACE = "p:236:-50", "p:21:90"
+    REPEAT_FRAMES = (35, 36, 44, 45, 53, 54)
+
+    @REAL
+    def test_real_held_a_repeats_backspace_and_space(self):
+        """On the Wii's QWERTY board A held on Backspace deletes again 36 frames after it went down (not at 35),
+        then every 9 (45, 54), each repeat a DELETE; on Space it types a space each time, a TYPE. Under both
+        controls."""
+        steps = [(f, "wait") for f in self.REPEAT_FRAMES]
+        for controls in (1, 0):
+            start = [f"start:{TYPES['normal']}:0:abcdefgh", "wait:20", self.REAL_DELETE]
+            got = self.held_a(MENU_U8, start, steps, controls=controls)
+            self.assertEqual([len(r["text"]) for r in got], [7, 7, 6, 6, 5, 5, 4], controls)
+            self.assertEqual([r["fb"] for r in got], [["delete:0"], [], ["delete:0"], [], ["delete:0"], [],
+                                                      ["delete:0"]], controls)
+            got = self.held_a(MENU_U8, [f"start:{TYPES['normal']}", "wait:20", self.REAL_SPACE], steps,
+                              controls=controls)
+            self.assertEqual([r["text"].count(" ") for r in got], [1, 1, 2, 2, 3, 3, 4], controls)
+            self.assertEqual([r["fb"] for r in got], [["type:0"], [], ["type:0"], [], ["type:0"], [], ["type:0"]],
+                             controls)
+
+    @REAL
+    def test_real_held_a_restarts_pushed_each_repeat(self):
+        """Each repeat presses the key again from its Pushed's frame 0 (the Menu's changeAnimation): the first
+        press's Pushed (20 frames) has ended in Roll-over by frame 35, the repeat at 36 is Pushed again, and the
+        one at 54 runs its own 20 frames after A is let go (Pushed at 72, Roll-over by 76), where the one at 36
+        would have ended at 56."""
+        k = f"st:{PART_QWERTY}:P_key_DELETE"
+        got = self.held_a(MENU_U8, [f"start:{TYPES['normal']}:0:abcdefgh", "wait:20", self.REAL_DELETE],
+                          [(35, "wait", k), (36, "wait", k), (45, "wait", k), (54, "wait", k), (57, "up:a", k),
+                           (72, "wait", k), (76, "wait", k)])
+        self.assertEqual([r["st"].get("P_key_DELETE") for r in got[1:]],
+                         ["roll_over", "pushed", "pushed", "pushed", "pushed", "pushed", "roll_over"])
+        self.assertEqual(len(got[-1]["text"]), 4, "three repeats, then none after A is let go")
+
+    def test_held_a_letter_presses_once(self):
+        """A held on a letter types it once, under both controls; so does a digit of the number pad."""
+        steps = [(f, "wait") for f in (36, 45, 54, 100)]
+        for controls in (1, 0):
+            got = self.held_a(self.small, [f"start:{TYPES['normal']}", "wait:20", "p:-40:0"], steps, controls=controls)
+            self.assertEqual([r["text"] for r in got], ["q"] * 5, controls)
+            self.assertEqual([r["fb"] for r in got], [["type:0"]] + [[]] * 4, controls)
+            x, y = DIGIT_XY[3]
+            got = self.held_a(self.small, [f"start:{TYPES['numeric']}", "wait:20", f"p:{x}:{y}"], steps,
+                              controls=controls)
+            self.assertEqual([r["text"] for r in got], ["3"] * 5, controls)
+
+    def test_held_a_number_and_phone_pad_backspace_repeat(self):
+        """The number pad's Backspace (W_CPkey_DELETE) repeats at 36, 45, 54 under both controls, and so does the
+        phone pad's."""
+        x, y = DELETE_XY
+        steps = [(f, "wait") for f in self.REPEAT_FRAMES]
+        for controls in (1, 0):
+            got = self.held_a(self.small, [f"start:{TYPES['numeric']}:0:987654321", "wait:20", f"p:{x}:{y}"], steps,
+                              controls=controls)
+            self.assertEqual([r["text"] for r in got], ["98765432", "98765432", "9876543", "9876543", "987654",
+                                                        "987654", "98765"], controls)
+            phone = ["memo:-1:1:0:2:0", "opt:first=-1", f"start:{TYPES['normal']}:0:abcdefgh", "wait:20", f"p:{x}:{y}"]
+            got = self.held_a(self.small, phone, steps, controls=controls)
+            self.assertEqual(got[0]["focus"], "W_CPkey_DELETE")
+            self.assertEqual([len(r["text"]) for r in got], [7, 7, 6, 6, 5, 5, 4], controls)
+
+    def test_held_a_backspace_on_empty_text_refuses_each_repeat(self):
+        """Backspace held with nothing to delete is REFUSED (the Menu's SE 8) at each repeat, every 9 frames, and
+        nothing else: no FOCUS (no rumble)."""
+        x, y = DELETE_XY
+        got = self.held_a(self.small, [f"start:{TYPES['numeric']}:0:1", "wait:20", f"p:{x}:{y}"],
+                          [(f, "wait") for f in (35, 36, 44, 45, 54, 63)])
+        self.assertEqual([r["fb"] for r in got], [["delete:0"], [], ["refused:0"], [], ["refused:0"], ["refused:0"],
+                                                  ["refused:0"]])
+
+    def test_held_a_pointer_leaving_stops_and_returning_restarts(self):
+        """The pointer leaving the held key (over no button) stops the repeats; back on it with A still held, they
+        start again 36 frames after it came back (106 for 70), then every 9. Under kbdui's controls the D-pad
+        taking the focus away and back does the same."""
+        x, y = DELETE_XY
+        start = [f"start:{TYPES['numeric']}:0:987654321", "wait:20", f"p:{x}:{y}"]
+        got = self.held_a(self.small, start, [(36, "wait"), (40, f"p:{x}:100"), (45, "wait"), (60, "wait"),
+                                              (70, f"p:{x}:{y}"), (105, "wait"), (106, "wait"), (115, "wait")])
+        self.assertEqual([len(r["text"]) for r in got], [8, 7, 7, 7, 7, 7, 7, 6, 5])
+        self.assertEqual(got[-1]["fb"], ["delete:0"], "no FOCUS: the focus stayed on the key")
+        got = self.held_a(self.small, start, [(36, "wait"), (40, "l"), (45, "wait"), (60, "wait"), (70, "r"),
+                                              (105, "wait"), (106, "wait")], controls=0)
+        self.assertEqual([r["focus"] for r in got[2:4]], ["W_CPkey_02"] * 2)
+        self.assertEqual([len(r["text"]) for r in got], [8, 7, 7, 7, 7, 7, 7, 6])
+
+    def test_held_a_sliding_onto_another_key_presses_nothing(self):
+        """With A held, only the key it went down on repeats: slid from Backspace onto 3, nothing is typed or
+        deleted, and back on Backspace the repeats start again; slid from 3 onto Backspace, nothing is deleted."""
+        x, y = DELETE_XY
+        tx, ty = DIGIT_XY[3]
+        start = [f"start:{TYPES['numeric']}:0:987654321", "wait:20"]
+        got = self.held_a(self.small, start + [f"p:{x}:{y}"],
+                          [(36, "wait"), (40, f"p:{tx}:{ty}"), (45, "wait"), (100, "wait"), (110, f"p:{x}:{y}"),
+                           (146, "wait")])
+        self.assertEqual(got[2]["focus"], "W_CPkey_02")
+        self.assertEqual([r["text"] for r in got], ["98765432", "9876543", "9876543", "9876543", "9876543", "9876543",
+                                                    "987654"])
+        got = self.held_a(self.small, start + [f"p:{tx}:{ty}"], [(10, f"p:{x}:{y}"), (36, "wait"), (45, "wait"),
+                                                                 (100, "wait")])
+        self.assertEqual(got[1]["focus"], "W_CPkey_DELETE")
+        self.assertEqual([r["text"] for r in got], ["9876543213"] * 5)
 
     # ---- the feedback (kbdui_feedback_next): what happened, for the app's sounds and rumble ----
 

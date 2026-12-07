@@ -9,9 +9,12 @@
  * updateInputCommon (Minus is backspace), updateRepeatInput (the D-pad and
  * Minus repeat), pctype::LayoutByNW4R::updateInput (B held is Shift on
  * QWERTY) and cellphonetype::EventHandler::onTiEvent (B on a phone key steps
- * back through its letters).
+ * back through its letters). A held on Backspace or Space repeats under both
+ * kbdui's and the Menu's (pctype and cellphonetype::EventHandler::onTiEvent,
+ * KU_KEY_REPEAT_*).
  */
 
+#include <stdio.h>
 #include <string.h>
 
 #include "ku_int.h"
@@ -29,6 +32,7 @@ typedef enum {
 	KU_CMD_PRESS,          /* the focused button */
 	KU_CMD_PRESS_BACK,     /* the focused phone key the other way (kbd_press_back) */
 	KU_CMD_ARROW_REPEAT,   /* held (not down) on a strip arrow: it scrolls on */
+	KU_CMD_KEY_REPEAT,     /* held (not down) on Backspace or Space, the key it went down on: pressed again */
 	KU_CMD_BACKSPACE,
 	KU_CMD_SHIFT,          /* Shift; on the phone pad the next tab of Abc, abc, ABC */
 	KU_CMD_HOLD_SHIFT,     /* held on QWERTY: Shift while held (kbd_hold_shift) */
@@ -56,6 +60,7 @@ static const ku_control kbdui_table[] = {
 	{ KBDUI_IN_MINUS, KU_ON_DOWN, KU_CMD_NEXT_WORD },
 	{ KBDUI_IN_A, KU_ON_DOWN, KU_CMD_PRESS },
 	{ KBDUI_IN_A, KU_ON_HELD, KU_CMD_ARROW_REPEAT },
+	{ KBDUI_IN_A, KU_ON_HELD, KU_CMD_KEY_REPEAT },
 	{ 0, 0, 0 },
 };
 
@@ -71,6 +76,7 @@ static const ku_control menu_table[] = {
 	{ KBDUI_IN_B, KU_ON_HELD, KU_CMD_HOLD_SHIFT },
 	{ KBDUI_IN_A, KU_ON_DOWN, KU_CMD_PRESS },
 	{ KBDUI_IN_A, KU_ON_HELD, KU_CMD_ARROW_REPEAT },
+	{ KBDUI_IN_A, KU_ON_HELD, KU_CMD_KEY_REPEAT },
 	{ 0, 0, 0 },
 };
 
@@ -105,36 +111,88 @@ static int bit_of(uint32_t button) {
 	return i;
 }
 
-/* A KU_ON_REPEAT row's button acts again now: KU_REPEAT_FIRST frames after it
- * went down, then every KU_REPEAT_NEXT. A late frame acts once, not once for
- * each repeat it missed. */
-static int repeats_now(kbdui *ui, int bit) {
-	int frames = (int) ((ui->now - ui->ctl.down_at[bit]) * KU_FRAMES_PER_MS);
+/* A repeat is due now: `first` frames after `since`, then every `next`, with
+ * *done of them made so far. A late frame acts once, not once for each repeat
+ * it missed. */
+static int repeat_due(const kbdui *ui, uint32_t since, uint16_t *done, int first, int next) {
+	int frames = (int) ((ui->now - since) * KU_FRAMES_PER_MS);
 
-	if (frames < KU_REPEAT_FIRST + KU_REPEAT_NEXT * ui->ctl.repeats[bit])
+	if (frames < first + next * *done)
 		return 0;
-	ui->ctl.repeats[bit] = (uint16_t) ((frames - KU_REPEAT_FIRST) / KU_REPEAT_NEXT + 1);
+	*done = (uint16_t) ((frames - first) / next + 1);
 	return 1;
+}
+
+/* A KU_ON_REPEAT row's button acts again now: KU_REPEAT_FIRST frames after it
+ * went down, then every KU_REPEAT_NEXT. */
+static int repeats_now(kbdui *ui, int bit) {
+	return repeat_due(ui, ui->ctl.down_at[bit], &ui->ctl.repeats[bit], KU_REPEAT_FIRST, KU_REPEAT_NEXT);
+}
+
+/* The keys A held repeats (the Menu's strcmps, 4.3U 0x81415bac and table
+ * entry 13 at 0x8165c050): QWERTY's Backspace and Space, the phone pad's and
+ * the number pad's Backspace. */
+static const char *const repeat_keys[] = { "P_key_DELETE", "P_key_SPACE", "W_CPkey_DELETE" };
+
+static int repeats_held(const ku_button *b) {
+	size_t i;
+
+	for (i = 0; i < sizeof(repeat_keys) / sizeof(repeat_keys[0]); ++i)
+		if (!strcmp(b->name, repeat_keys[i]))
+			return 1;
+	return 0;
+}
+
+/* A held on b presses it again now: b is the key A went down on (only that
+ * one is dragging), a key that repeats, still pointed (not pt_away), and its
+ * pointed time (from A going down on it, or from the pointer coming back to
+ * it) has come to the next repeat: KU_KEY_REPEAT_FIRST frames, then every
+ * KU_KEY_REPEAT_EVERY. */
+static int key_repeats_now(kbdui *ui, const ku_button *b) {
+	if (ui->pt_away || !ui->ctl.drag_name[0] || b->part != ui->ctl.drag_part || strcmp(b->name, ui->ctl.drag_name) ||
+		!repeats_held(b))
+		return 0;
+	if (ui->ctl.drag_since != ui->pt_since) {
+		ui->ctl.drag_since = ui->pt_since;   // pointed again since: the wait starts over
+		ui->ctl.drag_repeats = 0;
+	}
+	return repeat_due(ui, ui->pt_since, &ui->ctl.drag_repeats, KU_KEY_REPEAT_FIRST, KU_KEY_REPEAT_EVERY);
 }
 
 static void kbd_event(frame *f, int ev) {
 	f->ev = ku_merge(f->ev, ev);
 }
 
-/* Presses the focused button (back: the other way); A or B on the pointed pane
- * starts its pointed time again (GUIComponent::onTrig). What the press asked
- * for (KU_ASK_NONE when the button takes no press now). */
-static ku_ask press_focus(frame *f, int back) {
+/* Presses the focused button (back: the other way), as A going down and each
+ * repeat of A held do: its Pushed and what it does, the same either way. What
+ * the press asked for (KU_ASK_NONE when the button takes no press now). */
+static ku_ask press(frame *f, int back) {
 	kbdui *ui = f->ui;
 	ku_ask ask;
 
-	ui->pt_since = ui->now;
 	if (ku_busy(ui, ui->b[ui->focus].part))
 		return KU_ASK_NONE;
 	ask = ku_ask_button(ui, &ui->b[ui->focus]);
 	kbd_event(f, ku_press_button(ui, ui->focus, back));
 	f->out |= KBDUI_EV_PRESSED;
 	return ask;
+}
+
+/* A or B going down on the focused button: it starts the pointed pane's
+ * pointed time again (GUIComponent::onTrig), and A makes it the key A held
+ * repeats (mbDragging), then presses it. */
+static ku_ask press_focus(frame *f, int back) {
+	kbdui *ui = f->ui;
+	const ku_button *b = &ui->b[ui->focus];
+
+	ui->pt_since = ui->now;
+	if (!back) {
+		ui->ctl.drag_part = b->part;
+		snprintf(ui->ctl.drag_name, sizeof(ui->ctl.drag_name), "%s", b->name);
+		ui->ctl.drag_since = ui->pt_since;
+		ui->ctl.drag_repeats = 0;
+	}
+	return press(f, back);
 }
 
 /* The Menu's Right: the caret right, or at the end of a letter (with nothing
@@ -198,6 +256,14 @@ static void run(frame *f, ku_cmd cmd, int held, int down) {
 			f->out |= KBDUI_EV_PRESSED;
 		}
 		break;
+	case KU_CMD_KEY_REPEAT:
+		// Each repeat is a fresh press (4.3U 0x81415c5c, 0x8141b904): the same Pushed from its frame 0, command
+		// and feedback, but not onTrig: the pointed time goes on. A let go: no key is dragging any more.
+		if (!held)
+			ui->ctl.drag_name[0] = 0;
+		else if (!down && b && key_repeats_now(ui, b))
+			ask = press(f, 0);
+		break;
 	case KU_CMD_BACKSPACE:
 		ask = KU_ASK_DELETE;
 		kbd_event(f, ku_act(ui, KBD_BACKSPACE));
@@ -251,6 +317,7 @@ int ku_controls_run(kbdui *ui, const kbdui_input *in, int *ev) {
 	if (table != ui->ctl.table) {
 		ui->ctl.table = table;
 		ui->ctl.armed = 0;
+		ui->ctl.drag_name[0] = 0;
 		kbd_event(&f, kbd_hold_shift(&ui->k, 0));
 	}
 	ui->ctl.armed = (ui->ctl.armed & held) | down;

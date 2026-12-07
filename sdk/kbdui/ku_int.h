@@ -326,10 +326,22 @@ typedef struct ku_control ku_control;
 /* The KBDUI_IN_* bits the controls follow (a repeat's clock each). */
 #define KU_BUTTON_BITS 16
 
-/* The Wii Menu's key repeat (inputform's updateRepeatInput): a held button
- * acts again 29 frames after it went down, then every 9 (483 ms, 150 ms). */
+/* The Wii Menu's button repeat, for the D-pad and Minus (inputform's
+ * updateRepeatInput, 4.3U 0x81426b1c): a held button acts again 29 frames
+ * after it went down, then every 9 (483 ms, 150 ms). */
 #define KU_REPEAT_FIRST 29
 #define KU_REPEAT_NEXT 9
+
+/* The Wii Menu's key repeat, for A held on a key (pctype and cellphonetype's
+ * EventHandler::onTiEvent, 4.3U 0x81415c38 and 0x8141b8e0): the key A went
+ * down on is pressed again on each frame its flight (frames pointed since A
+ * went down on it, or since the pointer came back to it) is at least 30 and a
+ * multiple of 9. 30 is not one, so the first is 36 frames on, then every 9
+ * (600 ms, 150 ms). Only Backspace and Space (ku_controls.c's repeat_keys). */
+#define KU_KEY_REPEAT_MIN 30
+#define KU_KEY_REPEAT_EVERY 9
+#define KU_KEY_REPEAT_FIRST \
+	((KU_KEY_REPEAT_MIN + KU_KEY_REPEAT_EVERY - 1) / KU_KEY_REPEAT_EVERY * KU_KEY_REPEAT_EVERY)
 
 /* ---- The config: what a start's options come to (ku_config.c) ------------------------ */
 
@@ -405,6 +417,11 @@ struct kbdui {
 	 * Menu's flight duration, GUIComponent: counted from point-in, started
 	 * again by A) runs from here. Holding A on a strip arrow repeats by it. */
 	uint32_t pt_since;
+	/* The pointer is on the picture over no button, or off the picture, while
+	 * the focus stays on the pointed pane: for the Menu it has left it
+	 * (onPointOut), so A held on it does not repeat, and the pointer back on it
+	 * starts its pointed time again (onPointIn). */
+	int pt_away;
 
 	int pointer_seen;
 	float last_x, last_y;        /* the pointer: the focus follows it when it moves */
@@ -417,6 +434,14 @@ struct kbdui {
 		uint32_t armed;
 		uint32_t down_at[KU_BUTTON_BITS];
 		uint16_t repeats[KU_BUTTON_BITS];
+		/* The key A went down on, while A stays held (the Menu's
+		 * mbDragging): only it repeats. drag_name "" for none. Its repeats
+		 * count from drag_since, the pointed time they were counted on
+		 * (pt_since; a new one, the pointer back on the key, starts again). */
+		int drag_part;
+		char drag_name[KU_NAME];
+		uint32_t drag_since;
+		uint16_t drag_repeats;
 	} ctl;
 
 	ku_player pl;

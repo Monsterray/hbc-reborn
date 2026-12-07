@@ -377,6 +377,7 @@ int kbdui_start(kbdui *ui, const kbdui_setting *s, uint32_t now) {
 	ui->focus_name[0] = 0;
 	ku_focus_forget(ui, -1);
 	ui->pointer_seen = 0;
+	ui->pt_away = 0;
 	ui->box.caret = -1;
 	ui->phone.tab_last = -1;
 	memset(&ui->strip, 0, sizeof(ui->strip));
@@ -403,6 +404,7 @@ static void release(kbdui *ui) {
 	ui->pt_name[0] = 0;
 	ui->pt_tint = 0;
 	ui->pointer_seen = 0;
+	ui->pt_away = 0;
 }
 
 void kbdui_close(kbdui *ui, int ok) {
@@ -494,14 +496,25 @@ int kbdui_update(kbdui *ui, const kbdui_input *in, uint32_t now) {
 	}
 
 	// The pointer moves the focus when it moves. Off the picture there is none, and the focus stays (the
-	// Wii Menu drops a point outside its projection rect: ipl::keyboard::Manager's input).
+	// Wii Menu drops a point outside its projection rect: ipl::keyboard::Manager's input). Over no button, or
+	// off the picture, the focused pane is not pointed for the Menu (no ON_MOVE: A held on it does not repeat);
+	// back on it, its pointed time starts again (GUIComponent::onPointIn).
 	if (in && in->pointer && !on_picture(in->x, in->y)) {
+		ui->pt_away |= ui->pointer_seen;   // as it goes: the D-pad may point a pane after
 		ui->pointer_seen = 0;
 	} else if (in && in->pointer && (!ui->pointer_seen || in->x != ui->last_x || in->y != ui->last_y)) {
+		int hit = ku_focus_hit(ui, in->x, in->y);
+
 		ui->pointer_seen = 1;
 		ui->last_x = in->x;
 		ui->last_y = in->y;
-		out |= ku_set_focus(ui, ku_focus_hit(ui, in->x, in->y), 1);
+		if (hit < 0) {
+			ui->pt_away = 1;
+		} else if (hit == ui->focus && ui->pt_away) {
+			ui->pt_away = 0;
+			ui->pt_since = ui->now;
+		}
+		out |= ku_set_focus(ui, hit, 1);
 	}
 	// The buttons, by the setting's controls (or a dialog's).
 	out |= ku_controls_run(ui, in, &ev);
