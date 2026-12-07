@@ -5,6 +5,7 @@ results for each version are in [docs/history/](docs/history/).
 
 ## 1.16 ([details](docs/history/1.16.md))
 
+- **1.16.2** (2026-12-06): the Wii Menu's software keyboard as libraries (sdk/kbd, sdk/kbdui 0.8 with bases, options and presets, sdk/lytgx, sdk/wiifmt), with the keyboard test and the keyboard playground under HOME > HBC; Exit reaches the System Menu and Priiloader; badges are a theme option and Phosphor is a theme; `hbc.py move` with op H's card hashes
 - **1.16.1** (2026-11-10): the Updated badge clears and fades in from the button's top edge; the start-up call log fits; the agent takes its big buffers only when used
 - **1.16.0** (2026-11-09): release; a stuck USB drive no longer holds HBC on a black screen (sdk/usbguard)
 
