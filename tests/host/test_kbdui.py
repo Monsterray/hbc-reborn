@@ -1769,18 +1769,20 @@ class KbduiTest(unittest.TestCase):
 
     def test_held_a_pointer_leaving_stops_and_returning_restarts(self):
         """The pointer leaving the held key (over no button) stops the repeats; back on it with A still held, they
-        start again 36 frames after it came back (106 for 70), then every 9. Under kbdui's controls the D-pad
-        taking the focus away and back does the same."""
+        start again 36 frames after it came back (106 for 70), then every 9, and coming back is a point-in (FOCUS:
+        the Menu's SE 4 and rumble). The pointer lost (the remote turned away) stops them too, but the key stays
+        pointed: back on it is no FOCUS. Under kbdui's controls the D-pad taking the focus away and back does the
+        same."""
         x, y = DELETE_XY
         start = [f"start:{TYPES['numeric']}:0:987654321", "wait:20", f"p:{x}:{y}"]
         got = self.held_a(self.small, start, [(36, "wait"), (40, f"p:{x}:100"), (45, "wait"), (60, "wait"),
                                               (70, f"p:{x}:{y}"), (105, "wait"), (106, "wait"), (115, "wait")])
         self.assertEqual([len(r["text"]) for r in got], [8, 7, 7, 7, 7, 7, 7, 6, 5])
-        self.assertEqual(got[-1]["fb"], ["delete:0"], "no FOCUS: the focus stayed on the key")
-        # The pointer lost (the remote turned away) is the same as off the key.
+        self.assertEqual((got[2]["fb"], got[5]["fb"], got[-1]["fb"]), ([], ["focus:1"], ["delete:0"]))
         got = self.held_a(self.small, start, [(36, "wait"), (40, "p:-"), (45, "wait"), (60, "wait"),
                                               (70, f"p:{x}:{y}"), (105, "wait"), (106, "wait"), (115, "wait")])
         self.assertEqual([len(r["text"]) for r in got], [8, 7, 7, 7, 7, 7, 7, 6, 5])
+        self.assertEqual(got[5]["fb"], [], "lost, the key stayed pointed: no FOCUS back on it")
         got = self.held_a(self.small, start, [(36, "wait"), (40, "l"), (45, "wait"), (60, "wait"), (70, "r"),
                                               (105, "wait"), (106, "wait")], controls=0)
         self.assertEqual([r["focus"] for r in got[2:4]], ["W_CPkey_02"] * 2)
@@ -1802,6 +1804,83 @@ class KbduiTest(unittest.TestCase):
                                                                  (100, "wait")])
         self.assertEqual(got[1]["focus"], "W_CPkey_DELETE")
         self.assertEqual([r["text"] for r in got], ["9876543213"] * 5)
+
+    # ---- the pointer leaving a key (the Menu's ON_LEFT and ON_POINT) ----
+
+    def looks(self, arc, *tokens):
+        """kbdui_host's "st" and "fb" answers in order: ("st", pane, state) and ("fb", [name:arg])."""
+        got = []
+        for line in self.host("run", arc, *tokens).splitlines():
+            if line.startswith("st "):
+                got.append(("st", *line.split()[1:3]))
+            elif line.startswith("fb"):
+                got.append(("fb", [] if line == "fb -" else line.split()[1:]))
+        return got
+
+    @REAL
+    def test_real_pointer_leaving_a_key_and_coming_back(self):
+        """On the Wii's QWERTY board the pointer leaving Backspace for no button, or off the picture, plays its
+        Focus-OUT with no feedback, and back on it its Focus-IN with FOCUS 1 (the Menu's SE 4 and rumble, 4.3U
+        0x81415b44); the focus is kept (the D-pad's). A over no button presses nothing (the Menu sends ON_TRIG only
+        to a pointed component). The pointer lost leaves the key pointed: no Focus-OUT, and A presses it."""
+        k = f"st:{PART_QWERTY}:P_key_DELETE"
+        for away in ("p:0:-215", "p:400:0"):
+            got = self.looks(MENU_U8, f"start:{TYPES['normal']}:0:ab", "wait:20", self.REAL_DELETE, "wait:300", k,
+                             "fb", away, k, "fb", "a", "fb", "wait:300", self.REAL_DELETE, k, "fb", "wait:300", k)
+            self.assertEqual(got, [("st", "P_key_DELETE", "roll_over"), ("fb", ["open:0", "focus:1"]),
+                                   ("st", "P_key_DELETE", "focus_out"), ("fb", []), ("fb", []),
+                                   ("st", "P_key_DELETE", "focus_in"), ("fb", ["focus:1"]),
+                                   ("st", "P_key_DELETE", "roll_over")], away)
+            s = self.run_kbd(MENU_U8, f"start:{TYPES['normal']}:0:ab", "wait:20", self.REAL_DELETE, away, "a")
+            self.assertEqual((s[-1]["focus"], s[-1]["text"]), ("P_key_DELETE", "ab"), away)
+        got = self.looks(MENU_U8, f"start:{TYPES['normal']}:0:ab", "wait:20", self.REAL_DELETE, "wait:300", "fb",
+                         "p:-", k, "fb", "a", "fb", self.REAL_DELETE, "fb")
+        self.assertEqual(got[1:], [("st", "P_key_DELETE", "roll_over"), ("fb", []), ("fb", ["delete:0"]),
+                                   ("fb", [])])
+
+    def test_pointer_left_dpad_shows_the_focus_first(self):
+        """kbdui's controls: with the pointer on no button nothing is shown and A presses nothing; the first D-pad
+        step shows the focus where it was (q, FOCUS 0: no rumble), the next moves it, and A presses it. Under the
+        Menu's controls the D-pad moves the caret and the focus stays unshown, as on the Menu."""
+        s = self.run_kbd(self.small, "controls:0", f"start:{TYPES['normal']}", "wait:20", "fb", "p:-40:0", "p:100:100",
+                         "a", "r", "r", "a")
+        self.assertEqual([(x["focus"], x["text"]) for x in s[-5:]],
+                         [("P_key_11", ""), ("P_key_11", ""), ("P_key_11", ""), ("P_key_12", ""), ("P_key_12", "w")])
+        got = self.fb("controls:0", f"start:{TYPES['normal']}", "wait:20", "p:-40:0", "p:100:100", "fb", "a", "fb",
+                      "r", "fb", "r", "fb")
+        self.assertEqual(got, [["open:0"], [], ["focus:0"], ["focus:0"]])   # q was the first focus already
+        s = self.menu(f"start:{TYPES['normal']}:0:ab", "wait:20", "p:-40:0", "p:100:100", "l", "a")
+        self.assertEqual((s[-1]["focus"], s[-1]["text"], s[-1]["cursor"]), ("P_key_11", "ab", 1))
+
+    # ---- the phone pad's multi-tap letter: 90 frames pointed, or the key left ----
+
+    PHONE_TAP = ["memo:-1:1:0:2:0", "opt:first=-1", f"start:{TYPES['normal']}", "wait:20"]
+
+    def test_multitap_ends_after_90_frames_on_the_key(self):
+        """A multi-tap letter goes on with the same key pressed within 90 frames (1.5 s, the Menu's flight == 90,
+        4.3U 0x8141b988) of the last press, and ends at 90: the key then starts a new letter. The pointer on the
+        key, or the D-pad's focus (kbdui's controls), alike."""
+        x, y = DIGIT_XY[2]
+        for controls, point in ((1, [f"p:{x}:{y}"]), (0, [])):
+            for wait, text in ((1440, "B"), (1460, "Aa")):   # the second A 1480 and 1500 ms after the first
+                s = self.run_kbd(self.small, f"controls:{controls}", *self.PHONE_TAP, *point, "a", f"wait:{wait}",
+                                 "a")
+                self.assertEqual((s[-1]["focus"], s[-1]["text"]), ("W_CPkey_01", text), (controls, wait))
+
+    def test_multitap_ends_when_the_key_is_left(self):
+        """The pointer leaving the key ends its letter at once (the Menu's ON_LEFT: onKey(1), 4.3U 0x8141b830,
+        which ends the letter of the key left, 0x81417ad4), for another key or for no button: back on it, A starts
+        a new letter. Lost (the remote turned away), the key stays pointed and the letter goes on. kbdui's
+        controls: the D-pad's focus stepping off the key ends it too."""
+        x, y = DIGIT_XY[2]
+        on = f"p:{x}:{y}"
+        for away, text in ((f"p:{DIGIT_XY[3][0]}:{DIGIT_XY[3][1]}", "Aa"), (f"p:{x}:100", "Aa"), ("p:-", "B")):
+            s = self.run_kbd(self.small, "controls:1", *self.PHONE_TAP, on, "a", away, on, "a")
+            self.assertEqual(s[-3]["text"], "A", away)
+            self.assertEqual((s[-1]["focus"], s[-1]["text"]), ("W_CPkey_01", text), away)
+        s = self.run_kbd(self.small, "controls:0", *self.PHONE_TAP, "a", "r", "l", "a")
+        self.assertEqual([x["focus"] for x in s[-3:]], ["W_CPkey_02", "W_CPkey_01", "W_CPkey_01"])
+        self.assertEqual(s[-1]["text"], "Aa")
 
     # ---- kbdui's repeat_typing option (ours, not the Menu's): A held repeats every key that types ----
 

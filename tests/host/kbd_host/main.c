@@ -229,6 +229,8 @@ static int script(setup *s) {
 			ev = kbd_type(&k, (uint32_t) strtoul(arg, NULL, 16), (uint32_t) t);
 		else if (!strcmp(cmd, "tick") && n >= 2)
 			ev = kbd_tick(&k, (uint32_t) strtoul(arg, NULL, 10));
+		else if (!strcmp(cmd, "tapend"))   /* kbd_tap_end: the key the letter is on was left */
+			ev = kbd_tap_end(&k);
 		else if (!strcmp(cmd, "pick") && n >= 2)
 			ev = kbd_pick(&k, atoi(arg));
 		else if (!strcmp(cmd, "cursor") && n >= 2)   /* kbd_set_cursor to byte ARG */

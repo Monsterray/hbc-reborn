@@ -337,8 +337,13 @@ static void run(frame *f, ku_cmd cmd, int held, int down) {
 	case KU_CMD_FOCUS_DOWN:
 	case KU_CMD_FOCUS_LEFT:
 	case KU_CMD_FOCUS_RIGHT:
-		f->out |= ku_set_focus(ui, ku_focus_step(ui, step[cmd - KU_CMD_FOCUS_UP][0], step[cmd - KU_CMD_FOCUS_UP][1]),
-							   0);
+		// Ours: with the pointer on no button nothing is shown, so the first step shows the focus where it is
+		// (a button the D-pad may have), and the next ones move it.
+		if (ui->pt_out && b && !b->pointer_only)
+			f->out |= ku_set_focus(ui, ui->focus, 0);
+		else
+			f->out |= ku_set_focus(ui, ku_focus_step(ui, step[cmd - KU_CMD_FOCUS_UP][0],
+													 step[cmd - KU_CMD_FOCUS_UP][1]), 0);
 		break;
 	case KU_CMD_CARET_UP:
 	case KU_CMD_CARET_DOWN:
@@ -358,18 +363,20 @@ static void run(frame *f, ku_cmd cmd, int held, int down) {
 		kbd_event(f, caret_right(ui));
 		break;
 	case KU_CMD_PRESS:
-		if (b)
+		// The pointer on no button: nothing is pressed (the Menu's GUIManager::update sends ON_TRIG only to the
+		// pointed component, 4.3U 0x814461f0).
+		if (b && !ui->pt_out)
 			ask = press_focus(f, 0);
 		break;
 	case KU_CMD_PRESS_BACK:
 		// Only the phone pad's typing keys (the Menu's B_CPkey_00..11); on QWERTY B is Shift, not a press.
-		if (b && b->part == KBDUI_PART_PHONE && b->press == KU_PRESS_KEY)
+		if (b && !ui->pt_out && b->part == KBDUI_PART_PHONE && b->press == KU_PRESS_KEY)
 			ask = press_focus(f, 1);
 		break;
 	case KU_CMD_ARROW_REPEAT:
 		// A held on a strip arrow presses it again (UIButton::onGUIEvent, tiCandidateBox.cpp:1576-1585), and on a
 		// text box arrow by the Menu's arrow rule (arrow_repeats_now): its Pushed and its scroll, as A down.
-		if (held && !down && b &&
+		if (held && !down && b && !ui->pt_away &&
 				((b->press == KU_PRESS_CAND_PAGE && ku_strip_repeat(ui)) || arrow_repeats_now(ui, b))) {
 			kbd_event(f, ku_press_button(ui, ui->focus, 0));
 			f->out |= KBDUI_EV_PRESSED;

@@ -286,15 +286,29 @@ class KbdTest(unittest.TestCase):
         self.assertEqual((s[5][1], s[5][2]), ("Good|", []))
 
     def test_multitap(self):
-        s = self.script("do phone", "do predict", "press 1 0", "press 1 100", "press 1 200", "tick 900",
-                        "tick 1300", "press 1 1400", "press 1 2600", "do backspace")
+        """A multi-tap letter ends KBD_TAP_MS (1500 ms, the Wii Menu's 90 frames) after its last press, not 1 ms
+        sooner; the same key after that starts a new letter."""
+        s = self.script("do phone", "do predict", "press 1 0", "press 1 100", "press 1 200", "tick 1699",
+                        "tick 1700", "press 1 1800", "press 1 3299", "press 1 4799", "do backspace")
         self.assertEqual(s[2][1], "[A|")                # the phone pad starts in Abc
         self.assertEqual(s[4][1], "[C|")
         self.assertEqual(s[5][0], EV_NONE)
         self.assertEqual(s[6][1], "C|")
         self.assertEqual(s[7][1], "C[a|")
-        self.assertEqual(s[8][1], "Ca[a|")              # a pause, then the same key: a new letter
-        self.assertEqual(s[9][1], "Ca|")
+        self.assertEqual(s[8][1], "C[b|")               # 1499 ms after: the same letter goes on
+        self.assertEqual(s[9][1], "Cb[a|")              # 1500 ms after: a new letter
+        self.assertEqual(s[10][1], "Cb|")
+
+    def test_multitap_tap_end(self):
+        """kbd_tap_end ends the letter at once (the Menu's pointer leaving the key), and the same key then starts
+        a new one; with none being formed it does nothing."""
+        s = self.script("do phone", "do predict", "press 1 0", "press 1 100", "tapend", "press 1 200", "tapend",
+                        "tapend")
+        self.assertEqual(s[3][1], "[B|")
+        self.assertEqual((s[4][0], s[4][1]), (EV_CHANGED, "B|"))
+        self.assertEqual(s[5][1], "B[a|")
+        self.assertEqual((s[6][0], s[6][1]), (EV_CHANGED, "Ba|"))
+        self.assertEqual(s[7][0], EV_NONE)
 
     def test_t9_word_next_and_space(self):
         s = self.script("do phone", "press 3 0", "press 5 0", "press 5 0", "press 2 0", "do next", "do next",

@@ -518,11 +518,18 @@ struct kbdui {
 	 * Menu's flight duration, GUIComponent: counted from point-in, started
 	 * again by A) runs from here. Holding A on a strip arrow repeats by it. */
 	uint32_t pt_since;
-	/* The pointer is on the picture over no button, or off the picture, while
-	 * the focus stays on the pointed pane: for the Menu it has left it
-	 * (onPointOut), so A held on it does not repeat, and the pointer back on it
-	 * starts its pointed time again (onPointIn). */
+	/* The pointer has left the focused pane (over no button, off the picture)
+	 * or is lost: for the Menu's timing it is not on it (no ON_MOVE), so A held
+	 * on it does not repeat, and the pointer back on it starts its pointed time
+	 * again (onPointIn). */
 	int pt_away;
+	/* The pointer is on no button (over none, or off the picture): the focused
+	 * pane was told so (Focus-OUT), nothing is pointed or lit, and A and B
+	 * press nothing (the Menu's GUIManager::update sends ON_TRIG only to a
+	 * pointed component). The focus is kept for the D-pad, whose next press
+	 * shows it again; the pointer on a button again points that one. A lost
+	 * pointer (the remote turned away) does not set it: see kbdui_update. */
+	int pt_out;
 
 	int pointer_seen;
 	float last_x, last_y;        /* the pointer: the focus follows it when it moves */

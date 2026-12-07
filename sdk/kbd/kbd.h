@@ -301,7 +301,10 @@ enum { KBD_EV_NONE, KBD_EV_CHANGED, KBD_EV_OK, KBD_EV_CANCEL };
 enum { KBD_PHONE_TAP = 1, KBD_PHONE_T9 };
 
 #define KBD_CANDIDATES 8
-#define KBD_TAP_MS 1000     /* multi-tap: a pause this long ends the letter */
+/* Multi-tap: a pause this long ends the letter. The Wii Menu's phone pad ends
+ * it 90 frames (1.5 s at 60 Hz) after the last press while the key stays
+ * pointed (cellphonetype::EventHandler::onTiEvent, 4.3U 0x8141b988). */
+#define KBD_TAP_MS 1500
 
 typedef struct {
 	kbd_text text;
@@ -350,6 +353,9 @@ int kbd_do(kbd *k, kbd_action a, uint32_t now_ms);
 int kbd_hold_shift(kbd *k, int held);
 /* Call each frame: ends a multi-tap letter after KBD_TAP_MS. */
 int kbd_tick(kbd *k, uint32_t now_ms);
+/* Ends a multi-tap letter now (KBD_EV_CHANGED), as the Wii Menu does when the
+ * pointer leaves its key; KBD_EV_NONE when none is being formed. */
+int kbd_tap_end(kbd *k);
 /* Selects a phone tab (KBD_MODE_*): the case the pad types in, or digits only. Ends
  * the letter being formed. KBD_TO_PHONE keeps the mode (Abc at the start). */
 int kbd_set_phone_mode(kbd *k, int mode);

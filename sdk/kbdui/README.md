@@ -168,7 +168,7 @@ repeat calls the same `onKey` as a press.
 | Kind (`KBDUI_FB_*`) | arg | When | The Wii Menu's SE (id): its sound (`WIPL_SE_*`) |
 |---|---|---|---|
 | OPEN | 0 | `kbdui_start` | `Manager::start` plays `SK_OPEN` |
-| FOCUS | 1 by the pointer, 0 by the D-pad | the focus moves to a button | `SE_SELECT` (4): `CHAR_FOCUS`, and the rumble (the D-pad's is ours: below) |
+| FOCUS | 1 by the pointer, 0 by the D-pad | the focus moves to a button, or the pointer comes back onto a button after leaving for none ([Controls](#controls)) | `SE_SELECT` (4): `CHAR_FOCUS`, and the rumble (the D-pad's is ours: below) |
 | TYPE | 0 | a key that types: the text took a character (a symbol key's too), a space, a line feed, or a phone key's next letter; or it did not, and REFUSED follows | `SE_CHAR_INPUT` (10): `CHAR_INPUT` |
 | DELETE | 0 | a backspace deleted | `SE_CHAR_DELETE` (7): `CHAR_DELETE` |
 | REFUSED | `KBDUI_REFUSED_DELETE` (0) | a backspace with nothing before the caret | `SE_CHAR_DELETE_ERROR` (8): `CHAR_DELETE_ERROR` |
@@ -230,13 +230,37 @@ acts, command) in `ku_controls.c`, run in order each frame.
 
 | Button | kbdui's own (`KBDUI_CONTROLS_KBDUI`, 0) | The Wii Menu's (`KBDUI_CONTROLS_MENU`) |
 |---|---|---|
-| Pointer | the focus | the focus (with no window open, the only way to move it) |
-| A | press the focused button; held on Backspace or Space, it presses again; held on a strip arrow or a text box arrow, it scrolls on | the same |
+| Pointer | the focus; over no button nothing is pointed (below) | the same (with no window open, the only way to move the focus) |
+| A | press the focused button (nothing with the pointer over no button); held on Backspace or Space, it presses again; held on a strip arrow or a text box arrow, it scrolls on | the same |
 | D-pad | the focus, to the nearest button that way | the caret, repeating while held; Up and Down a row of the text box as it shows it (the Menu's `moveCursorUp/Down`: [The text box](#the-text-box); a line of the text where the box cannot measure its rows); Right at the end of a letter (`KBDUI_LETTER`'s `space_by_right`, with nothing being formed) types a space |
 | - | T9: the next candidate | backspace, repeating while held, the symbols window open too |
 | B | backspace | held on QWERTY: Shift while held (the Shift key lit), off when let go; on a phone pad key: its characters backward |
 | + | Shift; on the phone pad Abc, abc, ABC in turn | nothing |
 | 2 | prediction on or off | nothing |
+
+The pointer leaving a button, as the Menu's (research note
+`pointer_and_multitap_2026-12-07.md`): over no button, or off the picture
+(the Menu sends a point outside its projection rect as none), the pointed
+pane plays its Focus-OUT with no feedback (`GUIComponent::onPointOut`,
+ON_LEFT), nothing is pointed or lit, and A or B presses nothing (the Menu's
+`GUIManager::update` sends ON_TRIG only to a pointed component, 4.3U
+0x814461F0). Back on a button, that one plays Focus-IN with FOCUS 1 (SE 4 and
+the rumble, the Menu's ON_POINT: 4.3U 0x81415B44 QWERTY, 0x8141B718 phone
+pad), the button it left too. kbdui keeps the focus meanwhile, for the
+D-pad: **ours, not the Menu's** (it has no D-pad focus), the first D-pad step
+under kbdui's controls shows the focus where it was (Focus-IN, FOCUS 0)
+without moving it, and the next ones move it; A then presses it. A GameCube
+pad, a Classic Controller or a remote held sideways with no pointer ever
+seen always has a focused key, lit. Under the Menu's controls the D-pad
+moves the caret, so the focus stays unshown until the pointer comes back,
+as on the Menu. **The pointer lost** (the remote turned away, `pointer` 0)
+is kbdui's choice too: the focused key stays pointed and lit and A presses
+it, as on the Menu, whose keyboard is given KPAD's projection of the
+remote's last point while it sees nothing (`Revolution::getDpdProjectionPos`
+has no validity test; that KPAD keeps the last point is the SDK's rule, not
+checked in the Menu); but A held does not repeat, and back on the key the
+repeat's wait starts again, so a held Backspace never runs on with no
+pointer on the screen.
 
 A repeat acts when the button goes down, again 29 frames later (483 ms),
 then every 9 frames (150 ms), as the Menu's `updateRepeatInput`. A button
@@ -258,9 +282,9 @@ controls:
   (`GUIComponent`'s, `pt_since` here): it starts when A goes down on the key.
 - Only the key A went down on repeats (the Menu's `mbDragging`), until A is
   let go. The pointer off it (onto another key, over no button, or off the
-  picture) stops the repeats; back on it with A still held, they start again
-  36 frames later. The pointer sliding onto another key with A held presses
-  nothing there.
+  picture) or lost stops the repeats; back on it with A still held, they
+  start again 36 frames later. The pointer sliding onto another key with A
+  held presses nothing there.
 - Each repeat is a fresh press: the same command and the same feedback
   (DELETE, or REFUSED with nothing to delete, so an empty text gives a
   REFUSED every 9 frames; Space a TYPE), no rumble, and the key's Pushed
@@ -308,6 +332,17 @@ includes the digit: key 2 ("ABC2") gives 2, then C, then B; on the key it is
 on, it steps back one, wrapping to the last. This is the Menu's rule ("the
 last non-zero entry", `cellphonetype::Base::onKey`); A steps forward from the
 first.
+
+A phone key's letter (multi-tap) ends, and the key's next press starts a new
+one, as the Menu's: 90 frames (1.5 s, kbd's `KBD_TAP_MS`) after the key's
+last press, A or B, while the pointer stays on it (the Menu's flight == 90 on
+ON_MOVE, `cellphonetype::EventHandler::onTiEvent`, 4.3U 0x8141B988), or at
+once when the pointer leaves the key, for another button or none (ON_LEFT
+sends `onKey(1)`, 0x8141B830, and `cellphonetype::Base::onKey` ends the
+letter of the key left, 0x81417AD4; `kbd_tap_end`). Ours: the D-pad's focus
+counts as the pointer, so it times out on the key the same way and ends at
+once when a step takes the focus off the key; a lost pointer leaves the key
+pointed, so the letter goes on until its 90 frames.
 
 A dialog (the dictionary dialog) takes its own table under both controls:
 the D-pad moves its focus, A presses, B is its cancel, and nothing repeats;
@@ -1066,19 +1101,24 @@ checked on a Wii with `tests/wii/wii_kbdtest.py`.
       on the pointed arrow, its pointed time over 59 frames and a multiple
       of 20, while the box can scroll (Controls). Host tests only; not
       checked in Dolphin.
-- [ ] The phone pad's multi-tap letter is committed by the Menu 90 frames
-      (1.5 s) after the last press while the pointer stays on the key
-      (`cellphonetype::EventHandler::onTiEvent`, 4.3U 0x8141b988); kbd ends
-      it after `KBD_TAP_MS` (1000 ms) whatever the pointer does. Not
-      checked against kbdui yet.
-- [ ] The pointer leaving a key and coming back: the Menu plays the key's
-      Focus-OUT, then Focus-IN with SE 4 and rumble (point-in, 4.3U
-      0x81415b44 QWERTY, 0x8141b718 phone). kbdui keeps the focus, and the
-      key lit, on the last key over no button or off the picture, so it
-      gives neither; visible while A is held on a repeating key.
-- [ ] Whether the Menu's held-key repeat stops when the pointer is lost
-      (remote turned away), not only off the key: inferred from ON_MOVE,
-      not recorded; kbdui stops it.
+- [x] The phone pad's multi-tap letter as the Menu's (kbdui 0.22.0;
+      Controls): it ends 90 frames (1.5 s, `KBD_TAP_MS`) after the last
+      press on the key, or at once when the pointer leaves the key (ON_LEFT,
+      4.3U 0x8141B830 and 0x81417AD4, `kbd_tap_end`); the D-pad's focus
+      counts as the pointer (ours). Host tests only; not compared with a
+      Dolphin frame of the pointer leaving.
+- [x] The pointer leaving a key and coming back as the Menu's (kbdui
+      0.22.0; Controls): Focus-OUT over no button or off the picture, A
+      presses nothing there, Focus-IN with FOCUS back on it; the focus kept
+      for the D-pad, whose first step shows it (ours). Host tests only.
+- [x] A held key's repeat with the pointer lost (remote turned away): the
+      Menu's keyboard is given KPAD's projection of the last point (no
+      validity test in `Revolution::getDpdProjectionPos`), so it likely
+      keeps the key pointed and repeating; kbdui keeps the key pointed but
+      stops the repeat (ours, Controls).
+- [ ] Record the Menu with the remote turned away while A is held on
+      Backspace (Dolphin's emulated IR, or the bench capture card): whether
+      KPAD keeps the last point there, and so whether the repeat runs on.
 - [ ] B on a phone key in T9 is not traced in the Menu: kbdui takes the
       key as A does (T9 has no cycle to step back through).
 - [ ] Right while a phone key's letter or a T9 word is being formed goes to

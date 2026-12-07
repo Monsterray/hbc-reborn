@@ -565,6 +565,12 @@ int kbd_do(kbd *k, kbd_action a, uint32_t now_ms) {
 int kbd_tick(kbd *k, uint32_t now_ms) {
 	if (k->composing != KBD_PHONE_TAP || now_ms - k->tap_time < KBD_TAP_MS)
 		return KBD_EV_NONE;
+	return kbd_tap_end(k);
+}
+
+int kbd_tap_end(kbd *k) {
+	if (k->composing != KBD_PHONE_TAP)
+		return KBD_EV_NONE;
 	settle(k);
 	return KBD_EV_CHANGED;
 }

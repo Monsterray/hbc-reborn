@@ -213,14 +213,61 @@ static void refresh(kbdui *ui) {
 	ku_focus_resolve(ui, first);
 }
 
-int ku_set_focus(kbdui *ui, int i, int by_pointer) {
-	if (i < 0 || i >= ui->n || i == ui->focus)
+/* The focused button is left (the pointer to another button or to none, the
+ * D-pad a step away): a multi-tap letter being formed on that phone key ends
+ * at once. The Menu's phone pad sends onKey(1) on ON_LEFT
+ * (cellphonetype::EventHandler::onTiEvent, 4.3U 0x8141b830), and
+ * cellphonetype::Base::onKey ends the letter when the key left is the one it
+ * is on (0x81417ad4), as it does after 90 frames pointed (KBD_TAP_MS). 1 when
+ * the text changed (not refreshed yet). */
+static int leave_focus(kbdui *ui) {
+	const ku_button *b;
+	const kbd_key *keys;
+	int count;
+
+	if (ui->k.composing != KBD_PHONE_TAP || ui->focus < 0 || ui->focus >= ui->n)
 		return 0;
+	b = &ui->b[ui->focus];
+	count = ku_board_keys(ui, ui->k.board, &keys);
+	if (b->part != KBDUI_PART_PHONE || b->press != KU_PRESS_KEY || b->arg >= count || keys[b->arg].phone != ui->k.tap_key)
+		return 0;
+	return kbd_tap_end(&ui->k) == KBD_EV_CHANGED;
+}
+
+int ku_set_focus(kbdui *ui, int i, int by_pointer) {
+	int out = KBDUI_EV_FOCUS;
+
+	// The same button again only when the pointer had left it (pt_out): it is pointed again.
+	if (i < 0 || i >= ui->n || (i == ui->focus && !ui->pt_out))
+		return 0;
+	if (i != ui->focus && leave_focus(ui))
+		out |= KBDUI_EV_CHANGED;
+	ui->pt_out = 0;
 	snprintf(ui->focus_name, sizeof(ui->focus_name), "%s", ui->b[i].name);
 	refresh(ui);
 	// The Menu's point-in: SE_SELECT, the sound and the rumble (tiToolBar.cpp:393-397 and each part's onTiEvent).
 	ku_feedback_push(ui, KBDUI_FB_FOCUS, by_pointer);
-	return KBDUI_EV_FOCUS;
+	return out;
+}
+
+/* The pointer on no button: the pointed pane plays its Focus-OUT and nothing
+ * is pointed (GUIComponent::updatePointerImpl's onPointOut, ON_LEFT), a
+ * multi-tap letter on it ends, and the focus is kept for the D-pad. */
+static int point_out(kbdui *ui) {
+	int out = KBDUI_EV_FOCUS;
+
+	if (ui->pt_out)
+		return 0;
+	if (leave_focus(ui))
+		out |= KBDUI_EV_CHANGED;
+	ui->pt_out = 1;
+	if (ui->pt_part >= 0)
+		ku_pane_input(&ui->pl, ku_layout(ui, ui->pt_part), ui->pt_kind, ui->pt_name, KU_IN_POINT_OUT, ui->now);
+	ui->pt_part = -1;
+	ui->pt_name[0] = 0;
+	ui->pt_tint = 0;
+	refresh(ui);   // the tint goes, and the letter's end shows
+	return out;
 }
 
 const ku_part *ku_dialog(const kbdui *ui) {
@@ -438,6 +485,7 @@ int kbdui_start(kbdui *ui, const kbdui_setting *s, uint32_t now) {
 	ku_focus_forget(ui, -1);
 	ui->pointer_seen = 0;
 	ui->pt_away = 0;
+	ui->pt_out = 0;
 	ui->box.caret = -1;
 	ku_box_reset(ui);
 	ui->phone.tab_last = -1;
@@ -467,6 +515,7 @@ static void release(kbdui *ui) {
 	ui->pt_tint = 0;
 	ui->pointer_seen = 0;
 	ui->pt_away = 0;
+	ui->pt_out = 0;
 }
 
 void kbdui_close(kbdui *ui, int ok) {
@@ -568,23 +617,28 @@ int kbdui_update(kbdui *ui, const kbdui_input *in, uint32_t now) {
 		return out;
 	}
 
-	// The pointer moves the focus when it moves. Lost (the remote turned away) or off the picture there is
-	// none, and the focus stays (the Wii Menu drops a point outside its projection rect:
-	// ipl::keyboard::Manager's input). Over no button, lost or off the picture, the focused pane is not pointed
-	// for the Menu (no ON_MOVE: A held on it does not repeat); back on it, its pointed time starts again
-	// (GUIComponent::onPointIn). A caller with no pointer at all never sets pointer_seen: nothing changes.
-	if (in && (!in->pointer || !on_picture(in->x, in->y))) {
+	// The pointer moves the focus when it moves. Over no button or off the picture (the Wii Menu sends a point
+	// outside its projection rect as none: ipl::keyboard::Manager's input) the pointed pane is left as the
+	// Menu's (point_out: Focus-OUT, A presses nothing), and the focus is kept for the D-pad; back on a button,
+	// that one is pointed (Focus-IN, FOCUS: SE 4 and the rumble), the same one too. Lost (the remote turned
+	// away) is kbdui's choice: the focus stays shown and A presses it, as on the Menu, whose keyboard takes
+	// KPAD's projection of the last point while the remote sees nothing (Revolution::getDpdProjectionPos has no
+	// validity test), but A held does not repeat and the pointer back starts its pointed time again
+	// (GUIComponent::onPointIn), as for a point that left. A caller with no pointer at all never sets
+	// pointer_seen: nothing changes.
+	if (in && !in->pointer) {
 		ui->pt_away |= ui->pointer_seen;   // as it goes: the D-pad may point a pane after
 		ui->pointer_seen = 0;
 	} else if (in && in->pointer && (!ui->pointer_seen || in->x != ui->last_x || in->y != ui->last_y)) {
-		int hit = ku_focus_hit(ui, in->x, in->y);
+		int hit = on_picture(in->x, in->y) ? ku_focus_hit(ui, in->x, in->y) : -1;
 
 		ui->pointer_seen = 1;
 		ui->last_x = in->x;
 		ui->last_y = in->y;
 		if (hit < 0) {
 			ui->pt_away = 1;
-		} else if (hit == ui->focus && ui->pt_away) {
+			out |= point_out(ui);
+		} else if (hit == ui->focus && ui->pt_away && !ui->pt_out) {
 			ui->pt_away = 0;
 			ui->pt_since = ui->now;
 		}
