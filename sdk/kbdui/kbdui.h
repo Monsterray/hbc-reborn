@@ -386,9 +386,10 @@ typedef struct {
 	 * Menu drops a pointer outside its projection. */
 	float x, y;
 	/* KBDUI_IN_* held down this frame, those that went down too; 0 when the
-	 * caller does not track them. A held on a strip arrow scrolls on, as in
-	 * the Wii Menu. Under the Menu's controls the D-pad and - repeat (after
-	 * 29 frames, then every 9) and B held is Shift. A button counts as held
+	 * caller does not track them. As in the Wii Menu, A held on a strip
+	 * arrow scrolls on, and A held on Backspace or Space repeats it (after 36
+	 * frames on the key, then every 9). Under the Menu's controls the D-pad
+	 * and - repeat (after 29 frames, then every 9) and B held is Shift. A button counts as held
 	 * only after it went down while the keyboard took input, and not across
 	 * a dialog's opening or closing. */
 	uint32_t held;

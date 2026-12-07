@@ -34,7 +34,7 @@
 //     learned     prints how many words are learned (four at first): "learned N"
 //     suspend:H   kbdui_suspend (H 1: hidden)    resume   kbdui_resume    (each prints the state, suspended S)
 //     controls:C  the next start's controls (kbdui_controls: 0 kbdui's, 1 the Wii Menu's)
-//     u d l r a b + - 2   a button: down and held for one update          p:X:Y   the pointer at (X, Y), layout units
+//     u d l r a b + - 2   a button: down and held for one update          p:X:Y   the pointer at (X, Y), layout units; p:- none
 //     down:K      button K goes down and stays held, through every later update (wait too), until up:K
 //     up:K        button K is let go: one update without it
 //     wait:MS     the clock MS on, one update   close   kbdui_close as Cancel   stop   kbdui_stop
@@ -308,6 +308,7 @@ int main(int argc, char **argv) {
 	int nopts = 0;
 	kbdui *ui;
 	uint32_t now = 1000, holding = 0;   // holding: the buttons down:K keeps held
+	kbdui_input pt = { 0 };             // the pointer, sent with every update as a remote does, until p:-
 	size_t n;
 	int i, t, first = 3;
 
@@ -454,6 +455,10 @@ int main(int argc, char **argv) {
 		const char *a = argv[i];
 		kbdui_input in = { 0 };
 		int r = 0;
+
+		in.pointer = pt.pointer;
+		in.x = pt.x;
+		in.y = pt.y;
 
 		if (!strncmp(a, "dicts:", 6)) {
 			unsigned group, mask;
@@ -656,10 +661,13 @@ int main(int argc, char **argv) {
 
 			if (!strncmp(a, "wait:", 5)) {
 				now += (uint32_t) atoi(a + 5);
+			} else if (!strcmp(a, "p:-")) {
+				in.pointer = pt.pointer = 0;   // lost: the remote turned away
 			} else if (!strncmp(a, "p:", 2)) {
-				in.pointer = 1;
-				in.x = (float) atof(a + 2);
-				in.y = (float) atof(strchr(a + 2, ':') + 1);
+				pt.pointer = 1;
+				pt.x = (float) atof(a + 2);
+				pt.y = (float) atof(strchr(a + 2, ':') + 1);
+				in = pt;
 			} else if (!bit) {
 				printf("error token %s\n", a);
 				return 2;

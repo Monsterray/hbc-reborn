@@ -1035,6 +1035,10 @@ class KbduiTest(unittest.TestCase):
                                               (70, f"p:{x}:{y}"), (105, "wait"), (106, "wait"), (115, "wait")])
         self.assertEqual([len(r["text"]) for r in got], [8, 7, 7, 7, 7, 7, 7, 6, 5])
         self.assertEqual(got[-1]["fb"], ["delete:0"], "no FOCUS: the focus stayed on the key")
+        # The pointer lost (the remote turned away) is the same as off the key.
+        got = self.held_a(self.small, start, [(36, "wait"), (40, "p:-"), (45, "wait"), (60, "wait"),
+                                              (70, f"p:{x}:{y}"), (105, "wait"), (106, "wait"), (115, "wait")])
+        self.assertEqual([len(r["text"]) for r in got], [8, 7, 7, 7, 7, 7, 7, 6, 5])
         got = self.held_a(self.small, start, [(36, "wait"), (40, "l"), (45, "wait"), (60, "wait"), (70, "r"),
                                               (105, "wait"), (106, "wait")], controls=0)
         self.assertEqual([r["focus"] for r in got[2:4]], ["W_CPkey_02"] * 2)
@@ -1195,10 +1199,10 @@ class KbduiTest(unittest.TestCase):
         """kbdui_suspend: the D-pad, A and the pointer do nothing; resume takes input with the focus and the text as
         they were. Only an open keyboard is suspended, and a close ends it."""
         out = self.host("run", self.small, f"start:{TYPES['normal']}", "wait:20", "r", "a", "suspend:1", "l", "a",
-                        "p:-40:40", "wait:20", "resume", "a").splitlines()
+                        "p:-40:40", "wait:20", "p:-", "resume", "a").splitlines()
         got =[(m.group(1), m.group(2)) for m in (re.search(r"focus (\S+) .* text \"(.*)\" cands", line)
                                                   for line in out if " -> " in line) if m]
-        # start, wait, r, a | suspend, l, a, p, wait | resume, a
+        # start, wait, r, a | suspend, l, a, p, wait, p:- (the remote turned away) | resume, a
         self.assertEqual(got[3:9], [("P_key_12", "w")] * 6, "nothing moves or types while suspended")
         self.assertEqual(got[-1], ("P_key_12", "ww"), "resumed: A types the focused key again")
         self.assertEqual([line for line in out if line.startswith("suspended ")], ["suspended 2", "suspended 0"])

@@ -113,7 +113,7 @@ void kbdhost_input(kbdui_input *in, u32 down, u32 held) {
 
 	memset(in, 0, sizeof(*in));
 	in->down = buttons(down);
-	in->held = buttons(held);   // A held on a strip arrow scrolls on
+	in->held = buttons(held);   // A held on a strip arrow scrolls on, on Backspace or Space repeats
 	// The pointer in the layouts' units: the plane fills the picture.
 	if (controls_ir(&px, &py, &roll)) {
 		in->pointer = 1;

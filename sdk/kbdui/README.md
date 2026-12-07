@@ -85,9 +85,11 @@ plane (outside `KBDUI_W` x `KBDUI_H`) counts as no pointer.
 `down` holds the buttons that went down this frame, `held` those held down
 (those that went down too). What the buttons do is the setting's `controls`
 ([Controls](#controls)). `held` serves what goes on while a button stays
-down: A on a strip arrow scrolls on, as in the Menu, and under the Menu's
-controls the D-pad and - repeat and B is Shift. A caller that leaves it 0
-loses only those.
+down: as in the Menu, A on a strip arrow scrolls on and A on Backspace or
+Space repeats it, and under the Menu's controls the D-pad and - repeat and B
+is Shift. A caller that leaves it 0 loses only those. A pointer that is lost
+(`pointer` 0 after one was seen) or off the plane leaves the held key: its
+repeats stop until the pointer is back on it.
 
 `art.aspect` is the console's TV shape (`lg_console_aspect`, read by
 `kbdui_art_load`; a PC test sets its own). At 16:9 every layout follows the
@@ -740,6 +742,14 @@ checked on a Wii with `tests/wii/wii_kbdtest.py`.
       (`cellphonetype::EventHandler::onTiEvent`, 4.3U 0x8141b988); kbd ends
       it after `KBD_TAP_MS` (1000 ms) whatever the pointer does. Not
       checked against kbdui yet.
+- [ ] The pointer leaving a key and coming back: the Menu plays the key's
+      Focus-OUT, then Focus-IN with SE 4 and rumble (point-in, 4.3U
+      0x81415b44 QWERTY, 0x8141b718 phone). kbdui keeps the focus, and the
+      key lit, on the last key over no button or off the picture, so it
+      gives neither; visible while A is held on a repeating key.
+- [ ] Whether the Menu's held-key repeat stops when the pointer is lost
+      (remote turned away), not only off the key: inferred from ON_MOVE,
+      not recorded; kbdui stops it.
 - [ ] B on a phone key in T9 is not traced in the Menu: kbdui takes the
       key as A does (T9 has no cycle to step back through).
 - [ ] Right while a phone key's letter or a T9 word is being formed goes to

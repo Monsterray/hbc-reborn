@@ -495,11 +495,12 @@ int kbdui_update(kbdui *ui, const kbdui_input *in, uint32_t now) {
 		return out;
 	}
 
-	// The pointer moves the focus when it moves. Off the picture there is none, and the focus stays (the
-	// Wii Menu drops a point outside its projection rect: ipl::keyboard::Manager's input). Over no button, or
-	// off the picture, the focused pane is not pointed for the Menu (no ON_MOVE: A held on it does not repeat);
-	// back on it, its pointed time starts again (GUIComponent::onPointIn).
-	if (in && in->pointer && !on_picture(in->x, in->y)) {
+	// The pointer moves the focus when it moves. Lost (the remote turned away) or off the picture there is
+	// none, and the focus stays (the Wii Menu drops a point outside its projection rect:
+	// ipl::keyboard::Manager's input). Over no button, lost or off the picture, the focused pane is not pointed
+	// for the Menu (no ON_MOVE: A held on it does not repeat); back on it, its pointed time starts again
+	// (GUIComponent::onPointIn). A caller with no pointer at all never sets pointer_seen: nothing changes.
+	if (in && (!in->pointer || !on_picture(in->x, in->y))) {
 		ui->pt_away |= ui->pointer_seen;   // as it goes: the D-pad may point a pane after
 		ui->pointer_seen = 0;
 	} else if (in && in->pointer && (!ui->pointer_seen || in->x != ui->last_x || in->y != ui->last_y)) {
