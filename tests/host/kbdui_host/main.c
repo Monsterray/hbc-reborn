@@ -51,6 +51,7 @@
 //                 from the hold's first, at which a strip scroll started; - for none), then the state
 //     fb          the feedback (kbdui_feedback_next) drained after every start, update and close since the last
 //                 fb, oldest first: "fb NAME:ARG ..." (kbdui_feedback_name), or "fb -" for none
+//     rumbles     how many of the events drained since the last rumbles rumble (kbdui_feedback_rumbles): "rumbles N"
 //   kbdui_host user LEARNED MEMO FROM|- TOKEN...   the user's files (kbdui_user): loaded, the tokens, saved:
 //     learn:WORD (kbd_learn)  memo:D:P:PG:B:M (the memo as a keyboard leaves it)  save (a save now);
 //     "load D P PG B M WORD,..." after the load, "save R" after each save
@@ -170,16 +171,20 @@ static void nav(kbdui *ui) {
 	ui->focus = keep;
 }
 
-/* The feedback drained after every start, update and close, as the fb token prints it: " name:arg" each. */
+/* The feedback drained after every start, update and close, as the fb token prints it: " name:arg" each; and how
+ * many of those events rumble (kbdui_feedback_rumbles), as the rumbles token prints it. */
 static char fb_seen[4096];
+static int rumbles_seen;
 
 static void fb_drain(kbdui *ui) {
 	kbdui_feedback fb;
 	size_t at = strlen(fb_seen);
 
-	while (kbdui_feedback_next(ui, &fb))
+	while (kbdui_feedback_next(ui, &fb)) {
+		rumbles_seen += kbdui_feedback_rumbles(&fb) != 0;
 		if (at < sizeof(fb_seen))
 			at += (size_t) snprintf(fb_seen + at, sizeof(fb_seen) - at, " %s:%d", kbdui_feedback_name(fb.kind), fb.arg);
+	}
 }
 
 /* user LEARNED MEMO FROM|- TOKEN...: kbdui_user_load (FROM: the learned_from file, - for none), each token, then
@@ -652,6 +657,10 @@ int main(int argc, char **argv) {
 		} else if (!strcmp(a, "fb")) {
 			printf("fb%s\n", fb_seen[0] ? fb_seen : " -");
 			fb_seen[0] = 0;
+			continue;
+		} else if (!strcmp(a, "rumbles")) {
+			printf("rumbles %d\n", rumbles_seen);
+			rumbles_seen = 0;
 			continue;
 		} else if (!strcmp(a, "close")) {
 			kbdui_close(ui, 0);

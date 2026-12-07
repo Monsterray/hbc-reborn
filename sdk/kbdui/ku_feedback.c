@@ -7,7 +7,8 @@
  * then says what it asked for (ku_ask): the events come from what changed,
  * read in the light of the ask. A backspace that changed the text is DELETE,
  * one that changed nothing is REFUSED; a caret move that moved nothing is
- * CARET_EDGE. So the parts and sdk/kbd report nothing themselves, and every
+ * CARET_EDGE; a key the text did not take is TYPE then REFUSED, as the
+ * Menu's key past the limit; a phone tab is MODE even when it was lit. So the parts and sdk/kbd report nothing themselves, and every
  * way of doing a thing (a key, a toolbar button, the D-pad, B held) gives the
  * same event. The focus (ku_set_focus), the start (OPEN) and the close (OK,
  * CANCEL) push theirs directly.
@@ -41,8 +42,13 @@ const char *kbdui_feedback_name(kbdui_fb_kind k) {
 	return (unsigned) k < KBDUI_FB_KINDS ? names[k] : "";
 }
 
+/* The Menu rumbles when the pointer comes onto a button; it has no D-pad
+ * focus. kbdui's D-pad focus (its own controls, a dialog, the symbols window)
+ * keeps the sound and, by kbdui's choice, gives no rumble: the step is felt in
+ * the thumb already, and a pad without a pointer (a GameCube pad, a Classic
+ * Controller with the remote held flat) often has no motor to pulse. */
 int kbdui_feedback_rumbles(const kbdui_feedback *fb) {
-	return fb->kind == KBDUI_FB_FOCUS;
+	return fb->kind == KBDUI_FB_FOCUS && fb->arg == 1;
 }
 
 /* ---- The queue ---- */
@@ -113,8 +119,10 @@ ku_ask ku_ask_button(const kbdui *ui, const ku_button *b) {
 		return KU_ASK_WORD;
 	case KU_PRESS_DICT:
 		return KU_ASK_DICT;
+	case KU_PRESS_PHONE_MODE:
+		return KU_ASK_MODE;   // the Menu's tabs sound on every press, the lit one's too
 	default:
-		return KU_ASK_NONE;   // a strip arrow, a phone tab: their changes speak
+		return KU_ASK_NONE;   // a strip arrow: its change speaks
 	}
 }
 
@@ -160,8 +168,13 @@ void ku_feedback_after(kbdui *ui, const ku_snap *was, ku_ask ask) {
 			ku_feedback_push(ui, KBDUI_FB_DELETE, 0);
 		else
 			ku_feedback_push(ui, KBDUI_FB_TYPE, 0);   // a key, Right's space, Enter's line feed
-	} else if (ask == KU_ASK_INPUT || ask == KU_ASK_DELETE) {
-		ku_feedback_push(ui, KBDUI_FB_REFUSED, ask == KU_ASK_DELETE ? KBDUI_REFUSED_DELETE : KBDUI_REFUSED_INPUT);
+	} else if (ask == KU_ASK_INPUT) {
+		// The Menu plays a key's SE 10 before it inserts, then SE 8 when the text went past its limit and was cut
+		// back (inputform::LayoutByNW4R::onCommand, 4.3U 0x81426d9c): TYPE, then REFUSED.
+		ku_feedback_push(ui, KBDUI_FB_TYPE, 0);
+		ku_feedback_push(ui, KBDUI_FB_REFUSED, KBDUI_REFUSED_INPUT);
+	} else if (ask == KU_ASK_DELETE) {
+		ku_feedback_push(ui, KBDUI_FB_REFUSED, KBDUI_REFUSED_DELETE);
 	} else if (ask == KU_ASK_CARET) {
 		ku_feedback_push(ui, now.cursor != was->cursor ? KBDUI_FB_CARET : KBDUI_FB_CARET_EDGE, 0);
 	}
@@ -177,7 +190,7 @@ void ku_feedback_after(kbdui *ui, const ku_snap *was, ku_ask ask) {
 		else
 			ku_feedback_push(ui, KBDUI_FB_BOARD, now.board);
 	}
-	if (now.mode != was->mode)
+	if (now.mode != was->mode || ask == KU_ASK_MODE)
 		ku_feedback_push(ui, KBDUI_FB_MODE, now.mode);
 	if (now.page != was->page)
 		ku_feedback_push(ui, KBDUI_FB_PAGE, now.page);

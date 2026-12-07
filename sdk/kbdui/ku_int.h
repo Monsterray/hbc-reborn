@@ -599,8 +599,9 @@ int ku_box_draw(kbdui *ui, int part, ku_op *ops, int max);
  * changing, runs, and says what it asked for; the events come from what
  * changed, read in the light of what was asked. */
 typedef enum {
-	KU_ASK_NONE,       /* nothing to be refused: the changes alone speak (Shift, a board, a tab, a page) */
-	KU_ASK_INPUT,      /* a character, a space or a line feed: TYPE, or REFUSED when the text took none */
+	KU_ASK_NONE,       /* nothing to be refused: the changes alone speak (Shift, a board, a page) */
+	KU_ASK_INPUT,      /* a character, a space or a line feed: TYPE, and REFUSED after it when the text took none */
+	KU_ASK_MODE,       /* a phone tab, or + on the phone pad: MODE, changed or not */
 	KU_ASK_DELETE,     /* a backspace: DELETE, or REFUSED */
 	KU_ASK_CARET,      /* a caret move: CARET, or CARET_EDGE */
 	KU_ASK_WORD,       /* a candidate (a pick, T9's next): WORD */

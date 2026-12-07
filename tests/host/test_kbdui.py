@@ -914,16 +914,18 @@ class KbduiTest(unittest.TestCase):
         self.assertNotIn("9ce0b8ff", tints(s[3]))
 
     @REAL
-    def test_real_menu_symbols_window_is_a_dialog(self):
-        """Under the Wii Menu's controls the symbols window takes the dialog's controls: the D-pad moves its focus,
-        and the text under it takes no button (no caret move, no backspace)."""
-        s = self.menu(f"start:{TYPES['normal']}:0:ab", "wait:20", "p:186:129", "a", "wait:1000", "r", "l", "-", "u",
-                      arc=MENU_U8)
+    def test_real_menu_symbols_window_takes_the_dpad_and_minus_deletes(self):
+        """Under the Wii Menu's controls the symbols window's D-pad moves its focus (kbdui's addition: the Menu's
+        does nothing there) and never the caret; - still deletes, repeating, as the Menu's EditMemoState::updateInput
+        runs updateInputCommon before the window (issue #31); B closes nothing."""
+        s = self.menu(f"start:{TYPES['normal']}:0:abcd", "wait:20", "p:186:129", "a", "wait:1000", "r", "l", "u", "-",
+                      "down:-", "wait:400", "wait:60", "up:-", "b", arc=MENU_U8)
         self.assertEqual((s[4]["board"], s[4]["focus"]), (1, "P_SGNkey_00"))
         self.assertNotEqual(s[5]["focus"], "P_SGNkey_00")
         self.assertEqual(s[6]["focus"], "P_SGNkey_00")
-        self.assertTrue(all(x["text"] == "ab" and x["cursor"] == 2 for x in s))
-        self.assertEqual(s[-1]["board"], 1)
+        self.assertTrue(all(x["text"] == "abcd" and x["cursor"] == 4 for x in s[:8]))
+        self.assertEqual([x["text"] for x in s[8:]], ["abc", "ab", "ab", "a", "a", "a"])
+        self.assertTrue(all(x["board"] == 1 for x in s[4:]), "the window stays open")
 
     # ---- A held on a key: Backspace and Space repeat (KU_KEY_REPEAT_*: 36 frames, then every 9) ----
 
@@ -1163,8 +1165,8 @@ class KbduiTest(unittest.TestCase):
 
     def test_feedback_open_focus_type_ok(self):
         """kbdui_start queues OPEN; the pointer moving the focus is FOCUS 1, the D-pad's FOCUS 0 (the Wii Menu's
-        SE_SELECT and its rumble for both); a key that types is TYPE; OK is OK, kbdui_close as Cancel CANCEL; a frame
-        where nothing happens queues nothing."""
+        SE_SELECT for both); a key that types is TYPE; OK is OK, kbdui_close as Cancel CANCEL; a frame where nothing
+        happens queues nothing."""
         got = self.fb(f"start:{TYPES['normal']}", "fb", "wait:20", "fb", SMALL_W, "fb", "a", "fb", "r", "fb",
                       SMALL_OK, "a", "fb", "wait:20", "fb")
         self.assertEqual(got, [["open:0"], [], ["focus:1"], ["type:0"], ["focus:0"], ["focus:1", "ok:0"], []])
@@ -1173,16 +1175,46 @@ class KbduiTest(unittest.TestCase):
 
     def test_feedback_delete_and_refused(self):
         """A backspace that deletes is DELETE, one with nothing before the caret REFUSED 0 (the Menu's
-        SE_CHAR_DELETE_ERROR); a key the text does not take (the limit) is REFUSED 1. B and the number entry's
-        backspace key alike."""
+        SE_CHAR_DELETE_ERROR); a key the text does not take (the limit) is TYPE then REFUSED 1 (the Menu's SE 10, then
+        SE 8). B and the number entry's backspace key alike."""
         got = self.fb(f"start:{TYPES['normal']}:0:x", "wait:20", "fb", "b", "fb", "b", "fb")
         self.assertEqual(got, [["open:0"], ["delete:0"], ["refused:0"]])
         x, y = DIGIT_XY[4]
         dx, dy = DELETE_XY
         got = self.fb(f"start:{TYPES['numeric']}:4:123", "wait:20", f"p:{x}:{y}", "fb", "a", "fb", "a", "fb",
                       f"p:{dx}:{dy}", "fb", "a", "fb", "b", "b", "b", "fb", "b", "fb")
-        self.assertEqual(got, [["open:0", "focus:1"], ["type:0"], ["refused:1"], ["focus:1"], ["delete:0"],
+        self.assertEqual(got, [["open:0", "focus:1"], ["type:0"], ["type:0", "refused:1"], ["focus:1"], ["delete:0"],
                                ["delete:0"] * 3, ["refused:0"]])
+
+    def test_feedback_limit_is_type_then_refused(self):
+        """The Wii Menu's field limit: the key that reaches it is TYPE alone, the key that would go past it TYPE then
+        REFUSED 1 (SE 10, then SE 8: 4.3U inputform::LayoutByNW4R::onCommand), at the end and mid-text alike, under
+        either controls. The text keeps kbdui's rule: the key is refused (the Menu's keeps it mid-text and drops the
+        last character, an open decision in the README)."""
+        for controls in (0, 1):
+            tokens = [f"controls:{controls}", f"start:{TYPES['normal']}:3:ab", "wait:20", "fb", "a", "fb", "a", "fb"]
+            self.assertEqual(self.fb(*tokens)[1:], [["type:0"], ["type:0", "refused:1"]], controls)
+            self.assertEqual(self.run_kbd(self.small, *tokens)[-1]["text"], "abq", controls)
+        tokens = ["controls:1", f"start:{TYPES['normal']}:3:abc", "wait:20", "l", "fb", "a", "fb"]
+        self.assertEqual(self.fb(*tokens)[1:], [["type:0", "refused:1"]])
+        s = self.run_kbd(self.small, *tokens)
+        self.assertEqual((s[-1]["text"], s[-1]["cursor"]), ("abc", 2))
+
+    def test_feedback_rumbles_only_for_the_pointer(self):
+        """kbdui_feedback_rumbles: the pointer bringing the focus to a button rumbles (the Wii Menu's point-in); a
+        D-pad focus (kbdui's controls, a dialog) has FOCUS 0 and no rumble, kbdui's choice. With no pointer at all (a
+        GameCube pad, a Classic Controller) the D-pad still moves the focus and A types, and nothing rumbles."""
+        got = self.lines(self.small, "rumbles", f"start:{TYPES['normal']}", "wait:20", "rumbles", SMALL_W, "rumbles",
+                         "r", "rumbles", "a", "rumbles")
+        self.assertEqual(got, ["0", "1", "0", "0"])
+        tokens = [f"start:{TYPES['normal']}", "wait:20", "fb", "r", "d", "l", "a", "fb", "rumbles"]
+        self.assertEqual(self.fb(*tokens)[1:], [["focus:0", "focus:0", "focus:0", "type:0"]])
+        self.assertEqual(self.lines(self.small, "rumbles", *tokens), ["0"])
+        self.assertNotEqual(self.run_kbd(self.small, *tokens)[-1]["text"], "")
+        eng = f"p:{ENG_XY[0]}:{ENG_XY[1]}"
+        got = self.lines(self.small, "rumbles", f"dicts:0:{0b011}:-1", f"start:{TYPES['normal']}", "wait:20", eng,
+                         "a", "wait:20", "rumbles", "r", "rumbles")
+        self.assertEqual(got, ["1", "0"], "the pointer onto Eng rumbles, the dialog's D-pad does not")
 
     def test_feedback_caret_under_the_menus_controls(self):
         """Under the Wii Menu's controls the D-pad's caret moves are CARET, and CARET_EDGE where it cannot move (the
@@ -1225,7 +1257,8 @@ class KbduiTest(unittest.TestCase):
     @REAL
     def test_real_feedback_symbols_window(self):
         """The Wii's symbols window: More opens it (WINDOW_OPEN 4, KBDUI_PART_SYMBOLS), its next page arrow is PAGE
-        with the page now, a symbol TYPE, and its close button WINDOW_CLOSE 4."""
+        with the page now, a symbol TYPE (the Menu's SE 10), and its close button WINDOW_CLOSE 4 (the Menu's SE 9,
+        signwindow::LayoutByNW4R::onKey) with nothing else."""
         got = self.fb(f"start:{TYPES['normal']}:0:ab", "wait:20", "p:186:129", "fb", "a", "fb", "wait:1000", "a", "fb",
                       "p:-107:168", "a", "fb", "p:160:168", "a", "fb", "wait:1000", "fb", arc=MENU_U8)
         self.assertEqual(got, [["open:0", "focus:1"], [f"window_open:{PART_SYMBOLS}"], ["type:0"],
@@ -1239,6 +1272,15 @@ class KbduiTest(unittest.TestCase):
                       "a", "fb", "p:-32:184", "a", "fb", "wait:1000", "p:239:-88", "a", "fb", arc=MENU_U8)
         self.assertEqual(got[1:], [["focus:1", f"board:{PHONE}"], ["focus:1", "mode:2"], ["focus:1", f"board:{QWERTY}"],
                                    ["focus:1", "predict:1"]])
+
+    @REAL
+    def test_real_feedback_phone_tab_is_always_mode(self):
+        """Every press of a phone pad tab is MODE with the tab now, the lit tab's too (the Wii Menu's
+        cellphonetype::LayoutByNW4R::onKey plays SE 13 on each); kbdui's + going round Abc, abc, ABC is MODE the
+        same way."""
+        got = self.fb(f"start:{TYPES['normal']}", "wait:20", "p:32:184", "a", "wait:1000", "p:-235:65", "fb", "a",
+                      "fb", "a", "fb", "+", "fb", "+", "fb", arc=MENU_U8)
+        self.assertEqual(got[1:], [["mode:2"], ["mode:2"], ["mode:0"], ["mode:1"]])
 
     @REAL
     def test_real_feedback_strip(self):

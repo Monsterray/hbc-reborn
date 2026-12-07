@@ -122,7 +122,8 @@ void kbdhost_input(kbdui_input *in, u32 down, u32 held) {
 	}
 }
 
-// HBC's own pulse where the Wii Menu rumbles (the focus coming to a button),
+// HBC's own pulse where the Wii Menu rumbles (the pointer bringing the focus
+// to a button; a D-pad focus does not rumble: kbdui_feedback_rumbles),
 // which keeps to the console's rumble setting as HBC's buttons do. HBC has no
 // sound effects; an app plays the Wii Menu's sound for each kind here
 // (sdk/kbdui's README.md, Feedback).

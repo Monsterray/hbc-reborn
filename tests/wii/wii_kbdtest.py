@@ -26,8 +26,8 @@ the Wii Menu's widescreen rule, while the focus stays in layout units.
 
 The status's "feedback" counts what the keyboard reported for sounds and
 rumble (kbdui_feedback_next) by kind: with "th" typed, A on the focused key
-is one "type", B one "delete", and a D-pad move one "focus" with one rumble
-pulse ("rumbles") when the console's rumble setting ("rumble") is on.
+is one "type", B one "delete", and a D-pad move one "focus" with no rumble
+pulse ("rumbles"): only the pointer's focus rumbles (kbdui 0.11.0).
 
 Back on QWERTY, the Eng button opens the dictionary dialog (status "modal":
 7) on English (keyboard_dict.png); Français focused (keyboard_dict_focus.png)
@@ -337,7 +337,7 @@ def feedback(wii, check):
     """The feedback for sounds and rumble (status "feedback": each kind counted since the test opened; "rumbles":
     the pulses it started; "rumble": the console's setting): the keyboard's opening and "the" typed are counted;
     then, with "th" typed and the focus on a key, A is one TYPE, B one DELETE (the text as it was), and a D-pad
-    move one FOCUS with one pulse when the console's rumble setting is on, none when it is off."""
+    move one FOCUS with no pulse (kbdui rumbles only for the pointer's focus)."""
     k = keyboard(wii)
     fb, name = k.get("feedback", {}), k.get("focus", {}).get("name", "")
     check(sorted(fb) == sorted(FEEDBACK_KINDS), f"the status counts every kind of feedback ({sorted(fb)})")
@@ -356,8 +356,7 @@ def feedback(wii, check):
     moved = r.get("focus", {}).get("name") != name
     pulses = r.get("rumbles", 0) - b.get("rumbles", 0)
     check(moved and feedback_delta(b, r) == {"focus": 1}, f"a D-pad move is one focus ({feedback_delta(b, r)})")
-    check(pulses == (1 if r.get("rumble") else 0),
-          f"with one pulse when the console's rumble is on ({pulses} pulses, rumble {r.get('rumble')})")
+    check(pulses == 0, f"with no pulse: a D-pad focus does not rumble ({pulses} pulses, rumble {r.get('rumble')})")
     if moved:
         send(wii, "l", want=r.get("focus", {}).get("name"))   # back to the key it was on
         time.sleep(1.0)

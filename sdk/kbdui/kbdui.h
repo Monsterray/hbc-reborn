@@ -36,7 +36,7 @@
 extern "C" {
 #endif
 
-#define KBDUI_VERSION "0.10.0"
+#define KBDUI_VERSION "0.11.0"
 
 /* The layouts' plane (fs_VK_*.brlyt's lyt1 size): 608 x 456 units, origin in
  * the middle, y down. The Wii Menu stretches it over the whole picture, 4:3
@@ -469,11 +469,11 @@ typedef enum {
 	KBDUI_FB_FOCUS,          /* the focus moved to a button; arg 1 by the pointer, 0 by the D-pad */
 	KBDUI_FB_TYPE,           /* the text took a character, a line feed or a phone key's next letter */
 	KBDUI_FB_DELETE,         /* a backspace deleted */
-	KBDUI_FB_REFUSED,        /* nothing happened; arg KBDUI_REFUSED_* */
+	KBDUI_FB_REFUSED,        /* nothing happened; arg KBDUI_REFUSED_* (an input's comes after its key's TYPE) */
 	KBDUI_FB_CARET,          /* the caret moved */
 	KBDUI_FB_CARET_EDGE,     /* the caret was asked to move and could not */
 	KBDUI_FB_SHIFT,          /* Shift or Caps on or off; arg the QWERTY layer now (KBD_LAYER_*, 0 off) */
-	KBDUI_FB_MODE,           /* the phone pad's tab; arg KBD_MODE_* */
+	KBDUI_FB_MODE,           /* a phone pad tab pressed (the lit one too), or + there; arg KBD_MODE_* now */
 	KBDUI_FB_BOARD,          /* QWERTY and the phone pad switched; arg the kbd_board now */
 	KBDUI_FB_WINDOW_OPEN,    /* the symbols window or the dictionary dialog opens; arg its KBDUI_PART_* */
 	KBDUI_FB_WINDOW_CLOSE,   /* it closes with nothing picked; arg its KBDUI_PART_* */
@@ -507,8 +507,10 @@ typedef struct {
 int kbdui_feedback_next(kbdui *ui, kbdui_feedback *out);
 /* The kind's name for status reports and logs ("type"), "" for an unknown one. */
 const char *kbdui_feedback_name(kbdui_fb_kind k);
-/* 1 when the Wii Menu rumbles the Wii Remote for this event: the focus
- * coming to a button (Manager::doRumble, on SE_SELECT), and nothing else. */
+/* 1 when the Wii Menu rumbles the Wii Remote for this event: the pointer
+ * bringing the focus to a button (FOCUS with arg 1; Manager::doRumble, on
+ * SE_SELECT), and nothing else. A D-pad focus (arg 0) does not rumble:
+ * kbdui's choice, as the Menu has no D-pad focus. */
 int kbdui_feedback_rumbles(const kbdui_feedback *fb);
 
 /* Draws the keyboard (ku_gx.c, libogc): lg_begin(v), then its layouts. v's

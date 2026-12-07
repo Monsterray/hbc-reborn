@@ -81,16 +81,32 @@ static const ku_control menu_table[] = {
 	{ 0, 0, 0 },
 };
 
-/* A dialog (the dictionary dialog) under either controls, and under the
- * Menu's any window over the board (the symbols window): the D-pad between
- * its buttons, B its cancel (if it has one), A a press. Nothing repeats but,
- * with kbdui's repeat_typing option, a symbol key A is held on. */
+/* A dialog (the dictionary dialog) under either controls: the D-pad between
+ * its buttons, B its cancel, A a press. Nothing repeats. */
 static const ku_control dialog_table[] = {
 	{ KBDUI_IN_UP, KU_ON_DOWN, KU_CMD_FOCUS_UP },
 	{ KBDUI_IN_DOWN, KU_ON_DOWN, KU_CMD_FOCUS_DOWN },
 	{ KBDUI_IN_LEFT, KU_ON_DOWN, KU_CMD_FOCUS_LEFT },
 	{ KBDUI_IN_RIGHT, KU_ON_DOWN, KU_CMD_FOCUS_RIGHT },
 	{ KBDUI_IN_B, KU_ON_DOWN, KU_CMD_CANCEL },
+	{ KBDUI_IN_A, KU_ON_DOWN, KU_CMD_PRESS },
+	{ KBDUI_IN_A, KU_ON_HELD, KU_CMD_KEY_REPEAT },
+	{ 0, 0, 0 },
+};
+
+/* The symbols window under the Menu's controls. The Menu's
+ * EditMemoState::updateInput (4.3U 0x8143f8a0) runs updateInputCommon (-
+ * is backspace, repeating) before it hands the frame to the open window, and
+ * the window takes only the pointer: - deletes, the D-pad does not move the
+ * caret. The D-pad moves the window's focus here, kbdui's addition for pads
+ * without a pointer; B does nothing (the window has no cancel). With kbdui's
+ * repeat_typing option, A held on a symbol key repeats it. */
+static const ku_control menu_window_table[] = {
+	{ KBDUI_IN_UP, KU_ON_DOWN, KU_CMD_FOCUS_UP },
+	{ KBDUI_IN_DOWN, KU_ON_DOWN, KU_CMD_FOCUS_DOWN },
+	{ KBDUI_IN_LEFT, KU_ON_DOWN, KU_CMD_FOCUS_LEFT },
+	{ KBDUI_IN_RIGHT, KU_ON_DOWN, KU_CMD_FOCUS_RIGHT },
+	{ KBDUI_IN_MINUS, KU_ON_REPEAT, KU_CMD_BACKSPACE },
 	{ KBDUI_IN_A, KU_ON_DOWN, KU_CMD_PRESS },
 	{ KBDUI_IN_A, KU_ON_HELD, KU_CMD_KEY_REPEAT },
 	{ 0, 0, 0 },
@@ -297,10 +313,11 @@ static void run(frame *f, ku_cmd cmd, int held, int down) {
 		kbd_event(f, ku_act(ui, KBD_BACKSPACE));
 		break;
 	case KU_CMD_SHIFT:
-		// Our addition: on the phone pad + goes round Abc, abc, ABC (the tabs do it on the Wii).
-		if (ui->k.board == KBD_PHONE)
+		// Our addition: on the phone pad + goes round Abc, abc, ABC (the tabs do it on the Wii), with a tab's MODE.
+		if (ui->k.board == KBD_PHONE) {
+			ask = KU_ASK_MODE;
 			kbd_event(f, kbd_set_phone_mode(&ui->k, ui->k.mode < KBD_MODE_UPPER ? ui->k.mode + 1 : KBD_MODE_INITIAL));
-		else
+		} else
 			kbd_event(f, ku_act(ui, KBD_SHIFT));
 		break;
 	case KU_CMD_HOLD_SHIFT:
@@ -335,10 +352,12 @@ int ku_controls_run(kbdui *ui, const kbdui_input *in, int *ev) {
 	frame f = { ui, *ev, 0, 0 };
 	int i;
 
-	// The Menu feeds its text only with no window open over the board (EditMemoState::updateInput): under its
-	// controls the symbols window takes the dialog's table too (its B cancels nothing).
-	if (ku_dialog(ui) || (ui->modal >= 0 && ui->set.controls == KBDUI_CONTROLS_MENU))
+	// The Menu's EditMemoState::updateInput: a dialog open takes the whole frame; the symbols window lets - delete
+	// first, then takes the rest.
+	if (ku_dialog(ui))
 		table = dialog_table;
+	else if (ui->modal >= 0 && ui->set.controls == KBDUI_CONTROLS_MENU)
+		table = menu_window_table;
 	else
 		table = ui->set.controls == KBDUI_CONTROLS_MENU ? menu_table : kbdui_table;
 	// Another table takes over (a dialog opens or closes): what was held under the last one is let go.

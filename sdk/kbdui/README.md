@@ -166,18 +166,18 @@ repeat calls the same `onKey` as a press.
 | Kind (`KBDUI_FB_*`) | arg | When | The Wii Menu's SE (id): its sound (`WIPL_SE_*`) |
 |---|---|---|---|
 | OPEN | 0 | `kbdui_start` | `Manager::start` plays `SK_OPEN` |
-| FOCUS | 1 by the pointer, 0 by the D-pad | the focus moves to a button | `SE_SELECT` (4): `CHAR_FOCUS`, and the rumble |
-| TYPE | 0 | the text took a character, a space, a line feed, or a phone key's next letter | `SE_CHAR_INPUT` (10): `CHAR_INPUT` |
+| FOCUS | 1 by the pointer, 0 by the D-pad | the focus moves to a button | `SE_SELECT` (4): `CHAR_FOCUS`, and the rumble for the pointer only (the D-pad's: below) |
+| TYPE | 0 | a key that types: the text took a character (a symbol key's too), a space, a line feed, or a phone key's next letter; or it did not, and REFUSED follows | `SE_CHAR_INPUT` (10): `CHAR_INPUT` |
 | DELETE | 0 | a backspace deleted | `SE_CHAR_DELETE` (7): `CHAR_DELETE` |
 | REFUSED | `KBDUI_REFUSED_DELETE` (0) | a backspace with nothing before the caret | `SE_CHAR_DELETE_ERROR` (8): `CHAR_DELETE_ERROR` |
-| REFUSED | `KBDUI_REFUSED_INPUT` (1) | a key the text did not take: the limit, the row limit, a non-digit | SE 8 too, by inference (to-do) |
+| REFUSED | `KBDUI_REFUSED_INPUT` (1) | a key the text did not take: the limit, the row limit, a non-digit; always after that key's TYPE | SE 8 too: the Menu's key past the limit plays `SE_CHAR_INPUT` (10), then `SE_CHAR_DELETE_ERROR` (8) |
 | CARET | 0 | the caret moved | `SE_CHAR_CURSOR` (5): `CHAR_CURSOR` |
 | CARET_EDGE | 0 | the caret was asked to move and could not | `SE_CHAR_CURSOR_FIX` (6): `CHAR_CURSOR_FIX` |
 | SHIFT | the QWERTY layer now (`KBD_LAYER_*` bits; 0 off) | Shift or Caps on or off, B held and let go | `SE_KETAI_MODE_SWITCHING` (13): `SK_SWITCHING_02`; nothing when B is let go |
-| MODE | the tab (`KBD_MODE_*`) | the phone pad's tab | 13, or `SE_CHAR_LARGER` (20) / `SE_CHAR_LOWER` (21) by the way the case went |
+| MODE | the tab now (`KBD_MODE_*`) | a phone pad tab pressed, the lit one too; kbdui's + on the phone pad | `SE_KETAI_MODE_SWITCHING` (13): `SK_SWITCHING_02`, on every tab press |
 | BOARD | the `kbd_board` now | QWERTY and the phone pad switched | `SE_SWITCH_TO_KEYBOARD` (22): `SK_SWITCHING_01`; `SE_SWITCH_TO_KETAI` (23): `SK_SWITCH_TO_KETAI` |
 | WINDOW_OPEN | `KBDUI_PART_SYMBOLS` or `KBDUI_PART_DICT` | the symbols window or the dictionary dialog opens | `SE_SYMBOL_PAGE_OPEN` (14), `SE_LANGUAGE_PAGE_OPEN` (19): both `SYMBOL_PAGE_OPEN` |
-| WINDOW_CLOSE | its part | it closes with nothing picked | none found |
+| WINDOW_CLOSE | its part | it closes with nothing picked | the symbols window's Close key: `SE_CHAR_DECIDE` (9): `CHAR_DECIDE`; the dictionary dialog: none found |
 | PAGE | the page now | the symbols window's arrows | SE 15: `WSD_SELECT` |
 | SCROLL | -1 left, 1 right | the candidate strip scrolls a page | `SE_LINE_SCROLL` (11): `LINE_SCROLL` |
 | WORD | 0 | a candidate taken (picked, or T9's next) | `SE_CHAR_DECIDE` (9): `CHAR_DECIDE` |
@@ -192,10 +192,22 @@ targeting event that is not the keyboard's), through `Manager::doRumble` and
 `controller::Base::rumble`: only when the console's rumble setting is on
 (`WPADIsMotorEnabled`) and no pulse runs, the motor on for 7/120 s (58 ms),
 then off until 0.3 s have passed, so one pulse per 300 ms at most; A pressed
-during a pulse stops it. `kbdui_feedback_rumbles` is true for FOCUS only;
-the setting and the pacing are the app's. HBC's keyboard test gives HBC's
-own pointer pulse (`view_rumble`: 3 frames on, 12 resting) and counts the
-events in its status.
+during a pulse stops it. `kbdui_feedback_rumbles` is true for FOCUS by the
+pointer (arg 1) only; the setting and the pacing are the app's. HBC's
+keyboard test gives HBC's own pointer pulse (`view_rumble`: 3 frames on, 12
+resting) and counts the events in its status.
+
+**The D-pad's focus is kbdui's choice, not the Menu's.** The Menu's keyboard
+has no D-pad focus: only the pointer moves it (`GUIManager::update` is the
+only source of its point-in), so there is no Menu sound or rumble to copy.
+kbdui moves the focus with the D-pad under its own controls, in a dialog and
+in the symbols window, which is the only way to reach a button with a
+GameCube pad or a Classic Controller (no pointer). Each step is FOCUS with
+arg 0: an app plays the focus sound (SE 4) so the user hears where they are,
+and `kbdui_feedback_rumbles` says no rumble, since the step is felt in the
+thumb already, a run of quick presses would pulse once each, and most pads
+without a pointer cannot rumble (HBC pulses only a remote pointing at the
+screen).
 
 The table comes from the 4.3U Wii Menu's code: each part's call to its
 observer (`onSE`, the observer's vtable slot 0x14), and the observer's
@@ -212,7 +224,7 @@ acts, command) in `ku_controls.c`, run in order each frame.
 | Pointer | the focus | the focus (with no window open, the only way to move it) |
 | A | press the focused button; held on Backspace or Space, it presses again; held on a strip arrow, it scrolls on | the same |
 | D-pad | the focus, to the nearest button that way | the caret, repeating while held; Up and Down a line of the text, in the same column; Right at the end of a letter (`KBDUI_LETTER`'s `space_by_right`, with nothing being formed) types a space |
-| - | T9: the next candidate | backspace, repeating while held |
+| - | T9: the next candidate | backspace, repeating while held, the symbols window open too |
 | B | backspace | held on QWERTY: Shift while held (the Shift key lit), off when let go; on a phone pad key: its characters backward |
 | + | Shift; on the phone pad Abc, abc, ABC in turn | nothing |
 | 2 | prediction on or off | nothing |
@@ -264,8 +276,8 @@ GameCube pad or a Classic Controller, whose D-pad moves the focus under
 kbdui's controls: A held on the focused key repeats it, and the D-pad taking
 the focus off and back restarts the 36-frame wait.
 
-A dialog's table has no key repeat, but for a symbol key of the symbols
-window (under the Menu's controls a dialog's table) with `repeat_typing`.
+A dialog's table has no key repeat; under the Menu's controls the symbols
+window's table repeats a symbol key with `repeat_typing`.
 The strip's arrows keep their own (The candidate strip, Hold). The PC tests (`test_kbdui.py`) check the key repeat
 with `kbdui_host`'s `down:a` held across `wait`s; it is not checked on a Wii
 yet, since `hbc.py key` presses a button for one frame only.
@@ -276,13 +288,19 @@ on, it steps back one, wrapping to the last. This is the Menu's rule ("the
 last non-zero entry", `cellphonetype::Base::onKey`); A steps forward from the
 first.
 
-A dialog takes its own table under both controls: the D-pad moves its
-focus, A presses, B is its cancel, and nothing repeats (but a symbol key
-with `repeat_typing`). Under the Menu's
-controls the symbols window takes the dialog's table too (its B cancels
-nothing): the Menu feeds the text only with no window open over the board
-(`EditMemoState::updateInput`), so the D-pad moves the focus in the window and
-- deletes nothing. A suspend lets go of every held button and of B's Shift.
+A dialog (the dictionary dialog) takes its own table under both controls:
+the D-pad moves its focus, A presses, B is its cancel, and nothing repeats;
+under the Menu's controls - does nothing there, as in the Menu. Under the
+Menu's controls the symbols window takes a table of its own, after the
+Menu's `EditMemoState::updateInput` (4.3U 0x8143f8a0): with the dictionary
+dialog open the Menu takes only the dialog's input, but it runs
+`updateInputCommon` (- is backspace, repeating) before it checks for the
+symbols window, which then takes only the pointer. So - deletes with the
+window open, and the D-pad never moves the caret. The D-pad moves the
+window's focus (kbdui's addition: the Menu's D-pad does nothing there, and a
+pad without a pointer needs it), A presses (repeating a symbol key with
+`repeat_typing`), and B does nothing. A suspend lets go of every held button
+and of B's Shift.
 
 The Menu's controls come from the 4.3U Menu's code: `inputform::
 LayoutByNW4R::updateInput` and `updateInputCommon` (the D-pad, Minus),
@@ -804,21 +822,30 @@ checked on a Wii with `tests/wii/wii_kbdtest.py`.
 - [x] Sounds and rumble through one observer (kbdui 0.7.0): the Menu's `onSE`
       events as `kbdui_feedback_next`'s queue, the strip's scroll and the
       symbols window's arrows too; HBC's keyboard test rumbles for the focus.
-- [ ] REFUSED for input is inferred: after each command the Menu's
-      `inputform::LayoutByNW4R::onCommand` (4.3U 0x81426d68) plays SE 8 when a
-      count reaches its field +440, taken as the length limit. If so, the
-      Menu buzzes on the key that reaches the limit, where kbdui reports the
-      key the limit refuses. A recording at the limit would settle it.
-- [ ] WINDOW_CLOSE has no Menu sound found: no call to the observer was
-      found where the symbols window or the dictionary dialog closes with
-      nothing picked.
-- [ ] The phone pad's tab: the Menu plays `CHAR_LARGER` or `CHAR_LOWER` by the
-      way the case went, and `SK_SWITCHING_02` otherwise
-      (`cellphonetype::Base::onKey`); kbdui gives MODE with the tab and
-      leaves the sound to the app.
-- [ ] A symbol key: the Menu's symbols window plays SE 9 (`CHAR_DECIDE`,
-      `signwindow::onKey`, 0x81431420); kbdui gives TYPE, the text's change.
-- [ ] FOCUS by the D-pad: the Menu's `SE_SELECT` comes from each part's
-      point-in event; whether a D-pad move of the focus (a dialog's, or
-      under kbdui's controls) plays it and rumbles is not traced. kbdui
-      rumbles for both (`kbdui_feedback_rumbles`); the arg tells them apart.
+- [x] The feedback checked against the 4.3U Menu (kbdui 0.11.0; research
+      note `feedback_diffs_2026-12-06.md`): a key past the field's limit is
+      TYPE then REFUSED(INPUT), the Menu's SE 10 then SE 8 (the key that
+      reaches the limit SE 10 only; the SE 8 at 0x81426d68 is a Korean-only
+      branch, the US/EU one is at 0x81426df8); the symbols window's Close is
+      WINDOW_CLOSE with the Menu's SE 9 (`signwindow::LayoutByNW4R::onKey`,
+      0x81431414), its symbol keys TYPE (SE 10); every phone tab press is
+      MODE (SE 13), the lit tab's too, and kbdui's + the same (the Menu's SE
+      20/21 belong to `B_smlCptChngeBT`, a key the US/EU pad does not show);
+      a D-pad focus no longer rumbles (kbdui's choice, Feedback). Under the
+      Menu's controls - deletes with the symbols window open (#31).
+- [ ] Decision for Monty: the Menu's text at the limit. The Menu inserts
+      the key's character, then cuts the text back to the limit
+      (`inputform::LayoutByNW4R::onCommand`, 4.3U 0x81426d9c-0x81426f0c;
+      the row limit the same, 0x81426f10). At the end that looks like a
+      refusal; mid-text the new character stays and the last one falls off
+      (Dolphin, Console Nickname, limit 10: "dolphinabc", caret left 5, `z`
+      gives "dolphzinab"). kbd refuses the whole insert (`kbd_text_replace`'s
+      `KBD_E_SPACE`), which keeps the user's last character. Taking the
+      Menu's rule would make `kbd_text_replace` trim the tail instead; the
+      feedback (TYPE, REFUSED) stays the same either way.
+- [ ] WINDOW_CLOSE of the dictionary dialog has no Menu sound found
+      (`tiPredictLang.cpp` plays only SE 19 on open, SE 4 on point, SE 3 on a
+      pick).
+- [ ] A non-digit refused in a number field gives TYPE then REFUSED by the
+      same rule as the limit; the Menu's number pad has no key that types
+      one, so its sounds there are not known.

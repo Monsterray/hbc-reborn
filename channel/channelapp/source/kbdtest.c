@@ -28,9 +28,10 @@
 // Its Eng button opens the dictionary dialog.
 //
 // What the Wii look reports for sounds and rumble (kbdui_feedback_next) is
-// counted in the status ("feedback", by kind, and "rumbles"): the focus coming
-// to a button gives HBC's rumble pulse, as the Wii Menu's does, when the
-// console's rumble setting allows it ("rumble"). HBC plays no sounds.
+// counted in the status ("feedback", by kind, and "rumbles"): the pointer
+// bringing the focus to a button gives HBC's rumble pulse, as the Wii Menu's
+// does, when the console's rumble setting allows it ("rumble"); a D-pad focus
+// gives none. HBC plays no sounds.
 //
 // The keyboard's hosting (the files, the drawing, the input, the feedback) is
 // kbdhost.c's, shared with the keyboard playground (kbdplay.c).
