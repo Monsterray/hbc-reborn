@@ -646,10 +646,6 @@ void main_real(void) {
 				show_mii_playground ();
 				break;
 
-			case HOME_KEYBOARD:
-				show_keyboard_test ();
-				break;
-
 			case HOME_KBDPLAY:
 				show_keyboard_playground (v_current);
 				break;

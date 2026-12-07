@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""HOME > HBC > Keyboard test on a Wii, as a queue job: this tree's HBC
+"""The keyboard test (opened from the PC) on a Wii, as a queue job: this tree's HBC
 (channel DOL) opens the keyboard test (`hbc.py buttons k`), types "the" on
 the QWERTY board with the D-pad and A, and checks through HBC's status that
 the text is "the" with the Wii's English dictionary loaded and "the" among

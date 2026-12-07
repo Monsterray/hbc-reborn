@@ -86,7 +86,6 @@ static hbc_agent_item hbc_items[] = {
 	{ "Restart network", NULL, pick, (void *) HOME_NETWORK, HBC_AGENT_ITEM_CLOSE },
 	{ "Save Wii Menu art", NULL, save_mii_faces, NULL, 0 },
 	{ "Mii playground", NULL, pick, (void *) HOME_PLAYGROUND, HBC_AGENT_ITEM_CLOSE },
-	{ "Keyboard test", NULL, pick, (void *) HOME_KEYBOARD, HBC_AGENT_ITEM_CLOSE },
 	{ "Keyboard playground", NULL, pick, (void *) HOME_KBDPLAY, HBC_AGENT_ITEM_CLOSE },
 };
 #define BOOTMII_ITEM 4

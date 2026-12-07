@@ -3,7 +3,7 @@
 
 #include <gctypes.h>
 
-// The keyboard test: HOME > HBC > Keyboard test (kbdtest.c). sdk/kbd's
+// The keyboard test, opened from the PC with HBCB k (kbdtest.c). sdk/kbd's
 // core on HBC's own buttons, with the Wii's dictionaries when "Save Wii Menu
 // art" saved them. Runs until the user goes back.
 void show_keyboard_test(void);

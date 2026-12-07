@@ -1,4 +1,4 @@
-// The keyboard test: HOME > HBC > Keyboard test. sdk/kbd's core (kbd.h) to
+// The keyboard test, opened from the PC (HBCB k; the bench tests). sdk/kbd's core (kbd.h) to
 // try what the keyboard does: the US boards, shift and caps lock, the phone
 // pad by multi-tap or T9, and the candidate bar, with the Wii's own
 // dictionaries when HOME > HBC > Save Wii Menu art put them on the card.

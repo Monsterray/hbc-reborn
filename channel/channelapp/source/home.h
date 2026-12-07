@@ -13,7 +13,6 @@ typedef enum {
 	HOME_RESTART,
 	HOME_SHUTDOWN,
 	HOME_PLAYGROUND,    // the Mii playground (miiplay.c)
-	HOME_KEYBOARD,      // the keyboard test (kbdtest.c)
 	HOME_KBDPLAY,       // the keyboard playground (kbdplay.c)
 	HOME_PRIILOADER     // Priiloader's menu (sdk/hbc_agent/sysmenu.h)
 } home_action;

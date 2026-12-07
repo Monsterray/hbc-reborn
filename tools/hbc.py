@@ -2109,7 +2109,7 @@ picker's or playground's keys.
 
     hbc.py buttons m      open the Mii picker
     hbc.py buttons p      open the Mii playground
-    hbc.py buttons k      open the keyboard test (HOME > HBC > Keyboard test);
+    hbc.py buttons k      open the keyboard test (only from the PC);
                           while it is open, its next field
     hbc.py buttons s      suspend (hidden) or resume the open test keyboard
     hbc.py buttons c      the open test keyboard's field again, with its
