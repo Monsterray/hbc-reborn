@@ -412,8 +412,11 @@ own pulses asks `hbc_agent_remote_rumble(chan)` first, as HBC does.
 GameCube rumble is shown only for an app that sets `gc_rumble_setting`: one
 that rumbles a GameCube controller where it rumbles a remote, after asking
 `hbc_agent_gc_rumble()` (the agent never runs a GameCube motor itself). HBC
-does: on, its pulse also rumbles the GameCube controller that last pressed a
-button, and it keeps the setting in its settings.xml, as Sideways remote.
+does: its pulse rumbles the controller that moved the focus, and with
+GameCube rumble on that can be a GameCube controller, the one whose D-pad
+moved it (never one that only lies plugged in; the pointer's focus pulses
+the pointing remote alone). HBC keeps the setting in its settings.xml, as
+Sideways remote.
 
 While open, the overlay borrows three framebuffers, about 1.8 MB at 640x480
 (none with `hbc_agent_home_fb()`).

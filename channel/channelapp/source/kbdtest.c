@@ -28,11 +28,13 @@
 // Its Eng button opens the dictionary dialog.
 //
 // What the Wii look reports for sounds and rumble (kbdui_feedback_next) is
-// counted in the status ("feedback", by kind, and "rumbles"): the pointer
-// bringing the focus to a button gives HBC's rumble pulse, as the Wii Menu's
-// does, when the console's rumble setting allows it ("rumble") and a motor
-// started ("rumbles" counts only those); a D-pad focus gives none. HBC plays
-// no sounds.
+// counted in the status ("feedback", by kind): the focus coming to a button
+// gives HBC's rumble pulse, as the Wii Menu's pointer does, when the
+// console's rumble setting allows it ("rumble"; "rumble_asks" counts these),
+// on the controller that moved it, when a motor started ("rumbles" counts
+// only those): the pointing remote, or the one whose D-pad did it. A press
+// from the PC moves no controller, so it asks for a pulse and starts none.
+// HBC plays no sounds.
 //
 // The keyboard's hosting (the files, the drawing, the input, the feedback) is
 // kbdhost.c's, shared with the keyboard playground (kbdplay.c).
@@ -158,8 +160,8 @@ static int status_wii_json(char *buf, int size) {
 		n += snprintf(buf + n, size - n, "%s\"%s\":%u", i ? "," : "", kbdui_feedback_name((kbdui_fb_kind) i),
 					  kt->h.fb_count[i]);
 	if (n < size)
-		n += snprintf(buf + n, size - n, "},\"rumbles\":%u,\"rumble\":%s", kt->h.rumbles,
-					  view_rumble_enabled() ? "true" : "false");
+		n += snprintf(buf + n, size - n, "},\"rumble_asks\":%u,\"rumbles\":%u,\"rumble\":%s", kt->h.rumble_asks,
+					  kt->h.rumbles, view_rumble_enabled() ? "true" : "false");
 	return n < size ? n : size - 1;
 }
 

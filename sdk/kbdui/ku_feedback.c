@@ -46,11 +46,10 @@ const char *kbdui_feedback_name(kbdui_fb_kind k) {
 
 /* The Menu rumbles when the pointer comes onto a button; it has no D-pad
  * focus. kbdui's D-pad focus (its own controls, a dialog, the symbols window)
- * keeps the sound and, by kbdui's choice, gives no rumble: the step is felt in
- * the thumb already, and a pad without a pointer (a GameCube pad, a Classic
- * Controller with the remote held flat) often has no motor to pulse. */
+ * rumbles the same, by our rule, not the Menu's: the app pulses the controller
+ * that moved the focus (FOCUS's arg says the pointer or the D-pad). */
 int kbdui_feedback_rumbles(const kbdui_feedback *fb) {
-	return fb->kind == KBDUI_FB_FOCUS && fb->arg == 1;
+	return fb->kind == KBDUI_FB_FOCUS;
 }
 
 /* ---- The queue ---- */

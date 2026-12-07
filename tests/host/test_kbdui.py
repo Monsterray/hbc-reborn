@@ -1243,21 +1243,22 @@ class KbduiTest(unittest.TestCase):
         s = self.run_kbd(self.small, f"start:{TYPES['big']}:2:a%E2%86%92", "wait:20", "a")
         self.assertEqual((s[-1]["text"], s[-1]["cursor"]), ("a→", 4))
 
-    def test_feedback_rumbles_only_for_the_pointer(self):
-        """kbdui_feedback_rumbles: the pointer bringing the focus to a button rumbles (the Wii Menu's point-in); a
-        D-pad focus (kbdui's controls, a dialog) has FOCUS 0 and no rumble, kbdui's choice. With no pointer at all (a
-        GameCube pad, a Classic Controller) the D-pad still moves the focus and A types, and nothing rumbles."""
+    def test_feedback_rumbles_for_every_focus(self):
+        """kbdui_feedback_rumbles (0.13.0): the focus coming to a button rumbles, by the pointer (the Wii Menu's
+        point-in, FOCUS 1) and by the D-pad (FOCUS 0: kbdui's controls, a dialog; our rule, as the Menu has no D-pad
+        focus), so the app pulses the controller that moved it. With no pointer at all (a GameCube pad, a Classic
+        Controller) the D-pad moves the focus, each step rumbles, and A types with no rumble."""
         got = self.lines(self.small, "rumbles", f"start:{TYPES['normal']}", "wait:20", "rumbles", SMALL_W, "rumbles",
                          "r", "rumbles", "a", "rumbles")
-        self.assertEqual(got, ["0", "1", "0", "0"])
+        self.assertEqual(got, ["0", "1", "1", "0"])
         tokens = [f"start:{TYPES['normal']}", "wait:20", "fb", "r", "d", "l", "a", "fb", "rumbles"]
         self.assertEqual(self.fb(*tokens)[1:], [["focus:0", "focus:0", "focus:0", "type:0"]])
-        self.assertEqual(self.lines(self.small, "rumbles", *tokens), ["0"])
+        self.assertEqual(self.lines(self.small, "rumbles", *tokens), ["3"])
         self.assertNotEqual(self.run_kbd(self.small, *tokens)[-1]["text"], "")
         eng = f"p:{ENG_XY[0]}:{ENG_XY[1]}"
         got = self.lines(self.small, "rumbles", f"dicts:0:{0b011}:-1", f"start:{TYPES['normal']}", "wait:20", eng,
                          "a", "wait:20", "rumbles", "r", "rumbles")
-        self.assertEqual(got, ["1", "0"], "the pointer onto Eng rumbles, the dialog's D-pad does not")
+        self.assertEqual(got, ["1", "1"], "the pointer onto Eng rumbles, and so does the dialog's D-pad")
 
     def test_feedback_caret_under_the_menus_controls(self):
         """Under the Wii Menu's controls the D-pad's caret moves are CARET, and CARET_EDGE where it cannot move (the

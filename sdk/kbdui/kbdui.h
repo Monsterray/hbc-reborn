@@ -36,7 +36,7 @@
 extern "C" {
 #endif
 
-#define KBDUI_VERSION "0.12.0"
+#define KBDUI_VERSION "0.13.0"
 
 /* The layouts' plane (fs_VK_*.brlyt's lyt1 size): 608 x 456 units, origin in
  * the middle, y down. The Wii Menu stretches it over the whole picture, 4:3
@@ -517,10 +517,11 @@ typedef struct {
 int kbdui_feedback_next(kbdui *ui, kbdui_feedback *out);
 /* The kind's name for status reports and logs ("type"), "" for an unknown one. */
 const char *kbdui_feedback_name(kbdui_fb_kind k);
-/* 1 when the Wii Menu rumbles the Wii Remote for this event: the pointer
- * bringing the focus to a button (FOCUS with arg 1; Manager::doRumble, on
- * SE_SELECT), and nothing else. A D-pad focus (arg 0) does not rumble:
- * kbdui's choice, as the Menu has no D-pad focus. */
+/* 1 when the app should rumble for this event: the focus coming to a button
+ * (FOCUS), and nothing else. The Wii Menu rumbles for the pointer's (arg 1;
+ * Manager::doRumble, on SE_SELECT); it has no D-pad focus, so the D-pad's
+ * (arg 0) rumbling too is our rule, not the Menu's. Pulse the controller that
+ * moved the focus: the pointing remote, or the one whose D-pad did it. */
 int kbdui_feedback_rumbles(const kbdui_feedback *fb);
 
 /* Draws the keyboard (ku_gx.c, libogc): lg_begin(v), then its layouts. v's

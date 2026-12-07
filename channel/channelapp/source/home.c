@@ -211,9 +211,9 @@ void home_init(void) {
 	// Controller settings > Sideways remote turns the app list's D-pad too
 	// (controls.c); HBC keeps it in settings.xml (main.c, save()).
 	cfg.sideways_remotes = settings.sideways_remotes;
-	// Controller settings > GameCube rumble: HBC's pulse also rumbles the
-	// GameCube controller last used (controls_rumble); off by default, kept
-	// in settings.xml like Sideways remote.
+	// Controller settings > GameCube rumble: HBC's pulse also rumbles a
+	// GameCube controller whose D-pad moved the focus (controls_rumble); off
+	// by default, kept in settings.xml like Sideways remote.
 	cfg.gc_rumble_setting = true;
 	cfg.gc_rumble = settings.gc_rumble;
 	// "Exit to The Homebrew Channel" from inside HBC would only restart it.
@@ -278,10 +278,10 @@ home_action home_show(void) {
 	else
 		snprintf(network_text, sizeof(network_text), "Not initialized");
 
-	// HBC buzzes the remote when the pointer enters a button and stops it a
+	// HBC buzzes a controller when the focus comes to a button and stops it a
 	// few frames later from its own loop, which the overlay pauses: stop it
 	// now, or it would buzz until the overlay closed.
-	controls_rumble(0);
+	controls_rumble(CONTROLS_RUMBLE_STOP);
 
 	// Runs its own frame loop until the user closes it (B at the top, or
 	// HOME), calling pick() or exit_choice() on the way out.

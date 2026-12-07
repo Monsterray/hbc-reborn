@@ -90,7 +90,6 @@ static const ku_control dialog_table[] = {
 	{ KBDUI_IN_RIGHT, KU_ON_DOWN, KU_CMD_FOCUS_RIGHT },
 	{ KBDUI_IN_B, KU_ON_DOWN, KU_CMD_CANCEL },
 	{ KBDUI_IN_A, KU_ON_DOWN, KU_CMD_PRESS },
-	{ KBDUI_IN_A, KU_ON_HELD, KU_CMD_KEY_REPEAT },
 	{ 0, 0, 0 },
 };
 

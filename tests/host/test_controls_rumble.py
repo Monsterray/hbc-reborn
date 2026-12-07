@@ -1,11 +1,15 @@
 """Build HBC's controls.c on the host against stub libogc headers
-(tests/host/controls_host) and check its rumble pulse: controls_rumble
-starts the pointing remote's motor unless HOME > Controller settings turned
-that remote's rumble off, and with Controller settings > GameCube rumble on
-the motor of the GameCube controller that last pressed a button (never a
-WaveBird's, never one unplugged); 0 stops both, once, and controls_deinit
-stops a running one. It returns whether a motor started, which view_rumble
-and the keyboard status's "rumbles" count (issue 32)."""
+(tests/host/controls_host) and check its rumble pulse, which goes to the
+controller that moved the focus (Monty's Q30, "mover rumbles"): for the
+pointer's focus the pointing remote's motor, never a GameCube pad's; for the
+D-pad's the remote whose D-pad (or Classic Controller's) is down or held,
+and with HOME > Controller settings > GameCube rumble on the GameCube
+controller whose D-pad is (never a WaveBird's, one unplugged, one that only
+pressed A or lies plugged in). A remote whose rumble Controller settings
+turned off is never started; the PC's presses rumble nothing. STOP stops
+what started, once, and controls_deinit stops a running one. It returns
+whether a motor started, which view_rumble and the keyboard status's
+"rumbles" count (issue 32)."""
 
 import os
 import pathlib
@@ -39,28 +43,46 @@ class ControlsRumbleTest(unittest.TestCase):
         return started == "1", calls
 
     def test_no_motor_no_pulse(self):
-        """Nothing to rumble: no remote pointing, no GameCube pad used. No call, and no pulse counted."""
+        """Nothing to rumble: no remote pointing, no D-pad down. No call, and no pulse counted."""
         self.assertEqual(self.case("nothing"), (False, []))
+        self.assertEqual(self.case("nothing-dpad"), (False, []))
 
     def test_pointing_remote(self):
         self.assertEqual(self.case("remote"), (True, ["W1:1"]))
         self.assertEqual(self.case("remote-stop"), (False, ["W1:0"]))
 
     def test_remote_rumble_off_in_home(self):
-        """Rumble, all or WiiMote > Rumble off: the agent would stop the motor, so none is started or counted."""
+        """Rumble, all or WiiMote > Rumble off: the agent would stop the motor, so none is started or counted, for
+        the pointer's focus and the D-pad's."""
         self.assertEqual(self.case("remote-rumble-off"), (False, []))
+        self.assertEqual(self.case("dpad-remote-rumble-off"), (False, []))
+
+    def test_pointer_focus_never_rumbles_a_gamecube_pad(self):
+        """The pointer moved the focus: only its remote, though GameCube rumble is on and a pad's D-pad is down."""
+        self.assertEqual(self.case("pointer-not-gc"), (True, ["W0:1"]))
+
+    def test_dpad_remote(self):
+        """The D-pad moved the focus: the remote whose D-pad is down, pointing or not, and a Classic Controller's
+        D-pad the remote it is plugged into; a remote that pressed only A moved nothing."""
+        self.assertEqual(self.case("dpad-remote"), (True, ["W2:1"]))
+        self.assertEqual(self.case("dpad-remote-stop"), (False, ["W2:0"]))
+        self.assertEqual(self.case("dpad-pointing-remote"), (True, ["W0:1"]))
+        self.assertEqual(self.case("dpad-classic"), (True, ["W3:1"]))
+        self.assertEqual(self.case("dpad-remote-a"), (False, []))
 
     def test_gamecube_off_by_default(self):
-        """GameCube rumble off (the default): a GameCube pad in use is left alone, as before the setting."""
+        """GameCube rumble off (the default): a GameCube pad's D-pad moves the focus with no pulse."""
         self.assertEqual(self.case("gc-setting-off"), (False, []))
 
-    def test_gamecube_pad_in_use(self):
-        """On: the pad that pressed a button rumbles, the stop is sent once (a hard stop), and only to it."""
-        self.assertEqual(self.case("gc-never-pressed"), (False, []))
+    def test_gamecube_pad_that_moved_the_focus(self):
+        """On: the pad whose D-pad is down rumbles, the stop is sent once (a hard stop), and only to it; once the
+        D-pad is let go no pad is the mover, and a pad that pressed A or only lies plugged in never buzzes."""
         self.assertEqual(self.case("gc"), (True, ["G2:1"]))
         self.assertEqual(self.case("gc-stop"), (False, ["G2:2"]))
         self.assertEqual(self.case("gc-stop-again"), (False, []))
-        self.assertEqual(self.case("gc-last-used"), (True, ["G3:1"]))
+        self.assertEqual(self.case("gc-let-go"), (False, []))
+        self.assertEqual(self.case("gc-a-only"), (False, []))
+        self.assertEqual(self.case("gc-mover-only"), (True, ["G3:1"]))
 
     def test_gamecube_without_a_motor(self):
         """A WaveBird has no motor, and an unplugged pad none either: no call, no pulse counted."""
@@ -68,8 +90,13 @@ class ControlsRumbleTest(unittest.TestCase):
         self.assertEqual(self.case("gc-unplugged"), (False, []))
 
     def test_remote_and_gamecube_together(self):
+        """Both D-pads down in one frame: both moved it."""
         self.assertEqual(self.case("both"), (True, ["W0:1", "G2:1"]))
         self.assertEqual(self.case("both-stop"), (False, ["W0:0", "G2:2"]))
+
+    def test_pc_press_rumbles_nothing(self):
+        """A press from the PC (hbc.py buttons) moves no controller: nothing in the user's hands rumbles."""
+        self.assertEqual(self.case("pc-press"), (False, []))
 
     def test_deinit_stops_the_motor(self):
         """Leaving HBC (an app, the System Menu, a shutdown) mid-pulse leaves no motor running."""

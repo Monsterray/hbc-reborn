@@ -304,12 +304,15 @@ bool browser_set_focus(u32 bd, u32 bh) {
 				(unsigned) (top_offset + local) < entry_count) {
 			int target = browser_edge_step(top_offset + local, entry_count,
 					columns_current, ROWS, key);
-			if (target < top_offset)
-				browser_gen_view(BA_PREV, entries[target]);
-			else if (target >= top_offset + columns_current * ROWS)
-				browser_gen_view(BA_NEXT, entries[target]);
-			else
+			s8 was = v_browser->focus;
+
+			if (target < top_offset || target >= top_offset + columns_current * ROWS) {
+				browser_gen_view(target < top_offset ? BA_PREV : BA_NEXT, entries[target]);
+				was = -1;   // another page: the focus is on another app
+			} else {
 				view_set_focus(v_browser, base + target - top_offset);
+			}
+			view_dpad_focused(v_browser, was);
 			return true;
 		}
 	}

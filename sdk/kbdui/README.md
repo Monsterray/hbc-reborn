@@ -137,7 +137,8 @@ static void play_feedback(kbdui *ui) {
 	while (kbdui_feedback_next(ui, &fb)) {
 		play(my_sounds[fb.kind]);       // fb.arg says more: the way a scroll went, prediction on or off
 		if (kbdui_feedback_rumbles(&fb) && console_rumble_on && !my_pulse_running)
-			my_pulse();                 // the Menu's: 58 ms on, at most one per 300 ms
+			my_pulse(fb.arg);           // the Menu's: 58 ms on, at most one per 300 ms, on the
+			                            // pointing remote (arg 1) or the D-pad's controller (0)
 	}
 }
 ```
@@ -166,7 +167,7 @@ repeat calls the same `onKey` as a press.
 | Kind (`KBDUI_FB_*`) | arg | When | The Wii Menu's SE (id): its sound (`WIPL_SE_*`) |
 |---|---|---|---|
 | OPEN | 0 | `kbdui_start` | `Manager::start` plays `SK_OPEN` |
-| FOCUS | 1 by the pointer, 0 by the D-pad | the focus moves to a button | `SE_SELECT` (4): `CHAR_FOCUS`, and the rumble for the pointer only (the D-pad's: below) |
+| FOCUS | 1 by the pointer, 0 by the D-pad | the focus moves to a button | `SE_SELECT` (4): `CHAR_FOCUS`, and the rumble (the D-pad's is ours: below) |
 | TYPE | 0 | a key that types: the text took a character (a symbol key's too), a space, a line feed, or a phone key's next letter; or it did not, and REFUSED follows | `SE_CHAR_INPUT` (10): `CHAR_INPUT` |
 | DELETE | 0 | a backspace deleted | `SE_CHAR_DELETE` (7): `CHAR_DELETE` |
 | REFUSED | `KBDUI_REFUSED_DELETE` (0) | a backspace with nothing before the caret | `SE_CHAR_DELETE_ERROR` (8): `CHAR_DELETE_ERROR` |
@@ -192,22 +193,28 @@ targeting event that is not the keyboard's), through `Manager::doRumble` and
 `controller::Base::rumble`: only when the console's rumble setting is on
 (`WPADIsMotorEnabled`) and no pulse runs, the motor on for 7/120 s (58 ms),
 then off until 0.3 s have passed, so one pulse per 300 ms at most; A pressed
-during a pulse stops it. `kbdui_feedback_rumbles` is true for FOCUS by the
-pointer (arg 1) only; the setting and the pacing are the app's. HBC's
-keyboard test gives HBC's own pointer pulse (`view_rumble`: 3 frames on, 12
-resting) and counts the events in its status.
+during a pulse stops it. `kbdui_feedback_rumbles` is true for every FOCUS,
+the pointer's (arg 1) and the D-pad's (arg 0); the setting, the pacing and
+which controller to pulse are the app's. HBC's keyboard test gives HBC's own
+pulse (`view_rumble`: 3 frames on, 12 resting) and counts the events in its
+status.
 
-**The D-pad's focus is kbdui's choice, not the Menu's.** The Menu's keyboard
-has no D-pad focus: only the pointer moves it (`GUIManager::update` is the
-only source of its point-in), so there is no Menu sound or rumble to copy.
-kbdui moves the focus with the D-pad under its own controls, in a dialog and
-in the symbols window, which is the only way to reach a button with a
-GameCube pad or a Classic Controller (no pointer). Each step is FOCUS with
-arg 0: an app plays the focus sound (SE 4) so the user hears where they are,
-and `kbdui_feedback_rumbles` says no rumble, since the step is felt in the
-thumb already, a run of quick presses would pulse once each, and most pads
-without a pointer cannot rumble (HBC pulses only a remote pointing at the
-screen).
+**The D-pad's focus is kbdui's choice, not the Menu's, and so is its
+rumble.** The Menu's keyboard has no D-pad focus: only the pointer moves it
+(`GUIManager::update` is the only source of its point-in), so there is no
+Menu sound or rumble to copy. kbdui moves the focus with the D-pad under its
+own controls, in a dialog and in the symbols window, which is the only way
+to reach a button with a GameCube pad or a Classic Controller (no pointer).
+Each step is FOCUS with arg 0: an app plays the focus sound (SE 4) so the
+user hears where they are, and `kbdui_feedback_rumbles` says rumble, as for
+the pointer (our rule, Monty's decision: the controller that moved the focus
+rumbles). kbdui does not know which controller that was; the app does. HBC
+pulses the remote pointing at the screen for the pointer's FOCUS, and for
+the D-pad's the controller whose D-pad is down or held that frame: the Wii
+Remote (a Classic Controller's D-pad pulses the remote it is plugged into),
+or a GameCube controller when HOME > Controller settings > GameCube rumble is
+on. A pad that did not move the focus never buzzes; the USB keyboard's
+arrows and a press from the PC move no controller and pulse nothing.
 
 The table comes from the 4.3U Wii Menu's code: each part's call to its
 observer (`onSE`, the observer's vtable slot 0x14), and the observer's
@@ -869,8 +876,9 @@ checked on a Wii with `tests/wii/wii_kbdtest.py`.
       0x81431414), its symbol keys TYPE (SE 10); every phone tab press is
       MODE (SE 13), the lit tab's too, and kbdui's + the same (the Menu's SE
       20/21 belong to `B_smlCptChngeBT`, a key the US/EU pad does not show);
-      a D-pad focus no longer rumbles (kbdui's choice, Feedback). Under the
-      Menu's controls - deletes with the symbols window open (#31).
+      a D-pad focus no longer rumbles (kbdui's choice, Feedback; reversed in
+      0.13.0). Under the Menu's controls - deletes with the symbols window
+      open (#31).
 - [x] The Menu's text at the limit (kbdui 0.12.0, Monty's decision: an
       option, the Menu's rule by default): a key typed into a full field
       goes in and the text's end is cut back to the limit
@@ -879,6 +887,10 @@ checked on a Wii with `tests/wii/wii_kbdtest.py`.
       left 5, `z`: "dolphzinab"); `refuse_past_limit` keeps kbdui's old rule
       (the key refused whole). One place: sdk/kbd's `kbd_text_replace`. Host
       tests only; not tried on a Wii yet.
+- [x] The D-pad's focus rumbles too (kbdui 0.13.0, Monty's decision: the
+      controller that moved the focus rumbles): `kbdui_feedback_rumbles` is
+      true for every FOCUS, and the app picks the controller (Feedback). A
+      dialog's table lost its unused A-held key repeat.
 - [ ] The row limit's cut (4.3U 0x81426f10-0x81426fd4: `isOverRowLimit`,
       then the text cut there, SE 8 for any command): kbdui refuses Enter on
       the last row under both rules and counts rows by line feeds only, as

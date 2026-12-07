@@ -37,21 +37,26 @@ void view_free (view *v);
 
 void view_plot (view *v, u32 alpha, u32 *down, u32 *held, u32 *up);
 bool view_back (const view *v, u32 up);
-// One short pulse, as the pointer coming to a button gives (the next
-// view_plot calls end it), on the pointing remote and, with HOME's GameCube
-// rumble on, the GameCube controller last used: true when a motor started;
+// One short pulse when the focus comes to a button (the next view_plot calls
+// end it), on the controller that moved it: the pointing remote (by_pointer),
+// else the one whose D-pad did (controls_rumble). True when a motor started;
 // false while the last one runs or rests, when the console's rumble setting
 // is off, or when no motor could start.
-bool view_rumble (void);
+bool view_rumble (bool by_pointer);
 // The console's rumble setting (SYSCONF's motor mode) as read at the start.
 bool view_rumble_enabled (void);
 void view_fade (view *v, s16 z, u32 c1, u32 c2, u32 c3, u32 c4, u8 steps,
 				s8 modifier);
 
 void view_set_focus (view *v, s8 new_focus);
+// The D-pad moves the focus (the pulse is the D-pad's, view_dpad_focused).
 u8 view_set_focus_prev (view *v);
 u8 view_set_focus_next (view *v);
 u8 view_move_focus(view *v, s8 mod);
+// The D-pad moved v's focus from was (-1: from another page): the pulse on
+// the controller whose D-pad did it, when the focus came to another button
+// that rumbles, as the pointer coming to it gives (view_rumble).
+void view_dpad_focused (const view *v, s8 was);
 
 void view_enable_cursor (bool enable);
 s8 view_widget_at_xy (const view *v, s32 x, s32 y);

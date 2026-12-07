@@ -30,12 +30,22 @@ void controls_deinit (void);
 
 void controls_scan (u32 *down, u32 *held, u32 *up);
 bool controls_ir (s32 *x, s32 *y, f32 *roll);
-// 1 starts HBC's pulse: the remote pointing at the screen (unless HOME >
-// Controller settings turned its rumble off) and, with Controller settings >
-// GameCube rumble on, the GameCube controller that last pressed a button
-// (not a WaveBird, which has no motor). 0 stops both. True when a motor
+// HBC's pulse goes to the controller that moved the focus, and only to it.
+typedef enum {
+	CONTROLS_RUMBLE_STOP,      // stops the motors it started
+	CONTROLS_RUMBLE_POINTER,   // the remote pointing at the screen
+	// The controller whose D-pad is down or held in the last controls_scan: a
+	// Wii Remote (its D-pad, or a Classic Controller's on it) and, with HOME >
+	// Controller settings > GameCube rumble on, a GameCube controller (not a
+	// WaveBird, which has no motor). The USB keyboard and the PC's presses
+	// have none.
+	CONTROLS_RUMBLE_DPAD
+} controls_rumble_to;
+
+// Starts HBC's pulse on that controller, a remote only unless HOME >
+// Controller settings turned its rumble off; or stops it. True when a motor
 // started.
-bool controls_rumble(int rumble);
+bool controls_rumble(controls_rumble_to to);
 s32 controls_sticky(void);
 void controls_set_ir_threshold(int on);
 

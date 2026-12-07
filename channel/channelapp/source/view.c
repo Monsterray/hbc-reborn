@@ -452,7 +452,7 @@ void view_plot (view *v, u32 alpha, u32 *down, u32 *held, u32 *up) {
 				v->cursor = w;
 
 				if ((c != w) && (ct != CUR_DRAG) && (v->widgets[w].flags & WF_RUMBLE))
-					view_rumble();
+					view_rumble(true);
 			}
 
 			if ((v->widgets[w].flags & FOCUS_FLAGS) == FOCUS_FLAGS)
@@ -532,20 +532,21 @@ void view_plot (view *v, u32 alpha, u32 *down, u32 *held, u32 *up) {
 		rumble_timeout--;
 
 	if (rumble_timeout < 1)
-		controls_rumble(0);
+		controls_rumble(CONTROLS_RUMBLE_STOP);
 }
 
-// The pulse a pointer coming to a button gives: the motor on for RUMBLE_TIME
+// The pulse the focus coming to a button gives: the motor on for RUMBLE_TIME
 // frames, then none for RUMBLE_DELAY more (view_plot turns it off and counts
 // them down). Not while the last one runs or rests, nor when the console's
-// rumble setting is off. True when a motor started (controls_rumble: a
-// remote, or a GameCube controller with HOME's GameCube rumble on); with none
-// to start nothing is counted and no rest follows.
-bool view_rumble (void) {
+// rumble setting is off. True when a motor started (controls_rumble: the
+// remote that moved the focus, or the GameCube controller with HOME's
+// GameCube rumble on); with none to start nothing is counted and no rest
+// follows.
+bool view_rumble (bool by_pointer) {
 	if (!rumble_enabled || (rumble_timeout != -RUMBLE_DELAY))
 		return false;
 
-	if (!controls_rumble(1))
+	if (!controls_rumble(by_pointer ? CONTROLS_RUMBLE_POINTER : CONTROLS_RUMBLE_DPAD))
 		return false;
 	rumble_timeout = RUMBLE_TIME;
 	return true;
@@ -588,8 +589,14 @@ void view_set_focus (view *v, s8 new_focus) {
 		v->widgets[v->focus].flags |= WF_FOCUSED;
 }
 
+void view_dpad_focused (const view *v, s8 was) {
+	if (v->focus >= 0 && v->focus != was && (v->widgets[v->focus].flags & WF_RUMBLE))
+		view_rumble(false);
+}
+
 u8 view_set_focus_prev (view *v) {
 	s16 i;
+	s8 was = v->focus;
 
 	if (v->focus < 1)
 		return v->focus;
@@ -601,11 +608,13 @@ u8 view_set_focus_prev (view *v) {
 			break;
 		}
 
+	view_dpad_focused (v, was);
 	return v->focus;
 }
 
 u8 view_set_focus_next (view *v) {
 	u8 i;
+	s8 was = v->focus;
 
 	if (v->focus == v->widget_count - 1)
 		return v->focus;
@@ -617,10 +626,13 @@ u8 view_set_focus_next (view *v) {
 			break;
 		}
 
+	view_dpad_focused (v, was);
 	return v->focus;
 }
 
 u8 view_move_focus(view *v, s8 mod) {
+	s8 was = v->focus;
+
 	if (v->focus + mod < 1)
 		return v->focus;
 
@@ -630,6 +642,7 @@ u8 view_move_focus(view *v, s8 mod) {
 	if ((v->widgets[v->focus + mod].flags & FOCUS_FLAGS) == FOCUS_FLAGS)
 		view_set_focus (v, v->focus + mod);
 
+	view_dpad_focused (v, was);
 	return v->focus;
 }
 

@@ -18,14 +18,19 @@
 static s32 pointer_owner = -1;
 WPADData *wpads[WPAD_MAX_WIIMOTES];
 
-static int rumbling = 0;
-
-// GameCube controllers for HBC's pulse (controls_rumble): the ports PAD_ScanPads
-// last found, the one that last pressed a button (-1: none yet), and the one
-// whose motor runs (-1: none).
-static u32 gc_connected;
-static s32 gc_owner = -1;
+// HBC's pulse (controls_rumble): the remote and the GameCube port whose motor
+// runs (-1: none), and the GameCube ports PAD_ScanPads last found.
+static s32 remote_rumbling = -1;
 static s32 gc_rumbling = -1;
+static u32 gc_connected;
+
+// The controllers whose D-pad is down or held in the last controls_scan: the
+// ones that move the focus with it (CONTROLS_RUMBLE_DPAD). A Wii Remote, by
+// its own D-pad or that of a Classic Controller plugged into it, and a
+// GameCube port; -1 for none. The USB keyboard's arrows and the PC's presses
+// are no controller's.
+static s32 dpad_remote = -1;
+static s32 dpad_gc = -1;
 
 #define QUEUED_MAX 64
 static u32 queued[QUEUED_MAX];
@@ -62,7 +67,7 @@ void controls_init (void) {
 
 void controls_deinit (void) {
 	// No motor left running into the app, the System Menu or the shutdown.
-	controls_rumble (0);
+	controls_rumble (CONTROLS_RUMBLE_STOP);
 	keyboard_shutdown ();
 	if(!usbstart_remotes_off ())	// never started: its BTE shutdown asks USB
 		WPAD_Shutdown ();
@@ -135,22 +140,35 @@ static u32 wpad_button_transform(int chan, u32 btns) {
 	return (btns&0xffff) << 16;
 }
 
+// Remote chan's buttons into the frame's; the D-pad's remote if its D-pad
+// (or its Classic Controller's) is down or held.
+static void wpad_merge(int chan, u32 *bd, u32 *bh, u32 *bu) {
+	u32 d = wpad_button_transform(chan, wpads[chan]->btns_d);
+	u32 h = wpad_button_transform(chan, wpads[chan]->btns_h);
+
+	*bd |= d;
+	*bh |= h;
+	*bu |= wpad_button_transform(chan, wpads[chan]->btns_u);
+	if (((d | h) & PADS_DPAD & 0xffff0000) && dpad_remote < 0)
+		dpad_remote = chan;
+}
+
 void controls_scan (u32 *down, u32 *held, u32 *up) {
 	u32 bd, bh, bu;
 	int i;
-	s32 last_owner;
 
 	gc_connected = PAD_ScanPads ();
+	dpad_remote = dpad_gc = -1;
 
 	// Every GameCube port, as the HOME overlay reads them.
 	bd = bh = bu = 0;
 	for(i=0;i<PAD_CHANMAX;i++) {
-		u32 d = PAD_ButtonsDown (i);
+		u32 d = PAD_ButtonsDown (i), h = PAD_ButtonsHeld (i);
 
-		if (d)
-			gc_owner = i;
+		if (((d | h) & PADS_DPAD & 0xffff) && dpad_gc < 0)
+			dpad_gc = i;
 		bd |= d;
-		bh |= PAD_ButtonsHeld (i);
+		bh |= h;
 		bu |= PAD_ButtonsUp (i);
 	}
 
@@ -163,8 +181,6 @@ void controls_scan (u32 *down, u32 *held, u32 *up) {
 			wpads[i] = NULL;
 		}
 	hbc_agent_remotes_scanned();
-
-	last_owner = pointer_owner;
 
 	// kill pointer owner if it stops pointing
 	if((pointer_owner >= 0) && (!wpads[pointer_owner] || !wpads[pointer_owner]->ir.valid)) {
@@ -183,17 +199,12 @@ void controls_scan (u32 *down, u32 *held, u32 *up) {
 
 	// pointer owner owns buttons
 	if(pointer_owner >= 0) {
-		bd |= wpad_button_transform(pointer_owner, wpads[pointer_owner]->btns_d);
-		bh |= wpad_button_transform(pointer_owner, wpads[pointer_owner]->btns_h);
-		bu |= wpad_button_transform(pointer_owner, wpads[pointer_owner]->btns_u);
+		wpad_merge(pointer_owner, &bd, &bh, &bu);
 	} else {
 	// otherwise just mix all buttons together
 		for(i=0;i<WPAD_MAX_WIIMOTES;i++) {
-			if(wpads[i]) {
-				bd |= wpad_button_transform(i, wpads[i]->btns_d);
-				bh |= wpad_button_transform(i, wpads[i]->btns_h);
-				bu |= wpad_button_transform(i, wpads[i]->btns_u);
-			}
+			if(wpads[i])
+				wpad_merge(i, &bd, &bh, &bu);
 		}
 	}
 
@@ -218,14 +229,6 @@ void controls_scan (u32 *down, u32 *held, u32 *up) {
 		bd |= queued_up;
 		bh |= queued_up;
 		++queued_tail;
-	}
-
-	if(last_owner >= 0 && last_owner != pointer_owner && rumbling) {
-		WPAD_Rumble (last_owner, 0);
-		if(pointer_owner >= 0 && hbc_agent_remote_rumble(pointer_owner))
-			WPAD_Rumble(pointer_owner, 1);
-		else
-			rumbling = 0;
 	}
 
 	if (down)
@@ -281,33 +284,50 @@ static void gc_motor_stop(void) {
 	}
 }
 
-bool controls_rumble(int rumble) {
+static void remote_motor_stop(void) {
+	if (remote_rumbling >= 0) {
+		WPAD_Rumble(remote_rumbling, 0);
+		remote_rumbling = -1;
+	}
+}
+
+bool controls_rumble(controls_rumble_to to) {
+	s32 remote = -1, gc = -1;
 	bool started = false;
 
-	if (!rumble) {
-		if(pointer_owner >= 0)
-			WPAD_Rumble(pointer_owner, 0);
-		rumbling = 0;
+	if (to == CONTROLS_RUMBLE_STOP) {
+		remote_motor_stop();
 		gc_motor_stop();
 		return false;
 	}
 
-	// The remote pointing at the screen, unless HOME > Controller settings
-	// turned its rumble off (the agent would stop the motor at once).
-	if (pointer_owner >= 0 && hbc_agent_remote_rumble(pointer_owner) &&
-		WPAD_Rumble(pointer_owner, 1) == WPAD_ERR_NONE) {
-		rumbling = 1;
-		started = true;
+	// The controller that moved the focus, and only it: not every remote
+	// connected nor every GameCube pad plugged in (a second player's, or one
+	// lying on the floor).
+	if (to == CONTROLS_RUMBLE_POINTER) {
+		remote = pointer_owner;
+	} else {
+		remote = dpad_remote;
+		gc = dpad_gc;
 	}
 
-	// The GameCube controller last used, with Controller settings >
-	// GameCube rumble on: the one in the user's hands, not every one plugged
-	// in (a second player's, or one lying on the floor).
-	if (hbc_agent_gc_rumble() && gc_motor(gc_owner)) {
-		if (gc_rumbling != gc_owner)
+	// A remote, unless HOME > Controller settings turned its rumble off (the
+	// agent would stop the motor at once).
+	if (remote >= 0 && hbc_agent_remote_rumble(remote)) {
+		if (remote_rumbling != remote)
+			remote_motor_stop();
+		if (WPAD_Rumble(remote, 1) == WPAD_ERR_NONE) {
+			remote_rumbling = remote;
+			started = true;
+		}
+	}
+
+	// A GameCube controller, with Controller settings > GameCube rumble on.
+	if (gc >= 0 && hbc_agent_gc_rumble() && gc_motor(gc)) {
+		if (gc_rumbling != gc)
 			gc_motor_stop();
-		PAD_ControlMotor(gc_owner, PAD_MOTOR_RUMBLE);
-		gc_rumbling = gc_owner;
+		PAD_ControlMotor(gc, PAD_MOTOR_RUMBLE);
+		gc_rumbling = gc;
 		started = true;
 	}
 

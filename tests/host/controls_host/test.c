@@ -1,5 +1,6 @@
 // Host test for HBC's rumble pulse (channel/channelapp/source/controls.c):
-// which motors controls_rumble starts and stops, and whether it says one
+// which motors controls_rumble starts and stops for the pointer's focus and
+// the D-pad's (the controller that moved it), and whether it says one
 // started (view_rumble's count, issue 32). Runs fixed cases and prints one
 // "case: started=N calls=..." line each for tests/host/test_controls_rumble.py;
 // calls are W<remote>:<on> for WPAD_Rumble and G<port>:<cmd> for
@@ -86,8 +87,7 @@ static void reset(void) {
 	memset(pad_type, 0, sizeof(pad_type));
 	gc_setting = false;
 	pads_connected = 0;
-	pointer_owner = gc_owner = gc_rumbling = -1;
-	rumbling = 0;
+	pointer_owner = remote_rumbling = gc_rumbling = -1;
 	controls_scan(NULL, NULL, NULL);
 }
 
@@ -101,97 +101,167 @@ static void gc_pad(int chan, u32 type) {
 	pad_type[chan] = type;
 }
 
-// One frame of input, with A pressed on the GameCube ports in mask.
-static void scan(u32 press) {
+// One frame of input: gc_btn down (and held) on the GameCube ports in
+// gc_mask, remote_btn (btns_d and btns_h) on the remotes in remote_mask.
+static void scan_with(u32 gc_mask, u16 gc_btn, u32 remote_mask, u32 remote_btn) {
 	int i;
 
 	for (i = 0; i < PAD_CHANMAX; ++i)
-		pads_down[i] = (press & (1u << i)) ? PAD_BUTTON_A : 0;
+		pads_down[i] = (gc_mask & (1u << i)) ? gc_btn : 0;
+	for (i = 0; i < WPAD_MAX_WIIMOTES; ++i)
+		wd[i].btns_d = wd[i].btns_h = (remote_mask & (1u << i)) ? remote_btn : 0;
 	controls_scan(NULL, NULL, NULL);
 	for (i = 0; i < PAD_CHANMAX; ++i)
 		pads_down[i] = 0;
+	for (i = 0; i < WPAD_MAX_WIIMOTES; ++i)
+		wd[i].btns_d = wd[i].btns_h = 0;
 }
 
-static void rumble(const char *name, int on) {
+// A frame with the D-pad (Down) pressed on the GameCube ports in mask.
+static void scan(u32 gc_mask) {
+	scan_with(gc_mask, PAD_BUTTON_DOWN, 0, 0);
+}
+
+static void rumble(const char *name, controls_rumble_to to) {
 	bool started;
 
 	calls[0] = 0;
-	started = controls_rumble(on);
+	started = controls_rumble(to);
 	printf("%s: started=%d calls=%s\n", name, started, calls);
 }
+
+#define POINTER CONTROLS_RUMBLE_POINTER
+#define DPAD CONTROLS_RUMBLE_DPAD
+#define STOP CONTROLS_RUMBLE_STOP
 
 int main(void) {
 	reset();
 	scan(0);
-	rumble("nothing", 1);
+	rumble("nothing", POINTER);
+	rumble("nothing-dpad", DPAD);
 
+	// The pointer's focus: the remote pointing.
 	reset();
 	pointing(1);
 	scan(0);
-	rumble("remote", 1);
-	rumble("remote-stop", 0);
+	rumble("remote", POINTER);
+	rumble("remote-stop", STOP);
 
 	reset();
 	pointing(1);
 	remote_rumble_off[1] = true;
 	scan(0);
-	rumble("remote-rumble-off", 1);
+	rumble("remote-rumble-off", POINTER);
 
-	reset();
-	gc_pad(2, SI_GC_CONTROLLER);
-	scan(1u << 2);
-	rumble("gc-setting-off", 1);
-
-	reset();
-	gc_setting = true;
-	gc_pad(2, SI_GC_CONTROLLER);
-	scan(0);
-	rumble("gc-never-pressed", 1);
-
-	reset();
-	gc_setting = true;
-	gc_pad(2, SI_GC_CONTROLLER);
-	scan(1u << 2);
-	scan(0);
-	rumble("gc", 1);
-	rumble("gc-stop", 0);
-	rumble("gc-stop-again", 0);
-
-	reset();
-	gc_setting = true;
-	gc_pad(0, SI_GC_CONTROLLER);
-	gc_pad(3, SI_GC_CONTROLLER);
-	scan(1u << 0);
-	scan(1u << 3);
-	rumble("gc-last-used", 1);
-
-	reset();
-	gc_setting = true;
-	gc_pad(1, SI_GC_RECEIVER | SI_GC_NOMOTOR);
-	scan(1u << 1);
-	rumble("gc-wavebird", 1);
-
-	reset();
-	gc_setting = true;
-	gc_pad(1, SI_GC_CONTROLLER);
-	scan(1u << 1);
-	pads_connected = 0;
-	scan(0);
-	rumble("gc-unplugged", 1);
-
+	// ... never a GameCube pad, not even the one whose D-pad is down.
 	reset();
 	gc_setting = true;
 	pointing(0);
 	gc_pad(2, SI_GC_CONTROLLER);
 	scan(1u << 2);
-	rumble("both", 1);
-	rumble("both-stop", 0);
+	rumble("pointer-not-gc", POINTER);
+
+	// The D-pad's focus: the remote whose D-pad is down, pointing or not.
+	reset();
+	remote_on[2] = true;
+	scan_with(0, 0, 1u << 2, WPAD_BUTTON_RIGHT);
+	rumble("dpad-remote", DPAD);
+	rumble("dpad-remote-stop", STOP);
+
+	reset();
+	pointing(0);
+	remote_on[3] = true;
+	scan_with(0, 0, 1u << 0, WPAD_BUTTON_UP);
+	rumble("dpad-pointing-remote", DPAD);
+
+	// A Classic Controller's D-pad: the remote it is plugged into.
+	reset();
+	remote_on[3] = true;
+	wd[3].exp.type = WPAD_EXP_CLASSIC;
+	scan_with(0, 0, 1u << 3, WPAD_CLASSIC_BUTTON_LEFT);
+	rumble("dpad-classic", DPAD);
+
+	// A remote pressing A, not the D-pad, moved nothing.
+	reset();
+	remote_on[1] = true;
+	scan_with(0, 0, 1u << 1, WPAD_BUTTON_A);
+	rumble("dpad-remote-a", DPAD);
+
+	reset();
+	remote_on[1] = true;
+	remote_rumble_off[1] = true;
+	scan_with(0, 0, 1u << 1, WPAD_BUTTON_DOWN);
+	rumble("dpad-remote-rumble-off", DPAD);
+
+	// A GameCube pad's D-pad, with GameCube rumble on.
+	reset();
+	gc_pad(2, SI_GC_CONTROLLER);
+	scan(1u << 2);
+	rumble("gc-setting-off", DPAD);
 
 	reset();
 	gc_setting = true;
 	gc_pad(2, SI_GC_CONTROLLER);
 	scan(1u << 2);
-	controls_rumble(1);
+	rumble("gc", DPAD);
+	rumble("gc-stop", STOP);
+	rumble("gc-stop-again", STOP);
+
+	// The D-pad let go: the next frame has no controller to rumble.
+	reset();
+	gc_setting = true;
+	gc_pad(2, SI_GC_CONTROLLER);
+	scan(1u << 2);
+	scan(0);
+	rumble("gc-let-go", DPAD);
+
+	// A pad that pressed A, or one lying plugged in, did not move the focus.
+	reset();
+	gc_setting = true;
+	gc_pad(0, SI_GC_CONTROLLER);
+	gc_pad(3, SI_GC_CONTROLLER);
+	scan_with(1u << 0, PAD_BUTTON_A, 0, 0);
+	rumble("gc-a-only", DPAD);
+	scan(1u << 3);
+	rumble("gc-mover-only", DPAD);
+
+	reset();
+	gc_setting = true;
+	gc_pad(1, SI_GC_RECEIVER | SI_GC_NOMOTOR);
+	scan(1u << 1);
+	rumble("gc-wavebird", DPAD);
+
+	reset();
+	gc_setting = true;
+	gc_pad(1, SI_GC_CONTROLLER);
+	pads_connected = 0;
+	scan(1u << 1);
+	rumble("gc-unplugged", DPAD);
+
+	// A remote and a GameCube pad on the D-pad in one frame: both moved it.
+	reset();
+	gc_setting = true;
+	remote_on[0] = true;
+	gc_pad(2, SI_GC_CONTROLLER);
+	scan_with(1u << 2, PAD_BUTTON_LEFT, 1u << 0, WPAD_BUTTON_LEFT);
+	rumble("both", DPAD);
+	rumble("both-stop", STOP);
+
+	// A press from the PC (HBCB) is no controller's.
+	reset();
+	gc_setting = true;
+	remote_on[0] = true;
+	gc_pad(2, SI_GC_CONTROLLER);
+	controls_queue_press(PADS_DOWN);
+	scan(0);
+	rumble("pc-press", DPAD);
+	scan(0);   // its release
+
+	reset();
+	gc_setting = true;
+	gc_pad(2, SI_GC_CONTROLLER);
+	scan(1u << 2);
+	controls_rumble(DPAD);
 	calls[0] = 0;
 	controls_deinit();
 	printf("deinit: calls=%s\n", calls);

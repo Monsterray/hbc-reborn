@@ -122,18 +122,23 @@ void kbdhost_input(kbdui_input *in, u32 down, u32 held) {
 	}
 }
 
-// HBC's own pulse where the Wii Menu rumbles (the pointer bringing the focus
-// to a button; a D-pad focus does not rumble: kbdui_feedback_rumbles),
-// which keeps to the console's rumble setting as HBC's buttons do. Counted
-// only when a motor started (view_rumble). HBC has no sound effects; an app plays the Wii Menu's sound for each kind here
-// (sdk/kbdui's README.md, Feedback).
+// HBC's own pulse where kbdui says to rumble (kbdui_feedback_rumbles: the
+// focus coming to a button), on the controller that moved it: the pointing
+// remote for the pointer's (FOCUS arg 1), the one whose D-pad did it for the
+// D-pad's (view_rumble). It keeps to the console's rumble setting as HBC's
+// buttons do: asked only when that is on, counted only when a motor started.
+// HBC has no sound effects; an app plays the Wii Menu's sound for each kind
+// here (sdk/kbdui's README.md, Feedback).
 void kbdhost_feedback(kbdhost *h) {
 	kbdui_feedback fb;
 
 	while (kbdui_feedback_next(h->ui, &fb)) {
 		if ((unsigned) fb.kind < KBDUI_FB_KINDS)
 			h->fb_count[fb.kind]++;
-		if (kbdui_feedback_rumbles(&fb) && view_rumble())
+		if (!kbdui_feedback_rumbles(&fb) || !view_rumble_enabled())
+			continue;
+		h->rumble_asks++;
+		if (view_rumble(fb.kind == KBDUI_FB_FOCUS && fb.arg == 1))
 			h->rumbles++;
 	}
 }
