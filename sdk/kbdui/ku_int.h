@@ -120,6 +120,8 @@ enum {
 	KU_K_TOOL_SWITCH,    /* P_kyChng_QWERTY, P_kyChng_CP */
 	KU_K_DICT_PLATE,     /* P_PRDC_US_*, P_PRDC_EU_*: a dictionary's toggle */
 	KU_K_BOX_ARROW,      /* P_txtScrll_UP, P_txtScrll_DOWN: the text box's scroll arrows */
+	KU_K_MEMO_ARROW,     /* the same in my_Memo_a (the letter box) */
+	KU_K_LETTER_ARROW,   /* the same in my_LetterL (the photo letter box) */
 	KU_KINDS
 };
 
@@ -286,10 +288,34 @@ typedef struct ku_part {
 	/* 1 while its buttons take no press (the strip while it scrolls: the
 	 * Menu's isInScroll lets only the pointer in and out through). NULL: never. */
 	int (*busy)(const kbdui *ui);
+	/* Art without its layout still makes a keyboard (kbdui_new leaves the part
+	 * closed; kbdui_start puts the normal box in a letter box's place). */
+	int optional;
 } ku_part;
 
 extern const ku_part ku_part_bg, ku_part_textbox, ku_part_qwerty, ku_part_phone, ku_part_symbols,
-	ku_part_strip, ku_part_toolbar, ku_part_bigbox, ku_part_dict;
+	ku_part_strip, ku_part_toolbar, ku_part_bigbox, ku_part_dict, ku_part_letter, ku_part_photo_letter;
+
+/* The letter boxes (ku_letter.c): the paper's parts. */
+#define ku_is_letter(part) ((part) == KBDUI_PART_LETTER || (part) == KBDUI_PART_PHOTO_LETTER)
+/* A part whose box lays its text out in rows (ku_wrap.c) and keeps a window
+ * on them (ku_textbox.c): the normal text box and the letters. */
+#define ku_rows_part(part) ((part) == KBDUI_PART_TEXTBOX || ku_is_letter(part))
+/* The rows box shown (TEXTBOX, LETTER or PHOTO_LETTER), -1 for none. */
+int ku_box_part(const kbdui *ui);
+/* The context of the art's caret and advance for part's text: the letter
+ * font's for a letter (when the art has one), else the system font's. */
+void *ku_font_ctx(const kbdui *ui, int part);
+/* The letter's paper for its rows and window (ku_letter.c's): run by
+ * ku_box_sync after the text is set. */
+void ku_letter_pose(kbdui *ui, int part);
+/* The letters' window: a band of two rows (memo::InputForm::calc, 2.0 at
+ * 4.3U 0x81694E98). */
+#define KU_LETTER_BAND 2
+/* ku_textbox.c, for the letters: part's scroll arrows (buttons, rest pose on
+ * a fresh board), and the window's scroll running (no arrow takes A). */
+void ku_box_arrows(kbdui *ui, int part, int fresh);
+int ku_box_busy(const kbdui *ui);
 
 /* A part's layout op, laid out again first (an animation scales the part:
  * the symbols window, the dictionary dialog). */
@@ -553,6 +579,9 @@ struct kbdui {
 		} anim;
 		int follow;
 		int up, down;
+		/* The text changed since the start (the letters' mbEdited: their
+		 * T_TouchLetter hint goes for good). */
+		int edited;
 		uint32_t seen_text;
 		size_t seen_len, seen_cursor;
 	} box;

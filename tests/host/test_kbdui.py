@@ -82,13 +82,14 @@ REAL = unittest.skipUnless(MENU_U8 and os.path.exists(MENU_U8), "LYTGX_MENU_U8 n
 
 # The library's pure files: everything but ku_gx.c and ku_files.c (libogc).
 PURE = ["ku_core", "ku_controls", "ku_config", "ku_memo", "ku_anim", "ku_focus", "ku_place", "ku_bg", "ku_textbox", "ku_wrap",
-        "ku_qwerty", "ku_phone",
+        "ku_letter", "ku_qwerty", "ku_phone",
         "ku_symbols", "ku_strip", "ku_toolbar", "ku_bigbox", "ku_dict", "ku_feedback", "ku_user"]
 LAYOUTS = ["fs_VK_bg_a", "fs_VK_textBox_a", "fs_VK_ascii_keytop_a", "fs_VK_cellPhone_a", "fs_signWindow_a",
            "fs_VK_predictInput_a", "fs_VK_toolbar_a", "fs_prdicSelWidw_a", "fs_VK_textBox_b"]
 PART_TEXTBOX, PART_QWERTY, PART_PHONE, PART_SYMBOLS, PART_STRIP, PART_TOOLBAR, PART_DICT, PART_BIGBOX = \
     1, 2, 3, 4, 5, 6, 7, 8   # KBDUI_PART_*
 PART_BG = 0
+PART_LETTER, PART_PHOTO_LETTER = 9, 10   # my_Memo_a, my_LetterL
 
 # The dictionaries (KBDUI_DICT_*): the US group's three, then the EU group's six; their toggles in
 # fs_prdicSelWidw_a and what the toggles say.
@@ -353,7 +354,10 @@ class KbduiTest(unittest.TestCase):
                 self.assertEqual((o["limit"], o["rows"]), (limit, rows))
                 # The config: the box's part, the number pad's digits board alone, the strip and Eng with prediction.
                 self.assertEqual(o["parts"] >> PART_BIGBOX & 1, int(box == BOX_BIG))
-                self.assertEqual(o["parts"] >> PART_TEXTBOX & 1, int(box != BOX_BIG))
+                self.assertEqual(o["parts"] >> PART_TEXTBOX & 1, int(box == BOX_NORMAL))
+                # the letters' paper: my_Memo_a (configLetter) and my_LetterL (configPhotoLetter)
+                self.assertEqual((o["parts"] >> PART_LETTER & 1, o["parts"] >> PART_PHOTO_LETTER & 1),
+                                 (int(box == BOX_LETTER), int(box == BOX_PHOTO_LETTER)))
                 self.assertEqual((o["parts"] >> PART_STRIP & 1, o["parts"] >> PART_DICT & 1), (strip, dic))
                 self.assertEqual(o["parts"] >> PART_SYMBOLS & 1, sym)
                 boards = 1 << DIGITS if qwerty == 0 else \
@@ -419,17 +423,19 @@ class KbduiTest(unittest.TestCase):
                 "strip_word": "fs_VK_predictInput_a_Roll_over", "strip_button": "fs_VK_predictInput_a_Roll_over",
                 "tool_button": "fs_VK_toolbar_a_Roll_over", "tool_switch": "fs_VK_toolbar_a_Roll_over",
                 "dict_plate": "fs_prdicSelWidw_a_PRDC_Roll_over", "qwerty_toggle": "fs_VK_ascii_keytop_a_Roll_over",
-                "box_arrow": "fs_VK_textBox_a_Roll_over"}
+                "box_arrow": "fs_VK_textBox_a_Roll_over", "memo_arrow": "my_Memo_a_Roll_over",
+                "letter_arrow": "my_LetterL_Roll_over"}
         self.assertEqual({k: table[k, "roll_over"] for k in machine}, roll)
         # The text box's arrows: inputform's NormalButtonAnmPane, animations 0 to 7 of fs_VK_textBox_a (the file's
-        # "Foucus_IN"); no other kind fades.
-        self.assertEqual({k for k, m in machine.items() if m == "arrow"}, {"box_arrow"})
-        txt = "fs_VK_textBox_a_"
-        self.assertEqual([table["box_arrow", s] for s in ("normal", "focus_in", "focus_out", "pushed", "fade_in",
-                                                          "fade_out", "off", "toggle_on")],
-                         [txt + "normal", txt + "Foucus_IN", txt + "Focus-OUT", txt + "Pushed", txt + "Fade_IN",
-                          txt + "Fade_OUT", txt + "Off", "-"])
-        self.assertTrue(all(table[k, s] == "-" for k in machine if k != "box_arrow"
+        # "Foucus_IN"), and the letters' the same of my_Memo_a and my_LetterL; no other kind fades.
+        arrows = {"box_arrow": "fs_VK_textBox_a_", "memo_arrow": "my_Memo_a_", "letter_arrow": "my_LetterL_"}
+        self.assertEqual({k for k, m in machine.items() if m == "arrow"}, set(arrows))
+        for kind, txt in arrows.items():
+            self.assertEqual([table[kind, s] for s in ("normal", "focus_in", "focus_out", "pushed", "fade_in",
+                                                       "fade_out", "off", "toggle_on")],
+                             [txt + "normal", txt + "Foucus_IN", txt + "Focus-OUT", txt + "Pushed", txt + "Fade_IN",
+                              txt + "Fade_OUT", txt + "Off", "-"])
+        self.assertTrue(all(table[k, s] == "-" for k in machine if k not in arrows
                             for s in ("fade_in", "fade_out", "off")))
         self.assertEqual({k for k, m in machine.items() if m == "toggle"}, {"phone_tab", "dict_plate"})
         # Shift and Caps: the Menu's ShiftCapsAnmPane, animations 0 to 6 and 8 to 11 of fs_VK_ascii_keytop_a
@@ -624,6 +630,129 @@ class KbduiTest(unittest.TestCase):
         """The last step's scene on the Wii's files: {(part, pane): item}."""
         steps = self.run_kbd(MENU_U8, *tokens, "scene", wide=wide)
         return {(it["part"], it["pane"]): it for it in steps[-1]["scene"]}
+
+    # ---- the letter boxes: the Message Board's paper (ku_letter.c) ----
+
+    # Six rows of 41 on the paper with the stand-in advance (10 a code point in a pane 413 wide: 41 fit).
+    SIX = " ".join(c * 40 for c in "abcdef")
+
+    def letter_scene(self, box, *tokens, arc=None):
+        """The last step's scene items of a letter box's start with the stand-in advance and the tokens: a list (a
+        repeated pane is there once per copy)."""
+        kind = "letter" if box == BOX_LETTER else "photo_letter"
+        initial = tokens[0].replace(" ", "%20")   # a token with no space: the status line's
+        steps = self.run_kbd(arc or MENU_U8, "advance:fake", "controls:1", f"preset:{PRESETS[kind]}:{initial}",
+                             *tokens[1:], "scene")
+        return steps[-1]["scene"]
+
+    def test_letter_box_without_its_layout_is_the_normal_box(self):
+        """Art without my_Memo_a and my_LetterL (the small layouts) still opens the letters: in the normal box."""
+        for kind in ("letter", "photo_letter"):
+            steps = self.run_kbd(self.small, f"preset:{PRESETS[kind]}:hi", "scene")
+            self.assertEqual(steps[-1]["state"], "visible")
+            parts = {it["part"] for it in steps[-1]["scene"]}
+            self.assertNotIn(kind, parts)
+            self.assertEqual(self.text_of_arc(self.boxed, PART_TEXTBOX, "T_2l_TextBox", f"preset:{PRESETS[kind]}:hi"),
+                             "hi")
+
+    @REAL
+    def test_real_letter_paper_grows_with_the_rows(self):
+        """The memo (my_Memo_a) and the photo letter (my_LetterL) in place of the text box: the paper at _MailIn's
+        end with the board's arrows, the Mii, the header text and the photo hidden; the ruled body once a row (the
+        memo, 42 apart) or once per 4 rows (the letter, 168), never shorter than 4 rows, the footer under the last;
+        the text 0x141414, every row of it on the paper."""
+        for box, body, step, per in ((BOX_LETTER, "Body_s", 42.0, 1), (BOX_PHOTO_LETTER, "LetterE", 168.0, 4)):
+            part = "letter" if box == BOX_LETTER else "photo_letter"
+            for text, rows in (("", 4), ("hi", 4), (self.SIX, 6)):
+                items = self.letter_scene(box, text)
+                parts = {it["part"] for it in items}
+                self.assertIn(part, parts)
+                self.assertNotIn("textbox", parts)
+                names = [it["pane"] for it in items if it["part"] == part]
+                for gone in ("ArwR", "ArwL", "Nigaoe", "T_Nigaoe", "T_Header", "Pic", "MaskReply", "T_Letter"):
+                    self.assertNotIn(gone, names, (part, gone))
+                ys = [it["rect"][1] for it in items if it["part"] == part and it["pane"] == body]
+                self.assertEqual(len(ys), (rows - 1) // per + 1, (part, text))
+                for a, b in zip(ys, ys[1:]):
+                    self.assertAlmostEqual(b - a, step, delta=0.02)
+                t = [it["tint"] for it in items if it["part"] == part and it["pane"] == "T_2l_TextBox"]
+                self.assertEqual(t, ["141414ff"])
+                shown = self.text_of_arc(MENU_U8, PART_LETTER if box == BOX_LETTER else PART_PHOTO_LETTER,
+                                         "T_2l_TextBox", "advance:fake", f"preset:{PRESETS[part]}:{text}")
+                self.assertEqual(shown.count("\\n"), rows - 1 if text == self.SIX else 0, "every row on the paper")
+
+    @REAL
+    def test_real_letter_slides_up_without_a_fade(self):
+        """The appear: the paper's root rises from 0 to 145 (memo) or 151 (photo letter) units as a smoothstep over
+        30 frames, its alpha never faded; the keyboard's other parts drop and fade as for any field."""
+        for box, rise, pane in ((BOX_LETTER, 145.0, "Body_s"), (BOX_PHOTO_LETTER, 151.0, "LetterE")):
+            part = "letter" if box == BOX_LETTER else "photo_letter"
+
+            def first(*tokens):
+                items = self.letter_scene(box, "", *tokens)
+                return [it for it in items if it["part"] == part and it["pane"] == pane][0]
+
+            kind = "letter" if box == BOX_LETTER else "photo_letter"
+            steps = self.run_kbd(MENU_U8, "advance:fake", "appear:1", f"preset:{PRESETS[kind]}:", "scene")
+            t0 = [it for it in steps[-1]["scene"] if it["part"] == part and it["pane"] == pane][0]
+            steps = self.run_kbd(MENU_U8, "advance:fake", "appear:1", f"preset:{PRESETS[kind]}:", "wait:250", "scene")
+            half = [it for it in steps[-1]["scene"] if it["part"] == part and it["pane"] == pane][0]
+            rest = first()
+            self.assertAlmostEqual(t0["rect"][1] - rest["rect"][1], rise, delta=0.02)
+            self.assertAlmostEqual(t0["rect"][1] - half["rect"][1], rise / 2, delta=0.02)
+            self.assertEqual((t0["alpha"], half["alpha"], rest["alpha"]), (rest["alpha"],) * 3)
+
+    @REAL
+    def test_real_letter_window_scrolls_the_paper(self):
+        """The window is a band of two rows (memo::InputForm in edit mode): the caret moved to the last of six rows
+        brings it down 4 whole rows (168), as the text box's auto scroll does, and the whole paper moves up 168
+        under the band; the arrows show rows above, none below (the down arrow, shown at the start, fades out)."""
+        for box, pane in ((BOX_LETTER, "Body_s"), (BOX_PHOTO_LETTER, "LetterE")):
+            kind = "letter" if box == BOX_LETTER else "photo_letter"
+            part = PART_LETTER if box == BOX_LETTER else PART_PHOTO_LETTER
+            start = ["controls:1", f"preset:{PRESETS[kind]}:{self.SIX}", "wait:20"]
+            b = self.box("advance:fake", *start, "box", "l", "wait:400", "box", arc=MENU_U8)
+            self.assertEqual((b[0]["rows"], b[0]["held"], b[0]["scroll"], b[0]["down"]), (6, 2, 0.0, 1))
+            self.assertEqual((b[1]["scroll"], b[1]["first"], b[1]["up"], b[1]["down"]), (168.0, 4, 1, 0))
+            ys = []
+            for tokens in ([], ["l", "wait:400"]):
+                items = self.run_kbd(MENU_U8, "advance:fake", *start, *tokens, "scene")[-1]["scene"]
+                ys.append([it["rect"][1] for it in items if it["pane"] == pane])
+            self.assertAlmostEqual(ys[0][0] - ys[1][0], 168.0, delta=0.02)
+            st = self.host("run", MENU_U8, "advance:fake", *start, "l", "wait:400", f"st:{part}:P_txtScrll_UP",
+                           f"st:{part}:P_txtScrll_DOWN")
+            # the text box's arrows' machine: shown fades in, hidden fades out (and stays at the end)
+            self.assertIn("st P_txtScrll_UP fade_in", st)
+            self.assertIn("st P_txtScrll_DOWN fade_out", st)
+
+    @REAL
+    def test_real_letter_hint_until_edited(self):
+        """T_TouchLetter shows the setting's hint over an empty paper until the first edit (the Menu's mbEdited);
+        deleting the text again does not bring it back."""
+        for kind in ("letter", "photo_letter"):
+            part = PART_LETTER if kind == "letter" else PART_PHOTO_LETTER
+            start = ["advance:fake", "hint:Touch here", f"preset:{PRESETS[kind]}:"]
+            self.assertEqual(self.text_of_arc(MENU_U8, part, "T_TouchLetter", *start), "Touch here")
+            out = self.host("run", MENU_U8, *start, "p:-200:-20", "a", "wait:20", f"shown:{part}:T_TouchLetter")
+            self.assertIn("shown T_TouchLetter 0", out)
+
+    @REAL
+    @unittest.skipUnless(os.environ.get("WIIFMT_FONT"), "set WIIFMT_FONT to the Wii's wbf1.brfna")
+    def test_real_letter_measures_in_the_letter_font(self):
+        """The letters lay their rows out in the letter font (kbdui_art.caret_ctx2, wbf2: Utrillo) at
+        T_2l_TextBox's 29.24 across: the rows ku_wrap_rows gives in that font."""
+        wbf2 = os.environ.get("WIIFMT_FONT2") or str(pathlib.Path(os.environ["WIIFMT_FONT"]).with_name("wbf2.brfna"))
+        if not os.path.exists(wbf2):
+            self.skipTest("no wbf2.brfna next to WIIFMT_FONT (or set WIIFMT_FONT2)")
+        text = "The quick brown fox jumps over the lazy dog, and then some more words to fill the rows up " * 2
+        want = self.host("wrap", 413, 1, 0, text.replace(" ", "%20"), wbf2, 29.24, -1).splitlines()[0]
+        out = self.host("run", MENU_U8, f"advance:{os.environ['WIIFMT_FONT']}", f"advance2:{wbf2}", "controls:1",
+                        f"preset:{PRESETS['letter']}:{text.replace(' ', '%20')}", "box")
+        rows = int(re.search(r"^box rows (\d+)", out, re.M).group(1))
+        self.assertEqual(f"rows {rows}", want)
+        # Utrillo is narrower than the system font's Rodin: the text takes fewer rows in it (5 against 7)
+        wbf1 = self.host("wrap", 413, 1, 0, text.replace(" ", "%20"), os.environ["WIIFMT_FONT"], 29.24, -1)
+        self.assertLess(rows, int(wbf1.split()[1]))
 
     @REAL
     def test_real_appear_slides_and_fades(self):

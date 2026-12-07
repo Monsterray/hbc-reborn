@@ -25,7 +25,8 @@ void kbdui_draw(kbdui *ui, const lg_view *v) {
 		case KU_OP_LAYOUT:
 			if (ops[i].relayout)
 				lg_relayout(l);
-			lg_draw(l, ui->art->font);
+			// The letters' paper in the letter font (its texts all name WiiBitmapFontType2), when the art has it.
+			lg_draw(l, ku_is_letter(ops[i].part) && ui->art->font2 ? ui->art->font2 : ui->art->font);
 			break;
 		case KU_OP_RECT:
 			lg_fill(ops[i].r, ops[i].rgba);

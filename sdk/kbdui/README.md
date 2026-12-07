@@ -25,6 +25,7 @@ kbdui_art art;                          // sofkeybd.ash and the system font, fro
 kbdui_lexicon lex;                      // the console's group of dictionaries (any may be missing)
 static kbd_learned learned;             // the user's words (kbd.h), kbd_learned_load_file
 kbdui_art_load(&art, "sd:/wiimenu/keyboard/sofkeybd.ash", "sd:/wiimenu/font/wbf1.brfna");
+kbdui_art_load_font2(&art, "sd:/wiimenu/font/wbf2.brfna");   // the letters' font; optional (The letter boxes)
 kbdui_lexicon_load(&lex, "sd:/wiimenu/keyboard/dict", &learned);
 
 kbdui_memo memo;                        // the user's keyboard settings, from your save
@@ -598,6 +599,48 @@ the file's size too. A big text field started with no limit, or a longer one
 than the Menu's, can grow past the line: the box then shows the line's end
 that fits, as the normal box shows a long text's end.
 
+### The letter boxes
+
+`KBDUI_BOX_LETTER` and `KBDUI_BOX_PHOTO_LETTER` (the presets `LETTER` and
+`PHOTO_LETTER`) show the Message Board's paper as the 4.3U Menu does while
+its keyboard is up (research note `letter_boxes_2026-12-07.md`): `my_Memo_a`
+(the Menu's `configLetter`) and `my_LetterL` (`configPhotoLetter`), both in
+`sofkeybd.ash`, in `ku_letter.c`. It is the text box's model ([The text
+box](#the-text-box): the same rows, auto scroll, arrows, Up and Down) with
+the paper's look:
+
+- The paper is posed at `_MailIn`'s last frame (the files' rest pose is
+  hidden: alpha 0, `my_LetterL`'s `N_MemoRoot` at scale 0). The Message
+  Board's own panes are hidden: its left and right arrows (`N_TopBtn`), the
+  sender's Mii and name, the header's text, the photo (`N_Pic`) and the send
+  animation's panes.
+- The ruled body is drawn once per row of the text, at least 4
+  (`memo::InputForm::draw`'s `mnLine`): the memo's `N_Body` (one row, 42
+  high) per row, the photo letter's (168: four rows) per 4 rows, with the
+  footer under the last (`drawBody`, `drawFooter`; lytgx's `lg_repeat`).
+- The text is in the letter font, `wbf2.brfna` (WiiBitmapFontType2: the
+  Utrillo face the layouts name), at the file's 29.24 x 32 with a line space
+  of 10 (rows 42 apart), coloured 0x141414 (`memo::init`). Without
+  `kbdui_art_load_font2` (a card HBC saved the art to before kbdui 0.21.0
+  has no `wbf2.brfna`) the letters draw and measure in the system font.
+  Every row shows on the paper.
+- The window is a band of two rows: the auto scroll keeps the caret's row in
+  it by whole rows (15 frames, `KBDUI_FB_SCROLL`), and the whole paper moves
+  up by the scroll under it (`N_Memo`'s y), the band and the arrows staying
+  on the screen. The arrows are the paper's own `P_txtScrll_UP` and `_DOWN`
+  with its files' fades.
+- `T_TouchLetter`, the grey hint, shows the setting's hint over an empty
+  paper until the text is first edited (the Menu's `mbEdited`).
+- As the keyboard appears the paper's root rises from 0 to 145 units (memo)
+  or 151 (photo letter) as a smoothstep over 30 frames, never faded
+  (`AppearMemoState`); the disappear takes it back down. The other parts
+  drop and fade as for any field.
+
+Art without these layouts (an app's own) shows the normal box for both.
+kbdui's choices where the Menu was not traced: the arrows' place on the memo
+(the photo letter's is the Menu's y -6; the memo's is put the same distance
+from its band, y 3), and the hint only over an empty paper.
+
 ### The hint
 
 `kbdui_setting.hint` shows greyed in the box (the text box's or the big
@@ -668,6 +711,7 @@ but the pixels runs on a PC.
 | toolbar | `fs_VK_toolbar_a` | `ku_toolbar.c` | always |
 | dictionary dialog | `fs_prdicSelWidw_a` | `ku_dict.c` | the Eng button; modal |
 | big box | `fs_VK_textBox_b` | `ku_bigbox.c` | the big box option (every number field) |
+| letter, photo letter | `my_Memo_a`, `my_LetterL` | `ku_letter.c` | the letter boxes (optional layouts: [The letter boxes](#the-letter-boxes)) |
 
 The number pad has no layout of its own (no ten-key layout is in
 `sofkeybd.ash`; recording of 2026-11-27): it is the big box over the
@@ -898,7 +942,7 @@ reference values without a Wii.
 | `ku_feedback.c` | the feedback: its queue and names, what a command asked for, the events from what it changed | yes |
 | `ku_user.c` | the user's files (`kbdui_user`): the learned words and the memo, written back when they changed | yes (stdio) |
 | `ku_place.c`, `ku_place.h` | where the panes the files lay out for another region or off the picture go (the phone pad's tabs, the toolbar's Cancel plate) and the strip's text area; the widescreen rule itself is lytgx's | yes |
-| `ku_bg.c`, `ku_textbox.c`, `ku_bigbox.c`, `ku_qwerty.c`, `ku_phone.c`, `ku_symbols.c`, `ku_strip.c`, `ku_toolbar.c`, `ku_dict.c` | the parts | yes |
+| `ku_bg.c`, `ku_textbox.c`, `ku_letter.c`, `ku_bigbox.c`, `ku_qwerty.c`, `ku_phone.c`, `ku_symbols.c`, `ku_strip.c`, `ku_toolbar.c`, `ku_dict.c` | the parts | yes |
 | `ku_wrap.c` | the text box's rows: the Menu's word wrap and break at the box's edge, the caret's x on its row, the character under an x, and where the row limit cuts (The text box, Limits) | yes |
 | `ku_gx.c` | carries out the draw list with GX; the font's text metrics | no (libogc) |
 | `ku_files.c` | loads sofkeybd.ash, the font and the dictionaries from the SD card | no (libogc) |
@@ -908,7 +952,9 @@ Tests: `tests/host/test_kbdui.py` (with `tests/host/kbdui_host/main.c`):
 the presets against the Menu's configs, the options' rules, the state machine, which animation each event plays, the focus
 moves, the parts' placement, a scene of each board, the feedback, the
 user's files and the text box's rows (word wrap, in the Wii's font too with
-`WIIFMT_FONT`), its window, scroll, Up and Down and row limit; the real
+`WIIFMT_FONT`), its window, scroll, Up and Down and row limit, the letter
+boxes' paper, window and appear (and their rows in `wbf2.brfna`, found next
+to `WIIFMT_FONT` or named by `WIIFMT_FONT2`); the real
 layouts when
 `LYTGX_MENU_U8` names the unpacked `sofkeybd.ash`. The look itself is
 checked on a Wii with `tests/wii/wii_kbdtest.py`.
@@ -1059,9 +1105,20 @@ checked on a Wii with `tests/wii/wii_kbdtest.py`.
       the big box at the file's size, as the Menu's frames show; the normal
       box's text blue as the Menu draws it. Replaces 0.7's `kbdui_type`,
       `kbdui_config` and the `boards` and `rules` of a setting.
-- [ ] The letter boxes (`KBDUI_BOX_LETTER`, `KBDUI_BOX_PHOTO_LETTER`: the
-      Menu's `my_Memo_a`, `my_LetterL` in `sofkeybd.ash`) are drawn as the
-      normal box.
+- [x] The letter boxes (kbdui 0.21.0; research note
+      `letter_boxes_2026-12-07.md`): `my_Memo_a` and `my_LetterL` as the
+      Menu draws them while typing, in the letter font (HBC saves
+      `wbf2.brfna` with the art since then). [The letter
+      boxes](#the-letter-boxes).
+- [ ] The photo letter's photo: `N_Pic` stays hidden; an option giving a
+      picture (`mbPhotoDraw`) would show it. Also the header's text and the
+      sender's Mii (`T_Header`, `Nigaoe`, `T_Nigaoe`), which the Message
+      Board fills in.
+- [ ] The letter boxes against the Menu's own frames: no Dolphin frames of a
+      memo or a photo letter being typed were taken (the band's place, the
+      arrows' place on the memo, the colours, whether rows outside the band
+      show). Also who plays `_TouchLetter` (the hint's fade-out, not played
+      by kbdui: the hint just goes).
 - [x] Word wrap (kbdui 0.17.0; research note `word_wrap_2026-12-07.md`): the
       text box's rows as the Menu lays them out (`ku_wrap.c`), at words with
       `wrap` and at the character without it (`isOverLine` runs either way),

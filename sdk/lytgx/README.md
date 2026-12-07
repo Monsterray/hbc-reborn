@@ -164,6 +164,10 @@ nothing (lytgx 0.3.0).
   itself that is a scrolling text box, as the Menu's input form draws one
   (`SetCursor(scale, mfScrollY)` under a scissor at the text pane): kbdui's
   text box moves its rows up by the scroll and the pen one unit in.
+- A pane drawn several times: `lg_repeat` (lytgx 0.6.0) visits a pane and
+  its subtree `count` times, each copy moved by a step in its parent's frame
+  (y up), as the Menu draws a letter's ruled body once per row
+  (`memo::InputForm::drawBody`); `lg_pane_rect` and `lg_hit` see the first.
 - Not done: texture animations, the window's 6 and 8 frame modes, masks,
   palette textures, kerning, wrapping. NW4R's TextBox does not wrap
   either; the Wii Menu's keyboard lays its text box out itself

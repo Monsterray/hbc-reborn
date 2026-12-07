@@ -6,8 +6,10 @@
 //              apps that draw Miis (docs/mii/rendering.md, sdk/mii)
 //   pointer/   the Wii Menu's pointer hands, layout/common/cursor.ash
 //   keyboard/  its software keyboard, layout/common/sofkeybd.ash (sdk/kbd)
-//   font/      the Wii's system font, wbf1.brfna (WiiBitmapFontType1, in a
-//              shared content of the Menu): the keyboard's labels
+//   font/      the Wii's system fonts, wbf1.brfna (WiiBitmapFontType1, in a
+//              shared content of the Menu): the keyboard's labels, and
+//              wbf2.brfna (WiiBitmapFontType2, the same content): the
+//              Message Board's letter text (sdk/kbdui's letter boxes)
 //   keyboard/dict/  the keyboard's dictionaries, both regions' (eZTSystemNA,
 //              eZTSystemEU, eZTNintendoNA, eZTNintendoEU .arc): sdk/kbd
 //   home/      HomeButton.arc, the HOME Menu library's art, sounds and
@@ -604,7 +606,7 @@ static void add_kind(char *list, size_t size, const char *kind) {
 }
 
 s32 miires_save(char *msg, size_t len) {
-	enum { FACES, POINTERS, KEYBOARD, FONT, WANTS };
+	enum { FACES, POINTERS, KEYBOARD, FONT, FONT2, WANTS };
 	// The Menu's files other than the faces are extra: without any of them
 	// the rest still save.
 	want w[WANTS] = {
@@ -612,10 +614,12 @@ s32 miires_save(char *msg, size_t len) {
 		{ "cursor.ash", MAX_ARC, arc_ok, NULL, 0, -ENOENT, "" },
 		{ "sofkeybd.ash", MAX_ARC, arc_ok, NULL, 0, -ENOENT, "" },
 		{ "wbf1.brfna", MAX_FONT, font_ok, NULL, 0, -ENOENT, "" },
+		{ "wbf2.brfna", MAX_FONT, font_ok, NULL, 0, -ENOENT, "" },
 	};
 	static const char *const dests[WANTS] = { DEST, ART_DIR "/pointer/cursor.ash",
-											  ART_DIR "/keyboard/sofkeybd.ash", ART_DIR "/font/wbf1.brfna" };
-	static const char *const what[WANTS] = { "faces", "pointers", "keyboard", "font" };
+											  ART_DIR "/keyboard/sofkeybd.ash", ART_DIR "/font/wbf1.brfna",
+											  ART_DIR "/font/wbf2.brfna" };
+	static const char *const what[WANTS] = { "faces", "pointers", "keyboard", "font", "letter font" };
 	enum { DICTS = 4, HOME = DICTS, GLOBE, SHARED };
 	shared_file shared[SHARED] = {
 		{ "eZTSystemNA.arc", ART_DIR "/keyboard/dict/eZTSystemNA.arc", MAX_DICT, false, u8_ok },
@@ -697,10 +701,10 @@ s32 miires_save(char *msg, size_t len) {
 		hlog("Wii Menu art: %s %d%s%s\n", shared[k].name, (int) copied[k], shared[k].path[0] ? " from " : "",
 			 shared[k].path);
 
-	hlog("Wii Menu art: %s in %u ms (faces %s%s; bodies %d%s%s; pointers %d, keyboard %d, font %d%s%s)\n",
+	hlog("Wii Menu art: %s in %u ms (faces %s%s; bodies %d%s%s; pointers %d, keyboard %d, font %d, letter font %d%s%s)\n",
 		 msg, (unsigned) ticks_to_millisecs(gettime() - t0), w[FACES].where[0] ? "from " : "",
 		 w[FACES].where, (int) bodies, body_where[0] ? ", from " : "", body_where, (int) saved[POINTERS],
-		 (int) saved[KEYBOARD], (int) saved[FONT], w[KEYBOARD].where[0] ? ", keyboard from " : "",
+		 (int) saved[KEYBOARD], (int) saved[FONT], (int) saved[FONT2], w[KEYBOARD].where[0] ? ", keyboard from " : "",
 		 w[KEYBOARD].where);
 	for (k = 0; k < WANTS; ++k)
 		free(w[k].data);

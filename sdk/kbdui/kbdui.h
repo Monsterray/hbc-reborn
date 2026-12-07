@@ -36,7 +36,7 @@
 extern "C" {
 #endif
 
-#define KBDUI_VERSION "0.20.0"
+#define KBDUI_VERSION "0.21.0"
 
 /* The layouts' plane (fs_VK_*.brlyt's lyt1 size): 608 x 456 units, origin in
  * the middle, y down. The Wii Menu stretches it over the whole picture, 4:3
@@ -81,9 +81,20 @@ typedef struct {
 	 * reads it from the console's settings (lg_console_aspect); a PC test
 	 * sets its own. */
 	lg_aspect aspect;
+	/* The letter font (wbf2.brfna, WiiBitmapFontType2: the Message Board's
+	 * Utrillo), which the letter boxes draw and measure their text in
+	 * (caret_ctx2 for caret and advance). NULL: the system font
+	 * (kbdui_art_load_font2 sets them; a PC test sets its own). */
+	lg_font *font2;
+	uint8_t *font2_data;
+	void *caret_ctx2;
 } kbdui_art;
 
 int kbdui_art_load(kbdui_art *a, const char *ash_path, const char *font_path);
+/* The letter font from font_path, after kbdui_art_load: KBDUI_OK, or
+ * KBDUI_E_FILE (the art keeps the system font for the letters). Before
+ * kbdui_new or between keyboards, not while one is drawn. */
+int kbdui_art_load_font2(kbdui_art *a, const char *font_path);
 void kbdui_art_free(kbdui_art *a);
 
 /* ---- Dictionaries ------------------------------------------------------------ */
@@ -168,7 +179,10 @@ typedef enum {
 	KBDUI_BOX_NORMAL,        /* fs_VK_textBox_a: two lines (the Menu's default form) */
 	KBDUI_BOX_BIG,           /* fs_VK_textBox_b: one line, big and blue (BigText, and every number field) */
 	/* The Message Board's paper (my_Memo_a, my_LetterL, layouts in
-	 * sofkeybd.ash): kbdui draws both as the normal box for now. */
+	 * sofkeybd.ash, ku_letter.c): the memo and the photo letter as the Wii
+	 * Menu shows them while the keyboard is up, the text in the letter font
+	 * (kbdui_art.font2) on ruled paper that grows with it, scrolling under a
+	 * two-row band. Art without these layouts draws the normal box. */
 	KBDUI_BOX_LETTER,
 	KBDUI_BOX_PHOTO_LETTER,
 	KBDUI_BOXES
@@ -286,6 +300,8 @@ enum {
 	KBDUI_PART_TOOLBAR,    /* fs_VK_toolbar_a */
 	KBDUI_PART_DICT,       /* fs_prdicSelWidw_a: the dictionary dialog */
 	KBDUI_PART_BIGBOX,     /* fs_VK_textBox_b: the big box */
+	KBDUI_PART_LETTER,     /* my_Memo_a: the Message Board's memo paper (KBDUI_BOX_LETTER) */
+	KBDUI_PART_PHOTO_LETTER,   /* my_LetterL: its photo letter (KBDUI_BOX_PHOTO_LETTER) */
 	KBDUI_PARTS
 };
 

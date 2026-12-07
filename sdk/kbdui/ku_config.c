@@ -78,7 +78,11 @@ int ku_config_of(const kbdui_options *o, ku_config *c) {
 	if (r != KBDUI_OK)
 		return r;
 	memset(c, 0, sizeof(*c));
-	c->parts = PART(BG) | PART(TOOLBAR) | (e.box == KBDUI_BOX_BIG ? PART(BIGBOX) : PART(TEXTBOX));
+	// The box's part: the letters' paper is its own layout (kbdui_start takes the normal box instead when the
+	// art lacks it).
+	c->parts = PART(BG) | PART(TOOLBAR) |
+		(e.box == KBDUI_BOX_BIG ? PART(BIGBOX) : e.box == KBDUI_BOX_LETTER ? PART(LETTER) :
+		 e.box == KBDUI_BOX_PHOTO_LETTER ? PART(PHOTO_LETTER) : PART(TEXTBOX));
 	if (e.base == KBDUI_BASE_NUMBER) {
 		c->parts |= PART(PHONE);
 		c->boards = BOARD(KBD_DIGITS);

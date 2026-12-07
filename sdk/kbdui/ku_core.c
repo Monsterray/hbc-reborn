@@ -22,13 +22,15 @@ static const ku_part *const parts[KBDUI_PARTS] = {
 	[KBDUI_PART_TOOLBAR] = &ku_part_toolbar,
 	[KBDUI_PART_BIGBOX] = &ku_part_bigbox,
 	[KBDUI_PART_DICT] = &ku_part_dict,
+	[KBDUI_PART_LETTER] = &ku_part_letter,
+	[KBDUI_PART_PHOTO_LETTER] = &ku_part_photo_letter,
 };
 
 /* The refresh order: the order of the buttons. The first is the focus when
  * nothing else is; the pointer tries the last first. */
 static const int sync_order[] = {
-	KBDUI_PART_TEXTBOX, KBDUI_PART_BIGBOX, KBDUI_PART_QWERTY, KBDUI_PART_PHONE, KBDUI_PART_SYMBOLS, KBDUI_PART_STRIP,
-	KBDUI_PART_TOOLBAR, KBDUI_PART_DICT,
+	KBDUI_PART_TEXTBOX, KBDUI_PART_LETTER, KBDUI_PART_PHOTO_LETTER, KBDUI_PART_BIGBOX, KBDUI_PART_QWERTY,
+	KBDUI_PART_PHONE, KBDUI_PART_SYMBOLS, KBDUI_PART_STRIP, KBDUI_PART_TOOLBAR, KBDUI_PART_DICT,
 };
 
 /* The drawing order. The toolbar's back panes (612 x 342 at alpha 180, and
@@ -38,8 +40,8 @@ static const int sync_order[] = {
  * row is over the toolbar's OK button. The dictionary dialog too (it covers
  * the strip, the board and the toolbar: recording 2026-11-27, 262 s). */
 static const int draw_order[] = {
-	KBDUI_PART_BG, KBDUI_PART_TEXTBOX, KBDUI_PART_BIGBOX, KBDUI_PART_TOOLBAR, KBDUI_PART_QWERTY, KBDUI_PART_PHONE,
-	KBDUI_PART_STRIP, KBDUI_PART_SYMBOLS, KBDUI_PART_DICT,
+	KBDUI_PART_BG, KBDUI_PART_TEXTBOX, KBDUI_PART_LETTER, KBDUI_PART_PHOTO_LETTER, KBDUI_PART_BIGBOX,
+	KBDUI_PART_TOOLBAR, KBDUI_PART_QWERTY, KBDUI_PART_PHONE, KBDUI_PART_STRIP, KBDUI_PART_SYMBOLS, KBDUI_PART_DICT,
 };
 
 #define COUNT(a) ((int) (sizeof(a) / sizeof((a)[0])))
@@ -137,6 +139,9 @@ kbdui *kbdui_new(const kbdui_art *art) {
 		if (!parts[i])
 			continue;
 		if (lg_open(&ui->lay[i], &art->arc, parts[i]->layout, parts[i]->opaque) != WF_OK) {
+			lg_close(&ui->lay[i]);
+			if (parts[i]->optional)
+				continue;   // art without it: the part stays closed
 			kbdui_free(ui);
 			return NULL;
 		}
@@ -289,7 +294,10 @@ int ku_press_button(kbdui *ui, int i, int back) {
  * file: down the picture) times 1 - v lower and its alpha the integer
  * 255 v. The toolbar's two areas move a third of that: N_DOWN (the buttons)
  * down with the fade, N_UP (the mask at the top) up without; the background
- * only fades. The symbols window and the dictionary dialog are not drawn. */
+ * only fades. The symbols window and the dictionary dialog are not drawn.
+ * The letters' paper is the Menu's own (AppearMemoState::calc 0x8143E9A4,
+ * DisappearMemoState::calc 0x814405F0): its root rises from 0 to 145 (memo)
+ * or 151 (photo letter) units times v, never faded. */
 #define TR_MS 500          /* 30 frames */
 #define TR_DROP 200.0f
 
@@ -298,15 +306,18 @@ static const struct {
 	const char *pane;      /* NULL: the root */
 	float dy;              /* times the drop */
 	int fades;
+	float rise;            /* the letters: up this far times v */
 } tr_parts[] = {
-	{ KBDUI_PART_BG, NULL, 0, 1 },
-	{ KBDUI_PART_TEXTBOX, NULL, 1, 1 },
-	{ KBDUI_PART_BIGBOX, NULL, 1, 1 },
-	{ KBDUI_PART_QWERTY, NULL, 1, 1 },
-	{ KBDUI_PART_PHONE, NULL, 1, 1 },
-	{ KBDUI_PART_STRIP, NULL, 1, 1 },
-	{ KBDUI_PART_TOOLBAR, "N_DOWN", 1.0f / 3, 1 },
-	{ KBDUI_PART_TOOLBAR, "N_UP", -1.0f / 3, 0 },
+	{ KBDUI_PART_BG, NULL, 0, 1, 0 },
+	{ KBDUI_PART_TEXTBOX, NULL, 1, 1, 0 },
+	{ KBDUI_PART_BIGBOX, NULL, 1, 1, 0 },
+	{ KBDUI_PART_QWERTY, NULL, 1, 1, 0 },
+	{ KBDUI_PART_PHONE, NULL, 1, 1, 0 },
+	{ KBDUI_PART_STRIP, NULL, 1, 1, 0 },
+	{ KBDUI_PART_TOOLBAR, "N_DOWN", 1.0f / 3, 1, 0 },
+	{ KBDUI_PART_TOOLBAR, "N_UP", -1.0f / 3, 0, 0 },
+	{ KBDUI_PART_LETTER, NULL, 0, 0, 145.0f },        /* 0x81694E5C */
+	{ KBDUI_PART_PHOTO_LETTER, NULL, 0, 0, 151.0f },  /* 0x81694E60 */
 };
 
 static uint32_t tr_elapsed(const kbdui *ui) {
@@ -332,7 +343,7 @@ static void tr_pose(kbdui *ui) {
 		lg_layout *l = ku_layout(ui, tr_parts[i].part);
 
 		if (l)
-			lg_shift(l, tr_parts[i].pane, 0, dy * tr_parts[i].dy, tr_parts[i].fades ? fade : 1);
+			lg_shift(l, tr_parts[i].pane, 0, dy * tr_parts[i].dy + v * tr_parts[i].rise, tr_parts[i].fades ? fade : 1);
 	}
 }
 
@@ -369,6 +380,10 @@ int kbdui_start(kbdui *ui, const kbdui_setting *s, uint32_t now) {
 	// The field's config, from its options: refused before anything changes.
 	if (ku_config_of(&s->opt, &ui->conf) != KBDUI_OK)
 		return KBDUI_E_UNSUPPORTED;
+	// A letter box in art without its layout: the normal box.
+	for (i = KBDUI_PART_LETTER; i <= KBDUI_PART_PHOTO_LETTER; ++i)
+		if ((ui->conf.parts & (1u << i)) && !ui->open[i])
+			ui->conf.parts = (ui->conf.parts & ~(1u << i)) | 1u << KBDUI_PART_TEXTBOX;
 	for (i = 0; i < KBDUI_PARTS; ++i)
 		if ((ui->conf.parts & (1u << i)) && !ui->open[i])
 			return KBDUI_E_UNSUPPORTED;

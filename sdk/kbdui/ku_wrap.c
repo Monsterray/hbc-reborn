@@ -208,12 +208,13 @@ int ku_row_of(const ku_row *rows, int n, size_t at) {
 typedef struct {
 	const kbdui_art *art;
 	const lg_pane *p;
+	void *ctx;     /* the font's (ku_font_ctx: the letters measure in the letter font) */
 } box_metrics;
 
 static float box_advance(void *ctx, uint32_t code) {
 	const box_metrics *m = ctx;
 
-	return m->art->advance(m->art->caret_ctx, m->p, code);
+	return m->art->advance(m->ctx, m->p, code);
 }
 
 /* The text of part's box as ku_box_rows reads and measures it: the normal
@@ -227,7 +228,8 @@ static wrap_in box_in(kbdui *ui, int part, box_metrics *m) {
 
 	m->art = ui->art;
 	m->p = l ? lg_find(l, KU_BOX_TEXT) : NULL;
-	if (part == KBDUI_PART_TEXTBOX && m->p && ui->art->advance) {
+	m->ctx = ku_font_ctx(ui, part);
+	if (ku_rows_part(part) && m->p && ui->art->advance) {
 		w.adv = box_advance;
 		w.width = m->p->size[0];
 	}

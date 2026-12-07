@@ -55,6 +55,7 @@
 //     advance:fake  advance:FONT   the art's advance (kbdui_art.advance) from then on: every code point 10 of the
 //                 pane's units, or lytgx's lg_text_advance in FONT (a BRFNT/BRFNA file); before it, none (the text
 //                 box does not wrap)
+//     advance2:FONT   the letter font (kbdui_art.caret_ctx2) the letter boxes measure with: lg_text_advance in FONT
 //     rows        the text box's rows at the last sync and the caret in what it shows: "rows N S-E:B ... caret C"
 //                 (B e for the text's end, l a line feed, w a wrap; N 0 without word wrap)
 //     st:P:PANE   the animation state of pane PANE of part P:  "st PANE STATE"
@@ -737,6 +738,18 @@ int main(int argc, char **argv) {
 				printf("error token %s\n", a);
 				return 2;
 			}
+			continue;
+		} else if (!strncmp(a, "advance2:", 9)) {
+			// advance2:FONT: the letter font (kbdui_art.caret_ctx2) the letter boxes measure with, lytgx's
+			// lg_text_advance in FONT (after an advance: that sets the art's advance)
+			static wf_font font2;
+			static uint8_t *font2_data;
+
+			if (!(font2_data = slurp(a + 9, &n)) || wf_font_open(&font2, font2_data, n) != WF_OK || !font2.width) {
+				printf("error token %s\n", a);
+				return 2;
+			}
+			art.caret_ctx2 = &font2;
 			continue;
 		} else if (!strcmp(a, "rows")) {
 			// the text box's rows at the last sync: "rows N S-E:BRK ..." (BRK e, l or w), "rows 0" without wrap

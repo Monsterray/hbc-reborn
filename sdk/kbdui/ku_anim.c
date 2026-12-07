@@ -175,6 +175,9 @@ float ku_ease(float u) {
 /* Columns: NORMAL, FOCUS_IN, FOCUS_OUT, ROLL_OVER, PUSHED, TOGGLE_ON, TOGGLE_OFF (ku_state); the Shift and
  * Caps states and the arrows' after them have no file. */
 #define ROW(p) { p "normal", p "Focus-IN", p "Focus-OUT", p "Roll_over", p "Pushed", p "toggle-ON", p "toggle-OFF" }
+/* A scroll arrow's files (the file's "Foucus_IN"): the button's and the fades, nothing for the toggles. */
+#define ARROWS(p) { p "normal", p "Foucus_IN", p "Focus-OUT", p "Roll_over", p "Pushed", NULL, NULL, \
+	NULL, NULL, NULL, NULL, NULL, p "Fade_IN", p "Fade_OUT", p "Off" }
 
 const ku_kind ku_kinds[KU_KINDS] = {
 	[KU_K_QWERTY_KEY] = { "qwerty_key", KU_M_BUTTON, ROW(ASC), "P_key_00" },
@@ -219,10 +222,12 @@ const ku_kind ku_kinds[KU_KINDS] = {
 	 * the family is the one place the down arrow takes the up arrow's
 	 * entries. Fade_IN takes alpha 0 to 255 in 11 frames, Fade_OUT 255 to 0
 	 * in 10, Off holds 0; Focus-IN grows it to 1.15 and turns it orange. */
-	[KU_K_BOX_ARROW] = { "box_arrow", KU_M_ARROW,
-		{ TXT "normal", TXT "Foucus_IN", TXT "Focus-OUT", TXT "Roll_over", TXT "Pushed", NULL, NULL,
-		  NULL, NULL, NULL, NULL, NULL, TXT "Fade_IN", TXT "Fade_OUT", TXT "Off" },
-		"P_txtScrll_UP" },
+	[KU_K_BOX_ARROW] = { "box_arrow", KU_M_ARROW, ARROWS(TXT), "P_txtScrll_UP" },
+	/* The letters' arrows: the same eight files of my_Memo_a and my_LetterL,
+	 * played on their own P_txtScrll_UP and _DOWN (memo::InputForm's
+	 * arrows, as textBox_a's: letter_boxes_2026-12-07.md, section 4). */
+	[KU_K_MEMO_ARROW] = { "memo_arrow", KU_M_ARROW, ARROWS("my_Memo_a_"), "P_txtScrll_UP" },
+	[KU_K_LETTER_ARROW] = { "letter_arrow", KU_M_ARROW, ARROWS("my_LetterL_"), "P_txtScrll_UP" },
 };
 
 const char *ku_state_file(int kind, ku_state st) {

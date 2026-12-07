@@ -176,6 +176,17 @@ int lg_text_offset(lg_layout *l, const char *name, float dx, float dy) {
 	return 0;
 }
 
+int lg_repeat(lg_layout *l, const char *name, int count, float dx, float dy) {
+	lg_pane *q = lg_find(l, name);
+
+	if (!q)
+		return -1;
+	q->rep = (uint16_t) (count < 0 ? 0 : count > 0xFFFF ? 0xFFFF : count);
+	q->rep_step[0] = dx;
+	q->rep_step[1] = dy;
+	return 0;
+}
+
 int lg_place(lg_layout *l, const char *name, float x, float y, float w) {
 	return lg_place_box(l, name, x, y, w, 0);
 }
@@ -526,9 +537,51 @@ static const lg_box *clip_of(const lg_layout *l, int i, int last, lg_box *b) {
 	return cut ? b : NULL;
 }
 
+/* The end of pane i's subtree: the first pane after it that is not under it. */
+static int subtree_end(const lg_layout *l, int i) {
+	int end = i + 1;
+
+	while (end < l->count && l->pane[end].p.depth > l->pane[i].p.depth)
+		++end;
+	return end;
+}
+
+/* Panes from..to-1 moved in the world by (dx, dy). */
+static void move_world(lg_layout *l, int from, int to, float dx, float dy) {
+	int k;
+
+	for (k = from; k < to; ++k) {
+		l->pane[k].m[2] += dx;
+		l->pane[k].m[5] += dy;
+	}
+}
+
+static void visit_range(lg_layout *l, int from, int to, int last, visit_fn fn, void *ctx);
+
+/* Pane i (shown, its turn) and its subtree, as often as lg_repeat asks: each
+ * copy moved by the step in the parent's frame (place's local matrix: y up in
+ * the file is -y there), then the matrices put back. */
+static void visit_repeated(lg_layout *l, int i, int last, visit_fn fn, void *ctx) {
+	lg_pane *p = &l->pane[i];
+	int end = subtree_end(l, i), k, par = parent_of(l, i);
+	const float *pm = par >= 0 ? l->pane[par].m : NULL;
+	float sx = p->rep_step[0], sy = -p->rep_step[1];
+	float wx = pm ? pm[0] * sx + pm[1] * sy : sx, wy = pm ? pm[3] * sx + pm[4] * sy : sy;
+	lg_box b;
+
+	for (k = 0; k < p->rep; ++k) {
+		if (k)
+			move_world(l, i, end, wx, wy);
+		fn(ctx, l, p, clip_of(l, i, last, &b));
+		visit_range(l, i + 1, end, last, fn, ctx);
+	}
+	if (p->rep > 1)
+		move_world(l, i, end, -wx * (p->rep - 1), -wy * (p->rep - 1));
+}
+
 /* fn for panes from..to-1 in file order. A pane not shown hides its subtree,
  * and so does one drawn last, but `last`: the one whose turn it is (-1 in the
- * main pass). */
+ * main pass). A repeated pane (lg_repeat) visits its subtree once per copy. */
 static void visit_range(lg_layout *l, int from, int to, int last, visit_fn fn, void *ctx) {
 	int i, skip = -1;
 
@@ -543,6 +596,11 @@ static void visit_range(lg_layout *l, int from, int to, int last, visit_fn fn, v
 		}
 		if (!shown(p) || (i != last && is_drawn_last(l, i))) {
 			skip = p->p.depth;
+			continue;
+		}
+		if (p->rep > 1) {
+			visit_repeated(l, i, last, fn, ctx);
+			skip = p->p.depth;   // its subtree is visited
 			continue;
 		}
 		fn(ctx, l, p, clip_of(l, i, last, &b));

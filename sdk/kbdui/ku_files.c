@@ -43,8 +43,11 @@ static uint8_t *load(const char *path, size_t max, size_t *size) {
 void kbdui_art_free(kbdui_art *a) {
 	if (a->font)
 		lg_font_free(a->font);
+	if (a->font2)
+		lg_font_free(a->font2);
 	free(a->arc_data);
 	free(a->font_data);
+	free(a->font2_data);
 	memset(a, 0, sizeof(*a));
 }
 
@@ -77,6 +80,24 @@ int kbdui_art_load(kbdui_art *a, const char *ash_path, const char *font_path) {
 	a->advance = ku_font_advance;
 	a->caret_ctx = a->font;
 	a->aspect = lg_console_aspect();
+	return KBDUI_OK;
+}
+
+int kbdui_art_load_font2(kbdui_art *a, const char *font_path) {
+	size_t fn;
+	uint8_t *d = load(font_path, MAX_FONT, &fn);
+	lg_font *f = d ? lg_font_load(d, fn) : NULL;
+
+	if (!f) {
+		free(d);
+		return KBDUI_E_FILE;
+	}
+	if (a->font2)
+		lg_font_free(a->font2);
+	free(a->font2_data);
+	a->font2 = f;
+	a->font2_data = d;
+	a->caret_ctx2 = f;
 	return KBDUI_OK;
 }
 

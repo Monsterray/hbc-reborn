@@ -16,6 +16,7 @@
 
 #define ASH_PATH "sd:/wiimenu/keyboard/sofkeybd.ash"
 #define FONT_PATH "sd:/wiimenu/font/wbf1.brfna"
+#define FONT2_PATH "sd:/wiimenu/font/wbf2.brfna"
 #define DICT_DIR "sd:/wiimenu/keyboard/dict"
 // This Wii's files (%08lx: its console ID), and the learned words of HBCs
 // before them, shared by every Wii that used the card.
@@ -40,7 +41,11 @@ void kbdhost_load(kbdhost *h) {
 	memset(h, 0, sizeof(*h));
 	files_load(h);
 	kbdui_lexicon_load(&h->lex, DICT_DIR, &h->user.learned);
-	if (kbdui_art_load(&h->art, ASH_PATH, FONT_PATH) == KBDUI_OK && !(h->ui = kbdui_new(&h->art)))
+	if (kbdui_art_load(&h->art, ASH_PATH, FONT_PATH) != KBDUI_OK)
+		return;
+	// The letter boxes' font; without it (a card an older HBC saved the art to) they write in the system font.
+	kbdui_art_load_font2(&h->art, FONT2_PATH);
+	if (!(h->ui = kbdui_new(&h->art)))
 		kbdui_art_free(&h->art);   // the art loaded, a layout did not open
 }
 

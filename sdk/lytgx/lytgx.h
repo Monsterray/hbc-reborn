@@ -43,7 +43,7 @@
 extern "C" {
 #endif
 
-#define LYTGX_VERSION "0.5.0"
+#define LYTGX_VERSION "0.6.0"
 
 /* A rectangle in layout units. */
 typedef struct {
@@ -79,6 +79,8 @@ typedef struct {
 	float shift[2];          /* lg_shift: added to the position (file units, y up) */
 	float fade;              /* lg_shift: the pane's alpha times this, 1 from lg_open */
 	float text_off[2];       /* lg_text_offset: the text's pen start moved (the pane's own units, y down) */
+	uint16_t rep;            /* lg_repeat: how many times the subtree is drawn, 0 or 1 for once */
+	float rep_step[2];       /* lg_repeat: each copy's move from the one before (file units, y up) */
 } lg_pane;
 
 /* A pane's flags as NW4R stores them (pan1's first byte; nw4r::lyt::Pane's
@@ -313,6 +315,14 @@ int lg_shift(lg_layout *l, const char *name, float dx, float dy, float fade);
  * pane's rectangle (lg_clip of the pane by itself). Like lg_place, not an
  * override: lg_reset leaves it. Returns 0, or -1 if there is no such pane. */
 int lg_text_offset(lg_layout *l, const char *name, float dx, float dy);
+/* Pane `name` and its subtree drawn `count` times (lg_visit visits them that
+ * often): the first where it is, each next one moved by (dx, dy) from the one
+ * before, in its parent's frame (file units, y UP like lg_place). The Wii
+ * Menu draws a letter's ruled body that way, once for each row of its text
+ * (memo::InputForm::drawBody, 4.3U 0x814438CC). lg_pane_rect and lg_hit see
+ * the first copy only. count 0 or 1: once. Like lg_place, not an override.
+ * Returns 0, or -1 if there is no such pane. */
+int lg_repeat(lg_layout *l, const char *name, int count, float dx, float dy);
 /* The same as lg_place, and its height when h > 0. */
 int lg_place_box(lg_layout *l, const char *name, float x, float y, float w, float h);
 /* A text pane's lines centred in its box, across (the file's tab labels are
