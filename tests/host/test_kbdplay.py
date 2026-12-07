@@ -1,6 +1,6 @@
 """The keyboard playground's fields (channel/channelapp/source/kbdplay_fields.c), on the PC: the table (a preset each,
 the secret fields with no sample, only the PIN masked inside its keyboard, one field with kbdui's repeat_typing option
-on and no preset with it), what a box shows (a secret field's "****"
+on and one with its refuse_past_limit option, and no preset with either), what a box shows (a secret field's "****"
 once it holds text, and never its text), the keyboard's setting for a field (the preset with the field's limits and
 hint, a secret field opening empty and with prediction and learning off and no learned words), what the status may
 say of a field's focus (a secret field's never its character, and its key only until someone at the Wii uses the
@@ -37,7 +37,7 @@ static int field(const char *title) {
 
 static void table(void) {
     int f, tab, n = 0, masked = 0;
-    assert(kp_field_count == 15);
+    assert(kp_field_count == 16);
     for (tab = 0; tab < KP_TABS; ++tab) {
         assert(kp_tab_names[tab][0]);
         assert(kp_tab_count(tab) > 0);
@@ -54,6 +54,7 @@ static void table(void) {
         assert(!k->hint || k->hint[0]);
         masked += o.secret;
         assert(!o.repeat_typing);   // every preset keeps the Menu's rule; only a field turns kbdui's repeat on
+        assert(!o.refuse_past_limit);   // the same for the limit's rule
         if (o.secret)
             assert(!strcmp(k->title, "PIN") && k->secret);   // only the PIN is masked inside its keyboard
     }
@@ -61,6 +62,10 @@ static void table(void) {
     for (f = 0; f < kp_field_count; ++f)   // one field tries kbdui's repeat_typing: the full keyboard, not secret
         if (kp_fields[f].repeat_typing)
             assert(f == field("Every key repeats") && !kp_fields[f].secret && kp_fields[f].preset == KBDUI_PRESET_DEFAULT);
+    for (f = 0; f < kp_field_count; ++f)   // one field tries kbdui's refuse_past_limit: the Wii name's twin, its sample at the limit
+        if (kp_fields[f].refuse_past_limit)
+            assert(f == field("Full name refuses keys") && kp_fields[f].preset == kp_fields[field("Wii name")].preset &&
+                   kp_fields[f].limit == kp_fields[field("Wii name")].limit && kp_length(kp_fields[f].sample) == 10);
     assert(kp_fields[field("Wireless key")].secret && kp_fields[field("Secret answer")].secret);
 }
 
@@ -122,7 +127,12 @@ static void setting(void) {
     memset(&s, 0, sizeof(s));   // kbdui's repeat option on for that field alone
     assert(kp_setting(&t, field("Every key repeats"), &s) == KBDUI_OK && s.opt.repeat_typing && s.opt.linefeed);
     memset(&s, 0, sizeof(s));
-    assert(kp_setting(&t, letter, &s) == KBDUI_OK && !s.opt.repeat_typing);
+    assert(kp_setting(&t, letter, &s) == KBDUI_OK && !s.opt.repeat_typing && !s.opt.refuse_past_limit);
+    memset(&s, 0, sizeof(s));   // kbdui's limit rule for that field alone
+    assert(kp_setting(&t, field("Full name refuses keys"), &s) == KBDUI_OK && s.opt.refuse_past_limit &&
+           s.opt.limit == 10 && !strcmp(s.initial, "Playground"));
+    memset(&s, 0, sizeof(s));
+    assert(kp_setting(&t, field("Wii name"), &s) == KBDUI_OK && !s.opt.refuse_past_limit);
 
     s.hint = "kept";
     assert(kp_setting(&t, -1, &s) == KBDUI_E_UNSUPPORTED && !strcmp(s.hint, "kept"));

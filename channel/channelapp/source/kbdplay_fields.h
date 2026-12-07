@@ -31,6 +31,10 @@ typedef struct {
 	// kbdui's repeat_typing option (ours, not the Menu's): A held repeats
 	// every key that types, not only Backspace and Space.
 	bool repeat_typing;
+	// kbdui's refuse_past_limit option (ours, not the Menu's): a key typed
+	// into a full field is refused, where the Menu's rule puts it in and
+	// cuts the text's last character.
+	bool refuse_past_limit;
 } kp_field;
 
 #define KP_FIELDS_MAX 32

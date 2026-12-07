@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """HOME > HBC > Keyboard playground on a Wii, as a queue job (lrwii: it writes nothing but the keyboard's own memo
 and learned files, as the keyboard test does): this tree's HBC (channel DOL) opens the playground (`hbc.py buttons
-y`) and checks its status ("kbdplay"): the Names tab on its first page, fifteen fields with their samples, the
+y`) and checks its status ("kbdplay"): the Names tab on its first page, sixteen fields with their samples, the
 secret ones (the PIN, the wireless key, the secret answer) empty, no keyboard open (playground.png). Then, through
 the status alone (each press only with the playground open, the keyboard open or closed as the step needs, and A only
 with the focus on the box, tab or key meant):
@@ -277,8 +277,8 @@ def main():
     check(p.get("open") is True, "HBCB y opens the playground")
     if p.get("open") is not True:
         raise SystemExit(1)   # no art on the card: HBC shows a message that closes by itself
-    check((p.get("tab"), p.get("page"), len(p.get("fields", []))) == ("Names", 0, 15),
-          f"the Names tab's first page, 15 fields ({p.get('tab')}, {p.get('page')}, {len(p.get('fields', []))})")
+    check((p.get("tab"), p.get("page"), len(p.get("fields", []))) == ("Names", 0, 16),
+          f"the Names tab's first page, 16 fields ({p.get('tab')}, {p.get('page')}, {len(p.get('fields', []))})")
     check(p.get("focus") == {"on": "box", "name": "Wii name"}, f"the focus on the first box ({p.get('focus')})")
     check(p.get("keyboard", {}).get("open") is False, "no keyboard open")
     shown = {f.get("title"): f.get("shown") for f in p.get("fields", [])}
