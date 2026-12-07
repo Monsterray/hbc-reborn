@@ -4,7 +4,9 @@
  * does (ku_wrap.c: at words with word wrap, at the character without) and
  * shows a window of two of them that scrolls by whole rows to the caret's
  * after an edit or a caret move (smoothly, 15 frames), as the Menu's
- * textinput::inputform::Base does; Up and Down move by those rows. With no
+ * textinput::inputform::Base does; Up and Down move by those rows. Its scroll
+ * arrows fade in while rows lie that way, and A on one (the pointer's only)
+ * scrolls a row without moving the caret. With no
  * advance to measure with (an app's own art), the text's last bytes. The big
  * box (ku_bigbox.c) shows one line, never broken into rows. Public domain.
  */
@@ -219,10 +221,44 @@ static void scroll_to(kbdui *ui, float to) {
 	ui->box.anim.to = to;
 }
 
+/* ---- The scroll arrows: P_txtScrll_UP and _DOWN in N_txt_scrl ---- */
+
+static const char *const arrow_name[2] = { "P_txtScrll_UP", "P_txtScrll_DOWN" };
+
+static void arrow_input(kbdui *ui, int d, ku_input in) {
+	ku_pane_input(&ui->pl, ku_layout(ui, KBDUI_PART_TEXTBOX), KU_K_BOX_ARROW, arrow_name[d], in, ui->now);
+}
+
+/* Each arrow with rows its way is a button for the pointer (A scrolls a row:
+ * ku_box_scroll), never the D-pad's: pads without a pointer scroll by moving
+ * the caret. A new board (fresh: every pane the file's again) puts each at
+ * the rest its state had: NORMAL shown, OFF hidden (the Menu's init sets both
+ * OFF: a start's up and down are 0). A focused arrow stays a button after it
+ * is hidden, taking no press (ku_press_button), until the pointer leaves it:
+ * the focus does not jump to a key the pointer is not on, where A would type. */
+static void arrows(kbdui *ui, lg_layout *l, int fresh) {
+	int d;
+
+	for (d = 0; d < 2; ++d) {
+		int able = d ? ui->box.down : ui->box.up;
+		ku_button *b;
+
+		if (!lg_find(l, arrow_name[d]))
+			continue;
+		if (fresh)
+			ku_pane_set(&ui->pl, l, KU_K_BOX_ARROW, arrow_name[d], able ? KU_ST_NORMAL : KU_ST_OFF, 1, ui->now);
+		if (!able && strcmp(ui->focus_name, arrow_name[d]))
+			continue;
+		b = ku_button_add(ui, KBDUI_PART_TEXTBOX, arrow_name[d], KU_K_BOX_ARROW, KU_PRESS_BOX_SCROLL, d ? 1 : -1);
+		if (b)
+			b->pointer_only = 1;
+	}
+}
+
 int ku_box_calc(kbdui *ui) {
 	ku_snap s;
 	float lh = ui->box.lh, was = ui->box.scroll;
-	int up, down;
+	int up, down, arrows_changed = 0;
 
 	if (!box_rows_on(ui))
 		return 0;
@@ -260,14 +296,35 @@ int ku_box_calc(kbdui *ui) {
 		ui->box.follow = 0;
 	}
 	// The arrows' rule (LayoutByNW4R::calc 0x814261A0, only at rest): rows above the window, rows below the ones
-	// it holds.
+	// it holds. A change is pane event 6 (SHOW: Fade_IN) or 7 (HIDE: Fade_OUT) to that arrow.
 	if (!ui->box.anim.on) {
 		up = ui->box.scroll > 0;
 		down = ui->box.scroll < (ui->box.nrows - ui->box.held) * lh;
+		if (up != ui->box.up || down != ui->box.down)
+			arrows_changed = 1;
+		if (up != ui->box.up)
+			arrow_input(ui, 0, up ? KU_IN_SHOW : KU_IN_HIDE);
+		if (down != ui->box.down)
+			arrow_input(ui, 1, down ? KU_IN_SHOW : KU_IN_HIDE);
 		ui->box.up = up;
 		ui->box.down = down;
 	}
-	return ui->box.scroll != was;
+	return ui->box.scroll != was || arrows_changed;
+}
+
+int ku_box_can_scroll(const kbdui *ui, int dir) {
+	return dir < 0 ? ui->box.up : ui->box.down;
+}
+
+int ku_box_scroll(kbdui *ui, int dir) {
+	// doScroll 0x81420B90: nothing while a scroll runs (A down cannot come then: the part is busy, as the Menu's
+	// isInScroll; a held repeat can); the window a row up or down over 15 frames, SE 11. The caret stays, and
+	// nothing asks the window back to it (the Menu's meScrollFlag stays 0) until the next edit or caret move.
+	if (!box_rows_on(ui) || !ku_box_can_scroll(ui, dir) || ui->box.anim.on)
+		return KBD_EV_NONE;
+	scroll_to(ui, ui->box.scroll + (dir < 0 ? -ui->box.lh : ui->box.lh));
+	ku_feedback_push(ui, KBDUI_FB_SCROLL, dir < 0 ? -1 : 1);
+	return KBD_EV_CHANGED;
 }
 
 int ku_box_row_move(kbdui *ui, int dir) {
@@ -335,8 +392,7 @@ int kbdui_textbox(const kbdui *ui, kbdui_textbox_info *out) {
 static void sync(kbdui *ui, int fresh) {
 	lg_layout *l = ku_layout(ui, KBDUI_PART_TEXTBOX);
 
-	(void) fresh;
-	lg_hide(l, "N_txt_scrl", 1);       // the scroll bar: the box does not scroll yet
+	arrows(ui, l, fresh);
 	// The typed text is the big box's blue, not the file's dark grey 0x404040: the Menu sets it in code
 	// (frames of the 4.3U Menu, big_text_frames_2026-12-06.md: (0, 114, 255) in both boxes).
 	lg_tint(l, KU_BOX_TEXT, TEXT_RGBA);
@@ -347,9 +403,15 @@ static int draw(kbdui *ui, ku_op *ops, int max) {
 	return ku_box_draw(ui, KBDUI_PART_TEXTBOX, ops, max);
 }
 
+/* An arrow takes no A while the window scrolls (onTiEvent's isInScroll). */
+static int busy(const kbdui *ui) {
+	return ui->box.anim.on;
+}
+
 const ku_part ku_part_textbox = {
 	.name = "textbox",
 	.layout = "fs_VK_textBox_a",
 	.sync = sync,
 	.draw = draw,
+	.busy = busy,
 };

@@ -14,9 +14,10 @@
 //                                     code point MASK (0: itself): every code point 10 units wide, or its advance
 //                                     in FONT at a font size FONT_W across with that spacing: "rows N", then
 //                                     "row START END end|lf|wrap" for each
-//   kbdui_host kinds                  each kind and state: "kind state file|- button|toggle"
+//   kbdui_host kinds                  each kind and state: "kind state file|- button|toggle|shift_caps|arrow"
 //   kbdui_host seq KIND INPUT...      the states the transition table (ku_next) takes a pane of KIND through
-//                 from rest, one an input (press in out finished close): "STATE ..." (- for no change)
+//                 from rest, one an input (press in out finished close on off release show hide): "STATE ..."
+//                 (- for no change)
 //   kbdui_host run ARC [aspect:16x9] TOKEN...   a keyboard on ARC (an unpacked U8 archive), for a 4:3 console
 //                 or (aspect:16x9 first) a 16:9 one (kbdui_art.aspect), one update per token:
 //     start:P[:LIMIT[:INITIAL]]   kbdui_start with preset P's options (kbdui_preset_set), the opt: changes, a
@@ -63,7 +64,8 @@
 //     box         the text box's window (kbdui_textbox): "box rows N held H first F caret C scroll S scrolling A up U
 //                 down D", or "box -"
 //     hold:MS     A held (not pressed) for MS, one update each 1/60 s: "hold FRAMES starts F,..." (the frames,
-//                 from the hold's first, at which a strip scroll started; - for none), then the state
+//                 from the hold's first, at which a strip scroll or a text box scroll started; - for none), then
+//                 the state
 //     fb          the feedback (kbdui_feedback_next) drained after every start, update and close since the last
 //                 fb, oldest first: "fb NAME:ARG ..." (kbdui_feedback_name), or "fb -" for none
 //     rumbles     how many of the events drained since the last rumbles rumble (kbdui_feedback_rumbles): "rumbles N"
@@ -377,10 +379,11 @@ static int opt_report(const kbdui_options *o) {
 
 int main(int argc, char **argv) {
 	static const char *const states[KU_STATES] = { "normal", "focus_in", "focus_out", "roll_over", "pushed",
-		"toggle_on", "toggle_off", "on_focus_in", "on_focus_out", "on_normal", "on_pushed", "on_focus_out_off" };
+		"toggle_on", "toggle_off", "on_focus_in", "on_focus_out", "on_normal", "on_pushed", "on_focus_out_off",
+		"fade_in", "fade_out", "off" };
 	static const char *const inputs[KU_INPUTS] = { "press", "in", "out", "finished", "close", "on", "off",
-		"release" };
-	static const char *const machines[KU_MACHINES] = { "button", "toggle", "shift_caps" };
+		"release", "show", "hide" };
+	static const char *const machines[KU_MACHINES] = { "button", "toggle", "shift_caps", "arrow" };
 	kbdui_art art;
 	kbd_learned learned;
 	kbd_dict empty;                    // a word list with no words: "has one" for the dialog
@@ -801,13 +804,15 @@ int main(int argc, char **argv) {
 			continue;
 		} else if (!strncmp(a, "hold:", 5)) {
 			// A held (not pressed) for MS, one update a frame (1/60 s): "hold FRAMES starts F,F,..." where F
-			// counts the frames from the hold's first at which a strip scroll started.
+			// counts the frames from the hold's first at which a strip scroll or a text box scroll started.
 			int frames = atoi(a + 5) * 60 / 1000, f, starts = 0;
 			uint32_t t = now;
 
 			printf("hold %d starts ", frames);
 			for (f = 0; f < frames; ++f) {
 				kbdui_strip_info before, after;
+				kbdui_textbox_info box_before, box_after;
+				int box = !kbdui_textbox(ui, &box_before);
 
 				in.held = KBDUI_IN_A | holding;
 				now = t + (uint32_t) (f * 1000 / 60);
@@ -815,7 +820,8 @@ int main(int argc, char **argv) {
 				kbdui_update(ui, &in, now);
 				fb_drain(ui);
 				kbdui_strip(ui, &after);
-				if (after.scrolling && (!before.scrolling || after.offset == 0))
+				box = box && !kbdui_textbox(ui, &box_after) && box_after.scrolling && !box_before.scrolling;
+				if ((after.scrolling && (!before.scrolling || after.offset == 0)) || box)
 					printf("%s%d", starts++ ? "," : "", f);
 			}
 			printf("%s\n", starts ? "" : "-");

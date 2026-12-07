@@ -126,6 +126,8 @@ BOX_NORMAL, BOX_BIG, BOX_LETTER, BOX_PHOTO_LETTER = 0, 1, 2, 3   # kbdui_box
 QWERTY, SYMBOLS, PHONE, DIGITS = 0, 1, 2, 3                         # kbd_board
 # The small layouts' keys (status units, y down): w right of the first focus q, the toolbar's OK.
 SMALL_W, SMALL_OK = "p:0:0", "p:20:185"
+# The small text box's scroll arrows (status units, y down), inside T_2l_TextBox at its right.
+BOX_UP_XY, BOX_DOWN_XY = (230.0, -175.0), (230.0, -145.0)
 
 # The buttons tests/wii/wii_kbdtest.py steers to on each screen, with the point it steers toward (status units,
 # y down): its constants where it names them, else the places its main() gives inline.
@@ -172,10 +174,14 @@ def small_keyboard(text_box=False):
     """The seven layouts, empty but for a 3 x 3 grid of QWERTY keys 40 apart round the middle (P_key_00-02 the
     digits' row, 11-13 q w e, 21-23 a s d) and B_key_13 apart from its key, at x 200, so the pointer shows which
     pane it tests. text_box: the normal text box has its text pane, T_2l_TextBox, at the Wii's size (488 x 76,
-    a font 32 x 37: two rows), for word wrap."""
+    a font 32 x 37: two rows), for word wrap, and its scroll arrows inside it at the right (BOX_UP_XY,
+    BOX_DOWN_XY)."""
     files = {f"arc/blyt/{n}.brlyt": layout([]) for n in LAYOUTS}
     if text_box:
-        files["arc/blyt/fs_VK_textBox_a.brlyt"] = layout([("T_2l_TextBox", (0.0, 160.0), (488.0, 76.0), 32.0, 37.0)])
+        files["arc/blyt/fs_VK_textBox_a.brlyt"] = layout([
+            ("T_2l_TextBox", (0.0, 160.0), (488.0, 76.0), 32.0, 37.0),
+            ("P_txtScrll_UP", (BOX_UP_XY[0], -BOX_UP_XY[1]), (20.0, 20.0)),
+            ("P_txtScrll_DOWN", (BOX_DOWN_XY[0], -BOX_DOWN_XY[1]), (20.0, 20.0))])
     keys = []
     for row, first in enumerate((0, 11, 21)):
         for col in range(3):
@@ -412,8 +418,19 @@ class KbduiTest(unittest.TestCase):
                 "phone_tab": "fs_VK_cellPhone_a_Roll_over", "sign_key": "fs_signWindow_a_SGN_Roll_over",
                 "strip_word": "fs_VK_predictInput_a_Roll_over", "strip_button": "fs_VK_predictInput_a_Roll_over",
                 "tool_button": "fs_VK_toolbar_a_Roll_over", "tool_switch": "fs_VK_toolbar_a_Roll_over",
-                "dict_plate": "fs_prdicSelWidw_a_PRDC_Roll_over", "qwerty_toggle": "fs_VK_ascii_keytop_a_Roll_over"}
+                "dict_plate": "fs_prdicSelWidw_a_PRDC_Roll_over", "qwerty_toggle": "fs_VK_ascii_keytop_a_Roll_over",
+                "box_arrow": "fs_VK_textBox_a_Roll_over"}
         self.assertEqual({k: table[k, "roll_over"] for k in machine}, roll)
+        # The text box's arrows: inputform's NormalButtonAnmPane, animations 0 to 7 of fs_VK_textBox_a (the file's
+        # "Foucus_IN"); no other kind fades.
+        self.assertEqual({k for k, m in machine.items() if m == "arrow"}, {"box_arrow"})
+        txt = "fs_VK_textBox_a_"
+        self.assertEqual([table["box_arrow", s] for s in ("normal", "focus_in", "focus_out", "pushed", "fade_in",
+                                                          "fade_out", "off", "toggle_on")],
+                         [txt + "normal", txt + "Foucus_IN", txt + "Focus-OUT", txt + "Pushed", txt + "Fade_IN",
+                          txt + "Fade_OUT", txt + "Off", "-"])
+        self.assertTrue(all(table[k, s] == "-" for k in machine if k != "box_arrow"
+                            for s in ("fade_in", "fade_out", "off")))
         self.assertEqual({k for k, m in machine.items() if m == "toggle"}, {"phone_tab", "dict_plate"})
         # Shift and Caps: the Menu's ShiftCapsAnmPane, animations 0 to 6 and 8 to 11 of fs_VK_ascii_keytop_a
         self.assertEqual({k for k, m in machine.items() if m == "shift_caps"}, {"qwerty_toggle"})
@@ -448,6 +465,24 @@ class KbduiTest(unittest.TestCase):
                 # Roll-over waits for the pointer; at rest nothing but in or a press moves it
                 self.assertEqual(self.seq(kind, "in", "finished", "finished", "in"), ["focus_in", "roll_over", "-", "-"])
                 self.assertEqual(self.seq(kind, "out", "finished", "close"), ["-", "-", "-"])
+                # the arrows' show and hide are nothing to a button
+                self.assertEqual(self.seq(kind, "show", "hide", "in", "hide"), ["-", "-", "focus_in", "-"])
+
+    def test_arrow_transitions(self):
+        """The text box's arrows: inputform::NormalButtonAnmPane::onAnmEvent (4.3U 0x81427B64). HIDE from any state
+        but Off fades out, which ends Off; SHOW from Off only fades in, which ends at rest; pointed while it fades
+        in, Focus-IN; a hidden arrow (fading out or Off) cannot be pointed; otherwise the button's machine. A
+        press is Pushed from any state (the press path sends none to a hidden arrow); CLOSE is the button's."""
+        seq = self.seq
+        self.assertEqual(seq("box_arrow", "hide", "finished", "finished", "in", "out", "hide", "show", "finished"),
+                         ["fade_out", "off", "-", "-", "-", "-", "fade_in", "normal"])
+        self.assertEqual(seq("box_arrow", "hide", "show", "finished", "show"), ["fade_out", "-", "off", "fade_in"])
+        self.assertEqual(seq("box_arrow", "hide", "finished", "show", "in", "finished", "hide", "finished"),
+                         ["fade_out", "off", "fade_in", "focus_in", "roll_over", "fade_out", "off"])
+        self.assertEqual(seq("box_arrow", "in", "press", "finished", "close", "finished"),
+                         ["focus_in", "pushed", "roll_over", "focus_out", "normal"])
+        self.assertEqual(seq("box_arrow", "hide", "hide", "press", "on", "off", "release"),
+                         ["fade_out", "fade_out", "pushed", "-", "-", "-"])
 
     def test_toggle_transitions(self):
         """The Menu's ToggleButtonAnmPane (tiToolBar.cpp:322-373): a press counts only when the toggle is neither
@@ -1020,6 +1055,82 @@ class KbduiTest(unittest.TestCase):
                          "wait:20", "u")
         self.assertEqual(s[-1]["cursor"], 2, "past the row's end: the line feed")
 
+    UP, DOWN = f"st:{PART_TEXTBOX}:P_txtScrll_UP", f"st:{PART_TEXTBOX}:P_txtScrll_DOWN"
+    P_UP, P_DOWN = f"p:{BOX_UP_XY[0]}:{BOX_UP_XY[1]}", f"p:{BOX_DOWN_XY[0]}:{BOX_DOWN_XY[1]}"
+
+    def arrow_sts(self, *tokens):
+        """The "st" answers among the tokens on the small text box: (pane, state) in order."""
+        return [g[1:] for g in self.appear_log(self.boxed, "advance:fake", *tokens) if g[0] == "st"]
+
+    def test_box_arrows_show_by_the_scroll(self):
+        """The arrows (LayoutByNW4R::calc): each shown (SHOW, Fade_IN: at once here, the small layouts have no
+        files) while rows lie its way, hidden (HIDE, Fade_OUT to Off) when none do, both Off at a start. A short
+        text shows neither. Each shown arrow is a button of the pointer's only: the D-pad's focus (kbdui's
+        controls) never goes to it."""
+        start = ["controls:1", f"start:{PRESETS['default']}:0:{self.FIVE}"]
+        got = self.arrow_sts("appear:1", *start, self.UP, self.DOWN, "wait:500", self.UP, self.DOWN, "l", "wait:300",
+                             self.UP, self.DOWN)
+        self.assertEqual(got, [("P_txtScrll_UP", "off"), ("P_txtScrll_DOWN", "off"),
+                               ("P_txtScrll_UP", "off"), ("P_txtScrll_DOWN", "normal"),
+                               ("P_txtScrll_UP", "normal"), ("P_txtScrll_DOWN", "off")])
+        got = self.arrow_sts(f"start:{PRESETS['default']}:0:short", "wait:20", self.UP, self.DOWN)
+        self.assertEqual(got, [("P_txtScrll_UP", "off"), ("P_txtScrll_DOWN", "off")])
+        # kbdui's controls: the down arrow is a button, and no D-pad way from any button leads to it.
+        out = self.host("run", self.boxed, "advance:fake", f"start:{PRESETS['default']}:0:{self.FIVE}", "wait:20",
+                        "nav")
+        nav = [line.split() for line in out.splitlines() if line.startswith("nav ")]
+        self.assertIn("P_txtScrll_DOWN", [n[2] for n in nav])
+        self.assertNotIn("P_txtScrll_DOWN", {w for n in nav for w in n[7:11]})
+        s = self.run_kbd(self.boxed, "advance:fake", f"start:{PRESETS['default']}:0:{self.FIVE}", "wait:20",
+                         *["u", "l", "d", "r"] * 3)
+        self.assertNotIn("P_txtScrll_DOWN", {x["focus"] for x in s})
+
+    def test_box_arrow_press_scrolls_a_row(self):
+        """The pointer on a shown arrow focuses it (FOCUS 1, the Menu's SE 4 and rumble); A scrolls the window a
+        row its way over 15 frames (SCROLL, SE 11) and leaves the caret where it is; A again while it scrolls does
+        nothing (isInScroll). Over a hidden arrow the pointer finds no button. The next caret move brings the
+        window back to the caret."""
+        start = ["advance:fake", "controls:1", f"start:{PRESETS['default']}:0:{self.FIVE}", "wait:20"]
+        b = self.box(*start[1:], self.P_DOWN, "a", "box", "a", "wait:300", "box")
+        self.assertEqual((b[0]["scrolling"], b[1]["scroll"], b[1]["first"], b[1]["up"], b[1]["down"]),
+                         (1, 37.0, 1, 1, 1))
+        self.assertEqual(self.fb(*start, "fb", self.P_DOWN, "fb", "a", "fb", "a", "fb", arc=self.boxed)[1:],
+                         [["focus:1"], ["scroll:1"], []])
+        s = self.run_kbd(self.boxed, *start, self.P_DOWN, "a", "wait:300")
+        self.assertEqual((s[-1]["focus"], s[-1]["cursor"], s[-1]["text"]),
+                         ("P_txtScrll_DOWN", len(self.FIVE), self.FIVE))
+        # Up from the bottom: a row up.
+        b = self.box(*start[1:], "l", "wait:300", self.P_UP, "a", "wait:300", "box")
+        self.assertEqual((b[0]["scroll"], b[0]["caret"]), (74.0, 4))
+        self.assertEqual(self.fb(*start, "l", "wait:300", "fb", self.P_UP, "a", "fb", arc=self.boxed)[1],
+                         ["focus:1", "scroll:-1"])
+        # The up arrow is hidden at the top: no button there (the focus stays where it was).
+        s = self.run_kbd(self.boxed, *start, self.P_UP)
+        self.assertEqual((s[-1]["focus"], s[-1]["buttons"]), (s[-2]["focus"], s[-2]["buttons"]))
+        self.assertNotEqual(s[-1]["focus"], "P_txtScrll_UP")
+        # Scrolled by the arrow, then a caret move: the window goes back to the caret's row (the last two).
+        b = self.box(*start[1:], self.P_DOWN, "a", "wait:300", "box", "l", "wait:300", "box")
+        self.assertEqual((b[0]["scroll"], b[1]["scroll"]), (37.0, 111.0))
+
+    def test_box_arrow_held_repeats(self):
+        """A held on an arrow scrolls again by the Menu's arrow rule: when its pointed time (from A going down) is
+        past 59 frames and a multiple of 20, so at 60 and 80 frames (the hold's frames 59 and 79, as the hold
+        starts 20 ms after A), until no rows are left that way (five rows: three scrolls). The arrow, hidden at
+        the bottom, keeps the focus (the pointer is still on it) and takes no press: A types nothing. The pointer
+        off it stops the repeats."""
+        start = ["controls:1", f"start:{PRESETS['default']}:0:{self.FIVE}", "wait:20"]
+        s = self.run_kbd(self.boxed, "advance:fake", *start, self.P_DOWN, "a", "hold:1800", "a", "wait:300")
+        self.assertEqual(s[-3]["hold"], {"frames": 108, "starts": [59, 79]})
+        self.assertEqual((s[-1]["focus"], s[-1]["text"]), ("P_txtScrll_DOWN", self.FIVE))
+        b = self.box(*start, self.P_DOWN, "a", "hold:1800", "box")
+        self.assertEqual((b[0]["scroll"], b[0]["down"]), (111.0, 0))
+        self.assertEqual(self.arrow_sts(*start, self.P_DOWN, "a", "hold:1800", self.DOWN), [("P_txtScrll_DOWN", "off")])
+        self.assertEqual(self.fb("advance:fake", *start, self.P_DOWN, "a", "fb", "hold:1800", "a", "fb",
+                                 arc=self.boxed)[1:], [["scroll:1", "scroll:1"]])
+        # A held without the pointer on the arrow: one press, no repeat.
+        s = self.run_kbd(self.boxed, "advance:fake", *start, self.P_DOWN, "a", "p:0:0", "hold:1800")
+        self.assertEqual(s[-1]["hold"]["starts"], [])
+
     def test_row_limit_by_displayed_rows(self):
         """The row limit counts the box's rows (the Menu's isOverRowLimit after every command): rows=2 in a field
         whose one line wraps into two, Enter at the end would start a third: by the Menu's rule the line feed goes
@@ -1069,6 +1180,43 @@ class KbduiTest(unittest.TestCase):
         self.assertEqual(b[2]["caret"], n - 2)
         pane = self.real_items(*start, "l", "wait:300")[("textbox", "T_2l_TextBox")]
         self.assertEqual(pane["clip"], pane["rect"])
+
+    @REAL
+    @unittest.skipUnless(os.environ.get("WIIFMT_FONT"), "set WIIFMT_FONT to the Wii's wbf1.brfna")
+    def test_real_box_arrows_fade_and_scroll(self):
+        """In the Wii's text box (fs_VK_textBox_a) and font: a text of more than two rows fades the down arrow in
+        (Fade_IN, 11 frames, then normal), the up arrow Off; the down arrow plays the up arrow's entries (the files
+        have no others), so its picture's alpha goes 0 to 255 too. Pointed it goes Focus-IN; A scrolls a row (37
+        units) and plays Pushed; at the bottom the up arrow has faded in and the down arrow out (Fade_OUT, 10
+        frames, then Off at alpha 0)."""
+        font = os.environ["WIIFMT_FONT"]
+        text = ("The quick brown fox jumps over the lazy dog " * 4).strip()
+        start = [f"advance:{font}", "controls:1", f"start:{PRESETS['default']}:0:{text}"]
+        got = self.appear_log(MENU_U8, *start, self.UP, self.DOWN, "wait:300", self.UP, self.DOWN)
+        self.assertEqual([g[1:] for g in got if g[0] == "st"],
+                         [("P_txtScrll_UP", "off"), ("P_txtScrll_DOWN", "fade_in"),
+                          ("P_txtScrll_UP", "off"), ("P_txtScrll_DOWN", "normal")])
+
+        def alpha(items, pane):   # the picture's alpha as drawn, 0 when it is not drawn (alpha 0)
+            return round(items[("textbox", pane)]["alpha"] * 255) if ("textbox", pane) in items else 0
+
+        # normal's one frame is its frame 0: the alpha between its keys -10:0 and 1:255, 249
+        items = self.real_items(*start, "wait:300")
+        self.assertEqual((alpha(items, "P_txtScrll_UP"), alpha(items, "P_txtScrll_DOWN")), (0, 249))
+        graph = self.nav(MENU_U8, *start, "wait:300")
+        x, y, w, h = graph["P_txtScrll_DOWN"]["rect"]
+        down = f"p:{x + w / 2:.1f}:{y + h / 2:.1f}"
+        got = self.appear_log(MENU_U8, *start, "wait:300", down, self.DOWN, "a", self.DOWN)
+        self.assertEqual([g[2] for g in got if g[0] == "st"], ["focus_in", "pushed"])
+        b = self.box(*start, "wait:300", down, "a", "wait:300", "box", arc=MENU_U8)
+        self.assertEqual((b[0]["scroll"], b[0]["up"]), (37.0, 1))
+        # To the bottom with the caret, then the arrows' fades end: up shown, down Off.
+        end = [*start, "wait:300", "l", "wait:300", "wait:300"]
+        got = self.appear_log(MENU_U8, *end, self.UP, self.DOWN)
+        self.assertEqual([g[1:] for g in got if g[0] == "st"],
+                         [("P_txtScrll_UP", "normal"), ("P_txtScrll_DOWN", "off")])
+        items = self.real_items(*end)
+        self.assertEqual((alpha(items, "P_txtScrll_UP"), alpha(items, "P_txtScrll_DOWN")), (249, 0))
 
     @REAL
     @unittest.skipUnless(os.environ.get("WIIFMT_FONT"), "set WIIFMT_FONT to the Wii's wbf1.brfna")

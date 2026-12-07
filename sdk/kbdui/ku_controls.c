@@ -12,7 +12,10 @@
  * back through its letters). A held on Backspace or Space repeats under both
  * kbdui's and the Menu's (pctype and cellphonetype::EventHandler::onTiEvent,
  * KU_KEY_REPEAT_*); kbdui's repeat_typing option, ours, adds every key that
- * types (repeats_held).
+ * types (repeats_held). A held on the text box's scroll arrows repeats by a
+ * third rule of the Menu's (inputform::EventHandler::onTiEvent,
+ * KU_ARROW_REPEAT_*: arrow_repeats_now), the strip's arrows by their own
+ * (ku_strip_repeat).
  */
 
 #include <stdio.h>
@@ -32,7 +35,7 @@ typedef enum {
 	KU_CMD_CARET_UP, KU_CMD_CARET_DOWN, KU_CMD_CARET_LEFT, KU_CMD_CARET_RIGHT,
 	KU_CMD_PRESS,          /* the focused button */
 	KU_CMD_PRESS_BACK,     /* the focused phone key the other way (kbd_press_back) */
-	KU_CMD_ARROW_REPEAT,   /* held (not down) on a strip arrow: it scrolls on */
+	KU_CMD_ARROW_REPEAT,   /* held (not down) on a strip arrow or a text box arrow: it scrolls on */
 	KU_CMD_KEY_REPEAT,     /* held (not down) on a key that repeats (repeats_held), the one it went down on: pressed again */
 	KU_CMD_BACKSPACE,
 	KU_CMD_SHIFT,          /* Shift; on the phone pad the next tab of Abc, abc, ABC */
@@ -202,6 +205,25 @@ static int key_repeats_now(kbdui *ui, const ku_button *b) {
 	return repeat_due(ui, ui->pt_since, &ui->ctl.drag_repeats, KU_KEY_REPEAT_FIRST, KU_KEY_REPEAT_EVERY);
 }
 
+/* The third rule, the Menu's for the text box's scroll arrows
+ * (inputform::EventHandler::onTiEvent, 4.3U 0x814274B0): A held on the
+ * focused arrow scrolls again when the arrow is still pointed (not pt_away)
+ * and its pointed time (from the point-in, or from A going down on it) has
+ * come to the next repeat: KU_ARROW_REPEAT_FIRST frames (the Menu's > 59),
+ * then every KU_ARROW_REPEAT_EVERY (its multiples of 20). Unlike a key's, A
+ * need not have gone down on it (the Menu checks no mbDragging there). The
+ * repeat does not wait for a scroll running: doScroll does nothing then (and
+ * 15 frames end before the next 20 come). */
+static int arrow_repeats_now(kbdui *ui, const ku_button *b) {
+	if (ui->pt_away || b->press != KU_PRESS_BOX_SCROLL)
+		return 0;
+	if (ui->ctl.arrow_since != ui->pt_since) {
+		ui->ctl.arrow_since = ui->pt_since;   // pointed again since: the wait starts over
+		ui->ctl.arrow_repeats = 0;
+	}
+	return repeat_due(ui, ui->pt_since, &ui->ctl.arrow_repeats, KU_ARROW_REPEAT_FIRST, KU_ARROW_REPEAT_EVERY);
+}
+
 static void kbd_event(frame *f, int ev) {
 	f->ev = ku_merge(f->ev, ev);
 }
@@ -338,8 +360,10 @@ static void run(frame *f, ku_cmd cmd, int held, int down) {
 			ask = press_focus(f, 1);
 		break;
 	case KU_CMD_ARROW_REPEAT:
-		// A held on a strip arrow presses it again (UIButton::onGUIEvent, tiCandidateBox.cpp:1576-1585).
-		if (held && !down && b && b->press == KU_PRESS_CAND_PAGE && ku_strip_repeat(ui)) {
+		// A held on a strip arrow presses it again (UIButton::onGUIEvent, tiCandidateBox.cpp:1576-1585), and on a
+		// text box arrow by the Menu's arrow rule (arrow_repeats_now): its Pushed and its scroll, as A down.
+		if (held && !down && b &&
+				((b->press == KU_PRESS_CAND_PAGE && ku_strip_repeat(ui)) || arrow_repeats_now(ui, b))) {
 			kbd_event(f, ku_press_button(ui, ui->focus, 0));
 			f->out |= KBDUI_EV_PRESSED;
 		}

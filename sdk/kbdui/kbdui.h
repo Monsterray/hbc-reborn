@@ -36,7 +36,7 @@
 extern "C" {
 #endif
 
-#define KBDUI_VERSION "0.18.0"
+#define KBDUI_VERSION "0.19.0"
 
 /* The layouts' plane (fs_VK_*.brlyt's lyt1 size): 608 x 456 units, origin in
  * the middle, y down. The Wii Menu stretches it over the whole picture, 4:3
@@ -424,7 +424,8 @@ typedef struct {
 	float x, y;
 	/* KBDUI_IN_* held down this frame, those that went down too; 0 when the
 	 * caller does not track them. As in the Wii Menu, A held on a strip
-	 * arrow scrolls on, and A held on Backspace or Space repeats it (after 36
+	 * arrow scrolls on, so does A held on a text box arrow (after 60 frames
+	 * pointed, then every 20), and A held on Backspace or Space repeats it (after 36
 	 * frames on the key, then every 9; with kbdui's repeat_typing option, any
 	 * key that types). Under the Menu's controls the D-pad
 	 * and - repeat (after 29 frames, then every 9) and B held is Shift. A button counts as held
@@ -595,8 +596,8 @@ typedef struct {
 	int first;         /* the first row drawn into the box (the one at its top, or partly above it) */
 	int caret_row;     /* the caret's row */
 	float scroll;      /* the window's top below the first row's, in the text pane's units (37 a row) */
-	int scrolling;     /* a scroll toward the caret runs (15 frames) */
-	int up, down;      /* rows lie above / below the window (the Menu's arrows' rule), at rest */
+	int scrolling;     /* a scroll runs (15 frames): toward the caret, or a row by an arrow */
+	int up, down;      /* rows lie above / below the window, at rest: the up and down arrows shown */
 } kbdui_textbox_info;
 
 /* 0, or -1 when the type shows no normal text box or the keyboard is hidden. */

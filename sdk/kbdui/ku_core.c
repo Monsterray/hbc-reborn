@@ -255,6 +255,10 @@ int ku_press_button(kbdui *ui, int i, int back) {
 	if (i < 0 || i >= ui->n)
 		return KBD_EV_NONE;
 	b = &ui->b[i];
+	// A text box arrow takes A only while there are rows its way (onTiEvent's isAbleToUp/Down, 4.3U 0x814274B0):
+	// no Pushed either. A focused arrow stays a button for a while after it is hidden (ku_textbox.c's arrows).
+	if (b->press == KU_PRESS_BOX_SCROLL && !ku_box_can_scroll(ui, b->arg))
+		return KBD_EV_NONE;
 	ku_pane_input(&ui->pl, ku_layout(ui, b->part), b->kind, b->name, KU_IN_PRESS, ui->now);
 	switch (b->press) {
 	case KU_PRESS_KEY:
@@ -267,6 +271,8 @@ int ku_press_button(kbdui *ui, int i, int back) {
 		return kbd_set_phone_mode(&ui->k, b->arg);
 	case KU_PRESS_DICT:
 		return ku_dict_pick(ui, b->arg);
+	case KU_PRESS_BOX_SCROLL:
+		return ku_box_scroll(ui, b->arg);
 	default:
 		ku_qwerty_cause(ui, b->arg, KU_CAUSE_KEY);   // Shift's or Caps's own key: its OFF is the Menu's event 11
 		return ku_act(ui, (kbd_action) b->arg);

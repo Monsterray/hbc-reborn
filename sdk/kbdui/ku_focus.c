@@ -39,6 +39,7 @@ ku_button *ku_button_add(kbdui *ui, int part, const char *name, int kind, ku_pre
 	b->press = press;
 	b->arg = arg;
 	b->within = NULL;
+	b->pointer_only = 0;
 	return b;
 }
 
@@ -95,6 +96,9 @@ void ku_focus_resolve(kbdui *ui, const char *first) {
 			ui->focus = i;
 	if (!ui->n)
 		return;
+	for (i = 0; i < ui->n && ui->focus < 0; ++i)   // the first the D-pad may have
+		if (!ui->b[i].pointer_only)
+			ui->focus = i;
 	if (ui->focus < 0)
 		ui->focus = 0;
 	f = &ui->b[ui->focus];
@@ -144,7 +148,9 @@ void ku_focus_resolve(kbdui *ui, const char *first) {
  *   Wrapping stays in the part, so the keys' rows follow each other as text
  *   does, and left and right never leave a part but along a row.
  * - Up or down with no button in line takes the best of any that way (the
- *   strip's button over the top row of keys). Up and down do not wrap. */
+ *   strip's button over the top row of keys). Up and down do not wrap.
+ * - A pointer-only button (the text box's scroll arrows) is never that way,
+ *   nor the focus a refresh falls back to. */
 #define KU_NAV_ACROSS 4.0f      /* GuiNavigate's weights */
 #define KU_NAV_OFF_AXIS 0.01f
 #define KU_NAV_IN_LINE 0.25f    /* ours: a quarter key; QWERTY's staggered rows overlap by about half */
@@ -192,7 +198,7 @@ static int nav_wrap(kbdui *ui, int s) {
 	for (i = 0; i < ui->n; ++i) {   // the nearest row: the button nearest across, past the focused one's edge
 		nav_box b;
 
-		if (i == ui->focus || ui->b[i].part != ui->b[ui->focus].part)
+		if (i == ui->focus || ui->b[i].part != ui->b[ui->focus].part || ui->b[i].pointer_only)
 			continue;
 		b = nav_of(ui, i, 1);
 		if (s > 0 ? MID(b.c0, b.c1) <= f.c1 : MID(b.c0, b.c1) >= f.c0)
@@ -206,7 +212,7 @@ static int nav_wrap(kbdui *ui, int s) {
 		nav_box b;
 		float at;
 
-		if (i == ui->focus || ui->b[i].part != ui->b[ui->focus].part)
+		if (i == ui->focus || ui->b[i].part != ui->b[ui->focus].part || ui->b[i].pointer_only)
 			continue;
 		b = nav_of(ui, i, 1);
 		if ((s > 0 ? MID(b.c0, b.c1) <= f.c1 : MID(b.c0, b.c1) >= f.c0) || !in_line(&b, &row))
@@ -232,8 +238,8 @@ int ku_focus_step(kbdui *ui, int dx, int dy) {
 		nav_box b;
 		float along, score;
 
-		if (i == ui->focus)
-			continue;
+		if (i == ui->focus || ui->b[i].pointer_only)
+			continue;                                    // the focused one, or the pointer's only
 		b = nav_of(ui, i, dx);
 		if (s > 0 ? MID(b.a0, b.a1) <= f.a1 : MID(b.a0, b.a1) >= f.a0)
 			continue;                                    // not past the focused button

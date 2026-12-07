@@ -1,7 +1,8 @@
 /*
  * ku_anim.c - kbdui's animations: the player (the files' BRLANs on the
  * caller's clock) and the per-pane state machine: a transition table for
- * each machine (a button, a toggle) and one row per kind of pane, the file
+ * each machine (a button, a toggle, Shift and Caps, the text box's arrows)
+ * and one row per kind of pane, the file
  * each state plays. Public domain.
  *
  * The machine is the Wii Menu's (paraphrased from the wii-ipl decomp:
@@ -18,9 +19,9 @@
  * keyboard research's u8_list_00000097.txt, lines 2152-2231), spelling slips
  * included ("Foucus_IN"). Every kind has a *_Roll_over: fs_VK_ascii_keytop_a,
  * fs_VK_cellPhone_a, fs_signWindow_a_SGN, fs_VK_predictInput_a,
- * fs_VK_toolbar_a and fs_prdicSelWidw_a_PRDC (the archive also has
- * fs_signWindow_a_Roll_over for the window's frame and fs_VK_textBox_a's,
- * which no button uses). Each is one frame holding the Focus-IN's last pose
+ * fs_VK_toolbar_a, fs_prdicSelWidw_a_PRDC and fs_VK_textBox_a (the text
+ * box's scroll arrows; the archive also has fs_signWindow_a_Roll_over for
+ * the window's frame). Each is one frame holding the Focus-IN's last pose
  * (checked with tests/host/lytgx_host on every family pane). The symbols
  * window's keys use its SGN_ files; its plain Focus-IN/OUT animate the
  * window's frame.
@@ -46,12 +47,19 @@
 #define ON_NORMAL KU_ST_ON_NORMAL
 #define ON_PUSHED KU_ST_ON_PUSHED
 #define ON_FOCUS_OUT_OFF KU_ST_ON_FOCUS_OUT_OFF
-/* The Shift and Caps inputs, and the Shift and Caps states, for a button or a
- * toggle: nothing. */
-#define NO_SC NONE, NONE, NONE
-#define NO_ROW { NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE }
+#define FADE_IN KU_ST_FADE_IN
+#define FADE_OUT KU_ST_FADE_OUT
+#define OFF KU_ST_OFF
+/* The arrows' inputs (SHOW, HIDE) for every other machine: nothing. */
+#define NO_SH NONE, NONE
+/* The Shift and Caps inputs and the arrows', for a button or a toggle:
+ * nothing. */
+#define NO_SC NONE, NONE, NONE, NO_SH
+/* A state the machine never enters (another machine's). */
+#define NO_ROW { NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE }
+#define NO_ARROW [FADE_IN] = NO_ROW, [FADE_OUT] = NO_ROW, [OFF] = NO_ROW
 
-/* Columns: PRESS, POINT_IN, POINT_OUT, FINISHED, CLOSE, ON, OFF, RELEASE (ku_input).
+/* Columns: PRESS, POINT_IN, POINT_OUT, FINISHED, CLOSE, ON, OFF, RELEASE, SHOW, HIDE (ku_input).
  *
  * A button: a press is Pushed from any state (again from Pushed); pointed it
  * goes Focus-IN, then Roll-over; left (from Focus-IN, Roll-over or Pushed) it
@@ -74,6 +82,17 @@
  * and ends at rest (KU_KEEP). Pointed or left, a lit one keeps lit
  * (toggleON_Focus-IN, toggleON_Focus-OUT).
  *
+ * The text box's scroll arrows (inputform::NormalButtonAnmPane::onAnmEvent,
+ * 4.3U 0x81427B64; its states are the animation ids: NORMAL 0, FOCUS_IN 1,
+ * FOCUS_OUT 2, ROLL_OVER 3, PUSHED 4, FADE_IN 5, FADE_OUT 6, OFF 7): a button
+ * that SHOW (event 6) takes from OFF to Fade_IN, which ends at rest, and HIDE
+ * (event 7) from any other state to Fade_OUT, which ends OFF. A press is
+ * Pushed from any state (the Menu sends it only while the arrow has rows to
+ * scroll to, so never to a hidden one: ku_press_button). Pointed while it
+ * fades in, Focus-IN; while it fades out or is off, nothing (a hidden arrow
+ * cannot be pointed). CLOSE, ours (the Menu's sendRelease ends the hover), is
+ * the button's.
+ *
  * Every cell is given: an unlisted one would be NORMAL. */
 const uint8_t ku_next[KU_MACHINES][KU_STATES][KU_INPUTS] = {
 	[KU_M_BUTTON] = {
@@ -85,7 +104,7 @@ const uint8_t ku_next[KU_MACHINES][KU_STATES][KU_INPUTS] = {
 		[TOGGLE_ON] =  { PUSHED, NONE,     NONE,      NONE,      NONE,      NO_SC },
 		[TOGGLE_OFF] = { PUSHED, NONE,     NONE,      NONE,      NONE,      NO_SC },
 		[ON_FOCUS_IN] = NO_ROW, [ON_FOCUS_OUT] = NO_ROW, [ON_NORMAL] = NO_ROW, [ON_PUSHED] = NO_ROW,
-		[ON_FOCUS_OUT_OFF] = NO_ROW,
+		[ON_FOCUS_OUT_OFF] = NO_ROW, NO_ARROW,
 	},
 	[KU_M_TOGGLE] = {
 		[NORMAL] =     { PUSHED, FOCUS_IN, NONE,      NONE,      NONE,      NO_SC },
@@ -96,23 +115,42 @@ const uint8_t ku_next[KU_MACHINES][KU_STATES][KU_INPUTS] = {
 		[TOGGLE_ON] =  { NONE,   NONE,     NONE,      NONE,      NONE,      NO_SC },
 		[TOGGLE_OFF] = { PUSHED, FOCUS_IN, NONE,      NORMAL,    NONE,      NO_SC },
 		[ON_FOCUS_IN] = NO_ROW, [ON_FOCUS_OUT] = NO_ROW, [ON_NORMAL] = NO_ROW, [ON_PUSHED] = NO_ROW,
-		[ON_FOCUS_OUT_OFF] = NO_ROW,
+		[ON_FOCUS_OUT_OFF] = NO_ROW, NO_ARROW,
 	},
-	/* Columns: PRESS, IN, OUT, FINISHED, CLOSE, ON, OFF, RELEASE. */
+	/* Columns: PRESS, IN, OUT, FINISHED, CLOSE, ON, OFF, RELEASE, then SHOW, HIDE (NO_SH). */
 	[KU_M_SHIFT_CAPS] = {
-		[NORMAL] =       { NONE, FOCUS_IN,    NONE,         NONE,      NONE,         ON_FOCUS_OUT, FOCUS_OUT, NONE },
-		[FOCUS_IN] =     { NONE, NONE,        FOCUS_OUT,    ROLL_OVER, FOCUS_OUT,    PUSHED,       ON_PUSHED, NONE },
-		[FOCUS_OUT] =    { NONE, FOCUS_IN,    NONE,         NORMAL,    NONE,         ON_FOCUS_OUT, FOCUS_OUT, NONE },
-		[ROLL_OVER] =    { NONE, NONE,        FOCUS_OUT,    NONE,      FOCUS_OUT,    PUSHED,       ON_PUSHED, NONE },
-		[PUSHED] =       { NONE, NONE,        ON_FOCUS_OUT, TOGGLE_ON, ON_FOCUS_OUT, PUSHED,       ON_PUSHED, ROLL_OVER },
-		[TOGGLE_ON] =    { NONE, NONE,        ON_FOCUS_OUT, NONE,      ON_FOCUS_OUT, PUSHED,       ON_PUSHED, ROLL_OVER },
-		[TOGGLE_OFF] =   { NONE, FOCUS_IN,    NONE,         NORMAL,    NONE,         ON_FOCUS_OUT, FOCUS_OUT, NONE },
-		[ON_FOCUS_IN] =  { NONE, NONE,        ON_FOCUS_OUT, TOGGLE_ON, ON_FOCUS_OUT, PUSHED,       ON_PUSHED, ROLL_OVER },
+		[NORMAL] =       { NONE, FOCUS_IN,    NONE,         NONE,      NONE,         ON_FOCUS_OUT, FOCUS_OUT, NONE, NO_SH },
+		[FOCUS_IN] =     { NONE, NONE,        FOCUS_OUT,    ROLL_OVER, FOCUS_OUT,    PUSHED,       ON_PUSHED, NONE, NO_SH },
+		[FOCUS_OUT] =    { NONE, FOCUS_IN,    NONE,         NORMAL,    NONE,         ON_FOCUS_OUT, FOCUS_OUT, NONE, NO_SH },
+		[ROLL_OVER] =    { NONE, NONE,        FOCUS_OUT,    NONE,      FOCUS_OUT,    PUSHED,       ON_PUSHED, NONE, NO_SH },
+		[PUSHED] =       { NONE, NONE,        ON_FOCUS_OUT, TOGGLE_ON, ON_FOCUS_OUT, PUSHED,       ON_PUSHED, ROLL_OVER,
+						   NO_SH },
+		[TOGGLE_ON] =    { NONE, NONE,        ON_FOCUS_OUT, NONE,      ON_FOCUS_OUT, PUSHED,       ON_PUSHED, ROLL_OVER,
+						   NO_SH },
+		[TOGGLE_OFF] =   { NONE, FOCUS_IN,    NONE,         NORMAL,    NONE,         ON_FOCUS_OUT, FOCUS_OUT, NONE, NO_SH },
+		[ON_FOCUS_IN] =  { NONE, NONE,        ON_FOCUS_OUT, TOGGLE_ON, ON_FOCUS_OUT, PUSHED,       ON_PUSHED, ROLL_OVER,
+						   NO_SH },
 		[ON_FOCUS_OUT] = { NONE, ON_FOCUS_IN, NONE,         ON_NORMAL, NONE,         ON_FOCUS_OUT, FOCUS_OUT,
-						   KU_KEEP | ON_FOCUS_OUT_OFF },
-		[ON_NORMAL] =    { NONE, ON_FOCUS_IN, NONE,         NONE,      NONE,         ON_FOCUS_OUT, FOCUS_OUT, TOGGLE_OFF },
-		[ON_PUSHED] =    { NONE, NONE,        FOCUS_OUT,    ROLL_OVER, FOCUS_OUT,    PUSHED,       ON_PUSHED, NONE },
-		[ON_FOCUS_OUT_OFF] = { NONE, NONE,    NONE,         NORMAL,    NONE,         ON_FOCUS_OUT, FOCUS_OUT, NONE },
+						   KU_KEEP | ON_FOCUS_OUT_OFF, NO_SH },
+		[ON_NORMAL] =    { NONE, ON_FOCUS_IN, NONE,         NONE,      NONE,         ON_FOCUS_OUT, FOCUS_OUT, TOGGLE_OFF,
+						   NO_SH },
+		[ON_PUSHED] =    { NONE, NONE,        FOCUS_OUT,    ROLL_OVER, FOCUS_OUT,    PUSHED,       ON_PUSHED, NONE, NO_SH },
+		[ON_FOCUS_OUT_OFF] = { NONE, NONE,    NONE,         NORMAL,    NONE,         ON_FOCUS_OUT, FOCUS_OUT, NONE, NO_SH },
+		NO_ARROW,
+	},
+	/* Columns: PRESS, IN, OUT, FINISHED, CLOSE, then ON, OFF, RELEASE (none), then SHOW, HIDE. */
+	[KU_M_ARROW] = {
+		[NORMAL] =     { PUSHED, FOCUS_IN, NONE,      NONE,      NONE,      NONE, NONE, NONE, NONE,    FADE_OUT },
+		[FOCUS_IN] =   { PUSHED, NONE,     FOCUS_OUT, ROLL_OVER, FOCUS_OUT, NONE, NONE, NONE, NONE,    FADE_OUT },
+		[FOCUS_OUT] =  { PUSHED, FOCUS_IN, NONE,      NORMAL,    NONE,      NONE, NONE, NONE, NONE,    FADE_OUT },
+		[ROLL_OVER] =  { PUSHED, NONE,     FOCUS_OUT, NONE,      FOCUS_OUT, NONE, NONE, NONE, NONE,    FADE_OUT },
+		[PUSHED] =     { PUSHED, NONE,     FOCUS_OUT, ROLL_OVER, FOCUS_OUT, NONE, NONE, NONE, NONE,    FADE_OUT },
+		[TOGGLE_ON] = NO_ROW, [TOGGLE_OFF] = NO_ROW,
+		[ON_FOCUS_IN] = NO_ROW, [ON_FOCUS_OUT] = NO_ROW, [ON_NORMAL] = NO_ROW, [ON_PUSHED] = NO_ROW,
+		[ON_FOCUS_OUT_OFF] = NO_ROW,
+		[FADE_IN] =    { PUSHED, FOCUS_IN, NONE,      NORMAL,    NONE,      NONE, NONE, NONE, NONE,    FADE_OUT },
+		[FADE_OUT] =   { PUSHED, NONE,     NONE,      OFF,       NONE,      NONE, NONE, NONE, NONE,    FADE_OUT },
+		[OFF] =        { PUSHED, NONE,     NONE,      NONE,      NONE,      NONE, NONE, NONE, FADE_IN, NONE },
 	},
 };
 
@@ -128,9 +166,10 @@ int ku_state_lit(ku_state st) {
 #define PRD "fs_VK_predictInput_a_"
 #define BAR "fs_VK_toolbar_a_"
 #define PRDC "fs_prdicSelWidw_a_PRDC_"
+#define TXT "fs_VK_textBox_a_"
 
 /* Columns: NORMAL, FOCUS_IN, FOCUS_OUT, ROLL_OVER, PUSHED, TOGGLE_ON, TOGGLE_OFF (ku_state); the Shift and
- * Caps states after them have no file. */
+ * Caps states and the arrows' after them have no file. */
 #define ROW(p) { p "normal", p "Focus-IN", p "Focus-OUT", p "Roll_over", p "Pushed", p "toggle-ON", p "toggle-OFF" }
 
 const ku_kind ku_kinds[KU_KINDS] = {
@@ -170,6 +209,16 @@ const ku_kind ku_kinds[KU_KINDS] = {
 	 * 240 to 160 (pale yellow), Pushed and toggle-ON to 64 (the recording's
 	 * lime, 2026-11-27 at 261.5 s). Lit, it stays lit when focused or left. */
 	[KU_K_DICT_PLATE] = { "dict_plate", KU_M_TOGGLE, ROW(PRDC), "P_PRDC_US_US" },
+	/* The text box's scroll arrows. Every fs_VK_textBox_a_ file animates
+	 * P_txtScrll_UP only (its pane and its material; the down arrow has a
+	 * material of its own, which the file's material entry is played on):
+	 * the family is the one place the down arrow takes the up arrow's
+	 * entries. Fade_IN takes alpha 0 to 255 in 11 frames, Fade_OUT 255 to 0
+	 * in 10, Off holds 0; Focus-IN grows it to 1.15 and turns it orange. */
+	[KU_K_BOX_ARROW] = { "box_arrow", KU_M_ARROW,
+		{ TXT "normal", TXT "Foucus_IN", TXT "Focus-OUT", TXT "Roll_over", TXT "Pushed", NULL, NULL,
+		  NULL, NULL, NULL, NULL, NULL, TXT "Fade_IN", TXT "Fade_OUT", TXT "Off" },
+		"P_txtScrll_UP" },
 };
 
 const char *ku_state_file(int kind, ku_state st) {
@@ -312,8 +361,8 @@ static int enter(ku_player *pl, lg_layout *l, int kind, const char *pane, ku_sta
 }
 
 /* Enters st, and goes on through FINISHED while a state has nothing to play
- * (or settles). Every FINISHED chain ends (in NORMAL, ROLL_OVER, TOGGLE_ON or
- * ON_NORMAL), within KU_STATES steps. Returns whether st itself had a file. */
+ * (or settles). Every FINISHED chain ends (in NORMAL, ROLL_OVER, TOGGLE_ON,
+ * ON_NORMAL or OFF), within KU_STATES steps. Returns whether st itself had a file. */
 static int go(ku_player *pl, lg_layout *l, int kind, const char *pane, ku_state st, int do_settle, uint32_t now) {
 	int first = -1, steps;
 

@@ -180,7 +180,7 @@ repeat calls the same `onKey` as a press.
 | WINDOW_OPEN | `KBDUI_PART_SYMBOLS` or `KBDUI_PART_DICT` | the symbols window or the dictionary dialog opens | `SE_SYMBOL_PAGE_OPEN` (14), `SE_LANGUAGE_PAGE_OPEN` (19): both `SYMBOL_PAGE_OPEN` |
 | WINDOW_CLOSE | its part | it closes with nothing picked | the symbols window's Close key: `SE_CHAR_DECIDE` (9): `CHAR_DECIDE`; the dictionary dialog: none found |
 | PAGE | the page now | the symbols window's arrows | SE 15: `WSD_SELECT` |
-| SCROLL | -1 left, 1 right; the text box: -1 up, 1 down | the candidate strip scrolls a page; the text box scrolls its rows to the caret ([The text box](#the-text-box)) | `SE_LINE_SCROLL` (11): `LINE_SCROLL` (the box's `autoScroll` and `doScroll` play it too) |
+| SCROLL | -1 left, 1 right; the text box: -1 up, 1 down | the candidate strip scrolls a page; the text box scrolls its rows to the caret, or a row by its arrows ([The text box](#the-text-box)) | `SE_LINE_SCROLL` (11): `LINE_SCROLL` (the box's `autoScroll` and `doScroll` play it too) |
 | WORD | 0 | a candidate taken (picked, or T9's next) | `SE_CHAR_DECIDE` (9): `CHAR_DECIDE` |
 | PREDICT | 1 on, 0 off | prediction switched | `SE_PREDICT_ON` (16) / `OFF` (17): `SK_PREDICT_ON` / `OFF` |
 | DICT | the `KBDUI_DICT_*` now in use | a dictionary picked in its dialog, which closes | `SE_LANGUAGE_SWITCHING` (3): `SK_SWITCHING_02` |
@@ -230,7 +230,7 @@ acts, command) in `ku_controls.c`, run in order each frame.
 | Button | kbdui's own (`KBDUI_CONTROLS_KBDUI`, 0) | The Wii Menu's (`KBDUI_CONTROLS_MENU`) |
 |---|---|---|
 | Pointer | the focus | the focus (with no window open, the only way to move it) |
-| A | press the focused button; held on Backspace or Space, it presses again; held on a strip arrow, it scrolls on | the same |
+| A | press the focused button; held on Backspace or Space, it presses again; held on a strip arrow or a text box arrow, it scrolls on | the same |
 | D-pad | the focus, to the nearest button that way | the caret, repeating while held; Up and Down a row of the text box as it shows it (the Menu's `moveCursorUp/Down`: [The text box](#the-text-box); a line of the text where the box cannot measure its rows); Right at the end of a letter (`KBDUI_LETTER`'s `space_by_right`, with nothing being formed) types a space |
 | - | T9: the next candidate | backspace, repeating while held, the symbols window open too |
 | B | backspace | held on QWERTY: Shift while held (the Shift key lit), off when let go; on a phone pad key: its characters backward |
@@ -286,7 +286,19 @@ the focus off and back restarts the 36-frame wait.
 
 A dialog's table has no key repeat; under the Menu's controls the symbols
 window's table repeats a symbol key with `repeat_typing`.
-The strip's arrows keep their own (The candidate strip, Hold). The PC tests (`test_kbdui.py`) check the key repeat
+The strip's arrows keep their own (The candidate strip, Hold).
+
+A held on the text box's scroll arrows repeats by a third rule of the
+Menu's (`inputform::EventHandler::onTiEvent`, 4.3U 0x814274B0;
+`KU_ARROW_REPEAT_*`, `ku_controls.c`'s `arrow_repeats_now`), under both
+controls: the pointed arrow scrolls again on each frame its pointed time is
+over 59 frames and a multiple of 20, so 60 frames after A went down on it
+(1 s), then every 20 (333 ms), until no rows are left that way. The pointer
+off it stops the repeats; back on it with A held they start again 60 frames
+on. Unlike a key's, A need not have gone down on the arrow (the Menu checks
+no `mbDragging` there). Each repeat is a press: Pushed again and SCROLL.
+
+The PC tests (`test_kbdui.py`) check the key repeat
 with `kbdui_host`'s `down:a` held across `wait`s; it is not checked on a Wii
 yet, since `hbc.py key` presses a button for one frame only.
 
@@ -545,11 +557,27 @@ note `textbox_window_2026-12-07.md`, with its addendum):
   from a caret scrolled out above the window goes to the row just above the
   window. Up on the first row goes to the text's start, Down on the last to
   its end (CARET_EDGE when the caret is there already).
+- **The scroll arrows** `P_txtScrll_UP` and `P_txtScrll_DOWN` (in
+  `N_txt_scrl`, at the box's right). At rest (`LayoutByNW4R::calc`, 4.3U
+  0x814261A0) up shows while rows lie above the window, down while rows lie
+  below the two it holds; each change fades the arrow in (`Fade_IN`, 11
+  frames) or out (`Fade_OUT`, 10 frames, then `Off`) ([Animations](#animations-one-state-machine-for-every-pane)).
+  Both start Off. A shown arrow is a button for the pointer only: pointed,
+  it grows (Focus-IN) with FOCUS (the Menu's SE 4 and its rumble); A on it
+  scrolls the window one row its way over the same 15 frames, with SCROLL
+  (command 0x18 to `doScroll`, 0x81420B90, SE 11) and its Pushed, and leaves
+  the caret where it is, even outside the window, until the next edit or
+  caret move brings the window back. A does nothing while a scroll runs (the
+  Menu's `isInScroll`); held, it repeats ([Controls](#controls)). The D-pad
+  never focuses an arrow, under either controls: a GameCube pad or a Classic
+  Controller scrolls the box by moving the caret. An arrow that hides while
+  pointed keeps the focus, taking no press, until the pointer leaves it, so A
+  there never lands on a key the pointer is not on.
 - **`kbdui_textbox()`** reports the window: the rows, the first one drawn,
   the caret's row, the scroll, whether a scroll runs, and whether rows lie
-  above or below (the Menu's rule for its arrows, at rest).
+  above or below (the arrows' `up` and `down`, at rest).
 
-The box's scroll arrows are not shown yet (To do). An art with no `advance`
+An art with no `advance`
 (an app's own) gets the old view: the text's last 70 bytes on one line, and
 Up and Down go by the text's lines. The big box is never broken into rows.
 
@@ -757,20 +785,25 @@ panes, each paired with its visual by swapping the first letter (`B_key_00`
 with `P_key_00`, `B_CPkey_00` with `W_CPkey_00`). A button is added by its
 visual's name; the pointer tests its `B_` pane when the layout has one, the
 D-pad and the status use the visual's centre, and the animations play on the
-visual.
+visual. A button marked pointer-only (`ku_button.pointer_only`: the text
+box's scroll arrows) is never a D-pad target, nor the focus a refresh falls
+back to.
 
 ## Animations: one state machine for every pane
 
 Every pane is in one of the Menu's states (`ku_state`): NORMAL, FOCUS_IN,
 FOCUS_OUT, ROLL_OVER, PUSHED, TOGGLE_ON and TOGGLE_OFF, and for Shift and
 Caps also ON_FOCUS_IN, ON_FOCUS_OUT, ON_NORMAL and ON_PUSHED (and
-ON_FOCUS_OUT_OFF, below). Its inputs (`ku_input`) are the Menu's pane events:
+ON_FOCUS_OUT_OFF, below), and for the text box's scroll arrows FADE_IN,
+FADE_OUT and OFF. Its inputs (`ku_input`) are the Menu's pane events:
 PRESS (A on it), POINT_IN and POINT_OUT (the focus comes and goes), FINISHED
 (its state's animation has ended), CLOSE (OK or Cancel, the Menu's
-`cancelStateFocusIn`), and for Shift and Caps ON, OFF and RELEASE. One
+`cancelStateFocusIn`), for Shift and Caps ON, OFF and RELEASE, and for the
+arrows SHOW and HIDE. One
 transition table, `ku_next` in `ku_anim.c`, gives the next state for each
-*machine*, after the Menu's `NormalButtonAnmPane`, `ToggleButtonAnmPane` and
-pctype's `ShiftCapsAnmPane` (4.3U 0x81415f58):
+*machine*, after the Menu's `NormalButtonAnmPane`, `ToggleButtonAnmPane`,
+pctype's `ShiftCapsAnmPane` (4.3U 0x81415f58) and inputform's
+`NormalButtonAnmPane` (0x81427B64):
 
 - a button: pointed it goes Focus-IN, then Roll-over (the kind's one-frame
   `*_Roll_over`, holding the Focus-IN pose); left it goes Focus-OUT, then
@@ -795,6 +828,19 @@ pctype's `ShiftCapsAnmPane` (4.3U 0x81415f58):
   animation goes on and ends at rest, as the Menu's state 9 with its lit
   flag cleared. A new board (the symbols window closed, say) settles a lit
   one at ON_NORMAL. The same for the pointer and the D-pad's focus;
+- the text box's arrows (`P_txtScrll_UP` and `_DOWN`, kind `box_arrow`, the
+  files `fs_VK_textBox_a_*`: its animations 0 to 7, normal, Foucus_IN,
+  Focus-OUT, Roll_over, Pushed, Fade_IN, Fade_OUT, Off): a button that SHOW
+  (event 6, rows came to lie its way) takes from Off to Fade_IN, which ends
+  at rest (Normal), and HIDE (event 7) from any other state to Fade_OUT,
+  which ends Off. Pointed while it fades in it goes Focus-IN; fading out or
+  Off it cannot be pointed. A press is Pushed from any state, as the Menu's
+  table has it; the press path sends none to an arrow with no rows its way.
+  The files animate `P_txtScrll_UP` only (its pane and its material): the
+  kind's family plays those entries on `P_txtScrll_DOWN` too, its own
+  material included. A new board settles each arrow at Normal or Off by its
+  `up` and `down`. CLOSE is the button's (ours: the Menu's `sendRelease` ends
+  the hover);
 - CLOSE takes whatever is pointed or pressed to Focus-OUT (a pressed toggle
   to lit, a lit Shift or Caps to toggleON_Focus-OUT), so the keyboard closes
   with no key left grown.
@@ -936,13 +982,13 @@ checked on a Wii with `tests/wii/wii_kbdtest.py`.
       that follows the caret by whole rows, 15 frames of a smoothstep, SCROLL
       feedback, the rows clipped to the pane, `kbdui_textbox` for tests.
       Host tests only; not tried on a Wii yet.
-- [ ] The text box's scroll arrows (`P_txtScrll_UP`/`_DOWN`): kbdui keeps
-      `N_txt_scrl` hidden. The window's `up` and `down` (`kbdui_textbox`)
-      already follow the Menu's rule for them; still to do are the arrows as
-      pointer-only buttons that scroll a row (`doScroll`, the caret
-      unmoved), their held repeat (below) and their Fade_IN/Fade_OUT/Off
-      machine (`inputform::NormalButtonAnmPane`, 4.3U 0x81427B64; the
-      addendum of `textbox_window_2026-12-07.md`).
+- [x] The text box's scroll arrows (kbdui 0.19.0; `P_txtScrll_UP`/`_DOWN`,
+      the addendum of `textbox_window_2026-12-07.md`): shown by the window's
+      `up` and `down` with their Fade_IN/Fade_OUT/Off machine
+      (`inputform::NormalButtonAnmPane`, 4.3U 0x81427B64), pointer-only
+      buttons that scroll a row (`doScroll`, the caret unmoved), their held
+      repeat (below). Host tests, the Wii's files included; not tried on a
+      Wii or against a Dolphin frame yet.
 - [ ] No Dolphin frame of a three-row field yet: the window, the scroll and
       the partly shown row are checked against the decompiled Menu and host
       tests only.
@@ -964,11 +1010,11 @@ checked on a Wii with `tests/wii/wii_kbdtest.py`.
       switches or the toolbar), with the pointer or the D-pad's focus alike.
       HBC's keyboard playground has it on in its "Every key repeats" field.
       Host tests only; not tried on a Wii yet.
-- [ ] The text box's scroll arrows (`P_txtScrll_UP`/`_DOWN`) repeat in the
-      Menu by a third rule, 60 frames then every 20, while the box can
-      scroll (`inputform::EventHandler::onTiEvent`, 4.3U 0x8142772c); not
-      checked in Dolphin, and not checked against kbdui, whose box has no
-      arrows yet.
+- [x] The text box's scroll arrows repeat by the Menu's third rule (kbdui
+      0.19.0; `inputform::EventHandler::onTiEvent`, 4.3U 0x814274B0): A held
+      on the pointed arrow, its pointed time over 59 frames and a multiple
+      of 20, while the box can scroll (Controls). Host tests only; not
+      checked in Dolphin.
 - [ ] The phone pad's multi-tap letter is committed by the Menu 90 frames
       (1.5 s) after the last press while the pointer stays on the key
       (`cellphonetype::EventHandler::onTiEvent`, 4.3U 0x8141b988); kbd ends
@@ -994,12 +1040,12 @@ checked on a Wii with `tests/wii/wii_kbdtest.py`.
       animations frozen while it disappears, the symbols window and the
       dictionary dialog not drawn. The unused appear and disappear lists of
       the config are gone.
-- [ ] The strip's and the text box's scroll arrows fading in and out: the
-      files' `Fade_IN`/`Fade_OUT` (`fs_VK_predictInput_a`'s arrows, OnBtn,
-      OffBtn and words; `fs_VK_textBox_a`'s `P_txtScrll_UP`) are played by
-      the Menu's `CandidateScrollAnmPane` (pane events 6 and 7) as there is
-      more to scroll, not at the open or close. kbdui shows and hides the
-      arrows at once.
+- [ ] The strip's scroll arrows fading in and out: the files'
+      `Fade_IN`/`Fade_OUT` (`fs_VK_predictInput_a`'s arrows, OnBtn, OffBtn
+      and words) are played by the Menu's `CandidateScrollAnmPane` (pane
+      events 6 and 7) as there is more to scroll, not at the open or close.
+      kbdui shows and hides the strip's arrows at once. (The text box's
+      arrows fade, kbdui 0.19.0: The text box.)
 - [x] Two bases, options and presets (kbdui 0.8.0): the Menu's 14 configs
       as presets over `kbdui_options`, with kbdui's Mii name and PIN; the
       number pad's dot key, the big box's separator bars, Enter hidden

@@ -52,6 +52,11 @@ typedef enum {
 	/* Turned off while ON_FOCUS_OUT plays: that animation goes on and ends at
 	 * rest (the Menu's state 9 with its lit flag cleared). */
 	KU_ST_ON_FOCUS_OUT_OFF,
+	/* The text box's scroll arrows only (inputform::NormalButtonAnmPane,
+	 * 4.3U 0x81427B64, its animations 5 to 7). */
+	KU_ST_FADE_IN,       /* shown: it fades in */
+	KU_ST_FADE_OUT,      /* hidden: it fades out */
+	KU_ST_OFF,           /* hidden, at rest (alpha 0) */
 	KU_STATES
 } ku_state;
 
@@ -67,16 +72,21 @@ typedef enum {
 	KU_IN_ON,            /* event 10: turned on (its key, B going down: onKey, updateInput) */
 	KU_IN_OFF,           /* event 11: turned off by its own key (onKey) */
 	KU_IN_RELEASE,       /* event 5: turned off by anything else (a letter used Shift up, B let go: refreshState) */
+	/* The text box's scroll arrows (inputform::LayoutByNW4R::calc, 4.3U 0x814261A0): */
+	KU_IN_SHOW,          /* event 6: rows came to lie that way (isAbleToUp/Down set) */
+	KU_IN_HIDE,          /* event 7: no more rows that way */
 	KU_INPUTS
 } ku_input;
 
 /* How a kind answers the inputs: the Menu's NormalButtonAnmPane and
- * ToggleButtonAnmPane (tiToolBar.cpp:275-373), and pctype's
- * ShiftCapsAnmPane (4.3U 0x81415f58). */
+ * ToggleButtonAnmPane (tiToolBar.cpp:275-373), pctype's ShiftCapsAnmPane
+ * (4.3U 0x81415f58), and inputform's NormalButtonAnmPane (4.3U 0x81427B64,
+ * the text box's scroll arrows: a button that fades in and out). */
 typedef enum {
 	KU_M_BUTTON,
 	KU_M_TOGGLE,
 	KU_M_SHIFT_CAPS,
+	KU_M_ARROW,
 	KU_MACHINES
 } ku_machine;
 
@@ -104,6 +114,7 @@ enum {
 	KU_K_TOOL_BUTTON,    /* P_BT_cancel, P_BT_confirm */
 	KU_K_TOOL_SWITCH,    /* P_kyChng_QWERTY, P_kyChng_CP */
 	KU_K_DICT_PLATE,     /* P_PRDC_US_*, P_PRDC_EU_*: a dictionary's toggle */
+	KU_K_BOX_ARROW,      /* P_txtScrll_UP, P_txtScrll_DOWN: the text box's scroll arrows */
 	KU_KINDS
 };
 
@@ -200,7 +211,8 @@ typedef enum {
 	KU_PRESS_CANDIDATE,    /* kbd_pick(arg) */
 	KU_PRESS_CAND_PAGE,    /* the strip's arrows: arg -1 or 1 */
 	KU_PRESS_PHONE_MODE,   /* kbd_set_phone_mode(arg): a phone tab */
-	KU_PRESS_DICT          /* ku_dict_pick(arg): a dictionary's toggle */
+	KU_PRESS_DICT,         /* ku_dict_pick(arg): a dictionary's toggle */
+	KU_PRESS_BOX_SCROLL    /* the text box's arrows: ku_box_scroll(arg), arg -1 up or 1 down */
 } ku_press;
 
 typedef struct {
@@ -216,6 +228,9 @@ typedef struct {
 	 * the text area, N_prdcTextArea: the Wii Menu lets a word be pointed only
 	 * while the pointer is in the area, UITextArea::onGUIEvent). */
 	lg_pane *within;
+	/* The pointer's only: the D-pad's focus never goes to it (the text box's
+	 * scroll arrows: D-pad and GameCube users scroll by moving the caret). */
+	int pointer_only;
 } ku_button;
 
 /* ---- Drawing steps ------------------------------------------------------------- */
@@ -368,6 +383,13 @@ typedef struct ku_control ku_control;
 #define KU_KEY_REPEAT_FIRST \
 	((KU_KEY_REPEAT_MIN + KU_KEY_REPEAT_EVERY - 1) / KU_KEY_REPEAT_EVERY * KU_KEY_REPEAT_EVERY)
 
+/* The Wii Menu's arrow repeat, for A held on the text box's scroll arrows
+ * (inputform::EventHandler::onTiEvent, 4.3U 0x814274B0): the pointed arrow
+ * scrolls again on each frame its flight is over 59 and a multiple of 20:
+ * 60 frames on, then every 20 (1 s, 333 ms). */
+#define KU_ARROW_REPEAT_FIRST 60
+#define KU_ARROW_REPEAT_EVERY 20
+
 /* ---- The config: what a start's options come to (ku_config.c) ------------------------ */
 
 /* The options a start was given (kbdui_options_effective's), as the parts
@@ -490,6 +512,10 @@ struct kbdui {
 		char drag_name[KU_NAME];
 		uint32_t drag_since;
 		uint16_t drag_repeats;
+		/* A held on a text box arrow: the repeats made on the pointed time
+		 * that started at arrow_since (pt_since; a new one starts again). */
+		uint32_t arrow_since;
+		uint16_t arrow_repeats;
 	} ctl;
 
 	ku_player pl;
@@ -687,9 +713,17 @@ void ku_box_reset(kbdui *ui);
  * 0x8141F070 after updateInput): the scroll's animation on, else the window
  * brought to the caret's row when an edit or a caret move asked for it
  * (autoScroll 0x81420CA8: the fewest whole rows, 15 frames, KBDUI_FB_SCROLL),
- * and the arrows' up and down at rest. 1 when the box shows something else
- * (refresh), else 0. */
+ * and the arrows' up and down at rest, each change a SHOW or HIDE to its
+ * arrow (LayoutByNW4R::calc 0x814261A0). 1 when the box shows something
+ * else or an arrow came or went (refresh), else 0. */
 int ku_box_calc(kbdui *ui);
+/* An arrow's press (onTiEvent 0x814274B0, command 0x18 to doScroll
+ * 0x81420B90): one row up (dir -1) or down (1) when there are rows that way
+ * and no scroll runs, over 15 frames, KBDUI_FB_SCROLL dir; the caret stays.
+ * A kbd event. */
+int ku_box_scroll(kbdui *ui, int dir);
+/* There are rows that way (dir -1 up, 1 down): the arrow takes a press. */
+int ku_box_can_scroll(const kbdui *ui, int dir);
 /* Up (dir -1) or Down (1) by the box's displayed rows (moveCursorUp
  * 0x814226C8, moveCursorDown 0x81422828), else (no rows to move by) by the
  * text's lines (KBD_UP, KBD_DOWN): a kbd event. */
