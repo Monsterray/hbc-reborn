@@ -249,8 +249,8 @@ typedef enum {
 	KBD_NONE,
 	KBD_BACKSPACE, KBD_DELETE, KBD_ENTER, KBD_SPACE,
 	KBD_LEFT, KBD_RIGHT, KBD_HOME, KBD_END,
-	KBD_SHIFT,        /* QWERTY: the next key from the Shift layer; again: off */
-	KBD_CAPS,         /* QWERTY: Caps lock on or off (the Caps layers) */
+	KBD_SHIFT,        /* QWERTY: the next key from the Shift layer, Caps off; again: off */
+	KBD_CAPS,         /* QWERTY: Caps lock on or off (the Caps layers), Shift off */
 	KBD_TO_QWERTY, KBD_TO_SYMBOLS, KBD_TO_PHONE, KBD_TO_DIGITS,
 	KBD_NEXT_PAGE,    /* symbols: the next page, 10 then 1 again */
 	KBD_PREV_PAGE,    /* symbols: the page before, 1 then 10 */

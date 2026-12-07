@@ -1877,6 +1877,23 @@ class KbduiTest(unittest.TestCase):
                                ("look", "P_key_SHIFT", 255, 122.2, "00000000")])
 
     @REAL
+    def test_real_shift_and_caps_turn_each_other_off(self):
+        """The Wii Menu's onKey: Shift turns a lit Caps off, Caps a lit Shift, quietly (toggle-OFF from the lit rest,
+        not toggleON_Pushed: not its own key); Shift after Caps gives one capital, then small letters."""
+        cp, sh = self.CAPS, self.SHIFT
+        quiet = ["toggle_off", "normal"]
+        got = self.toggle_looks("d", "wait:200", "a", "wait:400", "d", "wait:300", cp, "a", cp, "wait:400", cp,
+                                "scene", look="P_key_CAPS")
+        self.assertEqual(got, [("P_key_CAPS", "on_normal")] + [("P_key_CAPS", s) for s in quiet] +
+                         [("look", "P_key_CAPS", 255, 84.0, "00000000")])
+        got = self.toggle_looks("d", "d", "wait:200", "a", "wait:400", "u", "wait:300", sh, "a", sh, "wait:400", sh,
+                                "scene")
+        self.assertEqual(got, [("P_key_SHIFT", "on_normal")] + [("P_key_SHIFT", s) for s in quiet] +
+                         [("look", "P_key_SHIFT", 255, 94.0, "00000000")])
+        s = self.real("d", "wait:200", "a", "wait:400", "d", "a", "u", "u", "a", "a")
+        self.assertEqual([(x["layer"], x["text"]) for x in s[-2:]], [(0, "Q"), (0, "Qq")])
+
+    @REAL
     def test_real_shift_used_up_while_it_shrinks(self):
         """A letter typed while the lit Shift's toggleON_Focus-OUT still plays: that animation plays on (the Menu's
         state 9 with its lit flag cleared) and ends at the unlit rest."""

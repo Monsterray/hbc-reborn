@@ -485,13 +485,19 @@ class KbdTest(unittest.TestCase):
         self.assertEqual([k[1:] for k in self.board(0)[41:44]], [(0, -1)] * 3)
 
     def test_shift_and_caps_pick_the_layer(self):
-        """Shift is used up by one key, Caps stays: the keys 2, q and ` under each of the four layers."""
+        """Shift is used up by one key, Caps stays: the keys 2, q and ` under each of the four layers (Shift with
+        Caps by B held, the Wii Menu's one way to both)."""
         s = self.script("press 1", "press 11", "press 47",
                         "do caps", "press 1", "press 11", "press 47",
-                        "do shift", "press 1", "do shift", "press 11", "do shift", "press 47",
+                        "hold 1", "press 1", "press 11", "press 47", "hold 0",
                         "do caps", "do shift", "press 1", "do shift", "press 11", "do shift", "press 47", "press 11")
         self.assertEqual(s[-1][1], "2q`2Q`\\q?\\Q?q|")
         self.assertEqual(self.script("do shift", "do shift", "press 11")[-1][1], "q|", "Shift again: off")
+
+    def test_shift_and_caps_turn_each_other_off(self):
+        """The Wii Menu's Shift and Caps keys (onKey): each turns the other off first."""
+        self.assertEqual(self.script("do caps", "do shift", "press 11", "press 11")[-1][1], "Qq|", "Shift: Caps off")
+        self.assertEqual(self.script("do shift", "do caps", "press 11", "press 11")[-1][1], "QQ|", "Caps: Shift off")
 
     def test_symbol_pages(self):
         pages = [self.chars(1, 0, p) for p in range(10)]

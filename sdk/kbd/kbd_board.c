@@ -519,10 +519,14 @@ int kbd_do(kbd *k, kbd_action a, uint32_t now_ms) {
 		return KBD_EV_CANCEL;
 	case KBD_NEXT_WORD:
 		return next_word(k);
+	/* Shift and Caps turn each other off, as the Wii Menu's keys do (B held
+	 * is the one way to both: kbd_hold_shift). */
 	case KBD_SHIFT:
+		k->caps = 0;
 		k->shift = k->shift ? KBD_CASE_LOWER : KBD_CASE_INITIAL;
 		break;
 	case KBD_CAPS:
+		k->shift = KBD_CASE_LOWER;
 		k->caps = !k->caps;
 		break;
 	case KBD_LANGUAGE:                 /* the UI's dictionary dialog */

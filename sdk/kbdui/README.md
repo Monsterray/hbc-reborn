@@ -708,7 +708,8 @@ pctype's `ShiftCapsAnmPane` (4.3U 0x81415f58):
   `qwerty_toggle`): a press does nothing; the QWERTY part sends ON when kbd
   turns one on (its key, B going down: again when Shift is lit already),
   OFF when its own key turns it off, and RELEASE when anything else does (a
-  letter used Shift up, B let go, kbdui's +). ON is Pushed when pointed
+  letter used Shift up, B let go, kbdui's +, the other of the two: Shift
+  and Caps turn each other off, as the Menu's keys). ON is Pushed when pointed
   (the white's blue 255 to 32 over 20 frames), ending in toggle-ON (lit,
   grown); not pointed, toggleON_Focus-OUT, ending in normal_toggle-ON (lit at
   rest: blue 32, scale 1). A lit one pointed and left plays
@@ -924,11 +925,10 @@ checked on a Wii with `tests/wii/wii_kbdtest.py`.
       own kind and machine after pctype's `ShiftCapsAnmPane`, ON, OFF and
       RELEASE from the QWERTY part (Animations); `KU_LIT_TINT` is gone. A
       pane state's animation now ends at frame frames-1 as the Menu's.
-- [ ] The Menu's Shift and Caps keys turn each other off (`onKey`, 4.3U
-      0x8141342c: each key sends the other a quiet off first; only B held
-      plus Caps gives both); sdk/kbd lets both be on (`kbd_do`'s
-      `KBD_SHIFT`/`KBD_CAPS`), and kbdui lights both. Monty's decision (Q31)
-      whether kbd follows the Menu.
+- [x] Shift and Caps turn each other off as the Menu's keys do (kbdui
+      0.16.0; `onKey`, 4.3U 0x8141342c: each key sends the other a quiet
+      off first): sdk/kbd's `KBD_SHIFT` and `KBD_CAPS`, and the other key
+      plays RELEASE. Only B held plus Caps gives both.
 - [ ] Whether the Menu keeps Caps across keyboard opens
       (`changeCapsLock` in LayoutGather) is not checked; kbdui starts with
       Caps off.
