@@ -149,8 +149,8 @@ static int shown(const kbdui *ui) {
 	return ui->dict.phase != KU_DICT_CLOSED;
 }
 
-static void sync(kbdui *ui, int fresh) {
-	lg_layout *l = ku_layout(ui, P);
+static void sync(kbdui *ui, int part, int fresh) {
+	lg_layout *l = ku_layout(ui, part);
 	const kbdui_dicts *ds = ui->set.dicts;
 	char cap[KU_NAME];
 	int d;
@@ -168,7 +168,7 @@ static void sync(kbdui *ui, int fresh) {
 			lg_tint(l, cap, OFF_TEXT);
 		} else if (ui->dict.phase == KU_DICT_OPEN) {
 			// Buttons only between the fades, as the Menu takes no input while its window moves.
-			ku_button_add(ui, P, ku_dicts[d].pane, KU_K_DICT_PLATE, KU_PRESS_DICT, d);
+			ku_button_add(ui, part, ku_dicts[d].pane, KU_K_DICT_PLATE, KU_PRESS_DICT, d);
 		}
 	}
 }
@@ -194,11 +194,6 @@ static int tick(kbdui *ui) {
 	return 0;
 }
 
-static int draw(kbdui *ui, ku_op *ops, int max) {
-	(void) ui;
-	return ku_draw_relayout(P, ops, max);   // the fades scale it
-}
-
 const ku_part ku_part_dict = {
 	.name = "dict",
 	.layout = "fs_prdicSelWidw_a",
@@ -206,7 +201,7 @@ const ku_part ku_part_dict = {
 	.modal = 1,
 	.shown = shown,
 	.sync = sync,
-	.draw = draw,
+	.relayout = 1,        // the fades scale it
 	.tick = tick,
 	.cancel = close_dialog,
 };

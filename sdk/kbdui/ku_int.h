@@ -288,8 +288,11 @@ typedef struct ku_part {
 	const char *focus;         /* the first focus when this part is on top */
 	void (*place)(lg_layout *l);              /* fixes at open (ku_place.c), or NULL */
 	int (*shown)(const kbdui *ui);            /* NULL: whenever the config has it */
-	void (*sync)(kbdui *ui, int fresh);       /* overrides, buttons; fresh: a new board */
-	int (*draw)(kbdui *ui, ku_op *ops, int max);   /* NULL: the layout */
+	/* sync, draw and busy are given the part's KBDUI_PART_*: one hook serves
+	 * the text box and both letters. */
+	void (*sync)(kbdui *ui, int part, int fresh);   /* overrides, buttons; fresh: a new board */
+	int (*draw)(kbdui *ui, int part, ku_op *ops, int max);   /* NULL: the layout */
+	int relayout;                             /* with no draw: the layout laid out again first (an animation scales it) */
 	/* Each VISIBLE update while shown, after the animations: 1 when what it
 	 * shows changed (its own fade ended), and a refresh follows. NULL: none. */
 	int (*tick)(kbdui *ui);
@@ -299,7 +302,7 @@ typedef struct ku_part {
 	int (*cancel)(kbdui *ui);
 	/* 1 while its buttons take no press (the strip while it scrolls: the
 	 * Menu's isInScroll lets only the pointer in and out through). NULL: never. */
-	int (*busy)(const kbdui *ui);
+	int (*busy)(const kbdui *ui, int part);
 	/* Art without its layout still makes a keyboard (kbdui_new leaves the part
 	 * closed; kbdui_start puts the normal box in a letter box's place). */
 	int optional;
@@ -325,13 +328,9 @@ void ku_letter_pose(kbdui *ui, int part);
  * 4.3U 0x81694E98). */
 #define KU_LETTER_BAND 2
 /* ku_textbox.c, for the letters: part's scroll arrows (buttons, rest pose on
- * a fresh board), and the window's scroll running (no arrow takes A). */
+ * a fresh board), and the window's scroll running (no arrow takes A: a busy hook). */
 void ku_box_arrows(kbdui *ui, int part, int fresh);
-int ku_box_busy(const kbdui *ui);
-
-/* A part's layout op, laid out again first (an animation scales the part:
- * the symbols window, the dictionary dialog). */
-int ku_draw_relayout(int part, ku_op *ops, int max);
+int ku_box_busy(const kbdui *ui, int part);
 
 /* ---- Dictionaries (ku_dict.c) ------------------------------------------------- */
 

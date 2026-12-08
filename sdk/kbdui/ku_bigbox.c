@@ -13,8 +13,6 @@
 
 #include "ku_int.h"
 
-#define P KBDUI_PART_BIGBOX
-
 /* The file's groups for the other regions' fonts (Korean, Chinese: their own
  * bars, text panes and titles) and its scroll arrows, which the US Wii does
  * not show: the box is the bars (N_separateBarAll, P_sprtBar_00..02) and the
@@ -63,18 +61,14 @@ static void fit(kbdui *ui, lg_layout *l) {
 	lg_text(l, KU_BOX_TEXT, s + at);   // lytgx copies it before it frees the text it replaces
 }
 
-static void sync(kbdui *ui, int fresh) {
-	lg_layout *l = ku_layout(ui, P);
+static void sync(kbdui *ui, int part, int fresh) {
+	lg_layout *l = ku_layout(ui, part);
 
 	(void) fresh;
 	ku_hide_all(l, hidden, (int) (sizeof(hidden) / sizeof(hidden[0])));
 	lg_hide(l, BARS, !ui->cfg->separators);
-	ku_box_sync(ui, P);
+	ku_box_sync(ui, part);
 	fit(ui, l);
-}
-
-static int draw(kbdui *ui, ku_op *ops, int max) {
-	return ku_box_draw(ui, P, ops, max);
 }
 
 const ku_part ku_part_bigbox = {
@@ -86,5 +80,5 @@ const ku_part ku_part_bigbox = {
 	 * but the panes hidden above. */
 	.opaque = 1,
 	.sync = sync,
-	.draw = draw,
+	.draw = ku_box_draw,
 };

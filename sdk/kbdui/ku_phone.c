@@ -143,8 +143,8 @@ static void rest_tabs(kbdui *ui, lg_layout *l, int fresh) {
 	ui->phone.tab_last = ui->k.mode;
 }
 
-static void sync(kbdui *ui, int fresh) {
-	lg_layout *l = ku_layout(ui, P);
+static void sync(kbdui *ui, int part, int fresh) {
+	lg_layout *l = ku_layout(ui, part);
 	const face *f = face_of(ui);
 	const kbd_key *keys;
 	char s[16];

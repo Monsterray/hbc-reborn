@@ -16,8 +16,8 @@ static const char *const switches[] = { "P_kyChng_QWERTY", "P_kyChng_CP" };
  * cancel button's is the config's. */
 #define LABEL_OK "OK"
 
-static void sync(kbdui *ui, int fresh) {
-	lg_layout *l = ku_layout(ui, P);
+static void sync(kbdui *ui, int part, int fresh) {
+	lg_layout *l = ku_layout(ui, part);
 	const lg_pane *qwerty = lg_find(l, switches[0]), *phone = lg_find(l, switches[1]);
 
 	(void) fresh;

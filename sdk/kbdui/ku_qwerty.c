@@ -81,8 +81,8 @@ static void rest(kbdui *ui, lg_layout *l, int keys) {
 		ku_pane_set(&ui->pl, l, own[i].kind, own[i].pane, KU_ST_NORMAL, 1, ui->now);
 }
 
-static void sync(kbdui *ui, int fresh) {
-	lg_layout *l = ku_layout(ui, P);
+static void sync(kbdui *ui, int part, int fresh) {
+	lg_layout *l = ku_layout(ui, part);
 	const kbd_key *keys;
 	int n = ku_board_keys(ui, KBD_QWERTY, &keys), i;
 	char s[8];

@@ -246,7 +246,7 @@ static void arrow_input(kbdui *ui, int d, ku_input in) {
  * OFF: a start's up and down are 0). A focused arrow stays a button after it
  * is hidden, taking no press (ku_press_button), until the pointer leaves it:
  * the focus does not jump to a key the pointer is not on, where A would type. */
-static void arrows(kbdui *ui, int part, int fresh) {
+void ku_box_arrows(kbdui *ui, int part, int fresh) {
 	lg_layout *l = ku_layout(ui, part);
 	int d, kind = arrow_kind(part);
 
@@ -403,37 +403,24 @@ int kbdui_textbox(const kbdui *ui, kbdui_textbox_info *out) {
 	return 0;
 }
 
-static void sync(kbdui *ui, int fresh) {
-	lg_layout *l = ku_layout(ui, KBDUI_PART_TEXTBOX);
-
-	arrows(ui, KBDUI_PART_TEXTBOX, fresh);
+static void sync(kbdui *ui, int part, int fresh) {
+	ku_box_arrows(ui, part, fresh);
 	// The typed text is the big box's blue, not the file's dark grey 0x404040: the Menu sets it in code
 	// (frames of the 4.3U Menu, big_text_frames_2026-12-06.md: (0, 114, 255) in both boxes).
-	lg_tint(l, KU_BOX_TEXT, TEXT_RGBA);
-	ku_box_sync(ui, KBDUI_PART_TEXTBOX);
-}
-
-static int draw(kbdui *ui, ku_op *ops, int max) {
-	return ku_box_draw(ui, KBDUI_PART_TEXTBOX, ops, max);
+	lg_tint(ku_layout(ui, part), KU_BOX_TEXT, TEXT_RGBA);
+	ku_box_sync(ui, part);
 }
 
 /* An arrow takes no A while the window scrolls (onTiEvent's isInScroll). */
-static int busy(const kbdui *ui) {
+int ku_box_busy(const kbdui *ui, int part) {
+	(void) part;
 	return ui->box.anim.on;
-}
-
-void ku_box_arrows(kbdui *ui, int part, int fresh) {
-	arrows(ui, part, fresh);
-}
-
-int ku_box_busy(const kbdui *ui) {
-	return busy(ui);
 }
 
 const ku_part ku_part_textbox = {
 	.name = "textbox",
 	.layout = "fs_VK_textBox_a",
 	.sync = sync,
-	.draw = draw,
-	.busy = busy,
+	.draw = ku_box_draw,
+	.busy = ku_box_busy,
 };

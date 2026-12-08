@@ -72,37 +72,22 @@ void ku_letter_pose(kbdui *ui, int part) {
 		lg_text(l, "T_TouchLetter", ui->hint);
 }
 
-static void sync(kbdui *ui, int part, int fresh, const char *mail_in) {
+static void sync(kbdui *ui, int part, int fresh) {
 	// A new board cleared every animation: the paper at _MailIn's last frame again (the full paper, every
 	// alpha 255, my_LetterL's N_MemoRoot at scale 1).
 	if (fresh)
-		ku_settle(&ui->pl, ku_layout(ui, part), mail_in, NULL, NULL);
+		ku_settle(&ui->pl, ku_layout(ui, part), part == KBDUI_PART_LETTER ? "my_Memo_a_MailIn" : "my_LetterL_MailIn",
+		          NULL, NULL);
 	ku_box_arrows(ui, part, fresh);
 	ku_box_sync(ui, part);
-}
-
-static void sync_memo(kbdui *ui, int fresh) {
-	sync(ui, KBDUI_PART_LETTER, fresh, "my_Memo_a_MailIn");
-}
-
-static void sync_letter(kbdui *ui, int fresh) {
-	sync(ui, KBDUI_PART_PHOTO_LETTER, fresh, "my_LetterL_MailIn");
-}
-
-static int draw_memo(kbdui *ui, ku_op *ops, int max) {
-	return ku_box_draw(ui, KBDUI_PART_LETTER, ops, max);
-}
-
-static int draw_letter(kbdui *ui, ku_op *ops, int max) {
-	return ku_box_draw(ui, KBDUI_PART_PHOTO_LETTER, ops, max);
 }
 
 const ku_part ku_part_letter = {
 	.name = "letter",
 	.layout = "my_Memo_a",
 	.place = place_memo,
-	.sync = sync_memo,
-	.draw = draw_memo,
+	.sync = sync,
+	.draw = ku_box_draw,
 	.busy = ku_box_busy,
 	.optional = 1,
 };
@@ -111,8 +96,8 @@ const ku_part ku_part_photo_letter = {
 	.name = "photo_letter",
 	.layout = "my_LetterL",
 	.place = place_letter,
-	.sync = sync_letter,
-	.draw = draw_letter,
+	.sync = sync,
+	.draw = ku_box_draw,
 	.busy = ku_box_busy,
 	.optional = 1,
 };

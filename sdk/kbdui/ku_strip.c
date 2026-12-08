@@ -300,7 +300,8 @@ int ku_strip_repeat(const kbdui *ui) {
 	return !ui->strip.scroll.on && frames % REPEAT_FRAMES != 0;
 }
 
-static int busy(const kbdui *ui) {
+static int busy(const kbdui *ui, int part) {
+	(void) part;
 	return ui->strip.scroll.on;
 }
 
@@ -346,8 +347,8 @@ static void play(kbdui *ui, lg_layout *l, int rest) {
 	ui->strip.last_predict = on;
 }
 
-static void sync(kbdui *ui, int fresh) {
-	lg_layout *l = ku_layout(ui, P);
+static void sync(kbdui *ui, int part, int fresh) {
+	lg_layout *l = ku_layout(ui, part);
 	const kbd *k = &ui->k;
 
 	if (fresh)

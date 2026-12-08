@@ -97,16 +97,6 @@ const char *ku_lang_label(const kbdui *ui) {
 	return ku_dict_available(ui, ui->dict.cur) ? ku_dicts[ui->dict.cur].label : KU_LABEL_NO_DICT;
 }
 
-int ku_draw_relayout(int part, ku_op *ops, int max) {
-	if (max < 1)
-		return 0;
-	memset(ops, 0, sizeof(*ops));
-	ops->op = KU_OP_LAYOUT;
-	ops->part = part;
-	ops->relayout = 1;
-	return 1;
-}
-
 void ku_textf(lg_layout *l, const char *fmt, int i, const char *s) {
 	char nm[KU_NAME];
 
@@ -209,7 +199,7 @@ static void refresh(kbdui *ui) {
 
 		if (!ku_part_shown(ui, p))
 			continue;
-		parts[p]->sync(ui, fresh);
+		parts[p]->sync(ui, p, fresh);
 		if (!first && parts[p]->focus && (ui->modal < 0 || ui->modal == p))
 			first = parts[p]->focus;
 	}
@@ -285,7 +275,7 @@ int ku_merge(int a, int b) {
 }
 
 int ku_busy(const kbdui *ui, int p) {
-	return parts[p]->busy && ku_part_shown(ui, p) && parts[p]->busy(ui);
+	return parts[p]->busy && ku_part_shown(ui, p) && parts[p]->busy(ui, p);
 }
 
 int ku_act(kbdui *ui, kbd_action a) {
@@ -740,10 +730,11 @@ int ku_draw_list(kbdui *ui, ku_op *ops, int max) {
 		if (parts[p]->modal && ui->state != KBDUI_VISIBLE)
 			continue;
 		if (parts[p]->draw) {
-			n += parts[p]->draw(ui, ops + n, max - n);
+			n += parts[p]->draw(ui, p, ops + n, max - n);
 		} else {
 			memset(&ops[n], 0, sizeof(ops[n]));
 			ops[n].op = KU_OP_LAYOUT;
+			ops[n].relayout = parts[p]->relayout;
 			ops[n++].part = p;
 		}
 	}
