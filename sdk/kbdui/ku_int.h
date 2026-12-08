@@ -740,9 +740,6 @@ void ku_focus_forget(kbdui *ui, int part);
  * field is described as asterisks, and the system font (wbf1.brfna) has the
  * glyph (advance 18 against a digit's 20). */
 #define KU_SECRET_CHAR 0x2Au
-/* What the box shows of the text (its end; each character as mask when it
- * is not 0), and where the caret is in it: the bytes written. */
-int ku_textbox_tail(const kbd_text *t, uint32_t mask, char *s, size_t size, int *caret);
 /* The text of part's box as the config shows it, the caret noted, and the
  * hint while the text is empty. */
 void ku_box_sync(kbdui *ui, int part);

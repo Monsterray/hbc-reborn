@@ -7,18 +7,17 @@
  * textinput::inputform::Base does; Up and Down move by those rows. Its scroll
  * arrows fade in while rows lie that way, and A on one (the pointer's only)
  * scrolls a row without moving the caret. With no
- * advance to measure with (an app's own art), the text's last bytes. The big
- * box (ku_bigbox.c) shows one line, never broken into rows. Public domain.
+ * advance to measure with (an app's own art), the text's lines as they are.
+ * The big box (ku_bigbox.c) shows one line, never broken into rows. Public
+ * domain.
  */
 
 #include <string.h>
 
 #include "ku_int.h"
 
-/* The end of the text the box shows when it cannot measure its rows: the
- * box's two lines (T_2l_TextBox) hold about this many bytes of the system
- * font's Latin text (kbdtest.c's choice since 2026-11-22). */
-#define TAIL_BYTES 70
+/* lytgx draws a text's first 32 lines (lg_gx.c's draw_text). */
+#define DRAW_LINES 32
 
 /* The caret: the Wii draws a red bar (recording 2026-11-27), 2.5 units of the
  * plane wide, a unit left of the glyph cell it stands before. */
@@ -28,30 +27,6 @@
 #define TEXT_RGBA 0x0072FFFFu
 #define CARET_W 2.5f
 #define CARET_DX -1.0f
-
-int ku_textbox_tail(const kbd_text *t, uint32_t mask, char *s, size_t size, int *caret) {
-	size_t from = t->len > TAIL_BYTES ? t->len - TAIL_BYTES : 0, i, at = 0;
-	int points = 0;
-
-	*caret = -1;
-	while (from && ((uint8_t) t->buf[from] & 0xC0) == 0x80)
-		++from;   // start on a character
-	for (i = from; i <= t->len && at + 4 < size; ++i) {
-		int first = i < t->len && ((uint8_t) t->buf[i] & 0xC0) != 0x80;
-
-		if (i == t->cursor)
-			*caret = points;
-		if (i == t->len)
-			break;
-		if (!mask)
-			s[at++] = t->buf[i];
-		else if (first)
-			at += (size_t) kbd_utf8_put(mask, s + at);   // one mask character for each of the text's
-		points += first;
-	}
-	s[at] = 0;
-	return (int) at;
-}
 
 /* How many rows the box's text pane holds: its height over the Menu's line
  * height (getLineHeight 0x814356DC: the font's height plus the line spacing,
@@ -109,19 +84,22 @@ void ku_box_sync(kbdui *ui, int part) {
 	lg_pane *p = lg_find(l, KU_BOX_TEXT);
 	uint32_t mask = ui->cfg->secret ? KU_SECRET_CHAR : 0;
 	char s[KU_TEXT_BYTES + 64];
+	// The rows the Menu lays the whole text out in (at words with word wrap, at the character without); the
+	// text's lines without an advance to measure with (an app's own art) and in the big box: every one is shown.
+	int n = ku_box_rows(ui, part, ui->box.rows, KU_ROWS_MAX), from = 0, to;
 
+	if (n > KU_ROWS_MAX)
+		n = KU_ROWS_MAX;   // cannot happen (KU_ROWS_MAX's bound); the stored ones only
+	to = n - 1;
 	ui->box.nrows = 0;
 	if (ku_rows_part(part) && ui->art->advance && p) {
-		// The rows the Menu lays the whole text out in (at words with word wrap, at the character without). The
-		// Menu draws them all, moved up by its scroll and cut by a scissor at the pane (LayoutByNW4R::draw
-		// 0x81425FD8, textdrawer::Base::beginDraw's GXSetScissor); kbdui puts in only the rows that reach into the
-		// box (the held ones and the one partly shown while it scrolls: lytgx draws 32 lines at most), moved up
+		// The Menu draws every row, moved up by its scroll and cut by a scissor at the pane (LayoutByNW4R::draw
+		// 0x81425FD8, textdrawer::Base::beginDraw's GXSetScissor); lytgx draws DRAW_LINES at most, so kbdui puts in
+		// only the rows that reach into the box (the held ones and the one partly shown while it scrolls), moved up
 		// by the scroll past the first of them, and clips the pane by its own rectangle the same way.
-		int n = ku_box_rows(ui, part, ui->box.rows, KU_ROWS_MAX), first, last;
+		int first, last;
 		float lh = line_h(p);
 
-		if (n > KU_ROWS_MAX)
-			n = KU_ROWS_MAX;   // cannot happen (KU_ROWS_MAX's bound); the stored ones only
 		ui->box.nrows = n;
 		ui->box.lh = lh;
 		// The letters' window is a band of two rows (memo::InputForm::calc gives the text pane 2 * lineH in edit
@@ -137,19 +115,21 @@ void ku_box_sync(kbdui *ui, int part) {
 			;
 		ui->box.first = first;
 		if (ku_is_letter(part)) {
-			// Every row on the paper, from its first, the pen one unit in (the Menu draws them all, cut only by
-			// the paper's text area, which grows with them).
-			show_rows(&ui->k.text, ui->box.rows, n, 0, n - 1, mask, s, sizeof(s), &ui->box.caret);
-			lg_text_offset(l, KU_BOX_TEXT, KU_ROW_X0, 0);
+			// Every row on the paper (the Menu draws them all, cut only by the paper's text area, which grows with
+			// them), as far as lytgx draws: DRAW_LINES rows around the band, the pen down past the rows above them
+			// and one unit in.
+			from = first > DRAW_LINES / 2 ? first - DRAW_LINES / 2 : 0;
+			to = from + DRAW_LINES - 1;
+			lg_text_offset(l, KU_BOX_TEXT, KU_ROW_X0, from * lh);
 		} else {
-			show_rows(&ui->k.text, ui->box.rows, n, first, last, mask, s, sizeof(s), &ui->box.caret);
+			from = first;
+			to = last;
 			// The pen one unit in (the Menu's SetCursor(getScale().x, mfScrollY)), and up by the scroll.
 			lg_text_offset(l, KU_BOX_TEXT, KU_ROW_X0, first * lh - ui->box.scroll);
 			lg_clip(l, KU_BOX_TEXT, KU_BOX_TEXT, LG_CLIP_ALL, LG_CLIP_ALL);
 		}
-	} else {
-		ku_textbox_tail(&ui->k.text, mask, s, 160, &ui->box.caret);
 	}
+	show_rows(&ui->k.text, ui->box.rows, n, from, to, mask, s, sizeof(s), &ui->box.caret);
 	lg_text(l, KU_BOX_TEXT, s);
 	// The hint where the text goes, in the file's grey (T_title_text: 0xBEBEBE over 0xC4C4C4), while
 	// the text is empty: the Wii Menu's title text as its parental PIN uses it (iplParentalDialog.cpp,

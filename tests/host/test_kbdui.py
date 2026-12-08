@@ -682,6 +682,18 @@ class KbduiTest(unittest.TestCase):
                 self.assertEqual(shown.count("\\n"), rows - 1 if text == self.SIX else 0, "every row on the paper")
 
     @REAL
+    def test_real_letter_past_32_rows_shows_the_band(self):
+        """lytgx draws 32 lines of a text: a letter of 40 rows (prefilled past its limit) puts in the 32 around the
+        band, the first 32 at the start (the window at the top), the last ones once the band has gone to the caret
+        at the end."""
+        text = "%0A".join(f"r{i:02d}" for i in range(40))
+        start = ["advance:fake", "controls:1", f"preset:{PRESETS['letter']}:{text}", "wait:20"]
+        for tokens, ends in (([], ["r30", "r31"]), (["l", "wait:400"], ["r38", "r39"])):
+            lines = self.text_of_arc(MENU_U8, PART_LETTER, "T_2l_TextBox", *start, *tokens).split("\\n")
+            self.assertLessEqual(len(lines), 32, tokens)
+            self.assertEqual(lines[-2:], ends, tokens)
+
+    @REAL
     def test_real_letter_slides_up_without_a_fade(self):
         """The appear: the paper's root rises from 0 to 145 (memo) or 151 (photo letter) units as a smoothstep over
         30 frames, its alpha never faded; the keyboard's other parts drop and fade as for any field."""
@@ -994,14 +1006,19 @@ class KbduiTest(unittest.TestCase):
     def test_big_box_keeps_the_files_size(self):
         """The big box draws at the file's size, as the Wii Menu does (its limits make the text fit): a line that
         fits shows whole. One wider than the text pane (472 units here; the stand-in metrics are 10 a character)
-        shows its end that fits, never shrunk; deleting brings the whole line back."""
+        shows its end that fits, measured by the art's advance (with or without its caret metric), never shrunk;
+        deleting brings the whole line back. Art without an advance shows the whole line."""
         box = (PART_BIGBOX, "T_2l_TextBox")
-        self.assertEqual(self.text_of(*box, f"start:{TYPES['wii_number']}:0:1234567890123456", "wait:20"),
-                         "1234567890123456")
+        self.assertEqual(self.text_of(*box, "advance:fake", f"start:{TYPES['wii_number']}:0:1234567890123456",
+                                      "wait:20"), "1234567890123456")
         long = "abcdefghij" * 5 + "klmnopqrs"   # 59 characters: the last 47 fit
-        self.assertEqual(self.text_of(*box, f"start:{TYPES['big']}:0:{long}", "wait:20"), long[-47:])
-        self.assertEqual(self.text_of(*box, f"start:{TYPES['big']}:0:{long}", "wait:20", *["b"] * 12), long[:47])
-        scene = self.run_kbd(self.small, f"start:{TYPES['big']}:0:{long}", "wait:20", "scene")[-1]["scene"]
+        for art in (["advance:fake"], ["advance:fake", "nocaret"]):
+            self.assertEqual(self.text_of(*box, *art, f"start:{TYPES['big']}:0:{long}", "wait:20"), long[-47:], art)
+        self.assertEqual(self.text_of(*box, "advance:fake", f"start:{TYPES['big']}:0:{long}", "wait:20",
+                                      *["b"] * 12), long[:47])
+        self.assertEqual(self.text_of(*box, f"start:{TYPES['big']}:0:{long}", "wait:20"), long, "no advance")
+        scene = self.run_kbd(self.small, "advance:fake", f"start:{TYPES['big']}:0:{long}", "wait:20",
+                             "scene")[-1]["scene"]
         self.assertEqual(len([it for it in scene if it["pane"] == "(caret)"]), 1, "the caret at the end, shown")
 
     @unittest.skipUnless(os.environ.get("WIIFMT_FONT"), "set WIIFMT_FONT to the Wii's wbf1.brfna")
@@ -1075,7 +1092,7 @@ class KbduiTest(unittest.TestCase):
         2 units, 74 of 76: the Menu's prefilled open, the caret at the end below the window); the caret is on its
         row, at the moved word's start on the next row. Without it (NORMAL_WITHOUT_LINEFEED, or a row limit of 1)
         the rows break at the character that reaches the edge, as the Menu's isOverLine does either way. With no
-        advance to measure with, the box shows the text's last 70 bytes on one line."""
+        advance to measure with, the box shows the text's lines as they are."""
         x, y, z = "x" * 40, "y" * 10, "z" * 45
         text = f"{x} {y}"   # 41 + 10: the y's do not fit after the x's
         shown, rows, caret = self.box_rows(f"start:{PRESETS['default']}:0:{text}", "wait:20")
@@ -1106,9 +1123,11 @@ class KbduiTest(unittest.TestCase):
             self.assertEqual(rows, [(0, 48, "w"), (48, 96, "w"), (96, 97, "e")], setup)
             self.assertEqual(shown, f"{three[:48]}\\n{three[48:96]}\\n{three[96:]}", setup)
             self.assertEqual(caret, 48 + 1 + 48 + 1 + 1, setup)
-        # No advance to measure with (an app's own art without one): the tail as before.
-        out = self.host("run", self.boxed, f"start:{PRESETS['default']}:0:{three}", "wait:20", "rows")
-        self.assertIn("rows 0 caret 70", out)
+        # No advance to measure with (an app's own art without one): the whole text, broken at its line feeds only.
+        out = self.host("run", self.boxed, f"start:{PRESETS['default']}:0:{three}%0Aend", "wait:20", "rows",
+                        f"text:{PART_TEXTBOX}:T_2l_TextBox")
+        self.assertIn("rows 0 caret 101", out)
+        self.assertIn(f'text T_2l_TextBox "{three}\\nend"', out)
 
     def box(self, *tokens, arc=None):
         """Each "box" token's kbdui_textbox among the tokens, on the small layouts with a text box and the stand-in

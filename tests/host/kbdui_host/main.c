@@ -55,6 +55,7 @@
 //     advance:fake  advance:FONT   the art's advance (kbdui_art.advance) from then on: every code point 10 of the
 //                 pane's units, or lytgx's lg_text_advance in FONT (a BRFNT/BRFNA file); before it, none (the text
 //                 box does not wrap)
+//     nocaret     the art's caret metric (kbdui_art.caret) taken away from then on: no caret is drawn
 //     advance2:FONT   the letter font (kbdui_art.caret_ctx2) the letter boxes measure with: lg_text_advance in FONT
 //     rows        the text box's rows at the last sync and the caret in what it shows: "rows N S-E:B ... caret C"
 //                 (B e for the text's end, l a line feed, w a wrap; N 0 without word wrap)
@@ -743,6 +744,9 @@ int main(int argc, char **argv) {
 				printf("error token %s\n", a);
 				return 2;
 			}
+			continue;
+		} else if (!strcmp(a, "nocaret")) {
+			art.caret = NULL;   // an app's art without the caret's metric: the big box still fits by the advance
 			continue;
 		} else if (!strncmp(a, "advance2:", 9)) {
 			// advance2:FONT: the letter font (kbdui_art.caret_ctx2) the letter boxes measure with, lytgx's

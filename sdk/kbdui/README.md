@@ -618,8 +618,11 @@ note `textbox_window_2026-12-07.md`, with its addendum):
   above or below (the arrows' `up` and `down`, at rest).
 
 An art with no `advance`
-(an app's own) gets the old view: the text's last 70 bytes on one line, and
-Up and Down go by the text's lines. The big box is never broken into rows.
+(an app's own) gets plain rows: the whole text, a row at each line feed, and
+Up and Down go by the text's lines. The big box is never broken into rows;
+a line wider than its pane shows the end that fits, measured back from the
+end with the `advance` (without one, the whole line). The letters put the 32
+rows around their band in the text pane (lytgx draws 32 lines of a text).
 
 ### The big box
 

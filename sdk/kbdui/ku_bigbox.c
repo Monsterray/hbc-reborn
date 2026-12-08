@@ -36,37 +36,31 @@ static const char *const hidden[] = { "N_KOR", "N_CHN", "N_txt_scrl", "T_title_t
  * (wbf1 at 47: 470.0, 396.6, 411.2), so kbdui draws at the file's size too.
  * Only a field whose limit lets the line grow past the pane (a big text field
  * started without one) needs more: then the box shows the line's end that
- * fits, as the normal box shows the end of a long text, and the caret only
- * when it stands in that part. */
+ * fits, measured back from the end with the art's advance, and the caret
+ * only when it stands in that part. Art without an advance shows it whole. */
 static void fit(kbdui *ui, lg_layout *l) {
 	lg_pane *t = lg_find(l, KU_BOX_TEXT);
 	const char *s = t ? t->text : NULL;
-	lg_rect at, end;
-	float room;
-	size_t len, byte = 0;
-	int drop = 0, k;
+	float w = 0;
+	size_t at, i;
+	int drop = 0;
 	uint32_t cp;
 
-	if (!s || !ui->art->caret || ui->art->caret(ui->art->caret_ctx, l, KU_BOX_TEXT, KU_TEXT_BYTES, &end))
+	if (!s || !ui->art->advance)
 		return;
-	room = lg_pane_rect(t).w;
-	len = strlen(s);
-	// The first character from which the rest fits (each caret measured on the whole line: the text's
-	// placement does not change what lies between two of its positions).
-	while (byte < len && !ui->art->caret(ui->art->caret_ctx, l, KU_BOX_TEXT, drop, &at) && end.x - at.x > room &&
-			(k = kbd_utf8_get(s + byte, len - byte, &cp)) > 0) {
-		byte += (size_t) k;
-		++drop;
+	for (at = strlen(s); at; at = i) {
+		for (i = at - 1; i && ((uint8_t) s[i] & 0xC0) == 0x80; --i)
+			;
+		kbd_utf8_get(s + i, at - i, &cp);
+		if ((w += ui->art->advance(ui->art->caret_ctx, t, cp)) > t->size[0])
+			break;
 	}
+	for (i = 0; i < at; ++i)
+		drop += ((uint8_t) s[i] & 0xC0) != 0x80;
 	if (!drop)
 		return;
 	ui->box.caret = ui->box.caret >= drop ? ui->box.caret - drop : -1;
-	{
-		char tail[KU_TEXT_BYTES];
-
-		snprintf(tail, sizeof(tail), "%s", s + byte);
-		lg_text(l, KU_BOX_TEXT, tail);
-	}
+	lg_text(l, KU_BOX_TEXT, s + at);   // lytgx copies it before it frees the text it replaces
 }
 
 static void sync(kbdui *ui, int fresh) {
