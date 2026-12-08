@@ -14,6 +14,10 @@ slotled drives the Wii's blue disc-slot light every way the Wii allows:
 It needs only libogc. zlib licence (not GPL): use it in anything,
 including closed apps. Only `slotled_save_level` writes anything (one
 byte of SYSCONF, [below](#what-it-changes-on-the-wii)). In HBC since 1.14.28.
+Version 1.1.1 (`SLOTLED_VERSION`): 1.0.0 came with HBC 1.14.28; in HBC
+1.16.5, 1.0.1 keeps a save past `WPAD_Shutdown`, 1.1.0 moves the timer's
+decisions into a pure `tick()`, and 1.1.1 brought this README and
+`examples/minimal`.
 
 ## Quick start
 

@@ -4,6 +4,10 @@ wiispk plays sound on a Wii Remote's speaker without the stutter and noise
 of libogc's `WPAD_SendStreamData`, and loads any PCM WAV file as the 6 kHz
 mono sound the speaker plays. It is the speaker driver HBC's HOME menu uses,
 as two files that need only libogc (libwiiuse, libbte). Since HBC 1.8.0.
+Version 1.2.1 (`WIISPK_VERSION`): no version before 1.1.0 (HBC 1.8.0 to
+1.16.4); in HBC 1.16.5, 1.1.x keeps the decoder in step after odd blocks
+and failed sends and refuses WAV files it cannot read, and 1.2.x brought
+this README, `examples/minimal` and a timer alarm made where it starts.
 
 zlib licence: use it in anything, including closed apps (see
 [Licence](#licence)).

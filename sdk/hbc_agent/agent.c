@@ -553,7 +553,7 @@ static s32 status_json(char *buf, size_t size) {
 
 	DCInvalidateRange(block, sizeof(*block));
 	if (hbc_netlog_valid(block))
-		n +=snprintf(buf + n, size - n, ",\"log\":\"%u.%u.%u.%u:%u\"",
+		n += snprintf(buf + n, size - n, ",\"log\":\"%u.%u.%u.%u:%u\"",
 				block->ip >> 24, (block->ip >> 16) & 0xff, (block->ip >> 8) & 0xff,
 				block->ip & 0xff, block->port);
 	else

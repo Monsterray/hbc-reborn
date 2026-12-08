@@ -5,6 +5,8 @@ results for each version are in [docs/history/](docs/history/).
 
 ## 1.16 ([details](docs/history/1.16.md))
 
+- **1.16.5** (not released yet): small-SDK clean-up: hbc_netlog 2.0.2 (builds as C++ too), usbguard 1.0.1 (a slow error with the drive still in is not a pull; d2x's give-up time decides a mount), slotled 1.1.1 (a save outlives `WPAD_Shutdown`; the timer's decisions in a pure `tick()`), wiispk 1.2.1 (the decoder stays in step after odd blocks and failed sends; the WAV reader refuses what it cannot read); each has a README with a quick start, a reference and design notes, and an `examples/minimal` that CI builds
+- **1.16.4** (2026-12-08): keyboard SDK clean-up and kbdui_app helper
 - **1.16.3** (2026-12-06): HOME > HBC's keyboard item is the keyboard playground; the keyboard test is reachable only from the PC (HBCB k)
 - **1.16.2** (2026-12-06): the Wii Menu's software keyboard as libraries (sdk/kbd, sdk/kbdui 0.8 with bases, options and presets, sdk/lytgx, sdk/wiifmt), with the keyboard test and the keyboard playground under HOME > HBC; Exit reaches the System Menu and Priiloader; badges are a theme option and Phosphor is a theme; `hbc.py move` with op H's card hashes
 - **1.16.1** (2026-11-10): the Updated badge clears and fades in from the button's top edge; the start-up call log fits; the agent takes its big buffers only when used

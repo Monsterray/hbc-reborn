@@ -1,5 +1,9 @@
 """The stuck-USB guard (sdk/usbguard) on a PC: the phases and their timing,
-a retry after a replug, the free path and the no-AHBPROT path.
+a slow error with the drive still in (returned, not taken for a pull), a
+retry after a replug (into another port too, and not on a second device),
+the free path, the no-AHBPROT path, d2x's -101, the mount's startup failures
+(slow, before warn_ms, on a pull), giving up in each wait, running out of
+workers, and a reload after a free.
 
 tests/host/usbguard_host fakes the EHCI registers (port 0 a USB 2.0 drive, port
 3 a USB 1.1 device at the companion) and runs fake calls that block until a

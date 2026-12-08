@@ -60,7 +60,7 @@ static ssize_t console_write(struct _reent *r, void *fd, const char *ptr, size_t
 	console_bytes += len;
 	return len;
 }
-static const devoptab_t console = { "con", console_write };
+static const devoptab_t console = { .name = "con", .write_r = console_write };
 const devoptab_t *devoptab_list[3] = { NULL, &console, &console };
 
 // ---- The network ----------------------------------------------------------------

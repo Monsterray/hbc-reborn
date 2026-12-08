@@ -28,7 +28,7 @@
 
 #include <gctypes.h>
 
-#define HBC_NETLOG_LIB_VERSION "2.0.1"   /* this header; HBC_NETLOG_VERSION is the block's */
+#define HBC_NETLOG_LIB_VERSION "2.0.2"   /* this header; HBC_NETLOG_VERSION is the block's */
 
 /* The block sits just past the reload stub's return-title words, where the
  * next app HBC starts finds it. IOS clears low memory when it boots a title,
@@ -54,7 +54,8 @@ typedef struct {
 	u32 reserved[3];
 } hbc_netlog_block;
 
-_Static_assert(sizeof(hbc_netlog_block) == 32, "hbc_netlog_block is 32 bytes");
+/* 32 bytes, or this array's size is -1: a static assert that C and C++ both take. */
+typedef char hbc_netlog_block_is_32_bytes[sizeof(hbc_netlog_block) == 32 ? 1 : -1];
 
 static inline u32 hbc_netlog_check(const hbc_netlog_block *b) {
 	return b->magic ^ b->version ^ b->ip ^ b->port;
@@ -69,7 +70,9 @@ static inline bool hbc_netlog_valid(const hbc_netlog_block *b) {
 /* Fills b for the PC at ip:port (network byte order), or clears it when port
  * is 0. The caller flushes it from the data cache. */
 static inline void hbc_netlog_fill(hbc_netlog_block *b, u32 ip, u16 port) {
-	*b = (hbc_netlog_block) { 0 };
+	const hbc_netlog_block zero = { 0, 0, 0, 0, 0, 0, { 0, 0, 0 } };   /* every field: C++ warns otherwise */
+
+	*b = zero;
 	if (port) {
 		b->magic = HBC_NETLOG_MAGIC;
 		b->version = HBC_NETLOG_VERSION;
@@ -232,10 +235,10 @@ static ssize_t hbc_netlog_write_err(struct _reent *r, void *fd, const char *ptr,
 	return hbc_netlog_write(hbc_netlog_prev_err, r, fd, ptr, len);
 }
 
-static devoptab_t hbc_netlog_dotab_out = { .name = "hbclog",
-										   .write_r = hbc_netlog_write_out };
-static devoptab_t hbc_netlog_dotab_err = { .name = "hbclog",
-										   .write_r = hbc_netlog_write_err };
+/* name and write_r are set by hbc_netlog_init: C++ has no partial designated
+ * initializers before C++20, and warns about them after. */
+static devoptab_t hbc_netlog_dotab_out;
+static devoptab_t hbc_netlog_dotab_err;
 
 /* Drain, then close. IOS closes a socket with a reset when data is still queued or
  * unread, and a PC that gets a reset drops what it has not read yet: that cut the end
@@ -367,6 +370,9 @@ static inline s32 hbc_netlog_init(void) {
 	/* Still hooked after the stream broke: devoptab_list already points at
 	 * the log, which must not become its own "previous" output. */
 	if (!hbc_netlog_hooked) {
+		hbc_netlog_dotab_out.name = hbc_netlog_dotab_err.name = "hbclog";
+		hbc_netlog_dotab_out.write_r = hbc_netlog_write_out;
+		hbc_netlog_dotab_err.write_r = hbc_netlog_write_err;
 		hbc_netlog_prev_out = devoptab_list[STD_OUT];
 		hbc_netlog_prev_err = devoptab_list[STD_ERR];
 		devoptab_list[STD_OUT] = &hbc_netlog_dotab_out;

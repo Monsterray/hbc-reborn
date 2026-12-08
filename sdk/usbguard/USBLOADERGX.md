@@ -124,7 +124,7 @@ o.ctx = this;
 if (handle0) {
 	SpinUp s = { 0, handle0 };
 	s32 r = usbguard_call(spinup_fn, &s, &o);
-	if (r == USBGUARD_STUCK || r == USBGUARD_FREED) {
+	if (r == USBGUARD_STUCK || r == USBGUARD_FREED || r == USBGUARD_NO_WORKER) {
 		drawCancel = false;
 		return false;         // Execute goes on without USB; see "After STUCK" below
 	}
@@ -209,7 +209,7 @@ a prompt.
   drive. Wrap it too if a drive that stopped answering after start-up is in
   scope.
 
-## After STUCK or FREED
+## After STUCK, FREED or NO_WORKER
 
 - **`USBGUARD_FREED`:** IOS is free again, but the drive is not mounted.
   After `usbguard_free`, the port stays disabled until the drive is
@@ -222,6 +222,11 @@ a prompt.
   AHBPROT, or a wait for the pull that ended); then `usbguard_blocked()` is
   already false but the drive is still in and not answering, so go on without
   USB.
+- **`USBGUARD_NO_WORKER`:** usbguard had no memory for a worker's stack or
+  thread, so the call did not run and IOS holds nothing (`usbguard.c`'s
+  `call` returns it before any wait). Nothing is stuck: go on without USB
+  and say the loader is out of memory. Calling unguarded instead would give
+  up the protection, so do not.
 - **Retry:** usbguard retries once by itself after a pull. A second
   failure comes back as FREED. Do not retry again in a loop: each stuck
   attempt holds one of the 4 workers until the drive is pulled.

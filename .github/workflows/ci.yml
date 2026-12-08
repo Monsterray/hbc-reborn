@@ -60,6 +60,10 @@ jobs:
           make -C tests/apps/wpad_queue_app EXTRA_CFLAGS="$EXTRA_CFLAGS"
           make -C sdk/mii/example EXTRA_CFLAGS="$EXTRA_CFLAGS"
           make -C sdk/kbdui/examples/minimal EXTRA_CFLAGS="$EXTRA_CFLAGS"
+          make -C sdk/usbguard/examples/minimal EXTRA_CFLAGS="$EXTRA_CFLAGS"
+          make -C sdk/slotled/examples/minimal EXTRA_CFLAGS="$EXTRA_CFLAGS"
+          make -C sdk/wiispk/examples/minimal EXTRA_CFLAGS="$EXTRA_CFLAGS"
+          make -C sdk/hbc_netlog/examples/minimal EXTRA_CFLAGS="$EXTRA_CFLAGS"
 
       - name: Build the banner
         run: make -C channel/banner PYTHON="$PWD/.venv/bin/python" EXTRA_CFLAGS="$EXTRA_CFLAGS"

@@ -15,7 +15,11 @@ unplug (`usbguard_free`), and never uses it on its own. A healthy drive
 behaves as before.
 
 Public domain (the Unlicense; the notice is at the end of `usbguard.c`).
-Since HBC 1.15.20. Changes nothing on the Wii except `usbguard_free`, which
+Version 1.0.1 (`USBGUARD_VERSION`): 1.0.0 came with HBC 1.15.20; 1.0.1
+(HBC 1.16.5) returns a slow error with the drive still in instead of
+taking it for a pull, lets d2x's give-up time decide a mount, retries a
+startup that fails on a pull, and brought this README and `examples/minimal`.
+Changes nothing on the Wii except `usbguard_free`, which
 disables the drive's USB port until it is replugged ([below](#the-software-unplug)).
 
 ## Quick start
@@ -54,9 +58,9 @@ else if (rc == USBGUARD_STUCK)
 Any call can be guarded:
 
 ```c
-static s32 my_init(void *arg) { return USBStorage2_Init((u32) arg); }
+static s32 my_init(void *arg) { (void) arg; return USBStorage_Initialize(); }   // libogc's
 
-s32 rc = usbguard_call(my_init, (void *) 0, &o);
+s32 rc = usbguard_call(my_init, NULL, &o);
 ```
 
 [`examples/minimal`](examples/minimal/main.c) mounts the SD card and a USB

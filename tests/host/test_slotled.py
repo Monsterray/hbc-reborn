@@ -1,5 +1,9 @@
 """The slot light library (sdk/slotled) on a PC: brightness, the effect
-builders and the step engine, and the SYSCONF patcher.
+builders and their limits (no step over 65535 ms), the step engine, the
+timer's tick() period by period against the step engine (a steady off or
+full stops it; a flash over an effect is extended, never cut short, hands
+back to the held level and lets the effect run on beneath it), and the
+SYSCONF patcher.
 
 Times are what slotled's timer counts on the Wii (4 ms periods), so a
 level here is the level the light shows at that moment there."""

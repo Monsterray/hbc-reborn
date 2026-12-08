@@ -8,17 +8,17 @@ API, and exactly what the library changes on the Wii.
 
 ## The SDKs
 
-| SDK | What it gives your app | Licence | Changes on the Wii |
-| --- | --- | --- | --- |
-| [hbc_netlog](hbc_netlog/README.md) | Your app's `printf` output on the PC, through `tools/hbc.py log` | Public domain | Nothing lasting: a TCP connection to the PC while the app runs, and a copy of the last output in MEM2 for HBC to show |
-| [hbc_agent](hbc_agent/README.md) | HBC's tools inside your running app: files, status, restart, crash reports, a HOME overlay | **GPL v2+** | Listens on TCP 4299 while the app runs; writes files only when the PC asks |
-| [wiispk](wiispk/README.md) | Clean Wii Remote speaker sound | zlib | Nothing saved; the remote's Bluetooth link stays in sniff mode once set, as the Wii's own software leaves it |
-| [slotled](slotled/README.md) | The disc-slot light: levels, effects, IOS patterns, the saved setting | zlib | Only the light, except `slotled_save_level`, which writes one byte of SYSCONF |
-| [mboard](mboard/README.md) | Message Board posts, mail to other Wiis, the address book, the play history | Public domain | Writes the WiiConnect24 mail boxes and address book on the NAND; the play history needs AHBPROT |
-| [mii](mii/README.md) | Miis: read, make, edit and draw them, the Mii database, a Remote's Miis | Public domain | Writes the Mii database or a Remote's Miis only when the app saves |
-| [usbguard](usbguard/README.md) | An app that survives a stuck USB drive: guarded calls, mounts and IOS reloads, a warning, the software unplug | Public domain | Nothing, except `usbguard_free`, which disables the stuck drive's USB port until it is replugged |
-| [lytgx](lytgx/README.md) | The Wii's own layouts (BRLYT) drawn with GX: pane tree, pictures, windows, text in the system font | Public domain | Nothing |
-| [kbdui](kbdui/README.md) | The Wii Menu's software keyboard from the user's own copy of its art: QWERTY, phone pad, symbols, word prediction; start, poll, read the text | Public domain | Nothing; the app saves the learned words if it wants |
+| SDK | Version | What it gives your app | Licence | Changes on the Wii |
+| --- | --- | --- | --- | --- |
+| [hbc_netlog](hbc_netlog/README.md) | 2.0.2 | Your app's `printf` output on the PC, through `tools/hbc.py log` | Public domain | Nothing lasting: a TCP connection to the PC while the app runs |
+| [hbc_agent](hbc_agent/README.md) | none | HBC's tools inside your running app: files, status, restart, crash reports, a HOME overlay, the app's last output kept in MEM2 for `hbc.py lastlog` | **GPL v2+** | Listens on TCP 4299 while the app runs; writes files only when the PC asks |
+| [wiispk](wiispk/README.md) | 1.2.1 | Clean Wii Remote speaker sound, and any PCM WAV file as the speaker's 6 kHz sound | zlib | Nothing saved; the remote's Bluetooth link stays in sniff mode once set, as the Wii's own software leaves it |
+| [slotled](slotled/README.md) | 1.1.1 | The disc-slot light: levels, effects, IOS patterns, the saved setting | zlib | Only the light, except `slotled_save_level`, which writes one byte of SYSCONF |
+| [mboard](mboard/README.md) | none | Message Board posts, mail to other Wiis, the address book, the play history | Public domain | Writes the WiiConnect24 mail boxes and address book on the NAND; the play history needs AHBPROT |
+| [mii](mii/README.md) | 1.1.1 | Miis: read, make, edit and draw them, the Mii database, a Remote's Miis | Public domain | Writes the Mii database or a Remote's Miis only when the app saves |
+| [usbguard](usbguard/README.md) | 1.0.1 | An app that survives a stuck USB drive: guarded calls, mounts and IOS reloads, a warning, the software unplug | Public domain | Nothing, except `usbguard_free`, which disables every USB port with a drive on it until the drive is replugged |
+| [lytgx](lytgx/README.md) | 0.11.0 | The Wii's own layouts (BRLYT) drawn with GX: pane tree, pictures, windows, text in the system font | Public domain | Nothing |
+| [kbdui](kbdui/README.md) | 0.29.1 | The Wii Menu's software keyboard from the user's own copy of its art: QWERTY, phone pad, symbols, word prediction; start, poll, read the text | Public domain | Nothing; the app saves the learned words if it wants |
 
 Planned: [sdk/wc24](../docs/plans/wc24.md), all of WiiConnect24. Ideas for later
 are in [docs/review.md](../docs/review.md)'s open items.
@@ -60,19 +60,38 @@ A file's header says its licence; it wins over this page.
 
 ## Adding an SDK
 
-An SDK is a folder, `sdk/<name>/`, with its source, a header named after it,
-and a `README.md` in the same shape as the others:
+An SDK is a folder, `sdk/<name>/`, with its source, a header named after it
+that defines `<NAME>_VERSION`, a `README.md`, and `examples/minimal`.
+[hbc_netlog](hbc_netlog/README.md) is the model README; usbguard, slotled
+and wiispk follow it. In order:
 
-1. `# <name>`, an italic one-line tagline, and an at-a-glance table: Files,
-   Needs, Licence, Changes on the Wii, Since.
-2. A Contents line, then these sections in order: **What it does** (a few
-   bullets), **Quick start** (a short example that compiles), **Add it to your
-   app** (files, flags, link order), **API** (a table: every public name, one
-   line each), any sections of its own, **What it changes on the Wii** (a
-   table: part, what changes, how long it lasts), **Limits**, **Licence**.
+1. **What it is:** `# <name>: what it does for an app`, then a few short
+   paragraphs: what it does and needs, the licence, what it changes on the
+   Wii, and a Version line: `Version x.y.z (<NAME>_VERSION)`, the HBC it came
+   with, and a one-line history.
+2. **Quick start:** the Makefile lines (`CFLAGS`, `LDFLAGS`, `LIBS` in link
+   order), a short example, and a pointer to `examples/minimal`. Compile and
+   link the example with exactly the documented lines before committing them.
+3. **Reference:** in the header's order, tables of every public name, one
+   line each, with its error values and limits, and **What it changes on the
+   Wii** (part, what changes, how long it lasts).
+4. **Design notes:** why it works as it does, its limits, the evidence, and
+   its tests.
+5. **Versions** (a table: version, HBC, changes) once a line no longer holds
+   the history, then **Licence**.
+
+Bump `<NAME>_VERSION`, the Version line and the row above with every change
+to the library: the patch number for a fix, the minor for something new, the
+major for an API break.
+
+`examples/minimal` is the smallest whole app, on a text console: its Makefile
+builds the library first if there is one, links it with the README's line,
+and passes `EXTRA_CFLAGS` to the compiler (CI sets `-Werror`). Add it to the
+"Build the test apps" step in `.github/workflows/ci.yml`.
 
 Write for people first: what it does and a working example before the details.
 Then for agents: exact names, error values and limits in tables, so a search
 finds them. Every number comes from a measurement or the code; say which.
-Add a host test for the parts that run without a Wii, and a row in the table
-above.
+Keep the header valid C++ (`extern "C"`, no C-only constructs such as
+`_Static_assert`) and add it to `tests/host/test_sdk_cxx.py`. Add a host test
+for the parts that run without a Wii, and a row in the table above.

@@ -10,6 +10,7 @@ enum { STD_IN, STD_OUT, STD_ERR };
 
 typedef struct {
 	const char *name;
+	int structSize;   // newlib has many more fields; one between keeps a C++ check honest
 	ssize_t (*write_r)(struct _reent *r, void *fd, const char *ptr, size_t len);
 } devoptab_t;
 

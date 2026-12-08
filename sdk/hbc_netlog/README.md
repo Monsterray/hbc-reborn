@@ -7,7 +7,7 @@ tells the Homebrew Channel its address, and HBC hands it to the next app it
 starts.
 
 One header, public domain, needs only libogc (libogc2 r1 builds it too).
-Version 2.0.1 (`HBC_NETLOG_LIB_VERSION`), with HBC since 1.2.0.
+Version 2.0.2 (`HBC_NETLOG_LIB_VERSION`), with HBC since 1.2.0.
 
 ## Quick start
 
@@ -64,7 +64,7 @@ In `hbc_netlog.h`'s order.
 | `s32 hbc_netlog_init(void)` | Connects to the PC HBC named and sends `stdout` and `stderr` there as well. 0 when connected (also when already connected). `-ENOENT`: HBC named no PC. `-ETIMEDOUT`: another thread's network start-up (the agent's, for example) did not finish within 10 s, or the PC did not answer within 2 s. `-ENOMEM`: no mutex left. Otherwise the error `net_init`, `net_socket` or the connection gave (`-ECONNREFUSED`, `-EHOSTUNREACH`, ...). After the stream broke, calling it again reconnects and clears the old error. |
 | `void hbc_netlog_stats(u32 *sent, u32 *dropped, s32 *last_error)` | Bytes the network accepted, bytes lost after the stream broke, and the error that ended the stream (0: none). Any pointer may be NULL. Print `dropped` before your last line so a short log is explained. Accepted bytes can still be lost if the PC resets the connection; a clean close rules that out. |
 | `void hbc_netlog_close(void)` | Flushes, sends the end of the stream, waits (at most 1.5 s in all) for the PC to read it and close its side, closes, and puts `stdout` and `stderr` back. `exit()` calls it; call it before leaving any other way (a loader that jumps to a game). Safe to call twice. |
-| `HBC_NETLOG_LIB_VERSION` | This header's version, `"2.0.1"`. |
+| `HBC_NETLOG_LIB_VERSION` | This header's version, `"2.0.2"`. |
 | `HBC_NETLOG_DEFAULT_PORT` | 4405, the PC's log port when `hbc.py` sets none. |
 | `HBC_NETLOG_*_MS` | The limits below: `INIT` 3000, `BUSY` 10000, `CONNECT` 2000, `STALL` 2000, `LINGER` 1500. |
 
@@ -139,6 +139,7 @@ writes that copy and the app's last output as an app stops.)
 
 | Version | HBC | Changes |
 | --- | --- | --- |
+| 2.0.2 | 1.16.5 | Builds as C++ too (with and without `HBC_NETLOG_LAYOUT_ONLY`): no `_Static_assert`, no partial initializers; `tests/host/test_sdk_cxx.py` checks it. |
 | 2.0.1 | 1.16.5 | The API at the top of the header; this README; `examples/minimal`; includes `ogc/ipc.h`, so it builds with libogc2 r1. |
 | 2.0.0 | 1.16.5 | `hbc_netlog_stats` lost `errors` (always 0 or 1); `hbc_netlog_valid` and `hbc_netlog_fill` for the block. |
 | 1.0.1 | 1.16.5 | Init after a broken stream no longer recurses; one `atexit` handler; a refused connect returns its own error. |
