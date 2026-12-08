@@ -27,33 +27,13 @@ extern "C" {
 
 #define USBGUARD_VERSION "1.0.1"
 
-/* Results (README: Results). Any other value is the call's own result. */
-#define USBGUARD_STUCK (-0x7547)        /* gave up on a request that is not answering */
-#define USBGUARD_FREED (-0x7546)        /* the stuck request ended, but the call did not succeed */
-#define USBGUARD_NO_WORKER (-0x7545)    /* no stack for a worker (out of memory) */
-#define USBGUARD_NO_DRIVE (-0x7544)     /* usbguard_mount: startup or isInserted said no */
-#define USBGUARD_NOT_MOUNTED (-0x7543)  /* usbguard_mount: fatMount failed */
-
-/* d2x cIOS rc3's result when it gives up on a drive that does not answer. */
-#define USBGUARD_D2X_GAVE_UP (-101)
-
-/* The text to show while a drive is stuck. */
-#define USBGUARD_MSG_STUCK "The USB drive is not responding. Unplug it and plug it back in."
-
-#define USBGUARD_WORKERS 4               /* calls that can be blocked at once */
-#define USBGUARD_STACK_SIZE (32 * 1024)  /* each worker's stack (fatMount needs some) */
+/* ---- Options ------------------------------------------------------------ */
 
 typedef enum {
 	USBGUARD_PHASE_WAITING,	/* the call runs; nothing wrong yet */
 	USBGUARD_PHASE_STUCK,	/* warn_ms passed (or the drive gave up): ask for a replug */
 	USBGUARD_PHASE_REPLUG,	/* the drive came out: waiting for it to be plugged in */
 } usbguard_phase;
-
-typedef enum {
-	USBGUARD_OK,		/* no connected port is disabled */
-	USBGUARD_CUT_OFF,	/* a drive is connected but its port is disabled (CCS=1, PE=0) */
-	USBGUARD_NO_ACCESS,	/* no AHBPROT: the EHCI registers cannot be read */
-} usbguard_state;
 
 /* Called on the caller's thread while the call runs. ms counts from the
  * start of the call's current attempt. Return true to keep waiting, false
@@ -81,9 +61,27 @@ typedef struct {
  * takes { 0 } as missing initializers. */
 #define USBGUARD_OPTS_INIT { 0, 0, 0, 0, 0, false, 0 }
 
-/* Runs fn(arg) on a worker, on_wait on yours. fn's result, or USBGUARD_STUCK,
- * USBGUARD_FREED or USBGUARD_NO_WORKER. opts may be NULL (defaults). */
-int32_t usbguard_call(usbguard_fn fn, void *arg, const usbguard_opts *opts);
+#define USBGUARD_WORKERS 4               /* calls that can be blocked at once */
+#define USBGUARD_STACK_SIZE (32 * 1024)  /* each worker's stack (fatMount needs some) */
+
+/* ---- Before: the ports as they are -------------------------------------- */
+
+typedef enum {
+	USBGUARD_OK,		/* no connected port is disabled */
+	USBGUARD_CUT_OFF,	/* a drive is connected but its port is disabled (CCS=1, PE=0) */
+	USBGUARD_NO_ACCESS,	/* no AHBPROT: the EHCI registers cannot be read */
+} usbguard_state;
+
+/* Reads every EHCI port: CUT_OFF when one has a drive connected (CCS=1)
+ * but disabled (PE=0), as usbguard_free leaves it. A port can read so for a
+ * moment while IOS enumerates a new drive. NO_ACCESS without AHBPROT. */
+usbguard_state usbguard_check(void);
+
+/* 1: a USB 2.0 device is connected to an EHCI port (any device, not only
+ * the drive). 0: none. -1: no AHBPROT. */
+int usbguard_drive_present(void);
+
+/* ---- The guarded calls -------------------------------------------------- */
 
 /* iface->startup(), iface->isInserted() and fatMountSimple(name, iface) on
  * the worker. 0: mounted. Else USBGUARD_NO_DRIVE, USBGUARD_NOT_MOUNTED,
@@ -92,15 +90,42 @@ int32_t usbguard_call(usbguard_fn fn, void *arg, const usbguard_opts *opts);
  * NO_DRIVE. */
 int32_t usbguard_mount(const char *name, const DISC_INTERFACE *iface, const usbguard_opts *opts);
 
+/* Runs fn(arg) on a worker, on_wait on yours. fn's result, or USBGUARD_STUCK,
+ * USBGUARD_FREED or USBGUARD_NO_WORKER. opts may be NULL (defaults). */
+int32_t usbguard_call(usbguard_fn fn, void *arg, const usbguard_opts *opts);
+
 #ifndef USBGUARD_NO_OGC
 /* IOS_ReloadIOS(ios) on the worker. A reload waits behind a stuck request
  * too, for as long as the request does (minutes). If you give up, IOS is
  * half shut down: leave by a pull or usbguard_free() only. Returns
  * IOS_ReloadIOS's result (a reload that finished passes even when
- * usbguard_free cut the wait short), USBGUARD_STUCK or USBGUARD_FREED. No
- * retry. */
+ * usbguard_free cut the wait short), USBGUARD_STUCK, USBGUARD_FREED or
+ * USBGUARD_NO_WORKER. No retry. */
 int32_t usbguard_reload_ios(int ios, const usbguard_opts *opts);
+#endif
 
+/* ---- Results ------------------------------------------------------------ */
+
+/* Any other value is the call's own result (README: Results). */
+#define USBGUARD_STUCK (-0x7547)        /* gave up on a request that is not answering */
+#define USBGUARD_FREED (-0x7546)        /* the stuck request ended, but the call did not succeed */
+#define USBGUARD_NO_WORKER (-0x7545)    /* no stack or thread for a worker (out of memory) */
+#define USBGUARD_NO_DRIVE (-0x7544)     /* usbguard_mount: startup or isInserted said no */
+#define USBGUARD_NOT_MOUNTED (-0x7543)  /* usbguard_mount: fatMount failed */
+
+/* d2x cIOS rc3's result when it gives up on a drive that does not answer. */
+#define USBGUARD_D2X_GAVE_UP (-101)
+
+/* true while a call's worker has been in its request past warn_ms, or was
+ * given up on, and has not come back. Make no IOS call while it is. */
+bool usbguard_blocked(void);
+
+/* ---- While a call waits ------------------------------------------------- */
+
+/* The text to show while a drive is stuck. */
+#define USBGUARD_MSG_STUCK "The USB drive is not responding. Unplug it and plug it back in."
+
+#ifndef USBGUARD_NO_OGC
 /* A ready-made on_wait for apps with a text console (printf). It prints
  * nothing while the phase is WAITING. When STUCK it prints
  * USBGUARD_MSG_STUCK, that Wii Remotes do not work now and which
@@ -112,10 +137,7 @@ int32_t usbguard_reload_ios(int ios, const usbguard_opts *opts);
 bool usbguard_default_ui(uint32_t ms, usbguard_phase phase, void *ctx);
 #endif
 
-/* Reads every EHCI port: CUT_OFF when one has a drive connected (CCS=1)
- * but disabled (PE=0). A port can read so for a moment while IOS
- * enumerates a new drive. NO_ACCESS without AHBPROT. */
-usbguard_state usbguard_check(void);
+/* ---- The software unplug ------------------------------------------------ */
 
 /* true: AHBPROT is open, so usbguard_free and the port checks work. */
 bool usbguard_can_free(void);
@@ -134,14 +156,6 @@ bool usbguard_free(void);
  * every port with a device, and the user is asked to unplug the drive. False
  * if usbguard_free never ran. */
 bool usbguard_pulled(void);
-
-/* true while a call's worker has been in its request past warn_ms, or was
- * given up on, and has not come back. */
-bool usbguard_blocked(void);
-
-/* 1: a USB 2.0 device is connected to an EHCI port (any device, not only
- * the drive). 0: none. -1: no AHBPROT. */
-int usbguard_drive_present(void);
 
 /* What the latest usbguard_free did, for logs: each port it wrote, PORTSC
  * before and after. Every usbguard_free that has AHBPROT starts the list
