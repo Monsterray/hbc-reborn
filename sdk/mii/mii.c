@@ -608,12 +608,16 @@ static int links_ok(const mii_db *db) {
 	return prev == t && n == used;
 }
 
+/* Both magics and the CRC: the part RFL reads as one. */
+static int header_ok(const uint8_t *file) {
+	return get32(file) == 0x524e4f44 && get32(file + DB_HIDDEN) == 0x524e4844 && !mii_crc16(file, DB_SIZE);
+}
+
 int mii_db_attach(mii_db *db, uint8_t *file, size_t size) {
 	if (!db || !file)
 		return MII_E_ARG;
 	memset(db, 0, sizeof(*db));
-	if (size != MII_DB_FILE_SIZE || get32(file) != 0x524e4f44 || get32(file + DB_HIDDEN) != 0x524e4844 ||
-			mii_crc16(file, DB_SIZE))
+	if (size != MII_DB_FILE_SIZE || !header_ok(file))
 		return MII_E_FORMAT;
 	db->file = file;
 	if (!links_ok(db)) {
@@ -728,10 +732,6 @@ int mii_db_add(mii_db *db, const mii *m) {
 
 	if (!db || !db->file || !m)
 		return MII_E_ARG;
-	if (storable(m) < 0)
-		return MII_E_INVALID;
-	if (mii_db_find(db, m->id) >= 0)
-		return MII_E_EXISTS;
 	if ((i = mii_db_free_slot(db)) < 0)
 		return i;
 	r = mii_db_put(db, i, m);
@@ -1264,8 +1264,7 @@ int mii_get(int slot, mii *m) {
 	}
 	r = nand_read(fd, 0, head_part, DB_SIZE);
 	IOS_Close(fd);
-	if (r == MII_OK && (get32(head_part) != 0x524e4f44 || get32(head_part + DB_HIDDEN) != 0x524e4844 ||
-			mii_crc16(head_part, DB_SIZE)))
+	if (r == MII_OK && !header_ok(head_part))
 		r = MII_E_FORMAT;
 	if (r == MII_OK) {
 		memset(&db, 0, sizeof(db));
