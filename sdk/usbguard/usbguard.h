@@ -1,95 +1,17 @@
 /* usbguard: survive a stuck USB drive, for libogc programs.
  *
- * A USB drive that a reset left mid-transfer can stay powered and NAK every
- * packet for ever. The Wii's EHCI controller cannot switch port power, so
- * IOS's USB driver waits on that transfer for good, and while it waits every
- * other IOS request waits behind it: files (FS, SD), ES, the network,
- * Bluetooth (so no Wii Remotes) and IOS_ReloadIOS. Only two things end it:
- * pulling the drive, or disabling its port in the EHCI controller, which
- * needs AHBPROT (HW_AHBPROT reads ffffffff).
+ * A USB drive that a reset left mid-transfer can NAK for ever, and every IOS
+ * request (files, network, Bluetooth, IOS_ReloadIOS) waits behind it.
+ * usbguard runs the calls that can meet it on a worker thread and calls
+ * on_wait on yours, so the app can tell the user to unplug the drive or, with
+ * AHBPROT, cut it off with usbguard_free. It never cuts a drive off itself.
  *
- * usbguard runs the calls that can meet that drive on a worker thread it
- * owns, and keeps your thread free to tell the user what to do:
+ * on_wait makes no IOS call: no files, network, WPAD or reload. It may draw,
+ * print to a console and read the GameCube controller (PAD_*).
  *
- *     usbguard_opts o = USBGUARD_OPTS_INIT;
- *     o.on_wait = usbguard_default_ui;          // or your own
- *     s32 rc = usbguard_mount("usb", &__io_usbstorage, &o);
- *     if (rc == USBGUARD_STUCK) ...             // gave up; see "Results"
- *     if (rc == USBGUARD_FREED) ...             // freed, but nothing mounted
- *
- * What happens:
- *   - The call runs on a worker. While it runs, on_wait(ms, phase, ctx) is
- *     called on your thread about every poll_ms (default 50 ms). The phase is
- *     USBGUARD_PHASE_WAITING, then USBGUARD_PHASE_STUCK from warn_ms
- *     (default 5000 ms). Return false from on_wait to give up: the call then
- *     returns USBGUARD_STUCK and the worker stays blocked (see "The worker").
- *   - When the call comes back after STUCK with an error: if usbguard_free()
- *     cut the drive off, USBGUARD_FREED. With AHBPROT, if every port it met
- *     still has its device, it was only slow and the error is returned.
- *     After a pull (without AHBPROT, any such error) the library waits for
- *     the drive to be plugged back in (USBGUARD_PHASE_REPLUG) and runs the
- *     call once more; if that fails or gets stuck too, USBGUARD_FREED. A stuck
- *     call that answers successfully as the drive is pulled returns its
- *     result, after the same wait for the replug (with AHBPROT).
- *   - d2x cIOS rc3 does not block: it gives up on the drive after about
- *     7 s with -101 (USBGUARD_D2X_GAVE_UP). A -101 that came in under about
- *     6.5 s is returned as it is. With AHBPROT, a slower one while a drive
- *     is connected is taken as stuck: the library waits (phase STUCK) for the
- *     pull, then the replug, then retries once. Without AHBPROT a slow -101
- *     returns USBGUARD_STUCK.
- *   - Which USB 2.0 device is the drive cannot be told from the EHCI
- *     registers. A call notes every port with a device when it starts; a pull
- *     is one of those ports losing its device. The replug is every one of
- *     them back, or, if the drive was put into another port, a device on a
- *     port that was empty at the start for each one that is still missing. So
- *     a second device that stays on another port does not hide the pull. A
- *     hub, or a drive behind one, is one device: the pull is seen when the
- *     hub goes. usbguard_free() cuts off every port, so a hub goes with
- *     everything on it, and any other USB 2.0 device (a LAN adapter, a
- *     second drive, a keyboard) with it.
- *
- * Rules for on_wait (the waiting path makes no IOS call, and neither may you):
- *   - No IOS call of any kind: no file access (SD or NAND; stdout redirected
- *     to a file counts), no network, no WPAD, no IOS_ReloadIOS, no sound
- *     that streams from a file. Each would wait behind the stuck request.
- *   - Use only assets that are already loaded: fonts, textures, sounds in
- *     memory. Drawing with GX, writing to the XFB, printing to a text
- *     console and reading the GameCube controller (PAD_*, over SI) are fine.
- *   - Wii Remotes do not work while USB is stuck (Bluetooth is a USB
- *     device in IOS). Read the GameCube controller instead, or say that the
- *     drive has to be unplugged.
- *   - Offer "continue without USB" only when usbguard_can_free() is true;
- *     it calls usbguard_free(). usbguard never cuts off a drive on its own.
- *
- * Results. Every value that is not one of the USBGUARD_* codes below is the
- * call's own result. USBGUARD_STUCK means "gave up while stuck" and comes
- * back in three ways, so do not read it as "a request is still in IOS":
- *   - on_wait returned false (the worker is still blocked: usbguard_blocked()
- *     is true until it comes back);
- *   - no worker was free (the call did not run);
- *   - after the worker returned. The slow -101 case without AHBPROT, or with
- *     AHBPROT when on_wait gave up or replug_ms ran out while waiting for the
- *     pull, returns STUCK with the worker already gone: usbguard_blocked() is
- *     false, but the drive is still in and probably still not answering.
- *
- * The worker: a call you gave up on keeps its worker thread and stack until
- * the request comes back (a pull or usbguard_free). They are never reused or
- * freed while blocked. USBGUARD_WORKERS calls can be blocked at once; a call
- * with no free worker returns USBGUARD_STUCK without running. A call made
- * while another is blocked starts in phase STUCK.
- *
- * Threads: make the guarded calls from one thread at a time. A call from a
- * second thread can take a worker's slot between the worker finishing and
- * its own caller reading the result, and the free and pull records
- * (usbguard_free, usbguard_pulled, usbguard_freed_ports) and
- * usbguard_default_ui keep plain globals.
- *
- * The decision logic builds on a PC with -DUSBGUARD_NO_OGC, as the other SDKs'
- * *_NO_OGC switches: threads and time come from the host, the EHCI registers
- * from a test program. See tests/host/usbguard_host, which also supplies stand-in
- * ogc/disc_io.h and fat.h headers.
- *
- * Public domain: see the end of usbguard.c.
+ * README.md beside this file: the quick start, what a call does step by
+ * step, the results, the workers and the limits. Make the guarded calls from
+ * one thread at a time. Public domain: see the end of usbguard.c.
  */
 
 #ifndef USBGUARD_H
@@ -105,7 +27,7 @@ extern "C" {
 
 #define USBGUARD_VERSION "1.0.1"
 
-/* Results; see the comment at the top. */
+/* Results (README: Results). Any other value is the call's own result. */
 #define USBGUARD_STUCK (-0x7547)        /* gave up on a request that is not answering */
 #define USBGUARD_FREED (-0x7546)        /* the stuck request ended, but the call did not succeed */
 #define USBGUARD_NO_WORKER (-0x7545)    /* no stack for a worker (out of memory) */
@@ -136,7 +58,7 @@ typedef enum {
 /* Called on the caller's thread while the call runs. ms counts from the
  * start of the call's current attempt. Return true to keep waiting, false
  * to give up (WAITING or STUCK: the result is USBGUARD_STUCK; REPLUG: no
- * retry, USBGUARD_FREED). See the rules above. */
+ * retry, USBGUARD_FREED). No IOS call in it (README: Rules for on_wait). */
 typedef bool (*usbguard_wait_fn)(uint32_t ms, usbguard_phase phase, void *ctx);
 typedef int32_t (*usbguard_fn)(void *arg);
 
@@ -155,15 +77,19 @@ typedef struct {
 	uint8_t priority;	/* the worker's LWP priority; 0: 64 */
 } usbguard_opts;
 
+/* Every field 0, which is its default. Spelled out because C++'s -Wextra
+ * takes { 0 } as missing initializers. */
 #define USBGUARD_OPTS_INIT { 0, 0, 0, 0, 0, false, 0 }
 
-/* Runs fn(arg) on a worker, guarded as above. opts may be NULL (defaults). */
+/* Runs fn(arg) on a worker, on_wait on yours. fn's result, or USBGUARD_STUCK,
+ * USBGUARD_FREED or USBGUARD_NO_WORKER. opts may be NULL (defaults). */
 int32_t usbguard_call(usbguard_fn fn, void *arg, const usbguard_opts *opts);
 
 /* iface->startup(), iface->isInserted() and fatMountSimple(name, iface) on
  * the worker. 0: mounted. Else USBGUARD_NO_DRIVE, USBGUARD_NOT_MOUNTED,
- * USBGUARD_STUCK or USBGUARD_FREED. A failed startup is taken as d2x's -101
- * (see above): a quick one, or a slow one with no drive, is NO_DRIVE. */
+ * USBGUARD_STUCK, USBGUARD_FREED or USBGUARD_NO_WORKER. A failed startup is
+ * taken as d2x's -101 (README): a quick one, or a slow one with no drive, is
+ * NO_DRIVE. */
 int32_t usbguard_mount(const char *name, const DISC_INTERFACE *iface, const usbguard_opts *opts);
 
 #ifndef USBGUARD_NO_OGC
