@@ -171,8 +171,10 @@ static int mdl0(const uint8_t *d, size_t n, const char *name) {
 
 		if ((r = wf_mdl0_read_shape(&m, i, &s)))
 			return fail("shape", r);
-		printf("shape %d %s bone %d pos %d nrm %d uv0 %d verts %u faces %u dl %u desc %u\n", i, s.name, s.bone,
-		       s.pos, s.nrm, s.uv[0], s.vertices, s.faces, s.dl_size, s.vtxdesc_size);
+		/* The lists' first bytes: the pointers must lead into the file. */
+		printf("shape %d %s bone %d pos %d nrm %d uv0 %d verts %u faces %u dl %u desc %u dl0 %02x desc0 %02x\n", i,
+		       s.name, s.bone, s.pos, s.nrm, s.uv[0], s.vertices, s.faces, s.dl_size, s.vtxdesc_size,
+		       s.dl_size ? s.dl[0] : 0, s.vtxdesc_size ? s.vtxdesc[0] : 0);
 	}
 	for (i = 0; i < wf_mdl0_count(&m, WF_MDL_MATERIALS); ++i) {
 		wf_mdl0_material t;

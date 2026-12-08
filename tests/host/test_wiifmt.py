@@ -430,30 +430,83 @@ def brlan(frames=10):
     return out[:8] + struct.pack(">I", len(out)) + out[12:]
 
 
-def brres(tex_name, w, h, fmt, data):
-    tex = bytearray(b"TEX0" + bytes(0x3C))
-    tex += data
+def index_group(at, items):
+    """An index group placed at `at`: items [(name offset, data offset)], from the same base as `at`."""
+    return struct.pack(">II", 8 + 16 * (len(items) + 1), len(items)) + bytes(16) + b"".join(
+        struct.pack(">HHHHII", 0, 0, 0, 0, name - at, data - at) for name, data in items)
+
+
+def brres(folders):
+    """folders: {folder: [(name, sub-file bytes)]}: header 16 | root 8 | root group | folder groups | names |
+    sub-files, 32-aligned."""
+    groups = [24 + 8 + 16 * (len(folders) + 1)]
+    for entries in folders.values():
+        groups.append(groups[-1] + 8 + 16 * (len(entries) + 1))
+    names_at, names = groups.pop(), bytearray()
+
+    def name(s):
+        names.extend(s.encode() + b"\0")
+        return names_at + len(names) - len(s) - 1
+    named = [(name(f), [(name(n), sub) for n, sub in entries]) for f, entries in folders.items()]
+    at = (names_at + len(names) + 31) & ~31
+    body, subs = bytearray(), bytearray()
+    for g, (_, entries) in zip(groups, named):
+        items = []
+        for n, sub in entries:
+            items.append((n, at + len(subs)))
+            subs += sub + bytes(-len(sub) % 32)
+        body += index_group(g, items)
+    root = index_group(24, [(n, g) for g, (n, _) in zip(groups, named)])
+    out = bytearray(b"bres" + struct.pack(">HHIHH", 0xFEFF, 0, 0, 16, 1)) + b"root" + struct.pack(">I", names_at - 16)
+    out += root + body + names
+    out += bytes(at - len(out)) + subs
+    out[8:12] = struct.pack(">I", len(out))
+    return bytes(out)
+
+
+def tex0(w, h, fmt, data):
+    tex = bytearray(b"TEX0" + bytes(0x3C)) + data
     tex[4:8] = struct.pack(">I", len(tex))
     tex[8:12] = struct.pack(">I", 1)
     tex[0x10:0x14] = struct.pack(">I", 0x40)
     tex[0x1C:0x28] = struct.pack(">HHII", w, h, fmt, 1)
+    return bytes(tex)
 
-    def group(entries):          # [(name, data offset relative to the group)] -> bytes (names appended by caller)
-        return struct.pack(">II", 8 + 16 * (len(entries) + 1), len(entries)) + bytes(16)
-    # layout: header 16 | root tag 8 | root group (1 entry) | folder group (1 entry) | names | tex
-    root_g = 16 + 8
-    fold_g = root_g + 8 + 32
-    names_at = fold_g + 8 + 32
-    names = b"Textures(NW4R)\0" + tex_name.encode() + b"\0"
-    tex_at = (names_at + len(names) + 31) & ~31
-    out = bytearray(b"bres" + struct.pack(">HHIHH", 0xFEFF, 0, 0, 16, 1))
-    out += b"root" + struct.pack(">I", tex_at - 16)
-    out += struct.pack(">II", 40, 1) + bytes(16) + struct.pack(">HHHHII", 0, 0, 0, 0, names_at - root_g, fold_g - root_g)
-    out += struct.pack(">II", 40, 1) + bytes(16) + struct.pack(">HHHHII", 0, 0, 0, 0, names_at + 15 - fold_g, tex_at - fold_g)
-    out += names + bytes(tex_at - names_at - len(names))
-    out += tex
-    out[8:12] = struct.pack(">I", len(out))
-    return bytes(out)
+
+def mdl0(desc_at=None):
+    """A version 11 MDL0: one F32 XYZ position array (2 entries), one shape (a 32-byte vertex-format list of
+    0x08s, a 32-byte display list of 0x90s), one material with texture "tex_a", DrawOpa pairing them.
+    desc_at: make the shape's vertex-format offset point there instead (from the MDL0, mod 2^32)."""
+    kinds = (0, 2, 8, 10)                                  # WF_MDL_DEFS, VERTS, MATERIALS, SHAPES
+    groups = [0x50 + 40 * k for k in range(4)]
+    names_at = groups[-1] + 40
+    names = b"DrawOpa\0pos\0shape\0mat\0tex_a\0"
+    draw = (names_at + len(names) + 31) & ~31
+    verts, shape, mat = draw + 32, draw + 128, draw + 320
+    d = bytearray(mat + 0x34 + 0x34)
+    d[0:12] = b"MDL0" + struct.pack(">II", len(d), 11)
+    for g, k in zip(groups, kinds):
+        d[0x10 + 4 * k:0x14 + 4 * k] = struct.pack(">I", g)
+    d[names_at:names_at + len(names)] = names
+    name = {n: names_at + names.index(n.encode() + b"\0") for n in ("DrawOpa", "pos", "shape", "mat", "tex_a")}
+    for g, item in zip(groups, ((name["DrawOpa"], draw), (name["pos"], verts), (name["mat"], mat), (name["shape"], shape))):
+        d[g:g + 40] = index_group(g, [item])
+    d[draw:draw + 9] = struct.pack(">BHHHBB", 4, 0, 0, 0, 0, 1)
+    d[verts + 8:verts + 12] = struct.pack(">I", 0x38)
+    d[verts + 0x14:verts + 0x20] = struct.pack(">IIBBH", 1, 4, 0, 12, 2)
+    d[verts + 0x38:verts + 0x50] = struct.pack(">6f", 1, 2, 3, 4, 5, 6)
+    d[shape + 8:shape + 12] = struct.pack(">i", -1)
+    vd = (desc_at - shape - 0x18) & 0xFFFFFFFF if desc_at is not None else 0x60 - 0x18
+    d[shape + 0x1C:shape + 0x30] = struct.pack(">IIIII", 32, vd, 0, 32, 0x80 - 0x24)
+    d[shape + 0x40:shape + 0x60] = struct.pack(">II12h", 3, 1, 0, -1, -1, -1, *[-1] * 8)
+    d[shape + 0x60:shape + 0x80] = b"\x08" * 32
+    d[shape + 0x80:shape + 0xA0] = b"\x90" * 32
+    d[mat + 0x18:mat + 0x1C] = struct.pack(">I", 2)
+    d[mat + 0x2C:mat + 0x34] = struct.pack(">II", 1, 0x34)
+    ref = mat + 0x34
+    d[ref:ref + 4] = struct.pack(">I", (name["tex_a"] - ref) & 0xFFFFFFFF)
+    d[ref + 0x18:ref + 0x20] = struct.pack(">II", 1, 0)
+    return bytes(d)
 
 
 SAMPLE = (b"The Wii's own formats, read in place. " * 40 + bytes(range(256)) * 3 + b"abcabcabcabcabcabc" * 30
@@ -655,12 +708,26 @@ class WiifmtTest(unittest.TestCase):
 
     def test_brres_tex0(self):
         data = tile(8, 4, 1, lambda x, y: x * 30 + y)
-        b = self.put("t.brres", brres("tex_a", 8, 4, 1, data))
+        b = self.put("t.brres", brres({"Textures(NW4R)": [("tex_a", tex0(8, 4, 1, data))]}))
         self.assertEqual(self.run_host("brres", b, "Textures(NW4R)").split(), [str(0x40 + len(data)), "tex_a"])
         out = self.dir / "t.rgba"
         self.assertEqual(self.run_host("tex0", b, "tex_a", out).split(), ["8", "4", "1"])
         self.assertEqual(out.read_bytes()[4 * 9:4 * 9 + 4], bytes([31] * 4))   # (1, 1)
         self.assertIn("error tex0 -4", self.run_host("tex0", b, "nope", out, ok=False))
+
+    def test_mdl0(self):
+        b = self.put("m.brres", brres({"3DModels(NW4R)": [("model", mdl0())]}))
+        self.assertEqual(self.run_host("mdl0", b, "model").splitlines(), [
+            "mdl0 version 11", "verts 0 pos count 2 comp 1 type 4 frac 0 stride 12",
+            "shape 0 shape bone -1 pos 0 nrm -1 uv0 -1 verts 3 faces 1 dl 32 desc 32 dl0 90 desc0 08",
+            "material 0 mat xlu 0 cull 2 textures tex_a", "draw 0 material 0 shape 0 xlu 0"])
+
+    def test_mdl0_offset_wraps(self):
+        """A shape's vertex-format offset that wraps past 2^32 points where it wraps to, inside the MDL0, as on
+        the Wii's 32-bit addresses: wiifmt 0.1.0 checked the wrapped offset but added the unwrapped one to the
+        pointer, 4 GB past the buffer on a 64-bit PC. Here it wraps to 0x0B, the version's low byte."""
+        b = self.put("w.brres", brres({"3DModels(NW4R)": [("model", mdl0(desc_at=0x0B))]}))
+        self.assertIn("desc0 0b", self.run_host("mdl0", b, "model"))
 
     def test_damaged_files(self):
         """Every reader on cut and scrambled copies: no crash, no read outside."""
@@ -670,7 +737,10 @@ class WiifmtTest(unittest.TestCase):
                  ("unpack", huff8(SAMPLE[:200])), ("unpack", ash0(SAMPLE[:300])),
                  ("u8", u8({"a/b": b"12345", "c": b"x"})), ("tpl", tpl([(16, 12, 5, tile(16, 12, 5, lambda x, y: b"\x80\x00"))])),
                  ("font", fnt), ("fontsheet", fnt), ("lyt", brlyt()), ("anim", brlan()),
-                 ("tex0", brres("t", 8, 4, 1, tile(8, 4, 1, lambda x, y: 1)))]
+                 ("tex0", brres({"Textures(NW4R)": [("t", tex0(8, 4, 1, tile(8, 4, 1, lambda x, y: 1)))]})),
+                 ("mdl0", brres({"3DModels(NW4R)": [("model", mdl0())]})),
+                 ("brres", brres({"3DModels(NW4R)": [("model", mdl0())], "Textures(NW4R)": [("t", tex0(8, 4, 1, bytes(32)))]})),
+                 ("u8get", u8({"a/b": b"12345", "a/c/d": b"x", "e": b"y"}))]
         for cmd, good in cases:
             for k in range(60):
                 bad = bytearray(good)
@@ -682,8 +752,10 @@ class WiifmtTest(unittest.TestCase):
                 path = self.put("bad", bytes(bad))
                 out = self.dir / "bad.out"
                 args = {"unpack": [path, out], "u8": [path], "tpl": [path, 0, out], "font": [path, "41", "E042"],
-                        "fontsheet": [path, 1, out], "lyt": [path], "anim": [path, 3, 7.5], "tex0": [path, "t", out]}[cmd]
-                r = subprocess.run([str(self.exe), cmd, *map(str, args)], capture_output=True, text=True, timeout=60)
+                        "fontsheet": [path, 1, out], "lyt": [path], "anim": [path, 3, 7.5], "tex0": [path, "t", out],
+                        "mdl0": [path, "model"], "brres": [path, "3DModels(NW4R)"], "u8get": [path, "a/c/d", out]}[cmd]
+                r = subprocess.run([str(self.exe), cmd, *map(str, args)], capture_output=True, text=True,
+                                   errors="replace", timeout=60)
                 self.assertNotIn("AddressSanitizer", r.stderr, (cmd, k))
                 self.assertIn(r.returncode, (0, 1), (cmd, k, r.stderr[-500:]))
 

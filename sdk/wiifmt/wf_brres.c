@@ -246,7 +246,7 @@ int wf_mdl0_read_array(const wf_mdl0 *m, int kind, int i, wf_mdl0_array *a) {
 }
 
 int wf_mdl0_read_shape(const wf_mdl0 *m, int i, wf_mdl0_shape *s) {
-	uint32_t at, k;
+	uint32_t at, desc, dl, k;
 	const uint8_t *e;
 	const char *name;
 
@@ -260,11 +260,13 @@ int wf_mdl0_read_shape(const wf_mdl0 *m, int i, wf_mdl0_shape *s) {
 	s->bone = (int32_t) be32(e + 8);
 	s->vtxdesc_size = be32(e + 0x1C);
 	s->dl_size = be32(e + 0x28);
-	if (!fits(m->size, at + 0x18 + be32(e + 0x20), s->vtxdesc_size) ||
-			!fits(m->size, at + 0x24 + be32(e + 0x2C), s->dl_size))
+	/* Offsets in 32 bits, as on the Wii: the one checked is the one used. */
+	desc = at + 0x18 + be32(e + 0x20);
+	dl = at + 0x24 + be32(e + 0x2C);
+	if (!fits(m->size, desc, s->vtxdesc_size) || !fits(m->size, dl, s->dl_size))
 		return WF_E_SHORT;
-	s->vtxdesc = e + 0x18 + be32(e + 0x20);
-	s->dl = e + 0x24 + be32(e + 0x2C);
+	s->vtxdesc = m->d + desc;
+	s->dl = m->d + dl;
 	s->vertices = be32(e + 0x40);   /* 0x3C is the shape's own index */
 	s->faces = be32(e + 0x44);
 	s->pos = (int16_t) be16(e + 0x48);
