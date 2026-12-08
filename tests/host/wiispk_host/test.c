@@ -10,6 +10,14 @@
 // The decoder models here are written from the speaker's description, not
 // from wiispk.c's tables, so they check the encoder rather than repeat it.
 
+#include <stdbool.h>
+#include <stdlib.h>
+
+// realloc that can be made to fail, for the resampler's out-of-memory path.
+static bool realloc_fails;
+static void *test_realloc(void *p, size_t n) { return realloc_fails ? NULL : realloc(p, n); }
+#define realloc test_realloc
+
 #include "../../../sdk/wiispk/wiispk.c"
 
 // What the timer sent to the fake remote: every report that went out, and
@@ -122,6 +130,8 @@ static int test_wav(const char *path) {
 		if (abs(pcm[i]) > peak)
 			peak = abs(pcm[i]);
 	printf("samples=%u\npeak=%d\n", n, peak);
+	if (n < 2400)
+		return 0;
 	// Skip the filter's edges.
 	printf("tone_1000=%.1f\n", level(pcm + 600, n - 1200, 1000, 6000));
 	printf("alias_1400=%.1f\n", level(pcm + 600, n - 1200, 1400, 6000));
@@ -176,9 +186,35 @@ static void tick_run(const char *name, u32 n1, u32 n2, int fail) {
 		   spk[0].stats.skipped);
 }
 
+// Each refused call: whether it returned NULL, and errno.
+static void refused(const char *name, s16 *got) {
+	printf("%s_null=%d\n%s_errno=%d\n", name, got == NULL, name, got ? 0 : errno);
+	free(got);
+}
+
+// Bad arguments and running out of memory; argv[2] is a valid WAV.
+static int test_errors(const char *wav) {
+	static s16 in[20000];
+	u32 n = 99;
+
+	errno = 0;
+	refused("rate0", wiispk_resample(in, 100, 0, 6000, &n));
+	errno = 0;
+	refused("max0", wiispk_load_wav(wav, 0, &n));
+	errno = 0;
+	refused("maxneg", wiispk_load_wav(wav, -1, &n));
+	errno = 0;
+	realloc_fails = true;     // past the first 6000 output samples
+	refused("nomem", wiispk_resample(in, 20000, 6000, 6000, &n));
+	realloc_fails = false;
+	return 0;
+}
+
 int main(int argc, char **argv) {
 	if (argc > 2 && !strcmp(argv[1], "wav"))
 		return test_wav(argv[2]);
+	if (argc > 2 && !strcmp(argv[1], "errors"))
+		return test_errors(argv[2]);
 	if (argc > 1 && !strcmp(argv[1], "tick")) {
 		tick_run("odd", 101, 77, -1);     // odd counts: a padding nibble ends each sound
 		tick_run("fail", 120, 80, 1);     // the second report's write fails

@@ -34,6 +34,23 @@ def write_wav(path, seconds=1.5, rate=44100):
         w.writeframes(bytes(frames))
 
 
+def riff(path, tag, channels, bits, frames, rate=44100, chunks=b"", extensible=False):
+    """A WAV file by hand: format tag (1 PCM, 3 float), raw frame bytes, and
+    any chunks to put before "fmt "."""
+    align = channels * bits // 8
+    fmt = struct.pack("<HHIIHH", 0xFFFE if extensible else tag, channels, rate, rate * align, align, bits)
+    if extensible:
+        fmt += struct.pack("<HHI", 22, bits, 0) + struct.pack("<H", tag) + bytes(14)
+    body = b"WAVE" + chunks + b"fmt " + struct.pack("<I", len(fmt)) + fmt
+    body += b"data" + struct.pack("<I", len(frames)) + frames
+    pathlib.Path(path).write_bytes(b"RIFF" + struct.pack("<I", len(body)) + body)
+
+
+def tone(seconds=1.0, rate=44100):
+    """A 1 kHz tone at 0.8 of full scale, as floats."""
+    return [0.8 * math.sin(2 * math.pi * 1000 * i / rate) for i in range(int(seconds * rate))]
+
+
 @unittest.skipUnless(CC, "no C compiler")
 class WiiSpkTest(unittest.TestCase):
     @classmethod
@@ -52,7 +69,7 @@ class WiiSpkTest(unittest.TestCase):
         cls.tmp.cleanup()
 
     def run_test(self, *args):
-        out = subprocess.run([str(self.exe), *map(str, args)], capture_output=True, text=True).stdout
+        out = subprocess.run([str(self.exe), *map(str, args)], capture_output=True, text=True, timeout=60).stdout
         return {k: float(x) for k, x in (line.split("=") for line in out.split())}
 
     def test_wav_resample_encode(self):
@@ -67,6 +84,29 @@ class WiiSpkTest(unittest.TestCase):
         self.assertGreater(v["snr_ours_shiftadd"], 15)
         self.assertGreater(v["snr_ours_ffmpeg"], 15)
         self.assertGreaterEqual(v["snr_ours_shiftadd"], v["snr_libogc_shiftadd"])
+
+    def test_refusals(self):
+        wav = pathlib.Path(self.tmp.name, "ok.wav")
+        riff(wav, 1, 1, 16, b"".join(struct.pack("<h", int(x * 32767)) for x in tone(0.2)))
+        v = self.run_test("errors", wav)
+        for name, err in (("rate0", 22), ("max0", 22), ("maxneg", 22), ("nomem", 12)):
+            self.assertEqual((v[name + "_null"], v[name + "_errno"]), (1, err), name)
+        # A frame wider than the reader's 4 KiB buffer reads nothing: EINVAL, not an empty sound.
+        wide = pathlib.Path(self.tmp.name, "wide.wav")
+        riff(wide, 1, 4096, 16, bytes(4096 * 2 * 8))
+        self.assertEqual(self.run_test("wav", wide), {"error": 22})
+        # A chunk size past 2 GiB is a negative long: fseek went back onto the same chunk forever.
+        huge = pathlib.Path(self.tmp.name, "huge.wav")
+        riff(huge, 1, 1, 16, bytes(64), chunks=b"JUNK" + struct.pack("<I", 0xFFFFFFF8))
+        self.assertEqual(self.run_test("wav", huge), {"error": 22})
+        # A NaN in a float WAV plays as silence instead of reaching a cast.
+        nan = pathlib.Path(self.tmp.name, "nan.wav")
+        samples = tone()
+        samples[20000] = float("nan")
+        riff(nan, 3, 1, 32, struct.pack(f"<{len(samples)}f", *samples))
+        v = self.run_test("wav", nan)
+        self.assertAlmostEqual(v["samples"], 6000, delta=60)
+        self.assertAlmostEqual(v["peak"], 24576, delta=300)
 
     def test_tick_keeps_decoder_in_step(self):
         v = self.run_test("tick")

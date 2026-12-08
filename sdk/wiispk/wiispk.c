@@ -468,17 +468,22 @@ typedef int (*reader)(void *ctx, float *dst, int max);   // mono samples, 0 at t
 #define PHASES 32
 
 static s16 *convert(reader read, void *ctx, int in_rate, int out_rate, u32 max_out, u32 *out_count) {
-	double ratio = (double) in_rate / out_rate;
-	float fc = 0.45f * (in_rate < out_rate ? in_rate : out_rate) / in_rate;   // cycles a source sample
-	int half = (int) ceilf(4.f / fc), taps, t, win_cap = 8192 + 4 * half;
-	float *kern, *win;
+	double ratio;
+	float fc, *kern, *win;
+	int half, taps, t, win_cap;
 	s16 *out;
 	long win_start = 0, win_len = 0;
 	bool done = false;
 	u32 i, n = 0, cap = 6000;
 
-	if (in_rate <= 0 || out_rate <= 0)
+	if (in_rate <= 0 || out_rate <= 0) {
+		errno = EINVAL;
 		return NULL;
+	}
+	ratio = (double) in_rate / out_rate;
+	fc = 0.45f * (in_rate < out_rate ? in_rate : out_rate) / in_rate;   // cycles a source sample
+	half = (int) ceilf(4.f / fc);
+	win_cap = 8192 + 4 * half;
 	taps = half * PHASES;
 	kern = malloc((taps + 1) * sizeof(float));
 	win = malloc(win_cap * sizeof(float));
@@ -531,17 +536,22 @@ static s16 *convert(reader read, void *ctx, int in_rate, int out_rate, u32 max_o
 		if (n == cap) {
 			s16 *more = realloc(out, cap * 2 * sizeof(s16));
 
-			if (!more)
+			if (!more) {
+				free(out);
+				out = NULL;
+				errno = ENOMEM;
 				break;
+			}
 			out = more;
 			cap *= 2;
 		}
-		acc = acc > 32767.f ? 32767.f : acc < -32768.f ? -32768.f : acc;
+		// A NaN (from a float WAV) plays as silence; casting it is undefined.
+		acc = acc != acc ? 0 : acc > 32767.f ? 32767.f : acc < -32768.f ? -32768.f : acc;
 		out[n++] = (s16) acc;
 	}
 	free(kern);
 	free(win);
-	*out_count = n;
+	*out_count = out ? n : 0;
 	return out;
 }
 
@@ -632,8 +642,9 @@ s16 *wiispk_load_wav(const char *path, int max_s, u32 *out_count) {
 	s16 *out = NULL;
 	u32 i, peak = 0;
 
-	if (!w) {
-		errno = ENOMEM;
+	if (max_s <= 0 || !w) {
+		free(w);
+		errno = max_s <= 0 ? EINVAL : ENOMEM;
 		return NULL;
 	}
 	w->f = fopen(path, "rb");
@@ -645,13 +656,15 @@ s16 *wiispk_load_wav(const char *path, int max_s, u32 *out_count) {
 	while (fread(ch, 1, 8, w->f) == 8) {
 		u32 size = le32(ch + 4);
 
+		if (size > 0x7ffffffe)   // fseek takes a long: never seek back
+			goto bad;
 		if (!memcmp(ch, "fmt ", 4)) {
 			u32 take = size < sizeof(fmt) ? size : sizeof(fmt);
 
 			if (take < 16 || fread(fmt, 1, take, w->f) != take)
 				goto bad;
-			if (size > take)
-				fseek(w->f, size - take, SEEK_CUR);
+			if (size + (size & 1) > take)
+				fseek(w->f, size + (size & 1) - take, SEEK_CUR);
 			tag = fmt[0] | fmt[1] << 8;
 			w->channels = fmt[2] | fmt[3] << 8;
 			rate = (int) le32(fmt + 4);
@@ -673,7 +686,11 @@ s16 *wiispk_load_wav(const char *path, int max_s, u32 *out_count) {
 	else if (tag != 1 || (bits != 8 && bits != 16 && bits != 24 && bits != 32))
 		goto bad;
 	w->bytes = bits / 8;
-	out = convert(wav_read, w, rate, WIISPK_ADPCM_RATE, (u32) max_s * WIISPK_ADPCM_RATE, out_count);
+	// At least one frame, and a frame wav_read's buffer holds.
+	if ((u32) (w->channels * w->bytes) > sizeof(w->buf) || w->left < (u32) (w->channels * w->bytes))
+		goto bad;
+	out = convert(wav_read, w, rate, WIISPK_ADPCM_RATE,
+				  (u32) max_s < 0xffffffffu / WIISPK_ADPCM_RATE ? (u32) max_s * WIISPK_ADPCM_RATE : 0xffffffffu, out_count);
 	fclose(w->f);
 	free(w);
 	if (!out)
