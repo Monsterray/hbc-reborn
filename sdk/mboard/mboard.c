@@ -387,26 +387,31 @@ static int read_file(vff *v, uint32_t off, uint8_t *buf, uint32_t *size) {
  * entry pointing at clusters the FAT calls free. */
 static int write_file(vff *v, uint32_t off, const uint8_t *data, uint32_t len, stamp s,
 					  int entry_last) {
-	uint16_t chain[0x40000 / CL + 2], c;
+	uint16_t chain[0x40000 / CL], c, next;
 	uint8_t e[32], block[CL];
-	uint32_t need = len ? (len + CL - 1) / CL : 1, n = 0, i;
+	uint32_t need = len ? (len + CL - 1) / CL : 1, n = 0, i, guard;
 
-	if (need > sizeof(chain) / sizeof(chain[0]) - 2)
+	if (need > sizeof(chain) / sizeof(chain[0]))
 		return v->err = MBOARD_E_FULL;
 	if (rd(v, off, e, 32))
 		return v->err;
-	for (c = le16(e + 26); is_cluster(v, c) && n < need + 2; c = fat_get(v, c))
-		chain[n++] = c;
+	/* The chain's first `need` clusters are kept, the rest freed: all of
+	 * it, or what lies past is taken with nothing pointing to it. */
+	for (c = le16(e + 26), guard = 0; is_cluster(v, c) && guard < v->nclusters; c = next, ++guard) {
+		next = fat_get(v, c);
+		if (n < need)
+			chain[n++] = c;
+		else
+			fat_set(v, c, 0);
+	}
 	while (n < need) {
 		c = alloc(v, n ? chain[n - 1] : 0, 0);
 		if (!c)
 			return v->err;
 		chain[n++] = c;
 	}
-	if (!le16(e + 26))
-		put_le16(e + 26, chain[0]);
-	for (i = need; i < n; ++i)
-		fat_set(v, chain[i], 0);
+	/* The first cluster always: an entry's own may be no cluster at all. */
+	put_le16(e + 26, chain[0]);
 	fat_set(v, chain[need - 1], v->eoc);
 	for (i = 0; i < need; ++i) {
 		uint32_t part = len - i * CL < CL ? len - i * CL : CL;

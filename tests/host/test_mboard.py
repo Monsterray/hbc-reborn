@@ -495,6 +495,30 @@ class MboardTest(unittest.TestCase):
         self.check_box(c.read_bytes(), m.read_bytes(), [(1, "WiiStation", "second try")])
         self.assertEqual(Fat(m.read_bytes()).free(), free_once)
 
+    def test_a_reused_file_frees_its_old_clusters(self):
+        """A failed post's file reused for a smaller message gives back every
+        cluster past what it needs: the same free space as one text post.
+        Before 1.0.0 the chain walk stopped at need + 2, and the ~270
+        clusters of a 100 KiB photo stayed taken with nothing pointing to
+        them. A file entry whose first cluster is not one (0xFFF0) gets the
+        new chain's first, not left pointing nowhere."""
+        c, m = self.box(name="single")
+        self.assertEqual(self.post(c, m, body="text"), 0)
+        free_single = Fat(m.read_bytes()).free()
+        c, m = self.box()
+        self.assertEqual(self.post(c, m, body="photo", jpeg=JPEG + bytes(100 * 1024 - len(JPEG))), 0)
+        c.write_bytes(empty_ctl())
+        self.assertEqual(self.post(c, m, body="text"), 0)
+        self.check_box(c.read_bytes(), m.read_bytes(), [(1, "WiiStation", "text")])
+        self.assertEqual(Fat(m.read_bytes()).free(), free_single)
+        # The entry's first cluster damaged: the file is written anew.
+        mbx = bytearray(m.read_bytes())
+        struct.pack_into("<H", mbx, mbx.index(b"R0000001MSG", DATA) + 26, 0xFFF0)
+        m.write_bytes(mbx)
+        c.write_bytes(empty_ctl())
+        self.assertEqual(self.post(c, m, body="again"), 0)
+        self.check_box(c.read_bytes(), m.read_bytes(), [(1, "WiiStation", "again")])
+
     def test_no_ahbprot_has_its_own_result(self):
         # mboard_log_play without AHBPROT: MBOARD_E_NO_AHBPROT (-11), named so
         # that the app's author knows what to add, not IOS's "permission denied".
