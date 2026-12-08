@@ -751,8 +751,9 @@ class KbduiTest(unittest.TestCase):
     @REAL
     @unittest.skipUnless(os.environ.get("WIIFMT_FONT"), "set WIIFMT_FONT to the Wii's wbf1.brfna")
     def test_real_letter_measures_in_the_letter_font(self):
-        """The letters lay their rows out in the letter font (kbdui_art.caret_ctx2, wbf2: Utrillo) at
-        T_2l_TextBox's 29.24 across: the rows ku_wrap_rows gives in that font."""
+        """The letters lay their rows out in the letter font (kbdui_art.font2, wbf2: Utrillo; the one field
+        ku_gx draws with and ku_font_ctx measures with) at T_2l_TextBox's 29.24 across: the rows ku_wrap_rows
+        gives in that font."""
         wbf2 = os.environ.get("WIIFMT_FONT2") or str(pathlib.Path(os.environ["WIIFMT_FONT"]).with_name("wbf2.brfna"))
         if not os.path.exists(wbf2):
             self.skipTest("no wbf2.brfna next to WIIFMT_FONT (or set WIIFMT_FONT2)")

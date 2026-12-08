@@ -56,7 +56,7 @@
 //                 pane's units, or lytgx's lg_text_advance in FONT (a BRFNT/BRFNA file); before it, none (the text
 //                 box does not wrap)
 //     nocaret     the art's caret metric (kbdui_art.caret) taken away from then on: no caret is drawn
-//     advance2:FONT   the letter font (kbdui_art.caret_ctx2) the letter boxes measure with: lg_text_advance in FONT
+//     advance2:FONT   the letter font (kbdui_art.font2) the letter boxes draw and measure with: lg_text_advance in FONT
 //     rows        the text box's rows at the last sync and the caret in what it shows: "rows N S-E:B ... caret C"
 //                 (B e for the text's end, l a line feed, w a wrap; N 0 without word wrap)
 //     st:P:PANE   the animation state of pane PANE of part P:  "st PANE STATE"
@@ -749,7 +749,7 @@ int main(int argc, char **argv) {
 			art.caret = NULL;   // an app's art without the caret's metric: the big box still fits by the advance
 			continue;
 		} else if (!strncmp(a, "advance2:", 9)) {
-			// advance2:FONT: the letter font (kbdui_art.caret_ctx2) the letter boxes measure with, lytgx's
+			// advance2:FONT: the letter font (kbdui_art.font2) the letter boxes measure with, lytgx's
 			// lg_text_advance in FONT (after an advance: that sets the art's advance)
 			static wf_font font2;
 			static uint8_t *font2_data;
@@ -758,7 +758,7 @@ int main(int argc, char **argv) {
 				printf("error token %s\n", a);
 				return 2;
 			}
-			art.caret_ctx2 = &font2;
+			art.font2 = (lg_font *) &font2;   // opaque on the host: kbdui only hands it to caret and advance
 			continue;
 		} else if (!strcmp(a, "rows")) {
 			// the text box's rows at the last sync: "rows N S-E:BRK ..." (BRK e, l or w), "rows 0" without wrap

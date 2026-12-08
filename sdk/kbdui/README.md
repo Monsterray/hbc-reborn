@@ -1119,6 +1119,19 @@ checked on a Wii with `tests/wii/wii_kbdtest.py`.
       validity test in `Revolution::getDpdProjectionPos`), so it likely
       keeps the key pointed and repeating; kbdui keeps the key pointed but
       stops the repeat (ours, Controls).
+- [x] Phase 1 of the clean-up (kbdui 0.23.0, lytgx 0.7.0, kbd 0.2.0; kbd.h
+      said 0.1.0 since the first release, never bumped, so 0.2.0 is the
+      honest next number): `lg_repeat` places its subtree again after the
+      copies (L-B1); `lg_find` with a NULL name and `lg_text` with a NULL
+      text are refused (L-B5); QWERTY starts without Shift from any board
+      (L-B2, quick fix); a hidden control is one test, `ku_hidden` (C-B1);
+      EV_CHANGED is reported while a part appears or disappears (C-B2);
+      repeat counts are 32-bit and do not wrap (C-B3); the press action is
+      an explicit case (C-B4); the letters' draw window is 32 rows (P-B1);
+      the letters draw and measure with `kbdui_art.font2` alone, no second
+      `caret_ctx2` (P-B2); the big box fits backward by the art's advance
+      (P-B3); the 70-byte tail of the text box is gone (Q35). Host tests
+      only.
 - [ ] Record the Menu with the remote turned away while A is held on
       Backspace (Dolphin's emulated IR, or the bench capture card): whether
       KPAD keeps the last point there, and so whether the repeat runs on.

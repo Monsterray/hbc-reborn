@@ -97,7 +97,6 @@ int kbdui_art_load_font2(kbdui_art *a, const char *font_path) {
 	free(a->font2_data);
 	a->font2 = f;
 	a->font2_data = d;
-	a->caret_ctx2 = f;
 	return KBDUI_OK;
 }
 

@@ -36,7 +36,7 @@
 extern "C" {
 #endif
 
-#define KBDUI_VERSION "0.22.0"
+#define KBDUI_VERSION "0.23.0"
 
 /* The layouts' plane (fs_VK_*.brlyt's lyt1 size): 608 x 456 units, origin in
  * the middle, y down. The Wii Menu stretches it over the whole picture, 4:3
@@ -83,11 +83,10 @@ typedef struct {
 	lg_aspect aspect;
 	/* The letter font (wbf2.brfna, WiiBitmapFontType2: the Message Board's
 	 * Utrillo), which the letter boxes draw and measure their text in
-	 * (caret_ctx2 for caret and advance). NULL: the system font
+	 * (the caret and advance get it as their ctx). NULL: the system font
 	 * (kbdui_art_load_font2 sets them; a PC test sets its own). */
 	lg_font *font2;
 	uint8_t *font2_data;
-	void *caret_ctx2;
 } kbdui_art;
 
 int kbdui_art_load(kbdui_art *a, const char *ash_path, const char *font_path);

@@ -194,7 +194,7 @@ int ku_box_part(const kbdui *ui) {
 }
 
 void *ku_font_ctx(const kbdui *ui, int part) {
-	return ku_is_letter(part) && ui->art->caret_ctx2 ? ui->art->caret_ctx2 : ui->art->caret_ctx;
+	return ku_is_letter(part) && ui->art->font2 ? (void *) ui->art->font2 : ui->art->caret_ctx;
 }
 
 /* The arrows' kind in part's layout. */
