@@ -25,12 +25,11 @@
  * buffer for finding out.
  *
  * SYSCONF. Slot illumination is the last byte of IPL.IDL, a small array
- * whose first byte is the standby mode: 2 bytes in libogc's CONF_GetIdleLedMode
- * and Dolphin's default SYSCONF ({0, 1}), 3 by WiiBrew's table. The file is 0x4000 bytes: "SCv0", a
- * big-endian count and offsets, then entries of one byte (type << 5 |
- * name length - 1), the name and the value. slotled_sysconf_illum() finds
- * it the way libogc's CONF_Get does and changes that one byte, so nothing
- * else in the file moves.
+ * of two: the standby mode, then Slot illumination (RESEARCH.md item 2).
+ * The file is 0x4000 bytes: "SCv0", a big-endian count and offsets, then
+ * entries of one byte (type << 5 | name length - 1), the name and the
+ * value. slotled_sysconf_illum() finds it the way libogc's CONF_Get does
+ * and changes that one byte, so nothing else in the file moves.
  */
 
 #include <string.h>

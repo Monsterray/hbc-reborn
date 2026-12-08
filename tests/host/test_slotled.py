@@ -107,6 +107,12 @@ class SlotledTest(unittest.TestCase):
         self.assertEqual(self.steps("blink", 0, 60000, 60000), [(0, 0, 60000), (0, 0, 60000)])
         # ...and a join must not wrap round to a short step.
         self.assertEqual(self.steps("blink", 0, 1, 4294967295), E_ARG)
+        # The longest effects slotled.h gives.
+        self.assertEqual(self.steps("pulse", 0, 255, 131070), [(255, 1, 65535), (0, 1, 65535)])
+        self.assertEqual(self.steps("pulse", 0, 255, 131071), E_ARG)
+        self.assertEqual(self.steps("heart", 255, 66135)[-1], (0, 0, 65535))
+        self.assertEqual(self.steps("heart", 255, 66136), E_ARG)
+        self.assertEqual(self.steps("morse", "E", 255, 9362)[-1], (0, 0, 65534))
 
     def test_pulse_fades_up_and_down(self):
         self.assertEqual(self.steps("pulse", 10, 250, 2001), [(250, 1, 1000), (10, 1, 1001)])

@@ -1,41 +1,15 @@
-/* slotled: the Wii's blue disc-slot light, for libogc programs.
+/* slotled.h - the Wii's blue disc-slot light, for libogc programs. zlib
+ * licence (the end of slotled.c).
  *
- * The light can be driven three ways, and this library does all three:
- *   - directly: the PowerPC owns the light's pin (Hollywood GPIO 5), so it
- *     can switch it on and off itself. slotled turns that into 256 levels
- *     of brightness (pulse-width modulation from a timer interrupt, about
- *     250 times a second, with no thread and no CPU time between
- *     changes) and into effects: blink, pulse, heartbeat, Morse code,
- *     a short flash for activity, and any sequence of steps you give it;
- *   - through IOS (/dev/stm/immediate): the "slot illumination" level
- *     (off, dim, bright) and IOS's own flash patterns, the ones the Wii
- *     uses when new mail arrives;
- *   - the saved setting: the Wii Menu's "Slot illumination" in SYSCONF
- *     (IPL.IDL), read and written.
+ * Three ways to drive it: directly (the PowerPC switches the light's pin
+ * from a timer: 256 levels and effects), through IOS (its off/dim/bright
+ * level and its flash patterns), and the Wii Menu's saved setting.
+ * README.md has a quick start and the reference; examples/minimal is a
+ * whole app.
  *
- * Usage:
- *     slotled_init();                    // -1: the light's pin is not reachable
- *     slotled_pulse(0, 255, 2000, 0);    // breathe, every 2 s, until told
- *     ...
- *     slotled_flash(255, 50);            // a blink over it, for activity
- *     ...
- *     slotled_shutdown();                // before exit: back as it was
- *
- * Every direct call returns at once (except slotled_wait), and the effect
- * runs from the timer. A new effect replaces the one running; a call that
- * fails leaves it running. Steps last whole 4 ms periods: a step shorter
- * than that may not show. Levels are perceived brightness:
- * 128 looks about half as bright as 255 (the duty cycle is level squared).
- *
- * The IOS calls and the direct calls drive the same pin. While a direct
- * effect runs it wins; IOS's patterns are for when you want the Wii's
- * own look, and do not need slotled_init().
- *
- * The step engine (slotled_effect_level), the effect builders and the
- * SYSCONF patcher are plain C and build on a PC with -DSLOTLED_NO_OGC,
- * for tools and tests.
- *
- * zlib licence: see the end of slotled.c.
+ * Read it top-down: the direct calls in an app's order (init, an effect,
+ * a flash over it, what is shown, shutdown), then IOS, the saved setting,
+ * and the plain-C parts that also build on a PC (-DSLOTLED_NO_OGC).
  */
 
 #ifndef SLOTLED_H
@@ -48,7 +22,7 @@
 extern "C" {
 #endif
 
-#define SLOTLED_VERSION "1.1.0"
+#define SLOTLED_VERSION "1.1.1"
 
 #define SLOTLED_MAX 255             /* full brightness */
 #define SLOTLED_PERIOD_US 4000      /* one modulation period: 250 Hz */
@@ -67,15 +41,16 @@ enum {
 enum {
 	SLOTLED_OK = 0,
 	SLOTLED_E_NO_PIN = -1,      /* the PowerPC cannot reach the light's pin */
-	SLOTLED_E_ARG = -2,         /* a level, pattern or count out of range */
+	SLOTLED_E_ARG = -2,         /* a level, time or pattern out of range */
 	SLOTLED_E_NOT_INIT = -3,    /* slotled_init() was not called or failed */
 	SLOTLED_E_IOS = -4,         /* IOS refused (the IOS error is not kept) */
 	SLOTLED_E_FORMAT = -5,      /* SYSCONF is not as the Wii makes it */
-	SLOTLED_E_TOO_LONG = -6     /* more steps than SLOTLED_MAX_STEPS */
+	SLOTLED_E_TOO_LONG = -6     /* more steps than SLOTLED_MAX_STEPS (an effect
+	                               built here) or SLOTLED_MAX_PLAY (slotled_play) */
 };
 
-/* One step: go to `level` and stay for `ms`. With `fade`, the level moves
- * there evenly over the `ms` instead of jumping. */
+/* One step: go to `level` and stay for `ms` (at most 65535). With `fade`,
+ * the level moves there evenly over the `ms` instead of jumping. */
 typedef struct {
 	uint8_t level;
 	uint8_t fade;
@@ -90,33 +65,35 @@ typedef struct {
 	uint32_t repeat;
 } slotled_effect;
 
-/* ---- Directly --------------------------------------------------------- */
+/* ---- Directly ---------------------------------------------------------
+ *
+ * Every call returns at once (except slotled_wait); the effect runs from a
+ * timer interrupt, with no thread. A new effect replaces the one running;
+ * a call that fails leaves it running. Steps last whole 4 ms periods: a
+ * step shorter than that may not show. Levels are perceived brightness:
+ * the on-time is the level squared, so 128 looks about half of 255. A time
+ * that would make a step over 65535 ms is SLOTLED_E_ARG. `count` is how
+ * many times an effect plays, 0 until it is replaced. */
 
 /* Finds the light's pin and sets up the timer. Turns nothing on. */
 int slotled_init(void);
 
-/* Stops the effect and leaves the light as slotled_init() found it. */
-void slotled_shutdown(void);
-
 /* Steady at a level, 0..255. */
 int slotled_set(int level);
 
-/* The level shown now. */
-int slotled_get(void);
-
-/* On and off at `level`: `on_ms`, then `off_ms`, `count` times (0: until
- * replaced). */
+/* On and off at `level`: `on_ms` (1..65535), then `off_ms` (0..65535). */
 int slotled_blink(int level, uint32_t on_ms, uint32_t off_ms, uint32_t count);
 
-/* Breathing: from `lo` up to `hi` and back down, once every `period_ms`. */
+/* Breathing: from `lo` up to `hi` and back down, once every `period_ms`
+ * (2..131070). */
 int slotled_pulse(int lo, int hi, uint32_t period_ms, uint32_t count);
 
-/* Two quick beats, then rest, once every `period_ms` (at least 600). */
+/* Two quick beats, then rest, once every `period_ms` (600..66135). */
 int slotled_heartbeat(int level, uint32_t period_ms, uint32_t count);
 
-/* `text` in Morse code at `level`, `unit_ms` a dot (WPM = 1200 / unit_ms).
- * Letters, digits and .,?'!/()&:;=+-_"$@ ; other characters are a word gap.
- * Returns the characters sent, or an error. */
+/* `text` in Morse code at `level`, `unit_ms` a dot (1..9362; WPM = 1200 /
+ * unit_ms). Letters, digits and .,?'!/()&:;=+-_"$@ ; other characters are
+ * a word gap. Returns the characters sent, or an error. */
 int slotled_morse(const char *text, int level, uint32_t unit_ms, uint32_t count);
 
 /* Plays your steps (at most SLOTLED_MAX_PLAY). They are read while it
@@ -129,6 +106,9 @@ int slotled_play(const slotled_effect *effect);
  * activity, call it on each transfer. */
 int slotled_flash(int level, uint32_t ms);
 
+/* The level shown now. */
+int slotled_get(void);
+
 /* Whether an effect, or a flash, is still running. An effect with count 0
  * runs until it is replaced, so it is always busy. */
 int slotled_busy(void);
@@ -136,7 +116,11 @@ int slotled_busy(void);
 /* Waits until slotled_busy() is false: never, while a count-0 effect runs. */
 void slotled_wait(void);
 
-/* ---- Through IOS ------------------------------------------------------- */
+/* Stops the effect and leaves the light as slotled_init() found it. Call it
+ * before the app exits. */
+void slotled_shutdown(void);
+
+/* ---- Through IOS (no slotled_init() needed) --------------------------- */
 
 /* The slot illumination level, off/dim/bright: how bright IOS's own flash
  * patterns are. Not saved: the Wii Menu sets the saved one again at boot. */
@@ -166,7 +150,7 @@ int slotled_saved_level(void);
  * (WPAD_Shutdown's) keep the new value. */
 int slotled_save_level(int illum);
 
-/* ---- Pure parts (also on a PC) ---------------------------------------- */
+/* ---- Plain C (also on a PC) -------------------------------------------- */
 
 /* The level an effect shows `ms` into it; `*done` (may be NULL) is set
  * once a finite effect has ended. `start` is the level it fades from at
@@ -177,7 +161,7 @@ int slotled_effect_level(const slotled_effect *effect, uint64_t ms, int start, i
 uint32_t slotled_duty_us(int level);
 
 /* Builders: fill `steps` (room for `max`) and return how many, or an
- * error. The direct calls above use these. */
+ * error. The direct calls above use these, with the same limits. */
 int slotled_build_blink(slotled_step *steps, size_t max, int level, uint32_t on_ms, uint32_t off_ms);
 int slotled_build_pulse(slotled_step *steps, size_t max, int lo, int hi, uint32_t period_ms);
 int slotled_build_heartbeat(slotled_step *steps, size_t max, int level, uint32_t period_ms);
