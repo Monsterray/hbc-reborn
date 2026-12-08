@@ -43,7 +43,7 @@
 extern "C" {
 #endif
 
-#define LYTGX_VERSION "0.10.0"
+#define LYTGX_VERSION "0.10.1"
 
 /* A rectangle in layout units. */
 typedef struct {

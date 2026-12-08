@@ -1176,6 +1176,13 @@ checked on a Wii with `tests/wii/wii_kbdtest.py`.
       change, in place of a copy of the whole keyboard each command (L-S5,
       C-S3), and a T9 key the limit refuses is no longer kept. Host tests
       only.
+- [x] The phase 3 audit (kbdui 0.26.1, lytgx 0.10.1): the button rectangles,
+      the pointer's hit test and the strip's new list lay a layout out again
+      only when an animation changed it (lytgx's `dirty`; its setters lay
+      out their subtree at once), so a D-pad step on the Wii's files lays
+      out 1.3 times, not 63.6; host tests pin what a key refused under
+      `refuse_past_limit` still does (it uses up Shift, settles a letter or
+      word being formed). Host tests only.
 - [ ] Record the Menu with the remote turned away while A is held on
       Backspace (Dolphin's emulated IR, or the bench capture card): whether
       KPAD keeps the last point there, and so whether the repeat runs on.

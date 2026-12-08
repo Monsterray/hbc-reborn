@@ -170,6 +170,8 @@ static void relist(kbdui *ui, lg_layout *l) {
 	float scale = width_scale(l);
 	int c;
 
+	if (l->dirty)
+		lg_relayout(l);   // the words' matrices; a text changes no place
 	ui->strip.count = ui->k.cands;
 	for (c = 0; c < ui->k.cands; ++c) {
 		char nm[KU_NAME];
@@ -178,7 +180,6 @@ static void relist(kbdui *ui, lg_layout *l) {
 		shown_word(ui->k.cand[c].word, ui->strip.shown[c], sizeof(ui->strip.shown[c]));
 		snprintf(nm, sizeof(nm), WORD, c);
 		lg_text(l, nm, ui->strip.shown[c]);
-		lg_relayout(l);
 		p = lg_find(l, nm);
 		ui->strip.w[c] = (p ? word_width(ui, l, p) : WORD_W_DEFAULT) * scale;
 	}

@@ -54,7 +54,8 @@ lg_rect ku_button_rect(const ku_button *b, lg_layout *l) {
 	lg_rect r, w;
 	float x0, x1, y0, y1;
 
-	lg_relayout(l);
+	if (l->dirty)
+		lg_relayout(l);
 	r = ku_plane_rect(l, lg_pane_rect(b->vis));
 	if (!b->within)
 		return r;
@@ -270,7 +271,7 @@ int ku_focus_hit(kbdui *ui, float x, float y) {
 	int i;
 
 	for (i = 0; i < KBDUI_PARTS; ++i)
-		if (ui->open[i])
+		if (ui->open[i] && ui->lay[i].dirty)
 			lg_relayout(&ui->lay[i]);
 	for (i = ui->n - 1; i >= 0; --i) {
 		float sx = x * ui->lay[ui->b[i].part].stretch;
