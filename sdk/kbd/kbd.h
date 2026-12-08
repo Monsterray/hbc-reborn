@@ -203,6 +203,12 @@ typedef struct kbd_text {
  *    max_chars). A change that leaves such a text no longer goes in uncut,
  *    so a Backspace deletes it back under the limit. */
 	int refuse_past_limit;
+	/* A limit of the caller's, with refuse_past_limit only (NULL: none): how
+	 * far past it text t is, 0 when it is not (kbdui: the rows past its row
+	 * limit). A change that makes it larger is refused whole, as above. It is
+	 * called on the text before a change and after it, changed in place. */
+	unsigned (*over)(void *ctx, const struct kbd_text *t);
+	void *over_ctx;
 	unsigned limit_hits;   /* counts the changes the limit cut back or refused: a UI's cue for its "full" sound */
 } kbd_text;
 
@@ -352,7 +358,9 @@ typedef struct {
 	int multiline;
 	size_t max_chars;         /* kbd_text's limits */
 	int digits, dot, refuse_past_limit;
-	int mode, page;          /* the phone pad's KBD_MODE_* and the symbols page it starts on */
+	unsigned (*over)(void *ctx, const kbd_text *t);   /* set after the initial text: not held to it */
+	void *over_ctx;
+	int mode, page;         /* the phone pad's KBD_MODE_* and the symbols page it starts on */
 } kbd_field;
 
 /* The keyboard on QWERTY for field f in buf (cap bytes), prediction on when f's

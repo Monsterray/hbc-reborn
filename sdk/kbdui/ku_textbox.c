@@ -389,8 +389,12 @@ static int limit_part(const kbdui *ui) {
 	return part >= 0 ? part : KBDUI_PART_BIGBOX;
 }
 
-int ku_box_count(kbdui *ui) {
-	return box_layout(ui, limit_part(ui));
+unsigned ku_box_past(void *ctx, const kbd_text *t) {
+	kbdui *ui = ctx;
+	size_t at;
+
+	(void) t;   // ui->k.text: what box_layout lays out
+	return ku_box_over(ui, &at) ? (unsigned) box_layout(ui, limit_part(ui)) : 0;
 }
 
 int ku_box_over(kbdui *ui, size_t *at) {

@@ -313,15 +313,13 @@ static void first_chars(const char *s, int n, char *out, size_t size) {
 }
 
 /* T9: the chosen exact candidate; else what the best longer word starts
- * with; else the first letter of each key. */
-static void show_t9(kbd *k) {
+ * with; else the first letter of each key. 0 when the limit refused it. */
+static int show_t9(kbd *k) {
 	char s[KBD_WORD_BYTES];
 	int i;
 
-	if (k->cands && k->cand[k->choice].exact) {
-		show(k, k->cand[k->choice].word);
-		return;
-	}
+	if (k->cands && k->cand[k->choice].exact)
+		return show(k, k->cand[k->choice].word);
 	if (k->cands) {
 		first_chars(k->cand[0].word, k->typed.len, s, sizeof(s));
 	} else {
@@ -337,10 +335,12 @@ static void show_t9(kbd *k) {
 		}
 		s[at] = 0;
 	}
-	show(k, s);
+	return show(k, s);
 }
 
 static int press_t9(kbd *k, int digit) {
+	int choice = k->choice;
+
 	if (digit == 0) {                  /* the space key ends the word */
 		settle(k);
 		return kbd_type(k, ' ', 0);
@@ -358,7 +358,13 @@ static int press_t9(kbd *k, int digit) {
 	k->typed.letter_case = phone_case(k);
 	k->choice = 0;
 	refresh(k);
-	show_t9(k);
+	if (!show_t9(k)) {   /* the limit refused the longer word: the keys as they were, as the text is */
+		if (!--k->typed.len)
+			drop_span(k);
+		k->choice = choice;
+		refresh(k);
+		return KBD_EV_NONE;
+	}
 	return KBD_EV_CHANGED;
 }
 
@@ -401,6 +407,8 @@ void kbd_init(kbd *k, char *buf, size_t cap, const kbd_field *f) {
 	k->text.dot = f->dot;
 	k->text.refuse_past_limit = f->refuse_past_limit;
 	kbd_text_init(&k->text, buf, cap, f->initial);
+	k->text.over = f->over;
+	k->text.over_ctx = f->over_ctx;
 	k->lex = f->lex;
 	k->learned = f->learned;
 	k->multiline = f->multiline;

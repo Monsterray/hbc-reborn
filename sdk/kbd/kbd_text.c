@@ -5,6 +5,7 @@
  * on a character boundary: every change goes through these functions.
  */
 
+#include <stdlib.h>
 #include <string.h>
 
 #include "kbd.h"
@@ -89,7 +90,9 @@ static size_t fit(const char *s, size_t n, size_t *bytes, size_t *chars, int lim
  * change of the text comes through here, so this is the one place the rule
  * past the limit lives (kbd_text.refuse_past_limit). */
 int kbd_text_replace(kbd_text *t, size_t from, const char *s) {
-	size_t n = strlen(s), gone, bytes, chars, head, mid, tail;
+	size_t n = strlen(s), gone, bytes, chars, head, mid, tail, was_len = 0, was_cursor = 0;
+	char *was = NULL;
+	unsigned before = 0;
 	int full = 0;
 
 	if (from > t->cursor || valid_prefix(s, n) != n ||
@@ -127,6 +130,15 @@ int kbd_text_replace(kbd_text *t, size_t from, const char *s) {
 		if (head == from && !mid && !gone && tail == t->len - t->cursor)
 			return KBD_E_SPACE;
 	}
+	// The caller's limit (over) is measured on the text itself, so the change is made and undone from a copy.
+	if (t->over && t->refuse_past_limit) {
+		if (!(was = malloc(t->len + 1)))
+			return KBD_E_SPACE;
+		memcpy(was, t->buf, t->len + 1);
+		was_len = t->len;
+		was_cursor = t->cursor;
+		before = t->over(t->over_ctx, t);
+	}
 	// The tail moves first: s may be longer than what it replaces and overwrite the tail's start. A head cut
 	// short (a text already past its limit) leaves nothing of s or the tail (fit stops at the first that does
 	// not fit): the text is its own start, cut in place.
@@ -137,6 +149,19 @@ int kbd_text_replace(kbd_text *t, size_t from, const char *s) {
 	t->len = head + mid + tail;
 	t->buf[t->len] = 0;
 	t->cursor = head + mid;   // after what went in of s: the end when s was cut too
+	if (was) {
+		int refused = t->over(t->over_ctx, t) > before;
+
+		if (refused) {
+			memcpy(t->buf, was, was_len + 1);
+			t->len = was_len;
+			t->cursor = was_cursor;
+			++t->limit_hits;
+		}
+		free(was);
+		if (refused)
+			return KBD_E_SPACE;
+	}
 	return KBD_OK;
 }
 

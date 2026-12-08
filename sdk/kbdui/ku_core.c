@@ -452,6 +452,7 @@ int kbdui_start(kbdui *ui, const kbdui_setting *s, uint32_t now) {
 		.learned = ui->words && c->learn ? s->learned : NULL,
 		.multiline = c->linefeed, .max_chars = s->opt.limit, .digits = c->digits, .dot = c->dot,
 		.refuse_past_limit = c->refuse_past_limit,
+		.over = c->rows && c->refuse_past_limit ? ku_box_past : NULL, .over_ctx = ui,   // the row limit's refusal
 		.mode = c->boards & (1u << KBD_PHONE) ? ui->memo.mode : 0,
 		.page = c->boards & (1u << KBD_SYMBOLS) ? ui->memo.page : 0 });
 	if (ku_memo_predicts(ui) && (ui->k.predict != 0) != (ui->memo.predict != 0))

@@ -793,8 +793,9 @@ int ku_box_row_move(kbdui *ui, int dir);
  * rows, else its lines): 1 and in *at where the Menu's isOverRowLimit
  * (0x8142706C) cuts it, else 0. */
 int ku_box_over(kbdui *ui, size_t *at);
-/* The rows ku_box_over counts, for the text as it is now. */
-int ku_box_count(kbdui *ui);
+/* kbd_text.over for refuse_past_limit (ctx: the kbdui): the rows the text
+ * lays out into when that is past the field's limit, else 0. */
+unsigned ku_box_past(void *ctx, const kbd_text *t);
 
 /* ku_wrap.c: the text box's rows (ku_row, above), as the Wii Menu's input
  * form lays its text out (textinput::inputform::Base, 4.3U:

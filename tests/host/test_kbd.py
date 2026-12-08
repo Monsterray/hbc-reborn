@@ -319,6 +319,15 @@ class KbdTest(unittest.TestCase):
         self.assertEqual(s[7][1], "Home |")
         self.assertEqual(s[8][1], "Home|")
 
+    def test_t9_key_refused_at_the_limit(self):
+        """T9 under refuse_past_limit: a key whose longer word does not fit is refused (KBD_EV_NONE) and not kept,
+        so the next Backspace takes off the last key that went in (before kbd 0.4.0 it took off the refused one: no
+        change)."""
+        s = self.script("do phone", "press 3 0", "press 5 0", "press 5 0", "press 2 0", "do backspace",
+                        args=("--max-chars", 3, "--refuse"))
+        self.assertEqual((s[4][0], s[4][1]), (EV_NONE, s[3][1]))
+        self.assertEqual(s[5][1], s[2][1])
+
     def test_t9_partial_and_unknown(self):
         s = self.script("do phone", "press 3 0", "press 5 0", "do backspace", "do backspace", "press 7 0",
                         "press 7 0", "press 7 0")
