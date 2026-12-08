@@ -255,6 +255,10 @@ int main(int argc, char **argv) {
 		return post(argc, argv);
 	if (argc > 1 && !strcmp(argv[1], "friends"))
 		return friends(argc, argv);
-	fprintf(stderr, "usage: mboard_host play|post|friends ...\n");
+	if (argc > 2 && !strcmp(argv[1], "strerror")) {
+		puts(mboard_strerror(atoi(argv[2])));
+		return 0;
+	}
+	fprintf(stderr, "usage: mboard_host play|post|friends|strerror ...\n");
 	return 2;
 }

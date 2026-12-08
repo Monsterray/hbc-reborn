@@ -1604,6 +1604,7 @@ const char *mboard_strerror(int result) {
 	case MBOARD_E_DENIED: return "permission denied";
 	case MBOARD_E_TOO_BIG: return "photo, board data or message too big";
 	case MBOARD_E_NO_MII: return "no Mii in that slot";
+	case MBOARD_E_NO_AHBPROT: return "needs AHBPROT (<ahb_access/> in meta.xml)";
 	case MBOARD_QUEUED: return "queued; WiiConnect24 sends it on its next round";
 	default: return "unknown error";
 	}
@@ -1884,7 +1885,8 @@ static const u8 perm_check[] = { 0x42, 0x8B, 0xD0, 0x01, 0x25, 0x66 };
 // Channel then hangs on its next run (see the channel's nandperm.c).
 static u16 mem2_prot;
 
-static int ahbprot(void) {
+// The one check: MEM2_PROT is read or written only after it.
+static int ahbprot_open(void) {
 	return read32(0x0d800064) == 0xffffffff;
 }
 
@@ -1893,7 +1895,7 @@ static int fs_permissions(int lifted) {
 	u8 from = lifted ? 0xD0 : 0xE0, to = lifted ? 0xE0 : 0xD0;
 	int n = 0;
 
-	if (!ahbprot() || (u32) p < 0x93000000 || (u32) p >= 0x94000000)
+	if (!ahbprot_open() || (u32) p < 0x93000000 || (u32) p >= 0x94000000)
 		return 0;
 	if (lifted)
 		mem2_prot = read16(MEM2_PROT);
@@ -1934,8 +1936,8 @@ int mboard_log_play(const char *name_utf8, const char *id, uint32_t seconds) {
 	}
 	if (!mboard_utf16(s.name, 40, name_utf8))
 		return MBOARD_E_ARG;
-	if (!ahbprot())
-		return MBOARD_E_DENIED;
+	if (!ahbprot_open())
+		return MBOARD_E_NO_AHBPROT;
 	now = gettime();
 	s.end = now;
 	s.start = now - (u64) seconds * MBOARD_TICKS_PER_SEC;

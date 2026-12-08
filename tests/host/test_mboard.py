@@ -1,7 +1,8 @@
 """The Message Board library (sdk/mboard) on PC images.
 
 Play history: the same sessions as tests/host/test_cdblog.py must give the same
-bytes as the reference the Wii Menu accepted (tools/msgboard/cdb_log.py).
+bytes as the reference the Wii Menu accepted (tools/msgboard/cdb_log.py);
+without AHBPROT mboard_log_play has its own result, MBOARD_E_NO_AHBPROT.
 
 Receive box: a post must leave what the SDK's NWC24CommitMsg() leaves for a
 game's message to its own Wii (docs/mboard/README.md), checked here with a FAT
@@ -463,6 +464,15 @@ class MboardTest(unittest.TestCase):
         self.assertEqual(self.post(c, m, body="second try"), 0)
         self.check_box(c.read_bytes(), m.read_bytes(), [(1, "WiiStation", "second try")])
         self.assertEqual(Fat(m.read_bytes()).free(), free_once)
+
+    def test_no_ahbprot_has_its_own_result(self):
+        # mboard_log_play without AHBPROT: MBOARD_E_NO_AHBPROT (-11), named so
+        # that the app's author knows what to add, not IOS's "permission denied".
+        header = (root / "sdk/mboard/mboard.h").read_text()
+        self.assertIn("MBOARD_E_NO_AHBPROT = -11,", header)
+        text = subprocess.run([str(self.exe), "strerror", "-11"], check=True,
+                              capture_output=True, text=True).stdout
+        self.assertIn("<ahb_access/>", text)
 
     def test_refusals_change_nothing(self):
         def ctl_with(**kw):

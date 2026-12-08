@@ -18,7 +18,9 @@
  * WiiConnect24 service) to upload it now; both Wiis then need a WiiConnect24
  * account that works (WiiLink's, today) and each other in the Address Book.
  * The play history is the Wii Menu's own cdb.vff, so writing it needs
- * AHBPROT (meta.xml <ahb_access/>).
+ * AHBPROT (meta.xml <ahb_access/>): the one call that does. Without it
+ * mboard_log_play returns MBOARD_E_NO_AHBPROT and touches nothing; no
+ * other call needs it.
  *
  * Every call returns a result >= 0 on success or a negative MBOARD_E_* code,
  * and writes all of its change or none of it as far as a reader sees: a file
@@ -56,9 +58,12 @@ enum {
 	                          nickname, date or slot, or a Mii with no creation ID */
 	MBOARD_E_BUSY = -6,    /* WiiConnect24 is using its files now: try again later */
 	MBOARD_E_NO_ID = -7,   /* this Wii has no Wii number (nwc24msg.cfg) */
-	MBOARD_E_DENIED = -8,  /* IOS refused a file (for cdb.vff: no AHBPROT) */
+	MBOARD_E_DENIED = -8,  /* IOS refused a file (for cdb.vff: its permission
+	                          check could not be lifted) */
 	MBOARD_E_TOO_BIG = -9, /* a photo or board data over its limit, or the whole message */
 	MBOARD_E_NO_MII = -10, /* mboard_mii(): no Mii in that slot */
+	MBOARD_E_NO_AHBPROT = -11, /* mboard_log_play: AHBPROT is closed (meta.xml
+	                              <ahb_access/>); nothing was tried */
 };
 
 const char *mboard_strerror(int result);
@@ -115,7 +120,8 @@ int mboard_mii(int slot, uint8_t face[MBOARD_FACE_SIZE]);
  * digits that tell titles apart (a disc's game ID, a channel's four letters);
  * lines with the same name and ID on one day are added together. Needs
  * AHBPROT: IOS's NAND permission check is lifted for the write and put back.
- * The Homebrew Channel's own play log is this writer. */
+ * MBOARD_E_NO_AHBPROT without it. The Homebrew Channel's own play log is
+ * this writer. */
 int mboard_log_play(const char *name_utf8, const char *id, uint32_t seconds);
 
 /* ---- The Address Book ------------------------------------------------------------

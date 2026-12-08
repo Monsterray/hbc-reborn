@@ -68,6 +68,13 @@ writes, and never deletes anything already on the board.
 Copy `mboard.h` and `mboard.c` into your project. For the play history, add
 `<ahb_access/>` to your `meta.xml`.
 
+### What needs AHBPROT
+
+| Feature | With AHBPROT | Without |
+| --- | --- | --- |
+| The play history (`mboard_log_play`) | Writes `cdb.vff`, lifting IOS's NAND permission check for the write (`MEM2_PROT`) and putting it back | `MBOARD_E_NO_AHBPROT`; no register or file is touched |
+| Posting, sending, Miis, the Address Book | Work | The same: they go through IOS's own permissions only |
+
 ## API
 
 Every call returns 0 or more on success, or a negative `MBOARD_E_*` code.
@@ -155,9 +162,10 @@ bytes `m.face` takes.
 | `MBOARD_E_ARG` | -5 | A bad argument: empty text, a bad ID, Wii number, nickname, date or slot, or a Mii with no creation ID. |
 | `MBOARD_E_BUSY` | -6 | WiiConnect24 is using its files now: try again later. |
 | `MBOARD_E_NO_ID` | -7 | This Wii has no Wii number (`nwc24msg.cfg`). |
-| `MBOARD_E_DENIED` | -8 | IOS refused a file (for `cdb.vff`: no AHBPROT). |
+| `MBOARD_E_DENIED` | -8 | IOS refused a file (for `cdb.vff`: its permission check could not be lifted). |
 | `MBOARD_E_TOO_BIG` | -9 | A photo or board data over its limit, or the whole message. |
 | `MBOARD_E_NO_MII` | -10 | `mboard_mii()`: no Mii in that slot. |
+| `MBOARD_E_NO_AHBPROT` | -11 | `mboard_log_play`: AHBPROT is closed (`<ahb_access/>` in `meta.xml`); nothing was tried. |
 
 ## What it changes on the Wii
 
