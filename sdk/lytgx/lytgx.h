@@ -167,9 +167,15 @@ lg_pane *lg_find(const lg_layout *l, const char *name);
 
 /* Calls counted since the start, every layout's together, for a host test's
  * per-frame figures (tests/host/test_kbdui.py's cost): lg_find, lg_relayout,
- * and texts lg_text allocated. A caller may zero it. */
+ * and texts lg_text allocated. A caller may zero it. The rest is the drawing's
+ * (lg_gx.c, so the Wii's: kbdtest's status `cost`): panes lg_visit handed to
+ * it, those drawn, quads, glyphs, material reads, texture lookups in the
+ * archive, GX texture loads, glyph sheets unpacked, and the time base's ticks
+ * in pictures, windows and texts. */
 typedef struct {
 	unsigned long find, relayout, text_alloc;
+	unsigned long layouts, visits, panes, quads, glyphs, materials, tex_finds, tex_loads, sheet_loads;
+	unsigned long long ticks_pic, ticks_wnd, ticks_text;
 } lg_counts;
 extern lg_counts lg_count;
 

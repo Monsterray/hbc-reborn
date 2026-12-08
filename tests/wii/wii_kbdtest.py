@@ -224,6 +224,12 @@ DIGIT_PANE = {d: f"W_CPkey_{d - 1:02d}" for d in range(1, 10)}
 DIGIT_PANE[0] = "W_CPkey_10"
 
 
+def print_cost(k):
+    """The field's CPU time per frame (kbdui_update and kbdui_draw, ms) and lytgx's counts per draw, printed as each
+    field ends: the clean-up's before and after, one line a field."""
+    print(f"cost {k.get('preset')} board {k.get('board')}: {k.get('cost')}", flush=True)
+
+
 def next_type(wii, want):
     """HBCB k while the keyboard test is open: the next keyboard type. Only while it is open (closed, k would
     open the test from the app list instead); the status must then name `want`."""
@@ -231,6 +237,7 @@ def next_type(wii, want):
     if k.get("open") is not True:
         print(f"FAIL the keyboard is not open, k not sent (for {want!r})", flush=True)
         raise Closed(1)
+    print_cost(k)
     hbc.send_buttons(wii, "k")
     time.sleep(2)
     return keyboard(wii)
@@ -501,6 +508,7 @@ def learn_and_ok(wii, check):
     if not ok:
         return None
     last = keyboard(wii)
+    print_cost(last)
     k = press(wii, "a", 2, want=OK_BUTTON)
     check(k.get("open") is False, f"OK closes the keyboard and the test (open {k.get('open')})")
     return last if k.get("open") is False else None
@@ -868,8 +876,6 @@ def main():
         k = press(wii, "a", 2, want="P_kyChng_QWERTY")
         check(k.get("board") == 0, f"the QWERTY button goes back to QWERTY ({k.get('board')})")
         dictionary(wii, out, check)
-        # The field's CPU time per frame so far (kbdui_update and kbdui_draw, ms): the clean-up's before and after.
-        print(f"cost: {keyboard(wii).get('cost')}", flush=True)
         break
     before = last = None
     if wii_look:

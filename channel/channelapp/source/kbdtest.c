@@ -58,7 +58,7 @@
 // The status (kbdtest_status_json) is asked for on the network thread. The
 // main thread writes it once a frame, after the input; the network thread
 // only copies it (kbdhost_status_put and _get).
-#define STATUS_MAX 3072
+#define STATUS_MAX 4096
 
 // The fields the test opens in turn, each a preset (the options of a Wii
 // Menu config or caller) with its hint, and the field's limits where the
@@ -165,11 +165,28 @@ static int status_wii_json(char *buf, int size) {
 					  kt->h.rumbles, view_rumble_enabled() ? "true" : "false");
 	// The field's CPU time per frame so far (ms): kbdui_update's and kbdui_draw's averages.
 	if (n < size)
-		n += snprintf(buf + n, size - n, ",\"cost\":{\"updates\":%lu,\"update_ms\":%.3f,\"draws\":%lu,\"draw_ms\":%.3f}",
+		n += snprintf(buf + n, size - n, ",\"cost\":{\"updates\":%lu,\"update_ms\":%.3f,\"draws\":%lu,\"draw_ms\":%.3f",
 					  (unsigned long) kt->h.updates,
 					  kt->h.updates ? ticks_to_microsecs(kt->h.update_ticks / kt->h.updates) / 1000.0 : 0.0,
 					  (unsigned long) kt->h.draws,
 					  kt->h.draws ? ticks_to_microsecs(kt->h.draw_ticks / kt->h.draws) / 1000.0 : 0.0);
+	// And lytgx's counts per draw (lg_count, zeroed with the field's cost; find and relayout count the updates' too).
+	if (n < size && kt->h.draws) {
+		double d = (double) kt->h.draws;
+
+		n += snprintf(buf + n, size - n,
+					  ",\"lg\":{\"find\":%.1f,\"relayout\":%.2f,\"layouts\":%.2f,\"visits\":%.1f,\"panes\":%.1f,"
+					  "\"quads\":%.1f,\"glyphs\":%.1f,\"materials\":%.1f,\"tex_finds\":%.2f,\"tex_loads\":%.1f,"
+					  "\"sheet_loads\":%.3f,\"pic_ms\":%.3f,\"wnd_ms\":%.3f,\"text_ms\":%.3f}",
+					  lg_count.find / d, lg_count.relayout / d, lg_count.layouts / d, lg_count.visits / d,
+					  lg_count.panes / d, lg_count.quads / d, lg_count.glyphs / d, lg_count.materials / d,
+					  lg_count.tex_finds / d, lg_count.tex_loads / d, lg_count.sheet_loads / d,
+					  ticks_to_microsecs(lg_count.ticks_pic / kt->h.draws) / 1000.0,
+					  ticks_to_microsecs(lg_count.ticks_wnd / kt->h.draws) / 1000.0,
+					  ticks_to_microsecs(lg_count.ticks_text / kt->h.draws) / 1000.0);
+	}
+	if (n < size)
+		n += snprintf(buf + n, size - n, "}");
 	return n < size ? n : size - 1;
 }
 
@@ -309,6 +326,7 @@ static bool run_wii(void) {
 		if (kbdui_start(kt->h.ui, &s, kbdhost_now_ms()) != KBDUI_OK)
 			break;
 		kt->h.update_ticks = kt->h.draw_ticks = kt->h.updates = kt->h.draws = 0;   // the status's cost is this field's
+		memset(&lg_count, 0, sizeof(lg_count));
 		kbdhost_feedback(&kt->h);   // its OPEN
 		if (!v) {
 			v = view_new(1, NULL, 0, 0, TEX_LAYER_DIALOGS, 0);   // HBC's frame: the keyboard is drawn under it

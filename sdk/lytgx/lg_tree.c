@@ -247,6 +247,7 @@ int lg_material_colours(const lg_layout *l, const lg_pane *p, int mat, int16_t c
 	wf_material m;
 	int i;
 
+	++lg_count.materials;
 	if (mat < 0 || wf_lyt_material(&l->lyt, mat, &m) != WF_OK)
 		return -1;
 	for (i = 0; i < 4; ++i) {
@@ -313,6 +314,8 @@ static int material_tex_size(const lg_layout *l, int mat, float *w, float *h) {
 	uint32_t n;
 	char path[96];
 
+	++lg_count.materials;
+	++lg_count.tex_finds;
 	if (wf_lyt_material(&l->lyt, mat, &m) != WF_OK || !m.textures)
 		return -1;
 	snprintf(path, sizeof(path), "arc/timg/%s", wf_lyt_texture(&l->lyt, m.tex[0]));

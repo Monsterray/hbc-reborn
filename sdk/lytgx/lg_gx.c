@@ -17,6 +17,7 @@
 #include <string.h>
 
 #include <gccore.h>
+#include <ogc/lwp_watchdog.h>
 
 #include "lytgx.h"
 
@@ -45,6 +46,7 @@ static tex_slot *get_tex(lg_layout *l, int idx) {
 		s->state = 2;
 		if ((name = wf_lyt_texture(&l->lyt, idx))) {
 			snprintf(path, sizeof(path), "arc/timg/%s", name);
+			++lg_count.tex_finds;
 			/* Palette formats need GX_InitTlutObj; the layouts here use none. */
 			if (wf_u8_find(l->arc, path, &d, &n) == WF_OK && wf_tpl_get(d, n, 0, &s->t) == WF_OK &&
 					!((uintptr_t) s->t.data & 31) && s->t.fmt != WF_C4 && s->t.fmt != WF_C8 &&
@@ -61,6 +63,7 @@ static void load_tex(const tex_slot *s, int wrap_s, int wrap_t) {
 	GX_InitTexObj(&o, (void *) s->t.data, s->t.w, s->t.h, s->t.fmt, wrap_s, wrap_t, GX_FALSE);
 	GX_InitTexObjFilterMode(&o, GX_LINEAR, GX_LINEAR);
 	GX_LoadTexObj(&o, GX_TEXMAP0);
+	++lg_count.tex_loads;
 }
 
 /* ---- State ---- */
@@ -148,6 +151,7 @@ static void quad(const lg_pane *p, float x0, float y0, float x1, float y1, const
 	float lx[4] = { x0, x1, x0, x1 }, ly[4] = { y0, y0, y1, y1 };
 	int i;
 
+	++lg_count.quads;
 	GX_Begin(GX_QUADS, GX_VTXFMT0, 4);
 	for (i = 0; i < 4; ++i) {
 		int k = order[i];
@@ -164,6 +168,7 @@ static const tex_slot *use_material(lg_layout *l, const lg_pane *p, int mat) {
 	const tex_slot *t = NULL;
 	int16_t k0[4], k1[4];   /* the material's colours, lg_material_colours */
 
+	++lg_count.materials;
 	if (mat < 0 || wf_lyt_material(&l->lyt, mat, &m) != WF_OK || lg_material_colours(l, p, mat, k0, k1) < 0)
 		return NULL;
 	if (m.textures && (t = get_tex(l, m.tex[0])))
@@ -217,7 +222,7 @@ static void draw_pic(lg_layout *l, lg_pane *p) {
 	four(p, p->vtx, l->opaque, col);
 	rect_of(p, &x0, &y0, &x1, &y1);
 	/* The material's texture SRT for the first map: rotated about the middle of the texture. */
-	if (mat >= 0 && wf_lyt_material(&l->lyt, mat, &m) == WF_OK && m.textures && m.srt_n && m.srt[0][2] != 0) {
+	if (mat >= 0 && ++lg_count.materials && wf_lyt_material(&l->lyt, mat, &m) == WF_OK && m.textures && m.srt_n && m.srt[0][2] != 0) {
 		float rad = m.srt[0][2] * 3.14159265f / 180.0f, c = cosf(rad), s = sinf(rad);
 
 		for (i = 0; i < 4; ++i) {
@@ -314,6 +319,7 @@ static const uint8_t *font_sheet(lg_font *f, int idx) {
 	if (!f->s[pick].data && !(f->s[pick].data = memalign(32, (f->f.sheet_size + 31) & ~31u)))
 		return NULL;
 	f->s[pick].idx = -1;
+	++lg_count.sheet_loads;
 	if (wf_font_sheet(&f->f, idx, &src, f->s[pick].data, f->f.sheet_size) < 0)
 		return NULL;
 	if (src != f->s[pick].data)
@@ -428,6 +434,7 @@ static void draw_text(lg_layout *l, lg_pane *p, lg_font *f) {
 					              GX_CLAMP, GX_FALSE);
 					GX_InitTexObjFilterMode(&o, GX_LINEAR, GX_LINEAR);
 					GX_LoadTexObj(&o, GX_TEXMAP0);
+					++lg_count.tex_loads;
 					cur = sheet;
 				}
 				{
@@ -437,6 +444,7 @@ static void draw_text(lg_layout *l, lg_pane *p, lg_font *f) {
 
 					uv[0] = s0; uv[1] = t0; uv[2] = s1; uv[3] = t0;
 					uv[4] = s0; uv[5] = t1; uv[6] = s1; uv[7] = t1;
+					++lg_count.glyphs;
 					quad(p, gx0, gy0, gx0 + gw.glyph_w * sx, gy0 + f->f.cell_h * sy, col, uv);
 				}
 			}
@@ -558,18 +566,26 @@ static int clip_scissor(const lg_box *c, u32 *s) {
 static void draw_one(void *ctx, lg_layout *l, lg_pane *p, const lg_box *clip) {
 	lg_font *font = ctx;
 	u32 s[4];
+	u64 t0;
 
+	++lg_count.visits;
 	if (p->p.kind != WF_PIC && p->p.kind != WF_WND && (p->p.kind != WF_TXT || !font))
 		return;
 	if (!clip_scissor(clip, s))
 		return;
 	set_scissor(s);
-	if (p->p.kind == WF_PIC)
+	++lg_count.panes;
+	t0 = gettime();
+	if (p->p.kind == WF_PIC) {
 		draw_pic(l, p);
-	else if (p->p.kind == WF_WND)
+		lg_count.ticks_pic += gettime() - t0;
+	} else if (p->p.kind == WF_WND) {
 		draw_wnd(l, p);
-	else
+		lg_count.ticks_wnd += gettime() - t0;
+	} else {
 		draw_text(l, p, font);
+		lg_count.ticks_text += gettime() - t0;
+	}
 }
 
 /* The panes in lg_visit's order (lg_tree.c): file order without the panes
@@ -577,6 +593,7 @@ static void draw_one(void *ctx, lg_layout *l, lg_pane *p, const lg_box *clip) {
 void lg_draw(lg_layout *l, lg_font *font) {
 	u32 s[4];
 
+	++lg_count.layouts;
 	memset(scissor, 0xFF, sizeof(scissor));   // whatever the caller set: the first pane sets its own
 	lg_visit(l, draw_one, font);
 	view_scissor(s);
