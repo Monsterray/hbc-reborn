@@ -2,13 +2,14 @@
 builders and their limits (no step over 65535 ms), the step engine, the
 timer's tick() period by period against the step engine (a steady off or
 full stops it; a flash over an effect is extended, never cut short, hands
-back to the held level and lets the effect run on beneath it), and the
-SYSCONF patcher.
+back to the held level and lets the effect run on beneath it), the
+SYSCONF patcher, and that slotled.c uses no register behind AHBPROT.
 
 Times are what slotled's timer counts on the Wii (4 ms periods), so a
 level here is the level the light shows at that moment there."""
 
 import pathlib
+import re
 import struct
 import subprocess
 import sys
@@ -79,6 +80,15 @@ class SlotledTest(unittest.TestCase):
     def at(self, kind, repeat, start, times):
         out = self.run_host("at", *kind, "--", repeat, start, *times)
         return [tuple(map(int, l.split())) for l in out if not l.startswith("chars")]
+
+    # ---- No AHBPROT --------------------------------------------------------
+
+    def test_needs_no_ahbprot(self):
+        # README, "What needs AHBPROT": nothing. slotled.c's code names no
+        # Hollywood register behind AHBPROT (0x0d8xxxxx, or 0xcd8xxxxx uncached).
+        src = (root / "sdk/slotled/slotled.c").read_text()
+        code = re.sub(r"/\*.*?\*/|//[^\n]*", "", src, flags=re.S)
+        self.assertEqual(re.findall(r"0x[0c]d8[0-9a-f]{5}", code, re.I), [])
 
     # ---- Brightness -------------------------------------------------------
 

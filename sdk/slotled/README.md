@@ -14,10 +14,11 @@ slotled drives the Wii's blue disc-slot light every way the Wii allows:
 It needs only libogc. zlib licence (not GPL): use it in anything,
 including closed apps. Only `slotled_save_level` writes anything (one
 byte of SYSCONF, [below](#what-it-changes-on-the-wii)). In HBC since 1.14.28.
-Version 1.1.1 (`SLOTLED_VERSION`): 1.0.0 came with HBC 1.14.28; in HBC
+Version 1.1.2 (`SLOTLED_VERSION`): 1.0.0 came with HBC 1.14.28; in HBC
 1.16.5, 1.0.1 keeps a save past `WPAD_Shutdown`, 1.1.0 moves the timer's
-decisions into a pure `tick()`, and 1.1.1 brought this README and
-`examples/minimal`.
+decisions into a pure `tick()`, 1.1.1 brought this README and
+`examples/minimal`, and 1.1.2 uses only the GPIO bank that needs no
+AHBPROT.
 
 ## Quick start
 
@@ -49,6 +50,18 @@ slotled_shutdown();                    // before exit: the light as it was found
 [`examples/minimal`](examples/minimal/main.c) is that as a whole app with
 a text console (`make -C sdk/slotled/examples/minimal`; it links the
 library with the lines above, plus libwiiuse for the Wii Remote).
+
+### What needs AHBPROT
+
+Nothing: no `<ahb_access/>` in `meta.xml` is needed. The direct way is the
+main one, not an extra for apps with AHBPROT, and slotled touches no
+`0x0d8xxxxx` register.
+
+| Feature | With AHBPROT | Without |
+| --- | --- | --- |
+| Directly (`slotled_init`, effects, flashes) | Works | Works (dev Wii, 2026-11-05, [RESEARCH.md](RESEARCH.md) item 1) |
+| IOS level, saved level read | Works | Works (the same run) |
+| IOS patterns, `slotled_save_level` | Work | Not yet run without AHBPROT; neither uses a register |
 
 ## Reference
 
@@ -189,10 +202,13 @@ network.
 
 The slot light is Hollywood GPIO 5, active high, and IOS gives the PowerPC
 that pin (HW_GPIO_OWNER), so the PowerPC's GPIO bank, HW_GPIOB_OUT,
-switches it. The bank answers at 0x0d0000c0, and at 0x0d8000c0 too when
-AHBPROT is open; `slotled_init` takes the first whose direction register
-has the pin as an output. Both work with and without AHBPROT on the dev
-Wii ([RESEARCH.md](RESEARCH.md), item 1).
+switches it. slotled uses the bank at 0x0d0000c0, which the PowerPC
+reaches whether AHBPROT is open or not; `slotled_init` checks that its
+direction register has the pin as an output. The same bank also answers at
+0x0d8000c0 (Priiloader and wiipax's stub use that address): on the dev Wii
+both addresses read the same values with and without AHBPROT
+([RESEARCH.md](RESEARCH.md), item 1), so the fallback to it that slotled
+had up to 1.1.1 could never find a pin the first address had not.
 
 ### Brightness from a timer
 

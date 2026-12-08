@@ -2,10 +2,12 @@
  *
  * The pin. The slot light is Hollywood GPIO 5, active high, and IOS gives
  * the PowerPC that pin (HW_GPIO_OWNER), so the PowerPC's GPIO bank,
- * HW_GPIOB_OUT, switches it. That bank answers at 0x0d0000c0 from the
- * PowerPC, and at 0x0d8000c0 too when AHBPROT is open (Priiloader and
- * wiipax's stub use that one). slotled_init() takes the first whose
- * direction register has the pin set as an output.
+ * HW_GPIOB_OUT, switches it. slotled uses the bank at 0x0d0000c0, which the
+ * PowerPC reaches with AHBPROT closed too: slotled needs no AHBPROT and
+ * touches no 0x0d8xxxxx register. (0x0d8000c0 is the same bank, read the
+ * same on the dev Wii with AHBPROT open and closed, RESEARCH.md item 1;
+ * Priiloader and wiipax's stub use that address.) slotled_init() checks
+ * that the direction register has the pin set as an output.
  *
  * Brightness. One periodic alarm fires at the start of each 4 ms period:
  * it works out the level the effect shows now, turns the light on and arms
@@ -446,18 +448,13 @@ static void start_ticking(void)
 
 int slotled_init(void)
 {
-	static volatile u32 *const bases[] = { (volatile u32 *)0xCD0000C0, (volatile u32 *)0xCD8000C0 };
-	unsigned i;
+	volatile u32 *const bank = (volatile u32 *)0xCD0000C0;
 
 	if (gpio)
 		return SLOTLED_OK;
-	for (i = 0; i < sizeof bases / sizeof bases[0]; i++)
-		if (bases[i][1] & PIN) {
-			gpio = bases[i];
-			break;
-		}
-	if (!gpio)
+	if (!(bank[1] & PIN))
 		return SLOTLED_E_NO_PIN;
+	gpio = bank;
 	if (!alarms_made) {
 		if (SYS_CreateAlarm(&period_alarm) < 0)
 			return gpio = NULL, SLOTLED_E_NO_PIN;

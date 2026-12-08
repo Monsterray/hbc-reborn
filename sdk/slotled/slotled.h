@@ -7,6 +7,11 @@
  * README.md has a quick start and the reference; examples/minimal is a
  * whole app.
  *
+ * No AHBPROT needed: the direct way is the main one, not an extra for apps
+ * with <ahb_access/>. It switches the pin through the GPIO bank the PowerPC
+ * always reaches (0x0d0000c0), and it, the IOS level and the saved level
+ * worked on the dev Wii with AHBPROT closed (README: What needs AHBPROT).
+ *
  * Read it top-down: the direct calls in an app's order (init, an effect,
  * a flash over it, what is shown, shutdown), then IOS, the saved setting,
  * and the plain-C parts that also build on a PC (-DSLOTLED_NO_OGC).
@@ -22,7 +27,7 @@
 extern "C" {
 #endif
 
-#define SLOTLED_VERSION "1.1.1"
+#define SLOTLED_VERSION "1.1.2"
 
 #define SLOTLED_MAX 255             /* full brightness */
 #define SLOTLED_PERIOD_US 4000      /* one modulation period: 250 Hz */
