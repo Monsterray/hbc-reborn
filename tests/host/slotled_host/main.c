@@ -5,6 +5,10 @@
  *   slotled_host at KIND ARGS... -- REPEAT START MS...
  *                                            one "level done" line a time
  *   slotled_host sysconf FILE SET            the old value; FILE rewritten
+ *   slotled_host tick LEVEL KIND ARGS... -- REPEAT [N | flash LEVEL MS]...
+ *                                            the timer from a held LEVEL, the
+ *                                            effect started, then N periods
+ *                                            ("shown stop" a line) or a flash
  *
  * KIND: blink LEVEL ON OFF | pulse LO HI PERIOD | heart LEVEL PERIOD |
  *       morse TEXT LEVEL UNIT | raw LEVEL,FADE,MS...
@@ -14,7 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "slotled.h"
+#include "../../../sdk/slotled/slotled.c"   /* its static timer parts too */
 
 static slotled_step steps[SLOTLED_MAX_STEPS];
 
@@ -97,6 +101,33 @@ int main(int argc, char **argv)
 		for (i = used + 3; i < argc; i++) {
 			int done, l = slotled_effect_level(&e, strtoull(argv[i], NULL, 10), start, &done);
 			printf("%d %d\n", l, done);
+		}
+		return 0;
+	}
+	if (argc >= 4 && !strcmp(argv[1], "tick")) {
+		player p = { .held = atoi(argv[2]), .ended = 1 };
+
+		p.under = p.shown = p.held;
+		n = build(argc - 3, argv + 3, &used);
+		used += 3;
+		if (n < 0 || used + 2 > argc || strcmp(argv[used], "--")) {
+			printf("error %d\n", n);
+			return 1;
+		}
+		start(&p, steps, (uint32_t)n, ms(argv[used + 1]));
+		for (i = used + 2; i < argc; i++) {
+			int k;
+
+			if (!strcmp(argv[i], "flash") && i + 2 < argc) {
+				flash(&p, atoi(argv[i + 1]), ms(argv[i + 2]));
+				i += 2;
+				continue;
+			}
+			for (k = atoi(argv[i]); k > 0; k--) {
+				int stop = tick(&p);
+
+				printf("%d %d\n", p.shown, stop);
+			}
 		}
 		return 0;
 	}

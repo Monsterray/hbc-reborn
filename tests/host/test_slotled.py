@@ -53,8 +53,7 @@ class SlotledTest(unittest.TestCase):
         cls.exe = cls.dir / "slotled_host"
         subprocess.run([CC, "-std=c99", "-O2", "-Wall", "-Wextra", "-Werror",
                         "-D_CRT_SECURE_NO_WARNINGS", "-DSLOTLED_NO_OGC",
-                        "-I", str(root / "sdk/slotled"), str(root / "tests/host/slotled_host/main.c"),
-                        str(root / "sdk/slotled/slotled.c"), "-o", str(cls.exe)], check=True)
+                        str(root / "tests/host/slotled_host/main.c"), "-o", str(cls.exe)], check=True)
 
     @classmethod
     def tearDownClass(cls):
@@ -158,6 +157,60 @@ class SlotledTest(unittest.TestCase):
     def test_zero_length_steps(self):
         self.assertEqual(self.at(("raw", "10,0,0", "20,0,0"), 1, 5, [0, 1]), [(20, 1), (20, 1)])
         self.assertEqual(self.at(("raw", "10,0,0", "20,1,10"), 1, 5, [0, 5]), [(10, 0), (15, 0)])
+
+    # ---- The timer, period by period --------------------------------------
+
+    def tick(self, held, kind, repeat, *script):
+        """(level shown, timer stops) for each 4 ms period."""
+        out = self.run_host("tick", held, *kind, "--", repeat, *script)
+        return [tuple(map(int, l.split())) for l in out if not l.startswith("chars")]
+
+    def test_the_timer_gives_the_step_engines_levels(self):
+        # Period k shows slotled_effect_level at 4k ms, from the level held
+        # before the effect started.
+        for kind, repeat, start in ((("pulse", 0, 200, 1000), 0, 100),
+                                    (("pulse", 30, 250, 998), 2, 0),
+                                    (("heart", 255, 700), 3, 40),
+                                    (("morse", "sos", 200, 9), 1, 255),
+                                    (("blink", 255, 3, 2), 0, 0),
+                                    (("raw", "10,0,0", "90,1,10", "0,0,0", "200,1,7", "5,0,1"), 4, 77)):
+            with self.subTest(kind=kind):
+                periods = 700
+                want = [l for l, _ in self.at(kind, repeat, start, [4 * k for k in range(periods)])]
+                got = [l for l, _ in self.tick(start, kind, repeat, periods)]
+                self.assertEqual(got, want)
+
+    def test_a_steady_off_or_full_stops_the_timer(self):
+        # A steady 0 or 255 costs nothing: the timer stops once it holds.
+        self.assertEqual(self.tick(0, ("raw", "255,0,4"), 1, 3), [(255, 0), (255, 1), (255, 1)])
+        self.assertEqual(self.tick(255, ("raw", "0,0,4"), 1, 2), [(0, 0), (0, 1)])
+        self.assertEqual(self.tick(0, ("raw", "128,0,4"), 1, 3), [(128, 0)] * 3)
+        # A finite blink ends on its last level and stops there.
+        self.assertEqual(self.tick(0, ("blink", 255, 4, 4), 2, 5),
+                         [(255, 0), (0, 0), (255, 0), (0, 0), (0, 1)])
+
+    def test_a_flash_over_a_held_level_hands_back_to_it(self):
+        # The 1.15.13 bug: a full flash over 24 stopped the timer with the
+        # pin on. 40 ms is 10 periods of 255, then 24 again, still ticking.
+        got = self.tick(0, ("raw", "24,0,4"), 1, 2, "flash", 255, 40, 12)
+        self.assertEqual(got[:2], [(24, 0), (24, 0)])
+        self.assertEqual(got[2:12], [(255, 0)] * 10)
+        self.assertEqual(got[12:], [(24, 0), (24, 0)])
+
+    def test_a_flash_over_off_ends_and_stops(self):
+        got = self.tick(0, ("raw", "0,0,4"), 1, 2, "flash", 200, 9, 4)
+        # 9 ms is three periods (rounded up), then off and stopped.
+        self.assertEqual(got[2:], [(200, 0)] * 3 + [(0, 1)])
+
+    def test_a_flash_is_extended_never_cut_short(self):
+        got = self.tick(0, ("raw", "0,0,4"), 1, 2, "flash", 255, 40, 5, "flash", 255, 8, 6)
+        self.assertEqual(got[2:], [(255, 0)] * 10 + [(0, 1)])
+
+    def test_the_effect_runs_on_beneath_a_flash(self):
+        # A 100 ms on, 100 ms off blink: 25 periods each. A 20 ms flash of 0
+        # hides the first 5; the blink's time keeps going under it.
+        got = self.tick(0, ("blink", 255, 100, 100), 0, "flash", 0, 20, 30)
+        self.assertEqual(got, [(0, 0)] * 5 + [(255, 0)] * 20 + [(0, 0)] * 5)
 
     # ---- SYSCONF ----------------------------------------------------------
 

@@ -48,7 +48,7 @@
 extern "C" {
 #endif
 
-#define SLOTLED_VERSION "1.0.1"
+#define SLOTLED_VERSION "1.1.0"
 
 #define SLOTLED_MAX 255             /* full brightness */
 #define SLOTLED_PERIOD_US 4000      /* one modulation period: 250 Hz */

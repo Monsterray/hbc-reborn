@@ -281,6 +281,100 @@ int slotled_sysconf_illum(uint8_t *sc, size_t size, int set)
 	return SLOTLED_E_FORMAT;
 }
 
+/* ---- The timer's decisions, period by period ---------------------------
+ *
+ * Plain C, so tests/host/test_slotled.py runs them on a PC (slotled_host
+ * includes this file). They give the levels slotled_effect_level gives
+ * every 4 ms, but go forward from where they were: each period costs the
+ * steps it passes, not a walk of all of them, and only 32-bit arithmetic. */
+
+#define PERIOD_MS (SLOTLED_PERIOD_US / 1000)
+
+typedef struct {
+	slotled_effect e;
+	uint32_t total;             /* e's steps' ms, summed once by start() */
+	uint32_t i, in, cycle;      /* now: `in` ms into step i, in cycle `cycle` */
+	int prev;                   /* the level step i fades from */
+	int held;                   /* the level once ended */
+	int under;                  /* the effect's level, beneath a flash */
+	int flash_level;
+	volatile uint32_t flash_left;   /* periods of flash still to show */
+	volatile int ended;         /* over: the light holds `held` */
+	volatile int shown;         /* the level this period */
+} player;
+
+/* An effect, from the level beneath any flash now. */
+static void start(player *p, const slotled_step *steps, uint32_t n, uint32_t repeat)
+{
+	uint32_t i;
+
+	p->e.steps = steps;
+	p->e.count = n;
+	p->e.repeat = repeat;
+	for (p->total = 0, i = 0; i < n; i++)
+		p->total += steps[i].ms;
+	p->i = p->in = p->cycle = 0;
+	p->prev = p->under;
+	p->ended = 0;
+}
+
+/* `level` over the effect for `ms`; a shorter flash does not cut a longer
+ * one short. */
+static void flash(player *p, int level, uint32_t ms)
+{
+	uint32_t n = ms / PERIOD_MS + (ms % PERIOD_MS != 0);
+
+	p->flash_level = level;
+	if (n > p->flash_left)
+		p->flash_left = n;
+}
+
+/* The effect's level now, then a period on. */
+static int effect_now(player *p)
+{
+	const slotled_step *s;
+	int level;
+
+	if (!p->e.count || !p->total) {
+		p->ended = 1;
+		return p->held = p->e.count ? p->e.steps[p->e.count - 1].level : p->prev;
+	}
+	while (p->in >= p->e.steps[p->i].ms) {
+		p->in -= p->e.steps[p->i].ms;
+		p->prev = p->e.steps[p->i].level;
+		if (++p->i == p->e.count) {
+			p->i = 0;
+			if (p->e.repeat && ++p->cycle >= p->e.repeat) {
+				p->ended = 1;
+				return p->held = p->prev;
+			}
+		}
+	}
+	s = &p->e.steps[p->i];
+	level = s->fade ? p->prev + ((int)s->level - p->prev) * (int)p->in / (int)s->ms : s->level;
+	p->in += PERIOD_MS;
+	return level;
+}
+
+/* One period: sets p->shown. Returns 1 when the timer may stop after it:
+ * the effect is over on a steady off or full, and no flash is left (a
+ * flash's last period may be off or full while the level beneath is not). */
+static int tick(player *p)
+{
+	int level = p->ended ? p->held : effect_now(p), flashing = 0;
+	uint32_t us;
+
+	p->under = level;
+	if (p->flash_left) {
+		p->flash_left--;
+		level = p->flash_level;
+		flashing = 1;
+	}
+	p->shown = level;
+	us = slotled_duty_us(level);
+	return p->ended && !flashing && (us == 0 || us == SLOTLED_PERIOD_US);
+}
+
 #ifndef SLOTLED_NO_OGC
 
 /* ---- Directly --------------------------------------------------------- */
@@ -291,13 +385,7 @@ static syswd_t period_alarm, off_alarm;
 static int alarms_made, ticking;
 
 static slotled_step own[SLOTLED_MAX_STEPS];
-static slotled_effect cur;          /* what plays */
-static volatile u32 periods;        /* periods since it started */
-static volatile int shown, ended;  /* read outside the timer: busy, get, wait */
-static int start_level;
-static int under;                   /* the effect's level, beneath a flash */
-static int flash_level;
-static volatile u32 flash_left;     /* periods of flash still to show */
+static player pl;                   /* what plays */
 
 static void pin(int on)
 {
@@ -326,26 +414,11 @@ static void stop_ticking(void)
 /* At the start of each period, with interrupts off. */
 static void period_start(syswd_t alarm, void *arg)
 {
-	int level, done = 0, flashing = 0;
-	u32 us;
+	int stop = tick(&pl);
+	u32 us = slotled_duty_us(pl.shown);
 
 	(void)alarm;
 	(void)arg;
-	level = slotled_effect_level(&cur, (u64)periods * (SLOTLED_PERIOD_US / 1000), start_level, &done);
-	periods++;
-	if (done && !ended) {
-		ended = 1;
-		cur.count = 0;          /* held from here on */
-		start_level = level;
-	}
-	under = level;
-	if (flash_left) {
-		flash_left--;
-		level = flash_level;
-		flashing = 1;
-	}
-	shown = level;
-	us = slotled_duty_us(level);
 	pin(us != 0);
 	if (us && us < SLOTLED_PERIOD_US) {
 		struct timespec t = { 0, (long)us * 1000 };
@@ -355,9 +428,7 @@ static void period_start(syswd_t alarm, void *arg)
 		 * edge pending: it must not cut a full level. */
 		SYS_CancelAlarm(off_alarm);
 	}
-	/* Stop only on the held level itself: a flash's last period may be
-	 * 0 or full while the level beneath it is not. */
-	if (ended && !flashing && (us == 0 || us == SLOTLED_PERIOD_US)) {
+	if (stop) {
 		SYS_CancelAlarm(period_alarm);
 		ticking = 0;
 	}
@@ -398,12 +469,8 @@ int slotled_init(void)
 		alarms_made = 1;
 	}
 	was_on = (gpio[0] & PIN) != 0;
-	shown = was_on ? SLOTLED_MAX : 0;
-	start_level = shown;
-	under = shown;
-	cur.count = 0;
-	ended = 1;
-	flash_left = 0;
+	pl = (player){ .held = was_on ? SLOTLED_MAX : 0, .ended = 1 };
+	pl.under = pl.shown = pl.held;
 	return SLOTLED_OK;
 }
 
@@ -434,39 +501,15 @@ static int run(const slotled_step *steps, u32 n, u32 repeat)
 	if (!gpio)
 		return SLOTLED_E_NOT_INIT;
 	_CPU_ISR_Disable(isr);
-	cur.steps = steps;
-	cur.count = n;
-	cur.repeat = repeat;
-	periods = 0;
-	start_level = under;
-	ended = 0;
+	start(&pl, steps, n, repeat);
 	start_ticking();
 	_CPU_ISR_Restore(isr);
 	return SLOTLED_OK;
 }
 
-int slotled_set(int level)
-{
-	if (bad_level(level))
-		return SLOTLED_E_ARG;
-	if (!gpio)
-		return SLOTLED_E_NOT_INIT;
-	{
-		u32 isr;
-
-		_CPU_ISR_Disable(isr);
-		stop_ticking();
-		own[0].level = (u8)level;
-		own[0].fade = 0;
-		own[0].ms = SLOTLED_PERIOD_US / 1000;
-		_CPU_ISR_Restore(isr);
-	}
-	return run(own, 1, 1);
-}
-
 int slotled_get(void)
 {
-	return shown;
+	return pl.shown;
 }
 
 /* The builders fill next[]; only a good build replaces own[], so a bad
@@ -489,6 +532,12 @@ static int take(int n, u32 repeat)
 #define BUILD(call, repeat) do { \
 	if (!gpio) return SLOTLED_E_NOT_INIT; \
 	return take(call, repeat); } while (0)
+
+int slotled_set(int level)
+{
+	/* One period at the level, once: then it holds. */
+	BUILD(slotled_build_blink(next, SLOTLED_MAX_STEPS, level, PERIOD_MS, 0), 1);
+}
 
 int slotled_blink(int level, uint32_t on_ms, uint32_t off_ms, uint32_t count)
 {
@@ -517,32 +566,24 @@ int slotled_morse(const char *text, int level, uint32_t unit_ms, uint32_t count)
 
 int slotled_play(const slotled_effect *e)
 {
-	u32 i;
-
 	if (!e || (e->count && !e->steps))
 		return SLOTLED_E_ARG;
-	/* The timer walks the steps every period, with interrupts off. */
+	/* run() sums the steps with interrupts off, in 32 bits. */
 	if (e->count > SLOTLED_MAX_PLAY)
 		return SLOTLED_E_TOO_LONG;
-	for (i = 0; i < e->count; i++)
-		if (e->steps[i].fade > 1)
-			return SLOTLED_E_ARG;
 	return run(e->steps, e->count, e->repeat);
 }
 
 int slotled_flash(int level, uint32_t ms)
 {
-	u32 isr, n;
+	u32 isr;
 
 	if (bad_level(level))
 		return SLOTLED_E_ARG;
 	if (!gpio)
 		return SLOTLED_E_NOT_INIT;
-	n = (u32)(((u64)ms * 1000 + SLOTLED_PERIOD_US - 1) / SLOTLED_PERIOD_US);
 	_CPU_ISR_Disable(isr);
-	flash_level = level;
-	if (n > flash_left)
-		flash_left = n;
+	flash(&pl, level, ms);
 	start_ticking();
 	_CPU_ISR_Restore(isr);
 	return SLOTLED_OK;
@@ -550,7 +591,7 @@ int slotled_flash(int level, uint32_t ms)
 
 int slotled_busy(void)
 {
-	return gpio && (!ended || flash_left);
+	return gpio && (!pl.ended || pl.flash_left);
 }
 
 void slotled_wait(void)
