@@ -187,8 +187,10 @@ starts afresh for each attempt of each call.
 - Each stack is `USBGUARD_STACK_SIZE` (32 KB) from `memalign`, allocated at
   first use and kept. The worker's priority is `opts->priority` (64 by
   default).
-- Make the guarded calls from one thread at a time. The free and pull
-  records and `usbguard_default_ui` keep plain globals.
+- Make the guarded calls from one thread at a time. A call from a second
+  thread can take a worker's slot between the worker finishing and its own
+  caller reading the result, and the free and pull records and
+  `usbguard_default_ui` keep plain globals.
 
 ## What it changes on the Wii
 

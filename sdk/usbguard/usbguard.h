@@ -78,9 +78,11 @@
  * with no free worker returns USBGUARD_STUCK without running. A call made
  * while another is blocked starts in phase STUCK.
  *
- * Threads: make the guarded calls from one thread at a time. The worker slots
- * are protected, but the free and pull records (usbguard_free, usbguard_pulled,
- * usbguard_freed_ports) and usbguard_default_ui keep plain globals.
+ * Threads: make the guarded calls from one thread at a time. A call from a
+ * second thread can take a worker's slot between the worker finishing and
+ * its own caller reading the result, and the free and pull records
+ * (usbguard_free, usbguard_pulled, usbguard_freed_ports) and
+ * usbguard_default_ui keep plain globals.
  *
  * The decision logic builds on a PC with -DUSBGUARD_NO_OGC, as the other SDKs'
  * *_NO_OGC switches: threads and time come from the host, the EHCI registers

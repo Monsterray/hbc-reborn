@@ -365,7 +365,9 @@ bool usbguard_pulled(void)
 /* ---- The workers ------------------------------------------------------- */
 
 /* A slot is free to reuse in SLOT_IDLE, or in SLOT_DONE when its caller gave
- * up and the worker has since come back (it still has to be joined).
+ * up and the worker has since come back (it still has to be joined). With
+ * one calling thread every DONE slot start_worker sees is such a one; a
+ * second thread could take one whose caller has not read it yet.
  * SLOT_JOINING is a finished call whose caller is joining the thread: its
  * stack is not free until the join is done. */
 enum { SLOT_IDLE, SLOT_RUNNING, SLOT_DONE, SLOT_JOINING };
