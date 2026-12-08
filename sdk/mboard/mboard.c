@@ -63,6 +63,16 @@ static void put_le32(uint8_t *p, uint32_t v) {
 	put_le16(p + 2, v >> 16);
 }
 
+/* A Mii's creation ID (8 bytes, RFLCharData 0x18) is never all zero: an
+ * empty database slot, or no Mii, which the Wii Menu drops. */
+static int creation_id(const uint8_t *id) {
+	int i;
+
+	for (i = 0; i < 8 && !id[i]; ++i)
+		;
+	return i < 8;
+}
+
 /* zlib's CRC-32, bitwise: it runs over 0x140 bytes once per write. */
 static uint32_t crc32(const uint8_t *p, uint32_t n) {
 	uint32_t c = 0xffffffff;
@@ -789,7 +799,7 @@ int mboard_play_vff(const mboard_io *cdb, const mboard_session *s, uint64_t now,
 	int res;
 
 	if (s->end < s->start)
-		return MBOARD_E_FORMAT;
+		return MBOARD_E_ARG;
 	if (vff_open(&v, cdb, CDB_SIZE)) {
 		vff_close(&v);
 		return v.err;
@@ -1215,14 +1225,9 @@ static int check_msg(const mboard_msg *m, parts *p, uint16_t *title, uint16_t *b
 	p->body_len = mboard_utf16(body, MBOARD_BODY_MAX, m->body);
 	if (!p->title_len || !p->body_len)
 		return MBOARD_E_ARG;
-	/* A Mii with no creation ID is no Mii: the Wii Menu would drop it. */
-	if (m->face) {
-		for (i = 0x18; i < 0x20 && !m->face[i]; ++i)
-			;
-		if (i == 0x20)
-			return MBOARD_E_ARG;
-		p->face = m->face;
-	}
+	if (m->face && !creation_id(m->face + 0x18))
+		return MBOARD_E_ARG;
+	p->face = m->face;
 	p->reply = m->reply != 0;
 	if (m->delay_hours < 0 || m->delay_hours > MBOARD_DELAY_MAX)
 		return MBOARD_E_ARG;
@@ -1488,7 +1493,8 @@ int mboard_book_add(uint8_t *fl, uint64_t number, const uint16_t *nick, int nick
 
 	if (!fl_ok(fl))
 		return MBOARD_E_FORMAT;
-	if (!number || number > 9999999999999999ull || !nick_ok(nick, nick_len))
+	if (!number || number > 9999999999999999ull || !nick_ok(nick, nick_len) ||
+			(mii_id && !creation_id(mii_id)))
 		return MBOARD_E_ARG;
 	for (slot = 0; slot < MBOARD_FRIENDS; ++slot)
 		if (get64(fl + 0x40 + 8 * slot) == number)
@@ -1521,7 +1527,7 @@ int mboard_book_set(uint8_t *fl, int slot, const uint16_t *nick, int nick_len,
 	if (!fl_ok(fl))
 		return MBOARD_E_FORMAT;
 	if (slot < 0 || slot >= MBOARD_FRIENDS || !get64(fl + 0x40 + 8 * slot) ||
-			(nick && !nick_ok(nick, nick_len)))
+			(nick && !nick_ok(nick, nick_len)) || (mii_id && !creation_id(mii_id)))
 		return MBOARD_E_ARG;
 	/* NWC24UpdateFriendInfo() changes only these two. */
 	e = fl + FL_HEAD + FL_ENTRY * slot;
@@ -1847,7 +1853,6 @@ int mboard_mii(int slot, uint8_t face[MBOARD_FACE_SIZE]) {
 	 * neighbour's writes to a shared line would be dropped. */
 	static u8 head[32] ATTRIBUTE_ALIGN(32), mii[(MBOARD_FACE_SIZE + 31) & ~31] ATTRIBUTE_ALIGN(32);
 	s32 fd, got;
-	int i;
 
 	if (slot < 0 || slot >= 100 || !face)
 		return MBOARD_E_ARG;
@@ -1861,10 +1866,7 @@ int mboard_mii(int slot, uint8_t face[MBOARD_FACE_SIZE]) {
 	IOS_Close(fd);
 	if (!got)
 		return MBOARD_E_FORMAT;
-	/* An empty slot has no creation ID. */
-	for (i = 0x18; i < 0x20 && !mii[i]; ++i)
-		;
-	if (i == 0x20)
+	if (!creation_id(mii + 0x18))
 		return MBOARD_E_NO_MII;
 	memcpy(face, mii, MBOARD_FACE_SIZE);
 	return MBOARD_OK;

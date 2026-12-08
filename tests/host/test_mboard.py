@@ -363,6 +363,15 @@ class MboardTest(unittest.TestCase):
         self.assertEqual(codes[13], E_FULL)
         self.assertEqual(codes[14], 2)
 
+    def test_play_end_before_start_is_a_bad_argument(self):
+        """A session that ends before it starts is the caller's mistake:
+        E_ARG (before 1.0.0, E_FORMAT, which says the file is bad)."""
+        img = self.dir / "cdb_arg.vff"
+        img.write_bytes(test_cdblog.empty_vff())
+        self.assertEqual(self.host("play", img, "Wii64", "HBWII6", "2026-10-01T10:00:00",
+                                   "2026-10-01T09:00:00", "2026-10-01T10:00:01"), E_ARG)
+        self.assertEqual(img.read_bytes(), test_cdblog.empty_vff())
+
     def test_play_damaged_list_offset(self):
         """A day's message whose list offset (0x52c) points outside the file
         is refused with E_FORMAT and nothing is written. 0xFFFFFBF8 + 0x400
@@ -763,6 +772,9 @@ class MboardTest(unittest.TestCase):
                           (("add", 10 ** 16, "Big".encode().hex()), E_ARG),
                           (("add", 4444, "Twelve chars".encode().hex()), E_ARG),
                           (("set", 5, "Nobody".encode().hex()), E_ARG),
+                          # A Mii with no creation ID is no Mii (as for a post's face).
+                          (("add", 4444, "NoMii".encode().hex(), "00" * 8), E_ARG),
+                          (("set", 0, "-", "00" * 8), E_ARG),
                           (("remove", 99), E_ARG)]:
             with self.subTest(args):
                 self.assertEqual(self.fl(f, *args)[0], err)

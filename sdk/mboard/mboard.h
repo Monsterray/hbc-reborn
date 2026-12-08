@@ -148,7 +148,8 @@ int mboard_friends(mboard_friend *out, int max);
 /* Adds a Wii as the Wii Menu does: pending until both Wiis have registered
  * each other (KD sends the registration). nick: UTF-8, 1-11 UTF-16 units;
  * mii: a Mii (MBOARD_FACE_SIZE bytes) to show for it, or NULL. Returns the
- * slot, MBOARD_E_FULL, or MBOARD_E_ARG (a number already there, or bad). */
+ * slot, MBOARD_E_FULL, or MBOARD_E_ARG (a number already there, or bad, or
+ * a Mii with no creation ID). */
 int mboard_friend_add(uint64_t wii_number, const char *nick_utf8, const uint8_t *mii);
 /* A contact's nickname and Mii (either NULL: keep it). The address cannot
  * change: remove the contact and add it again. Returns the slot. */
