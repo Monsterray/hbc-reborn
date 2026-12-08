@@ -105,7 +105,7 @@ static int shown(const kbdui *ui) {
  * another way (+, a new board) settles lit. The tab lit before goes off
  * (toggle-OFF, then rest). fresh: the board appears, every tab from rest. */
 static void rest_tabs(kbdui *ui, lg_layout *l, int fresh) {
-	char nm[KU_NAME];
+	char nm[KBDUI_NAME];
 	int i;
 
 	for (i = 0; i < KBD_MODES; ++i) {

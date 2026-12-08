@@ -7,11 +7,8 @@
 #ifndef KU_INT_H
 #define KU_INT_H
 
-#include "kbdui.h"
+#include "kbdui_debug.h"
 #include "ku_place.h"
-
-/* A pane name with room for ours: NW4R stores 16 bytes (wf_pane.name). */
-#define KU_NAME 28
 
 /* The entries of an array. */
 #define KU_COUNT(a) ((int) (sizeof(a) / sizeof((a)[0])))
@@ -157,7 +154,7 @@ typedef struct {
 	lg_layout *l;
 	uint32_t t0;            /* the clock when it started */
 	int frames;
-	char only[KU_NAME];     /* the one pane it plays on, "" for the whole layout */
+	char only[KBDUI_NAME];     /* the one pane it plays on, "" for the whole layout */
 	int tag;                /* KU_TAG_*: what waits for it */
 } ku_run;
 
@@ -169,7 +166,7 @@ enum { KU_TAG_NONE, KU_TAG_DIALOG, KU_TAG_PANE };
 /* A pane away from rest: its kind and state. A pane without one is NORMAL. */
 typedef struct {
 	lg_layout *l;
-	char name[KU_NAME];
+	char name[KBDUI_NAME];
 	int kind;
 	ku_state state;
 } ku_pane_rec;
@@ -241,7 +238,7 @@ typedef struct {
 	int part;              /* KBDUI_PART_* */
 	lg_pane *vis;          /* the pane added: what is focused and animated */
 	lg_pane *hit;          /* its B_ pane, else vis */
-	char name[KU_NAME];
+	char name[KBDUI_NAME];
 	int kind;              /* KU_K_* */
 	ku_press press;
 	int arg;
@@ -517,12 +514,12 @@ struct kbdui {
 	ku_button b[KU_BUTTONS];
 	int n;
 	int focus;                   /* index in b, -1 for none */
-	char focus_name[KU_NAME];    /* kept across refreshes: the focus is found again by name */
+	char focus_name[KBDUI_NAME];    /* kept across refreshes: the focus is found again by name */
 
 	/* The pane the state machine was told is pointed (KU_IN_POINT_IN last). */
 	int pt_part;                 /* -1 for none */
 	int pt_kind;
-	char pt_name[KU_NAME];
+	char pt_name[KBDUI_NAME];
 	int pt_tint;                 /* its kind had no Focus-IN for it: it is tinted */
 	/* When it was pointed, or A last went down on it: its pointed time (the
 	 * Menu's flight duration, GUIComponent: counted from point-in, started
@@ -555,7 +552,7 @@ struct kbdui {
 		 * count from the pointed time (pt_since; a new one, the pointer back
 		 * on the key, starts again). */
 		int drag_part;
-		char drag_name[KU_NAME];
+		char drag_name[KBDUI_NAME];
 		ku_repeat drag;
 		/* A held on a text box arrow: its repeats, on the pointed time too. */
 		ku_repeat arrow;
@@ -629,7 +626,7 @@ struct kbdui {
 		int cur;                 /* KBDUI_DICT_* in use, -1 without dicts */
 		int at_start;            /* cur as the start chose it: the memo changes only when the user picks another */
 		int phase;               /* KU_DICT_* */
-		char back[KU_NAME];      /* the focus it gives back when it closes (the Eng button) */
+		char back[KBDUI_NAME];      /* the focus it gives back when it closes (the Eng button) */
 	} dict;
 
 	/* The feedback waiting for the app (kbdui_feedback_next): a ring, the

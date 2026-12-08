@@ -6,10 +6,9 @@
  * after an edit or a caret move (smoothly, 15 frames), as the Menu's
  * textinput::inputform::Base does; Up and Down move by those rows. Its scroll
  * arrows fade in while rows lie that way, and A on one (the pointer's only)
- * scrolls a row without moving the caret. With no
- * advance to measure with (an app's own art), the text's lines as they are.
- * The big box (ku_bigbox.c) shows one line, never broken into rows. Public
- * domain.
+ * scrolls a row without moving the caret. With no advance to measure with
+ * (an app's own art) its rows are the text's lines. The big box
+ * (ku_bigbox.c) shows one line, never broken into rows. Public domain.
  */
 
 #include <string.h>

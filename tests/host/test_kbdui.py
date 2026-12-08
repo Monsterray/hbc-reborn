@@ -561,12 +561,12 @@ class KbduiTest(unittest.TestCase):
         self.assertEqual(s[0]["state"], "hidden", "an update before start does nothing")
         self.assertEqual((s[1]["ret"], s[1]["state"]), (0, "appearing"))
         self.assertEqual([x["state"] for x in s[2:6]], ["appearing", "appearing", "appearing", "visible"])
-        self.assertEqual(s[5]["ret"] & 8, 8, "KBDUI_EV_STATE as it turns VISIBLE")
+        self.assertEqual(s[5]["ret"] & 128, 128, "KBDUI_EV_STATE as it turns VISIBLE")
         self.assertEqual((s[6]["ret"], s[6]["state"]), (-3, "visible"), "start while in use is refused")
         # closed at the clock of the last update (T + 500): its updates at + 960, + 980, + 1000
         self.assertEqual([x["state"] for x in s[7:11]], ["disappearing", "disappearing", "disappearing",
                                                           "hidden_after"])
-        self.assertEqual(s[10]["ret"] & 8, 8, "KBDUI_EV_STATE as it is gone")
+        self.assertEqual(s[10]["ret"] & 128, 128, "KBDUI_EV_STATE as it is gone")
         self.assertEqual(s[11]["state"], "hidden", "stop")
         self.assertEqual([x["state"] for x in s[12:]], ["appearing", "visible"])
         # kbdui_host's default (appear:0) runs each start's appear through: the keyboard is VISIBLE at once.
@@ -1923,7 +1923,7 @@ class KbduiTest(unittest.TestCase):
         update reports (KBDUI_EV_CHANGED), as at any other time."""
         s = self.run_kbd(self.small, "controls:0", *self.PHONE_TAP, "a", "wait:1200", "close", "wait:400")
         self.assertEqual(s[-1]["state"], "disappearing")
-        self.assertEqual(s[-1]["ret"] & 1, 1)
+        self.assertEqual(s[-1]["ret"] & 16, 16)   # KBDUI_EV_CHANGED
 
     # ---- kbdui's repeat_typing option (ours, not the Menu's): A held repeats every key that types ----
 

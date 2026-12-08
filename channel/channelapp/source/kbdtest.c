@@ -52,6 +52,7 @@
 #include "view.h"
 #include "loader.h"
 #include "kbdhost.h"
+#include "../../../sdk/kbdui/kbdui_debug.h"
 #include "kbdtest.h"
 #include "kbdtest_widgets.h"
 

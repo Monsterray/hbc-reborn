@@ -956,24 +956,25 @@ pane's animations end one update after its Focus-IN's last frame.
 
 ## Status for tests
 
-`kbdui_kbd` (the keyboard's state: board, shift, mode, page, text,
-candidates), `kbdui_focus` (the focused button's name, centre and
-character) and `kbdui_anims` (running and finished animations) are all an
-app needs to report what the keyboard shows; HBC's HBCS status is built from
-them. `kbdui_strip` (the candidate strip's line) and `kbdui_textbox` (the
-text box's window on its rows: [The text box](#the-text-box)) say more
-about those parts.
+`kbdui_focus` (the focused button's name, centre and character) and
+`kbdui_modal` (the window or dialog open) are in `kbdui.h`, for an app's
+status report. What tests read is in `kbdui_debug.h`: `kbdui_kbd` (the
+keyboard's state: board, shift, mode, page, text, candidates), `kbdui_anims`
+(running and finished animations), `kbdui_strip` (the candidate strip's line)
+and `kbdui_textbox` (the text box's window on its rows:
+[The text box](#the-text-box)). HBC's HBCS status is built from both.
 
-`kbdui_scene` lists what a frame draws, in drawing order: each visible pane
-with its rectangle, clip, alpha, colours and text, and the extra steps (the
-background fill, the caret). A PC test can then check the look against
-reference values without a Wii.
+`kbdui_scene` (`kbdui_debug.h`) lists what a frame draws, in drawing order:
+each visible pane with its rectangle, clip, alpha, colours and text, and the
+extra steps (the background fill, the caret). A PC test can then check the
+look against reference values without a Wii.
 
 ## Files
 
 | File | What | Runs on a PC |
 |---|---|---|
-| `kbdui.h` | the whole public API | |
+| `kbdui.h` | the app's API | |
+| `kbdui_debug.h` | the queries tests and status reports read (`kbdui_kbd`, `kbdui_anims`, `kbdui_strip`, `kbdui_textbox`, `kbdui_scene`) | |
 | `ku_int.h` | the parts, buttons, animation kinds and the keyboard's state, shared by the files below | |
 | `ku_core.c` | start, update, the state machine, the refresh pass, presses, the draw list, the queries and the scene | yes |
 | `ku_config.c` | the options' rules (`kbdui_options_effective`), the config the parts read, the presets | yes |

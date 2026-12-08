@@ -96,7 +96,7 @@ const char *ku_lang_label(const kbdui *ui) {
 }
 
 void ku_textf(lg_layout *l, const char *fmt, int i, const char *s) {
-	char nm[KU_NAME];
+	char nm[KBDUI_NAME];
 
 	snprintf(nm, sizeof(nm), fmt, i);
 	lg_text(l, nm, s);

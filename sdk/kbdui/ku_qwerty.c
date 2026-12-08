@@ -65,7 +65,7 @@ static void sync(kbdui *ui, int part, int fresh) {
 	lg_layout *l = ku_layout(ui, part);
 	const kbd_key *keys;
 	int n = ku_board_keys(ui, KBD_QWERTY, &keys), i;
-	char s[8], nm[KU_NAME];
+	char s[8], nm[KBDUI_NAME];
 
 	ku_hide_all(l, hidden, KU_COUNT(hidden));
 	for (i = 0; i < n; ++i) {

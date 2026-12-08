@@ -30,7 +30,7 @@ libkbdui.a: $(OBJECTS)
 	rm -f $@
 	$(AR) rcs $@ $^
 
-build/%.o: %.c kbdui.h ku_int.h ku_place.h ../lytgx/lytgx.h ../kbd/kbd.h ../wiifmt/wiifmt.h
+build/%.o: %.c kbdui.h kbdui_debug.h ku_int.h ku_place.h ../lytgx/lytgx.h ../kbd/kbd.h ../wiifmt/wiifmt.h
 	mkdir -p build
 	$(CC) $(CFLAGS) -c $< -o $@
 

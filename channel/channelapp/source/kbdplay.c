@@ -38,6 +38,7 @@
 #include "panic.h"
 #include "i18n.h"
 #include "kbdhost.h"
+#include "../../../sdk/kbdui/kbdui_debug.h"
 #include "kbdplay_fields.h"
 #include "kbdplay.h"
 

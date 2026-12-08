@@ -454,7 +454,7 @@ void ku_tick(ku_player *pl, uint32_t now) {
 
 		if (f >= pl->run[i].frames) {
 			lg_layout *l = pl->run[i].l;
-			char pane[KU_NAME];
+			char pane[KBDUI_NAME];
 			int tag = pl->run[i].tag;
 
 			snprintf(pane, sizeof(pane), "%s", pl->run[i].only);

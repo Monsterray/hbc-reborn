@@ -13,7 +13,7 @@
 /* The Wii Menu pairs a hit pane B_x with its visual P_x or W_x by swapping
  * the first letter (tiNw4rManager). The hit pane of visual `name`, or NULL. */
 static lg_pane *hit_pane(lg_layout *l, const char *name) {
-	char b[KU_NAME];
+	char b[KBDUI_NAME];
 
 	if ((name[0] != 'P' && name[0] != 'W') || name[1] != '_')
 		return NULL;
@@ -44,7 +44,7 @@ ku_button *ku_button_add(kbdui *ui, int part, const char *name, int kind, ku_pre
 }
 
 void ku_button_addf(kbdui *ui, int part, const char *fmt, int i, int kind, ku_press press, int arg) {
-	char name[KU_NAME];
+	char name[KBDUI_NAME];
 
 	snprintf(name, sizeof(name), fmt, i);
 	ku_button_add(ui, part, name, kind, press, arg);

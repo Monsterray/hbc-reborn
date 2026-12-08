@@ -1,8 +1,10 @@
 /*
  * ku_place.h - where kbdui puts the Wii Menu's keyboard panes that the files
- * lay out for another region or off the picture. Plain lytgx tree calls,
+ * lay out for another region or off the picture, and the candidate strip's
+ * measures (ku_strip.c lays its words out with them). Plain lytgx tree calls,
  * made once when a layout opens, so a PC test runs the same placements
- * (tests/host/test_lytgx.py, test_kbdui.py). Public domain.
+ * (tests/host/test_lytgx.py, test_kbdui.py). The letter papers' placements
+ * are ku_letter.c's own. Public domain.
  */
 
 #ifndef KU_PLACE_H

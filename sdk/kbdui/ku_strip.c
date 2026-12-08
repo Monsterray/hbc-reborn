@@ -174,7 +174,7 @@ static void relist(kbdui *ui, lg_layout *l) {
 		lg_relayout(l);   // the words' matrices; a text changes no place
 	ui->strip.count = ui->k.cands;
 	for (c = 0; c < ui->k.cands; ++c) {
-		char nm[KU_NAME];
+		char nm[KBDUI_NAME];
 		const lg_pane *p;
 
 		shown_word(ui->k.cand[c].word, ui->strip.shown[c], sizeof(ui->strip.shown[c]));
@@ -235,7 +235,7 @@ static void words(kbdui *ui, lg_layout *l) {
 	int i;
 
 	for (i = 0; i < KU_STRIP_WORDS; ++i) {
-		char nm[KU_NAME];
+		char nm[KBDUI_NAME];
 		float w = i < ui->strip.count ? ui->strip.w[i] : 0;
 		ku_button *b;
 

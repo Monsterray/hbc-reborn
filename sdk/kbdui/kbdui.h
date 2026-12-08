@@ -5,22 +5,31 @@
  * The caller contract is the Wii Menu's (ipl::keyboard, see README.md): a
  * setting, a five-state poll and a result.
  *
- *   kbdui_art_load, kbdui_lexicon_load    the files from the SD card (ku_files.c)
- *   kbdui_new                             the layouts opened on the art
- *   kbdui_preset_set                      a base and its options, as one of the Wii Menu's configs or callers has them
+ *   kbdui_art_load, _load_font2, _free   the art and fonts from the SD card (ku_files.c)
+ *   kbdui_lexicon_load, _free             the dictionaries (ku_files.c); kbdui_dict_name
+ *   kbdui_user_load, kbdui_user_save      the user's learned words and memo (ku_user.c, optional)
+ *   kbdui_memo_default, _pack, _unpack    the memo, for an app that keeps it itself
+ *   kbdui_new, kbdui_free                 the layouts opened on the art
+ *   kbdui_preset_set, kbdui_preset_options, _name, _menu
+ *                                         a base and its options, as one of the Wii Menu's configs or callers has them
+ *   kbdui_options_effective               what of the options a base and box use
  *   kbdui_start                           a setting: the options, the controls, the text, the hint, the memo
  *   kbdui_update                          each frame: the buttons and the pointer
  *   kbdui_draw                            each frame, in the caller's GX frame
- *   kbdui_suspend, kbdui_resume           no input (and not drawn) while the app shows a dialog
+ *   kbdui_suspend, _resume, _suspended    no input (and not drawn) while the app shows a dialog
+ *   kbdui_close                           closes it as OK or Cancel, as the toolbar does
  *   kbdui_state                           HIDDEN .. HIDDEN_AFTER_DISAPPEAR
  *   kbdui_pressed_ok, kbdui_text          the result
  *   kbdui_memo_get                        the user's keyboard settings, for the app to save
- *   kbdui_feedback_next                   what happened (a key typed, the focus moved), for the app's sounds and rumble
+ *   kbdui_feedback_next, _name, _rumbles  what happened (a key typed, the focus moved), for the app's sounds and rumble
+ *   kbdui_dictionary, _hint, _options_get, _focus, _modal
+ *                                         queries for a status report
  *   kbdui_stop                            back to HIDDEN, for the next start
  *
- * Everything except kbdui_draw and the file loaders is plain C on lytgx's
- * tree (lg_tree.c, lg_anim.c) and sdk/kbd, so it runs on a PC
- * (tests/host/test_kbdui.py).
+ * kbdui_debug.h adds what tests read (kbd's state, the strip, the text box,
+ * the draw as a list). Everything except kbdui_draw and the file loaders is
+ * plain C on lytgx's tree (lg_tree.c, lg_anim.c) and sdk/kbd, so it runs on
+ * a PC (tests/host/test_kbdui.py).
  */
 
 #ifndef KBDUI_H_INCLUDED
@@ -454,12 +463,13 @@ typedef struct {
 } kbdui_input;
 
 /* What an update did (kbdui_update's result, bits). For sounds and rumble,
- * the feedback below says what happened, one event at a time. */
+ * the feedback below says what happened, one event at a time. Apart from
+ * kbd's KBD_EV_* values, so the two cannot be mixed up. */
 enum {
-	KBDUI_EV_CHANGED = 1 << 0,   /* the text, the board or the candidates */
-	KBDUI_EV_FOCUS = 1 << 1,     /* the focus moved */
-	KBDUI_EV_PRESSED = 1 << 2,   /* a button was pressed */
-	KBDUI_EV_STATE = 1 << 3      /* the state changed */
+	KBDUI_EV_CHANGED = 1 << 4,   /* the text, the board or the candidates */
+	KBDUI_EV_FOCUS = 1 << 5,     /* the focus moved */
+	KBDUI_EV_PRESSED = 1 << 6,   /* a button was pressed */
+	KBDUI_EV_STATE = 1 << 7      /* the state changed */
 };
 
 typedef struct kbdui kbdui;
@@ -573,14 +583,13 @@ int kbdui_feedback_rumbles(const kbdui_feedback *fb);
  * HIDDEN. */
 void kbdui_draw(kbdui *ui, const lg_view *v);
 
-/* ---- Queries (status reports and tests) ------------------------------------ */
+/* ---- Queries (status reports; the tests' own are in kbdui_debug.h) -------- */
 
-/* The keyboard's state: board, shift, phone mode, symbols page, prediction,
- * text, candidates. */
-const kbd *kbdui_kbd(const kbdui *ui);
+/* A pane's name with its NUL, with room for kbdui's own (NW4R stores 16 bytes). */
+#define KBDUI_NAME 28
 
 typedef struct {
-	char name[28];     /* the button's pane: "P_key_11", "W_ChngTag_02" */
+	char name[KBDUI_NAME];   /* the button's pane: "P_key_11", "W_ChngTag_02" */
 	float x, y;        /* its centre in layout units */
 	char ch[8];        /* the character a key types (UTF-8), "" for others */
 } kbdui_focus_info;
@@ -590,56 +599,6 @@ int kbdui_focus(kbdui *ui, kbdui_focus_info *out);
 
 /* The modal part shown (KBDUI_PART_SYMBOLS, KBDUI_PART_DICT), -1 for none. */
 int kbdui_modal(const kbdui *ui);
-
-/* Animations running now, and finished since kbdui_new. */
-void kbdui_anims(const kbdui *ui, int *running, int *done);
-
-/* The candidate strip's line (candidate numbers, kbd.cand's). */
-typedef struct {
-	int count;         /* the candidates */
-	int first;         /* the first on the line at rest; a scroll moves it when it ends */
-	int last;          /* the last on the line, in part; -1 for none */
-	int whole;         /* the last whole one; -1 for none */
-	int left, right;   /* the arrows shown: there is more that way */
-	int scrolling;     /* a scroll between pages runs (15 frames) */
-	float offset;      /* the scroll's offset in the text area's units, 0 at rest */
-} kbdui_strip_info;
-
-/* 0, or -1 when the type shows no strip or the keyboard is hidden. */
-int kbdui_strip(const kbdui *ui, kbdui_strip_info *out);
-
-/* The text box's window on its rows (README.md's The text box). */
-typedef struct {
-	int rows;          /* the rows the text lays out in; 0 when the box cannot measure them (no advance) */
-	int held;          /* the rows the box shows at once (2), 0 without rows */
-	int first;         /* the first row drawn into the box (the one at its top, or partly above it) */
-	int caret_row;     /* the caret's row */
-	float scroll;      /* the window's top below the first row's, in the text pane's units (37 a row) */
-	int scrolling;     /* a scroll runs (15 frames): toward the caret, or a row by an arrow */
-	int up, down;      /* rows lie above / below the window, at rest: the up and down arrows shown */
-} kbdui_textbox_info;
-
-/* 0, or -1 when the type shows no normal text box or the keyboard is hidden. */
-int kbdui_textbox(const kbdui *ui, kbdui_textbox_info *out);
-
-/* One step of what kbdui_draw does, as a PC can see it. */
-typedef struct {
-	const char *part;      /* "toolbar", "qwerty", ... */
-	const char *pane;      /* the pane; "(caret)" for the caret */
-	int kind;              /* WF_PIC, WF_WND, WF_TXT; -1 for a flat fill */
-	int fill;              /* drawn over the whole window (the background) */
-	lg_rect r;             /* where it is drawn, in layout units (the plane, as the pointer) */
-	lg_rect clip;          /* where it can show (lg_clip within the picture), in the plane */
-	float alpha;           /* 0..1, with every parent's */
-	uint32_t vtx;          /* the top-left vertex colour (RGBA), with the animation's */
-	uint32_t tint;         /* lg_tint, 0 for none; the fill's colour */
-	int16_t white[4];      /* the material's white (c1) with the animation's, -1 if none */
-	char text[96];         /* a text pane's text as drawn (UTF-8, cut short) */
-} kbdui_scene_item;
-
-/* Calls fn for each step of the frame in drawing order (the panes of each
- * layout as lg_draw visits them). Returns the count. */
-int kbdui_scene(kbdui *ui, void (*fn)(void *ctx, const kbdui_scene_item *it), void *ctx);
 
 #ifdef __cplusplus
 }
