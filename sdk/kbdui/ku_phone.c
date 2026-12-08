@@ -162,7 +162,7 @@ static void sync(kbdui *ui, int part, int fresh) {
 			// One line a key, as the Wii writes them; letters smaller, a digit at the file's size.
 			int letters = keys[i].phone >= 0 && ui->k.mode != KBD_MODE_123;
 
-			kbd_key_label(&ui->k, i, s, sizeof(s));
+			kbd_key_label(&ui->k, f->board, i, s, sizeof(s));
 			lg_text(l, fk->label, s);
 			lg_text_scale(l, fk->label, letters ? LETTERS_SCALE : 1.0f);
 		}

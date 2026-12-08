@@ -193,9 +193,9 @@ static const char *const phone_letters[10] = {
 	"_0", ".,?@", "ABC", "DEF", "GHI", "JKL", "MNO", "PQRS", "TUV", "WXYZ"
 };
 
-int kbd_key_label(const kbd *k, int i, char *out, size_t size) {
+int kbd_key_label(const kbd *k, kbd_board b, int i, char *out, size_t size) {
 	const kbd_key *keys;
-	int n = kbd_board_keys(k->board, kbd_layer(k), k->page, &keys), len = 0;
+	int n = kbd_board_keys(b, kbd_layer(k), k->page, &keys), len = 0;
 
 	out[0] = 0;
 	if (i < 0 || i >= n || size < 8)

@@ -100,7 +100,7 @@ static void label(view *v, int i, s16 y, const char *text, font_id font) {
 
 // The caption of key i of the board shown (the label the keyboard gives it).
 static void key_caption(int i, char *s, size_t size) {
-	if (kbd_key_label(k, i, s, size) <= 0)
+	if (kbd_key_label(k, k->board, i, s, size) <= 0)
 		snprintf(s, size, "?");
 }
 

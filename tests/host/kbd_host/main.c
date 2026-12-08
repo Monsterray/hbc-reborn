@@ -247,7 +247,7 @@ static int script(setup *s) {
 		else if (!strcmp(cmd, "label") && n >= 2) {   /* the label of key i, and the page */
 			char lab[16];
 
-			kbd_key_label(&k, atoi(arg), lab, sizeof(lab));
+			kbd_key_label(&k, k.board, atoi(arg), lab, sizeof(lab));
 			printf("label %s page %d/%d\n", lab, k.page + 1, kbd_symbol_pages());
 			continue;
 		} else if (!strcmp(cmd, "hits")) {   /* kbd_text.limit_hits */

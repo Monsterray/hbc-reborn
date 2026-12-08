@@ -2851,6 +2851,14 @@ class KbduiTest(unittest.TestCase):
             self.assertEqual(s[-1]["focus"], "P_SGNkey_00")
 
     @REAL
+    def test_real_phone_pad_keeps_its_labels_under_the_symbols_window(self):
+        """The phone pad under the symbols window still reads ".,?@", "ABC", ... (until kbd 0.3.0 its labels came
+        from the board shown, the window's symbols)."""
+        start = [f"start:{TYPES['normal']}", "wait:20", "p:32:184", "a", "p:123:118", "a", "wait:1000"]
+        self.assertEqual([self.text_of_arc(MENU_U8, PART_PHONE, f"T_CPkey_{i:02d}", *start) for i in range(3)],
+                         [".,?@", "ABC", "DEF"])
+
+    @REAL
     def test_real_drawing_order(self):
         """The toolbar's back panes reach behind the keys, so the toolbar is drawn before the board; the symbols
         window over everything (lrwii, 2026-11-27)."""
