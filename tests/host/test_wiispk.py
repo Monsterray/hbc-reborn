@@ -85,6 +85,54 @@ class WiiSpkTest(unittest.TestCase):
         self.assertGreater(v["snr_ours_ffmpeg"], 15)
         self.assertGreaterEqual(v["snr_ours_shiftadd"], v["snr_libogc_shiftadd"])
 
+    def test_wav_formats(self):
+        """Every sample format the reader takes, in a plain and an EXTENSIBLE
+        header, mono and stereo, with an odd-sized chunk before "fmt ": each
+        comes out as the 16-bit mono file's 1 kHz tone, peak at 3/4 of full
+        scale."""
+        x = tone()
+        ref = None
+        enc = {
+            8: lambda v: bytes([int(v * 127) + 128]),
+            16: lambda v: struct.pack("<h", int(v * 32767)),
+            24: lambda v: struct.pack("<i", int(v * 8388607))[:3],
+            32: lambda v: struct.pack("<i", int(v * 2147483647)),
+            "float": lambda v: struct.pack("<f", v),
+        }
+        odd_chunk = b"LIST" + struct.pack("<I", 3) + b"abc" + b"\0"
+        for fmt, pack in sorted(enc.items(), key=lambda e: e[0] != 16):   # 16-bit mono first: the reference
+            for channels in (1, 2):
+                for extensible in (False, True):
+                    with self.subTest(fmt=fmt, channels=channels, extensible=extensible):
+                        tag, bits = (3, 32) if fmt == "float" else (1, fmt)
+                        wav = pathlib.Path(self.tmp.name, f"f{fmt}_{channels}_{extensible}.wav")
+                        riff(wav, tag, channels, bits, b"".join(pack(v) * channels for v in x),
+                             chunks=odd_chunk, extensible=extensible)
+                        v = self.run_test("wav", wav)
+                        self.assertAlmostEqual(v["samples"], 6000, delta=60)
+                        self.assertAlmostEqual(v["peak"], 24576, delta=300)
+                        ref = ref or v["tone_1000"]
+                        self.assertGreater(ref, 15000)                     # the tone, not noise
+                        self.assertAlmostEqual(v["tone_1000"], ref, delta=ref * 0.01)
+                        self.assertLess(v["alias_1400"], 50)
+
+    def test_wav_refused(self):
+        good = pathlib.Path(self.tmp.name, "good.wav")
+        riff(good, 1, 1, 16, bytes(2000))
+        data = good.read_bytes()
+        for name, body in (("cut in RIFF", data[:10]), ("cut in fmt", data[:30]), ("no data", data[:36]),
+                           ("not WAVE", data[:8] + b"AVI " + data[12:])):
+            with self.subTest(name):
+                bad = pathlib.Path(self.tmp.name, "bad.wav")
+                bad.write_bytes(body)
+                self.assertEqual(self.run_test("wav", bad), {"error": 22})
+        for name, tag, bits in (("ADPCM", 2, 4), ("12-bit", 1, 12), ("64-bit float", 3, 64)):
+            with self.subTest(name):
+                bad = pathlib.Path(self.tmp.name, "bad.wav")
+                riff(bad, tag, 1, bits, bytes(2000))
+                self.assertEqual(self.run_test("wav", bad), {"error": 22})
+        self.assertEqual(self.run_test("wav", pathlib.Path(self.tmp.name, "missing.wav")), {"error": 2})
+
     def test_resample(self):
         v = self.run_test("resample")
         for rate in (32000, 3000):            # down and up to 6 kHz, one second of 1 kHz
