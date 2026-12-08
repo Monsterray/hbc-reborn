@@ -48,7 +48,9 @@
 extern "C" {
 #endif
 
-#define WIISPK_ADPCM 0x00       /* 4-bit Yamaha ADPCM, 6 kHz: the clean one */
+#define WIISPK_VERSION "1.1.0"
+
+#define WIISPK_ADPCM 0x00      /* 4-bit Yamaha ADPCM, 6 kHz: the clean one */
 #define WIISPK_PCM 0x40         /* signed 8-bit PCM, 3 kHz */
 #define WIISPK_ADPCM_RATE 6000
 #define WIISPK_PCM_RATE 3000
@@ -56,7 +58,7 @@ extern "C" {
 
 typedef struct {
 	u32 sent;           /* reports sent */
-	u32 skipped;        /* blocks skipped because the controller was full */
+	u32 skipped;        /* blocks skipped: the controller was full or the send failed */
 	u32 wrapped;        /* timer ticks where lwbt's buffer count had wrapped */
 	u32 gap_max_us;     /* longest time between two timer ticks */
 	u16 free_min, free_max; /* the controller's free ACL buffers seen */

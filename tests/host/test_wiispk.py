@@ -1,8 +1,10 @@
-"""Build sdk/wiispk on the host and check its WAV reader, resampler and ADPCM
-encoder: a 44.1 kHz stereo WAV with a 1 kHz tone and a 4.6 kHz tone (which
-would fold onto 1.4 kHz at 6 kHz without the low-pass) must come out as
-6 kHz mono with the 1 kHz tone kept, the 4.6 kHz one gone, and the encoder
-at least as good as libogc's."""
+"""Build sdk/wiispk on the host and check its WAV reader, resampler, ADPCM
+encoder and timer tick: a 44.1 kHz stereo WAV with a 1 kHz tone and a 4.6 kHz
+tone (which would fold onto 1.4 kHz at 6 kHz without the low-pass) must come
+out as 6 kHz mono with the 1 kHz tone kept, the 4.6 kHz one gone, and the
+encoder at least as good as libogc's; and the speaker's decoder, fed what the
+tick sent, must end where the encoder did, after odd-length sounds and after a
+failed send."""
 
 import math
 import os
@@ -34,18 +36,29 @@ def write_wav(path, seconds=1.5, rate=44100):
 
 @unittest.skipUnless(CC, "no C compiler")
 class WiiSpkTest(unittest.TestCase):
-    def test_wav_resample_encode(self):
+    @classmethod
+    def setUpClass(cls):
         host = root / "tests/host/wiispk_host"
-        with tempfile.TemporaryDirectory() as tmp:
-            exe = pathlib.Path(tmp, "wiispk_test.exe" if os.name == "nt" else "wiispk_test")
-            wav = pathlib.Path(tmp, "in.wav")
-            write_wav(wav)
-            subprocess.run([CC, "-O2", "-Wall", "-Werror", "-D_CRT_SECURE_NO_WARNINGS",
-                            "-Wno-deprecated-declarations", "-Wno-unused-function", "-I", str(host / "include"),
-                            str(host / "test.c"), "-o", str(exe)] + ([] if os.name == "nt" else ["-lm"]),
-                           check=True, env=dict(os.environ, TMP=tmp, TEMP=tmp, TMPDIR=tmp))
-            out = subprocess.run([str(exe), str(wav)], check=True, capture_output=True, text=True).stdout
-        v = {k: float(x) for k, x in (line.split("=") for line in out.split())}
+        cls.tmp = tempfile.TemporaryDirectory()
+        tmp = cls.tmp.name
+        cls.exe = pathlib.Path(tmp, "wiispk_test.exe" if os.name == "nt" else "wiispk_test")
+        subprocess.run([CC, "-O2", "-Wall", "-Werror", "-D_CRT_SECURE_NO_WARNINGS",
+                        "-Wno-deprecated-declarations", "-Wno-unused-function", "-I", str(host / "include"),
+                        str(host / "test.c"), "-o", str(cls.exe)] + ([] if os.name == "nt" else ["-lm"]),
+                       check=True, env=dict(os.environ, TMP=tmp, TEMP=tmp, TMPDIR=tmp))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def run_test(self, *args):
+        out = subprocess.run([str(self.exe), *map(str, args)], capture_output=True, text=True).stdout
+        return {k: float(x) for k, x in (line.split("=") for line in out.split())}
+
+    def test_wav_resample_encode(self):
+        wav = pathlib.Path(self.tmp.name, "in.wav")
+        write_wav(wav)
+        v = self.run_test("wav", wav)
         self.assertAlmostEqual(v["samples"], 9000, delta=60)          # 1.5 s at 6 kHz
         self.assertAlmostEqual(v["peak"], 24576, delta=300)           # scaled to 3/4
         self.assertGreater(v["tone_1000"], 8000)
@@ -54,6 +67,17 @@ class WiiSpkTest(unittest.TestCase):
         self.assertGreater(v["snr_ours_shiftadd"], 15)
         self.assertGreater(v["snr_ours_ffmpeg"], 15)
         self.assertGreaterEqual(v["snr_ours_shiftadd"], v["snr_libogc_shiftadd"])
+
+    def test_tick_keeps_decoder_in_step(self):
+        v = self.run_test("tick")
+        # 101 and 77 samples: 40 + 40 + 21, then 40 + 37; each sound ends on a padding nibble.
+        self.assertEqual(v["odd_reports"], 5)
+        self.assertEqual(v["odd_in_step"], 1)
+        # 120 and 80 samples, the second write refused: 4 reports reach the remote.
+        self.assertEqual(v["fail_reports"], 4)
+        self.assertEqual(v["fail_sent"], 4)
+        self.assertEqual(v["fail_skipped"], 1)
+        self.assertEqual(v["fail_in_step"], 1)
 
 
 if __name__ == "__main__":

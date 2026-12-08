@@ -76,14 +76,14 @@ test's own docstring: edit the docstring, then run the script.
 | [`test_wii_checks.py`](host/test_wii_checks.py) | tests/lib/wii_checks.py: ensure_hbc skips the send for the running build, send_app survives a send that times out, production Wiis are refused. |
 | [`test_wii_move.py`](host/test_wii_move.py) | tests/wii/wii_move.py --clean-leftover: an earlier run's folder (token and seed-1 test data) is removed; a changed byte, an extra or missing file or folder, or a token that is not one leaves the card untouched. |
 | [`test_wiifmt.py`](host/test_wiifmt.py) | The format library (sdk/wiifmt) on files built here, and on damaged ones. |
-| [`test_wiispk.py`](host/test_wiispk.py) | Build sdk/wiispk on the host and check its WAV reader, resampler and ADPCM encoder: a 44.1 kHz stereo WAV with a 1 kHz tone and a 4.6 kHz tone (which would fold onto 1.4 kHz at 6 kHz without the low-pass) must come out as 6 kHz mono with the 1 kHz tone kept, the 4.6 kHz one gone, and the encoder at least as good as libogc's. |
+| [`test_wiispk.py`](host/test_wiispk.py) | Build sdk/wiispk on the host and check its WAV reader, resampler, ADPCM encoder and timer tick: a 44.1 kHz stereo WAV with a 1 kHz tone and a 4.6 kHz tone (which would fold onto 1.4 kHz at 6 kHz without the low-pass) must come out as 6 kHz mono with the 1 kHz tone kept, the 4.6 kHz one gone, and the encoder at least as good as libogc's; and the speaker's decoder, fed what the tick sent, must end where the encoder did, after odd-length sounds and after a failed send. |
 | [`test_wiki.py`](host/test_wiki.py) | tools/wiki.py: every published doc exists, every link on every page works on the wiki (a page of its own, or a GitHub URL), and the sidebar lists every page. |
 | [`test_workstation_paths.py`](host/test_workstation_paths.py) | No paths of one workstation: no tracked text file names a project, tool or home folder of one PC (C:/projects/..., /c/tools/..., /mnt/c/..., a C:/Python3xx), so the project works on anyone's workstation. |
 | [`usbguard_host/`](host/usbguard_host/) | sdk/usbguard on a PC (tests/host/test_usbguard.py drives it): fake EHCI registers, fake calls that block, fail or return late, and scripted pulls, replugs and frees from on_wait. |
 | [`way_out_host/`](host/way_out_host/) | sdk/hbc_agent/way_out.c on a PC, against a model of the Wii's IPC registers and of IOS answering, or not: each scenario checks which way out the agent takes and what it notes. |
 | [`wiifmt_host/`](host/wiifmt_host/) | wiifmt_host - sdk/wiifmt on a PC, for tests/host/test_wiifmt.py and for looking at the Wii's files. |
 | [`wiipax_section_bounds.c`](host/wiipax_section_bounds.c) | define main wiipax_tool_main include "../wiipax/client/main.c" undef main |
-| [`wiispk_host/`](host/wiispk_host/) | Host test for sdk/wiispk: loads a WAV, checks the resampler's low-pass, and measures the ADPCM encoder against two models of the speaker's decoder. |
+| [`wiispk_host/`](host/wiispk_host/) | Host test for sdk/wiispk: the WAV reader, resampler, encoder and timer tick. |
 
 ## dolphin/: Dolphin, in a throwaway profile
 

@@ -205,6 +205,7 @@ static void tick(syswd_t alarm, void *arg) {
 	for (chan = 0; chan < 4; ++chan) {
 		struct wiimote_t *wm = remotes ? remotes[chan] : NULL;
 		u8 *r = spk[chan].report;
+		coder before = spk[chan].co;
 		u32 block, n, i, bytes;
 
 		if (!spk[chan].playing)
@@ -240,12 +241,21 @@ static void tick(syswd_t alarm, void *arg) {
 
 				r[2 + i / 2] |= (i & 1) ? nib : nib << 4;
 			}
+			// The speaker decodes whole bytes: an odd block's last low
+			// nibble is decoded too, so encode it (the last sample again).
+			if (n & 1)
+				r[2 + n / 2] |= encode(&spk[chan].co, spk[chan].pcm[spk[chan].pos + n - 1]);
 			bytes = (n + 1) / 2;
 		}
 		r[0] = 0x18;
 		r[1] = (u8) (bytes << 3) | (wm->state & ST_RUMBLE ? 1 : 0);
-		wiiuse_io_write(wm, r, 22);
 		spk[chan].pos += n;
+		if (wiiuse_io_write(wm, r, 22)) {
+			// Not sent (no Bluetooth buffer): the decoder never saw it.
+			spk[chan].co = before;
+			spk[chan].stats.skipped++;
+			continue;
+		}
 		spk[chan].stats.sent++;
 	}
 	last_tick = now;
