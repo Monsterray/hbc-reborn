@@ -596,9 +596,7 @@ agent thread was blocked in IOS; that thread does nothing more when it wakes.
 `hbc_agent_init()` starts the agent again afterwards.
 
 ```c
-#ifdef HBC_AGENT_HAS_STOP     /* SDKs from HBC 1.10.1 on */
-    hbc_agent_stop();
-#endif
+    hbc_agent_stop();         /* agents from HBC 1.10.1 on */
     IOS_ReloadIOS(ios);
 ```
 

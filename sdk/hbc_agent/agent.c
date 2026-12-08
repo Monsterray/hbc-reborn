@@ -520,12 +520,13 @@ static s32 status_json(char *buf, size_t size) {
 	json_safe(version, cfg.version, sizeof(version));
 
 	n = snprintf(buf, size,
-			"{\"agent\":true,\"version\":\"%s\",\"proto\":%d,\"app\":\"%s\","
+			"{\"agent\":true,\"version\":\"%s\",\"agent_version\":\"%d.%d.%d\",\"proto\":%d,\"app\":\"%s\","
 			"\"app_version\":\"%s\",\"uptime_ms\":%u,\"ios\":%d,\"ios_revision\":%d,"
 			"\"ahbprot\":%s,\"arena1_free\":%u,\"arena2_free\":%u,\"heap_free\":%u,\"heap_arena\":%u,"
 			"\"agent_stack_used\":%u,\"agent_stack_size\":%u,"
 			"\"ip\":\"%u.%u.%u.%u\",\"exit_requested\":%s,\"inserted\":[",
-			CHANNEL_VERSION_STR, AGENT_PROTO, name, version, uptime_ms(),
+			CHANNEL_VERSION_STR, HBC_AGENT_VERSION_MAJOR, HBC_AGENT_VERSION_MINOR,
+			HBC_AGENT_VERSION_PATCH, AGENT_PROTO, name, version, uptime_ms(),
 			IOS_GetVersion(), IOS_GetRevision(),
 			agent_ahbprot_open() ? "true" : "false",
 			SYS_GetArena1Size(), SYS_GetArena2Size(), heap.fordblks, heap.arena,

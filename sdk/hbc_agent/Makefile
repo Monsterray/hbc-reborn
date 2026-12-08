@@ -3,7 +3,10 @@
 # with two transfer slots and a smaller worker stack.
 #
 #   make -C sdk/hbc_agent
-#   app: -I<hbc-reborn>/sdk/hbc_agent -I<hbc-reborn>/sdk/hbc_netlog ... -L<hbc-reborn>/sdk/hbc_agent -lhbcagent -lfat -lz -logc
+#   app: -I<hbc-reborn>/sdk/hbc_agent -I<hbc-reborn>/sdk/hbc_netlog ...
+#        -L<hbc-reborn>/sdk/hbc_agent -L$(DEVKITPRO)/portlibs/ppc/lib -lhbcagent -lfat -lz -logc -lm
+#        (-lm for the HOME overlay's drawing, which also adds -lwiiuse -lbte;
+#        examples/minimal links exactly this)
 #
 # For an app on libogc2 or libogc 1.x, name the libogc under $(DEVKITPRO):
 #   make -C sdk/hbc_agent OGC=libogc2        ->  sdk/hbc_agent/libogc2/libhbcagent.a

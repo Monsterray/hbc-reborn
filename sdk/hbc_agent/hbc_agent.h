@@ -98,6 +98,14 @@
 
 #include <gctypes.h>
 
+/* This SDK's version: the major number changes when an app must change, the
+ * minor for new calls, the patch for fixes. 1.0.0 is the first numbered one
+ * (HBC 1.16.5); before it, HBC_AGENT_HAS_STOP and HBC_AGENT_HAS_PUSH_KEYS
+ * marked new calls. HBCS "agent_version" reports it. */
+#define HBC_AGENT_VERSION_MAJOR 1
+#define HBC_AGENT_VERSION_MINOR 0
+#define HBC_AGENT_VERSION_PATCH 0
+
 /* The crash block sits in MEM2 next to hbc_netlog.h's kept copy: IOS clears
  * low memory when the reload stub boots the installed channel, and HBC reads
  * this before its own allocations could reach it. It is written only as the
@@ -331,10 +339,6 @@ enum {
    -EALREADY while it runs; after hbc_agent_stop() it starts again. */
 s32 hbc_agent_init(const hbc_agent_config *cfg);
 
-/* This SDK has hbc_agent_stop() and hbc_agent_listen(); for apps that build
-   against older copies too:  #ifdef HBC_AGENT_HAS_STOP ... #endif */
-#define HBC_AGENT_HAS_STOP 1
-
 /* Undoes hbc_agent_init(), completely, before the app hands the console to
    something else without exit(): reloads IOS, shuts the network down,
    overwrites memory or jumps to another program. When it returns, the
@@ -356,10 +360,8 @@ s32 hbc_agent_init(const hbc_agent_config *cfg);
    nothing, hbc_agent_exit_requested() and hbc_agent_home_pending() are
    false, hbc_agent_home() returns -ENODEV, until hbc_agent_init() again.
    Usage:
-       #ifdef HBC_AGENT_HAS_STOP
-           hbc_agent_stop();
-       #endif
-           IOS_ReloadIOS(...);  // or boot the game */
+       hbc_agent_stop();
+       IOS_ReloadIOS(...);  // or boot the game */
 s32 hbc_agent_stop(void);
 
 /* The overlay's DEV "hbc.py connection" switch, for the app: false closes
@@ -481,7 +483,6 @@ bool hbc_agent_home_pending(void);
  * left, right, A, B, HOME, 1, 2 and WAV, taken one every 12 frames; other
  * characters are skipped. For another input device, such as a USB keyboard
  * read from on_frame while the overlay is open. */
-#define HBC_AGENT_HAS_PUSH_KEYS 1
 void hbc_agent_push_keys(const char *keys);
 
 /* Show a short message at the top of the HOME overlay for a few seconds.

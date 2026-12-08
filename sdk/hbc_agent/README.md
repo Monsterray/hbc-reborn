@@ -10,6 +10,12 @@
 | **Changes on the Wii** | Nothing lasting, but it opens TCP port 4299 (see [below](#what-it-changes-on-the-wii)) |
 | **Since** | HBC 1.5.0 |
 
+Version 1.0.0 (`HBC_AGENT_VERSION_MAJOR`, `_MINOR`, `_PATCH`; HBCS
+`agent_version`): the first numbered agent, in HBC 1.16.5. It replaces
+`HBC_AGENT_HAS_STOP` and `HBC_AGENT_HAS_PUSH_KEYS`: test
+`#ifdef HBC_AGENT_VERSION_MAJOR` instead, as every numbered agent has both
+calls.
+
 **Contents:** [What it does](#what-it-does) · [Quick start](#quick-start) ·
 [Add it to your app](#add-it-to-your-app) · [API](#api) ·
 [Safety tools](#safety-tools) · [The HOME overlay](#the-home-overlay) ·
@@ -71,8 +77,14 @@ Compile with `-I<hbc-reborn>/sdk/hbc_agent -I<hbc-reborn>/sdk/hbc_netlog` and
 link with:
 
 ```
--L<hbc-reborn>/sdk/hbc_agent -lhbcagent -lfat -lz -logc
+-L<hbc-reborn>/sdk/hbc_agent -L$(DEVKITPRO)/portlibs/ppc/lib -lhbcagent -lfat -lz -logc -lm
 ```
+
+The HOME overlay adds `-lwiiuse -lbte`. `-lm` is for the overlay's drawing
+(`floorf`, `sqrtf`, `sincosf`); without the overlay devkitPPC's
+`--gc-sections` drops those calls, so it costs nothing there.
+[`examples/minimal`](examples/minimal) links exactly this line
+(`make -C sdk/hbc_agent/examples/minimal`).
 
 Before HBC 1.16.0 the header was also found with `-I<hbc-reborn>/sdk`; that
 old path is gone, so use `-I<hbc-reborn>/sdk/hbc_agent`.
@@ -124,7 +136,6 @@ include to get only the crash block and kept-log layouts, as HBC itself does.
 | --- | --- |
 | `s32 hbc_agent_init(const hbc_agent_config *cfg)` | Starts the agent. `cfg` may be NULL for the defaults. Returns 0, or a negative error when the thread cannot start (then nothing of it stays); `-EALREADY` while it runs. After `hbc_agent_stop()` it starts again. |
 | `s32 hbc_agent_stop(void)` | Undoes `hbc_agent_init()` completely, before the app hands the console to something else without `exit()`: threads ended, listening socket and connection closed (a transfer in progress fails for its client), hang watchdog off, hooks restored (vertical blank callback, stack breakpoint, Reset and Power, reset function, stdout and stderr, crash handler; a hook the app replaced since keeps the app's), overlay sounds and threads gone. It does not unmount, flush or shut down the network, write a crash report or kept log, or return to HBC. Call it from any app thread with interrupts on, never from the overlay's callbacks. Returns within about a second: 0, or `-ETIMEDOUT` when an agent thread was blocked in IOS (everything else is still undone). Calling it twice, or before `hbc_agent_init()`, returns 0. Afterwards `hbc_agent_alive()` and `hbc_agent_hold()` do nothing, `hbc_agent_exit_requested()` and `hbc_agent_home_pending()` are false and `hbc_agent_home()` returns `-ENODEV`, until `hbc_agent_init()` again. |
-| `HBC_AGENT_HAS_STOP` | Defined when this header has `hbc_agent_stop()` and `hbc_agent_listen()`. Use `#ifdef` for apps that build against older copies. |
 | `s32 hbc_agent_listen(bool on)` | The DEV > "hbc.py connection" switch, for the app. `false` closes the listening socket on TCP 4299 (ending a transfer in progress with an error for its client) and leaves the network as the app has it, until `true`. Returns once the port is free: 0, or `-ETIMEDOUT` after about a second. `true` listens again on the agent's next loop and returns at once. Does nothing and returns 0 before `hbc_agent_init()`, after `hbc_agent_stop()`, or with `no_network`. |
 | `bool hbc_agent_exit_requested(void)` | True once `hbc.py exit` or `hbc.py run` asked the app to exit. |
 | `s32 hbc_agent_net_wait(u32 ms)` | Waits up to `ms` for the network: 0 when it is up, else a negative error. |
@@ -135,7 +146,7 @@ include to get only the crash block and kept-log layouts, as HBC itself does.
 | `s32 hbc_agent_home(const struct _gx_rmodeobj *rmode)` | Opens the HOME overlay, runs its own loop until the user closes it, and returns 0, or a negative error when there is no memory. `rmode` may be NULL for the preferred video mode. Needs `WPAD_Init()`. |
 | `s32 hbc_agent_home_fb(rmode, void *fb0, void *fb1)` | The same, drawing into framebuffers the app lends it: each at least `fbWidth * xfbHeight * 2` bytes, 32-byte aligned, in MEM1 or MEM2, and not the one on screen. `fb1` may be NULL (one buffer; the menus may tear while they slide). The overlay reads the app's frame in place and needs no memory of its own. |
 | `bool hbc_agent_home_pending(void)` | True once when `hbc.py key h` asked for the overlay. |
-| `void hbc_agent_push_keys(const char *keys)` | Presses overlay keys as `hbc.py key` does: each of `udlrabh12w` is up, down, left, right, A, B, HOME, 1, 2 and WAV, one every 12 frames; other characters are skipped. For another input device, such as a USB keyboard read from `on_frame`. `HBC_AGENT_HAS_PUSH_KEYS` is defined when it exists. |
+| `void hbc_agent_push_keys(const char *keys)` | Presses overlay keys as `hbc.py key` does: each of `udlrabh12w` is up, down, left, right, A, B, HOME, 1, 2 and WAV, one every 12 frames; other characters are skipped. For another input device, such as a USB keyboard read from `on_frame`. |
 | `void hbc_agent_toast(const char *msg)` | Shows a short message at the top of the overlay for a few seconds. From `on_save` or a slot item it replaces the overlay's own "Saved" or "Couldn't save". |
 | `void hbc_agent_set_slot(int slot, const char *label, void (*press)(void *user), void *user)` | Sets one of the two bar buttons beside Exit: slot 0 on its left (blank by default), slot 1 on its right (Shot by default). `press` runs in the app's thread after the overlay closes. A NULL `label` restores the default. |
 | `void hbc_agent_set_slot_menu(int slot, const char *label, const char *title, const hbc_agent_item *items, int count)` | Gives a slot a menu instead of one action. Up to 12 items, shown in order; info rows (`value` set) take a whole row, buttons pair up two to a row. The overlay reads `items[]` and each `value` every frame, so keep them alive and update the strings in place. |
