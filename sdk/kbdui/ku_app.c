@@ -84,22 +84,41 @@ void kbdui_app_pointer(kbdui_input *in, float x, float y, float w, float h) {
 }
 
 static void rumble_stop(kbdui_app *a) {
-	if (a->rumble_chan >= 0)
+	if (a->rumble_on)
 		WPAD_Rumble(a->rumble_chan, 0);
 	a->rumble_chan = -1;
+	a->rumble_pending = a->rumble_on = 0;
+}
+
+// The pulse's frame, before this frame's focus can ask for the next, in the
+// Menu's order (HBC's view.c rumble_frame): the motor starts if its 7/120 s
+// are not over yet, A (down) stops it, and the pulse ends once
+// KBDUI_APP_RUMBLE_MS have passed.
+static void rumble_frame(kbdui_app *a, uint32_t down, uint32_t now) {
+	uint32_t ms = now - a->rumble_start;
+	int on;
+
+	if (a->rumble_chan < 0)
+		return;
+	on = (a->rumble_pending || a->rumble_on) && ms < KBDUI_APP_RUMBLE_MS &&
+		 ms * 120 < KBDUI_APP_RUMBLE_ON_120THS * 1000 && !(down & KBDUI_IN_A);
+	if (on != a->rumble_on)
+		WPAD_Rumble(a->rumble_chan, on);
+	a->rumble_on = on;
+	a->rumble_pending = 0;
+	if (ms >= KBDUI_APP_RUMBLE_MS)
+		a->rumble_chan = -1;
 }
 
 // The Wii Menu's pulse on remote chan (-1: no remote moved the focus), when
-// the console's rumble setting is on. GameCube controllers get none, as in
-// the Menu.
+// the console's rumble setting is on and no pulse runs or rests. GameCube
+// controllers get none, as in the Menu.
 static void rumble(kbdui_app *a, int chan, uint32_t now) {
-	if (chan < 0 || CONF_GetPadMotorMode() == 0)
+	if (chan < 0 || a->rumble_chan >= 0 || CONF_GetPadMotorMode() == 0)
 		return;
-	if (chan != a->rumble_chan)
-		rumble_stop(a);
-	WPAD_Rumble(chan, 1);
 	a->rumble_chan = chan;
-	a->rumble_end = now + KBDUI_APP_RUMBLE_MS;
+	a->rumble_start = now;
+	a->rumble_pending = 1;
 }
 
 int kbdui_app_frame(kbdui_app *a, float w, float h) {
@@ -108,7 +127,7 @@ int kbdui_app_frame(kbdui_app *a, float w, float h) {
 	kbdui_feedback fb;
 	lg_view v = { 0, 0, w, h, 1, KBDUI_W, KBDUI_H };
 	uint32_t now = kbdui_app_ms();
-	int i, pointing = -1, dpad_chan = -1;
+	int i, pointing = -1, dpad_down = -1, dpad_held = -1;
 
 	if (!a->ui)
 		return 0;
@@ -125,8 +144,11 @@ int kbdui_app_frame(kbdui_app *a, float w, float h) {
 		held = kbdui_app_buttons(d->btns_h, d->exp.type, 0);
 		in.down |= down;
 		in.held |= held;
-		if (((down | held) & dpad) && dpad_chan < 0)
-			dpad_chan = i;
+		// The D-pad's mover: a remote pressing it this frame, else one holding it (a repeat).
+		if ((down & dpad) && dpad_down < 0)
+			dpad_down = i;
+		if ((held & dpad) && dpad_held < 0)
+			dpad_held = i;
 		if (d->ir.valid && pointing < 0) {
 			pointing = i;
 			kbdui_app_pointer(&in, d->ir.x, d->ir.y, d->ir.vres[0], d->ir.vres[1]);
@@ -136,12 +158,12 @@ int kbdui_app_frame(kbdui_app *a, float w, float h) {
 		in.down |= kbdui_app_buttons(0, WPAD_EXP_NONE, PAD_ButtonsDown(i));
 		in.held |= kbdui_app_buttons(0, WPAD_EXP_NONE, PAD_ButtonsHeld(i));
 	}
+	rumble_frame(a, in.down, now);
 	kbdui_update(a->ui, &in, now);
 	while (kbdui_feedback_next(a->ui, &fb))
 		if (kbdui_feedback_rumbles(&fb))
-			rumble(a, fb.kind == KBDUI_FB_FOCUS && fb.arg == 1 ? pointing : dpad_chan, now);
-	if (a->rumble_chan >= 0 && (int32_t) (now - a->rumble_end) >= 0)
-		rumble_stop(a);
+			rumble(a, fb.kind == KBDUI_FB_FOCUS && fb.arg == 1 ? pointing : dpad_down >= 0 ? dpad_down : dpad_held,
+				   now);
 	kbdui_draw(a->ui, &v);
 	switch (kbdui_state(a->ui)) {
 	case KBDUI_HIDDEN_AFTER_DISAPPEAR:

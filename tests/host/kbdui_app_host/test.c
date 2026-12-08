@@ -119,6 +119,13 @@ static void frame(const char *name) {
 		   (unsigned) last.held, last.pointer, last.x, last.y, calls);
 }
 
+// A frame, then the next, 17 ms on: a pulse asked for in the first starts in the second.
+static void two_frames(const char *name) {
+	kbdui_app_frame(&app, 640, 480);
+	now += 17;
+	frame(name);
+}
+
 int main(void) {
 	kbdui_input in = { 0 };
 	kbdui_setting s = { 0 };
@@ -174,47 +181,91 @@ int main(void) {
 	remote(0, WPAD_BUTTON_LEFT, 0);
 	remote(1, 0, 1);
 	feedback(KBDUI_FB_FOCUS, 1);
-	frame("pointer-focus");
+	two_frames("pointer-focus");
 	reset();
 	remote(0, 0, 1);
 	remote(2, WPAD_BUTTON_DOWN, 0);
 	feedback(KBDUI_FB_FOCUS, 0);
-	frame("dpad-focus");
+	two_frames("dpad-focus");
 	reset();
 	remote(0, 0, 1);
 	gc_down[0] = PAD_BUTTON_UP;
 	feedback(KBDUI_FB_FOCUS, 0);
-	frame("gc-dpad-focus");
+	two_frames("gc-dpad-focus");
 	reset();
 	remote(1, 0, 1);
 	motor_mode = 0;
 	feedback(KBDUI_FB_FOCUS, 1);
-	frame("rumble-off");
+	two_frames("rumble-off");
 	reset();
 	remote(1, 0, 1);
 	feedback(KBDUI_FB_TYPE, 0);
-	frame("no-focus");
+	two_frames("no-focus");
 
-	// It lasts KBDUI_APP_RUMBLE_MS; a pulse on another remote stops the first.
+	// The D-pad's mover: a remote pressing it this frame over one resting a thumb on it; one holding it with none pressing.
+	reset();
+	remote(0, 0, 0);
+	pads[0].btns_h = WPAD_BUTTON_LEFT;
+	remote(2, WPAD_BUTTON_DOWN, 0);
+	feedback(KBDUI_FB_FOCUS, 0);
+	two_frames("dpad-down-wins");
+	reset();
+	remote(0, 0, 0);
+	pads[0].btns_h = WPAD_BUTTON_LEFT;
+	remote(2, 0, 0);
+	feedback(KBDUI_FB_FOCUS, 0);
+	two_frames("dpad-held");
+
+	// The Menu's pulse: asked for at 1000 ms, on from the next frame until 7/120 s (58.3 ms), then off;
+	// a focus before 300 ms gives none, one at 300 ms a new pulse.
 	reset();
 	remote(1, 0, 1);
 	feedback(KBDUI_FB_FOCUS, 1);
+	frame("pulse-request");
+	now += 17;
 	frame("pulse-start");
-	now += KBDUI_APP_RUMBLE_MS - 1;
+	now = 1000 + 58;
 	frame("pulse-on");
 	now += 1;
-	frame("pulse-end");
+	frame("pulse-off");
+	now = 1000 + KBDUI_APP_RUMBLE_MS - 18;
+	feedback(KBDUI_FB_FOCUS, 1);
+	two_frames("pulse-resting");   // the next frame at 299 ms
+	now = 1000 + KBDUI_APP_RUMBLE_MS;
+	feedback(KBDUI_FB_FOCUS, 1);
+	two_frames("pulse-again");
+	// Two focuses in one frame: one pulse.
 	reset();
 	remote(1, 0, 1);
 	remote(2, WPAD_BUTTON_UP, 0);
 	feedback(KBDUI_FB_FOCUS, 1);
 	feedback(KBDUI_FB_FOCUS, 0);
-	frame("pulse-moves");
+	two_frames("pulse-one-per-frame");
+	// A stops the motor at once, and it stays off; A in the frame it would start gives no pulse.
+	reset();
+	remote(1, 0, 1);
+	feedback(KBDUI_FB_FOCUS, 1);
+	two_frames("a-pulse");
+	now += 17;
+	pads[1].btns_d = WPAD_BUTTON_A;
+	frame("a-stops");
+	now += 17;
+	pads[1].btns_d = 0;
+	frame("a-stays-off");
+	reset();
+	remote(1, 0, 1);
+	feedback(KBDUI_FB_FOCUS, 1);
+	frame("a-early-request");
+	now += 17;
+	pads[1].btns_d = WPAD_BUTTON_A;
+	frame("a-early");
 
 	// Gone: 0, the motor stopped, the memo taken.
 	reset();
 	remote(1, 0, 1);
 	feedback(KBDUI_FB_FOCUS, 1);
+	kbdui_app_frame(&app, 640, 480);
+	now += 17;
 	state = KBDUI_HIDDEN_AFTER_DISAPPEAR;
 	app.user.memo.page = 0;
 	frame("gone");

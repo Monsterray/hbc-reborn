@@ -27,7 +27,11 @@
 extern "C" {
 #endif
 
-/* The Wii Menu keyboard's rumble pulse (the focus coming to a button). */
+/* The Wii Menu keyboard's rumble pulse (the focus coming to a button), as
+ * HBC's view.c: the motor starts at the next frame and runs until 7/120 s
+ * (58.3 ms) from the request, then rests until KBDUI_APP_RUMBLE_MS from it;
+ * no new pulse starts before. A stops the motor at once. */
+#define KBDUI_APP_RUMBLE_ON_120THS 7
 #define KBDUI_APP_RUMBLE_MS 300
 
 typedef struct {
@@ -35,8 +39,10 @@ typedef struct {
 	kbdui_lexicon lex;   /* the dictionaries of the console's group */
 	kbdui_user user;     /* the user's learned words and memo */
 	kbdui *ui;           /* NULL: the art is not there, or a layout did not open */
-	int rumble_chan;     /* the Wii Remote rumbling, -1 none; it stops at rumble_end (ms) */
-	uint32_t rumble_end;
+	int rumble_chan;     /* the pulse's Wii Remote, -1 none; requested at rumble_start (ms) */
+	uint32_t rumble_start;
+	int rumble_pending;  /* the motor is to start this frame */
+	int rumble_on;       /* the motor runs */
 } kbdui_app;
 
 /* Everything from dir, laid out as HBC's "Save Wii Menu art" leaves it

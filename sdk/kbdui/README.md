@@ -282,7 +282,11 @@ one update makes a few at most, and `kbdui_start` empties it first. A held
 key's repeats report as presses (no rumble). `kbdui_feedback_rumbles` is
 true for every FOCUS; the console's rumble setting, the pacing and which
 controller to pulse are the app's (the pointing remote for arg 1, the one
-whose D-pad moved for arg 0). [Design notes](#feedback-the-menus-sounds)
+whose D-pad moved for arg 0). `kbdui_app_frame` pulses as the Menu does and
+as HBC's `view.c`: the motor on from the next frame until 7/120 s (58 ms)
+from the request, no new pulse until 300 ms from it, A stopping the motor at
+once; for arg 0 the remote whose D-pad went down this frame, else one holding
+it. [Design notes](#feedback-the-menus-sounds)
 give the Menu's sound for each kind.
 
 ### The art, the dictionaries and the user's files

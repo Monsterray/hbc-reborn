@@ -55,7 +55,7 @@ static void wait_button(void) {
 
 int main(void) {
 	kbdui_setting s;
-	int fb = 0;
+	int fb = 0, r;
 
 	VIDEO_Init();
 	WPAD_Init();
@@ -81,8 +81,8 @@ int main(void) {
 	gx_init();
 	s = kbdui_app_setting(&app, KBDUI_PRESET_NORMAL);   // both boards, no line feed: one line
 	s.hint = "Type your name";
-	kbdui_app_start(&app, &s);
-	while (kbdui_app_frame(&app, mode->fbWidth, mode->efbHeight)) {   // the pads, then the keyboard drawn
+	r = kbdui_app_start(&app, &s);
+	while (r == KBDUI_OK && kbdui_app_frame(&app, mode->fbWidth, mode->efbHeight)) {   // the pads, then the keyboard drawn
 		fb ^= 1;
 		GX_CopyDisp(xfb[fb], GX_TRUE);
 		GX_DrawDone();
@@ -92,7 +92,9 @@ int main(void) {
 	}
 
 	console();
-	if (kbdui_pressed_ok(app.ui))
+	if (r != KBDUI_OK)
+		printf("The keyboard did not start: error %d.\n", r);
+	else if (kbdui_pressed_ok(app.ui))
 		printf("You typed: %s\n", kbdui_text(app.ui));
 	else
 		printf("Cancelled.\n");

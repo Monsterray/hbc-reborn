@@ -7,9 +7,12 @@ and pad merged into a frame's input, the pointer from the first remote
 pointing; the files open reads from the art folder and the user's paths, and
 no keyboard without the art; the setting's word sources; the Wii Menu's
 rumble pulse on the remote that moved the focus (the pointing one, or the
-one whose D-pad moved it; never a GameCube controller, nothing with the
-console's rumble off), for KBDUI_APP_RUMBLE_MS, moved to another remote by
-its pulse; and the end of a keyboard (the motor stopped, the memo taken)."""
+one whose D-pad went down this frame over one only holding it; never a
+GameCube controller, nothing with the console's rumble off), on from the
+next frame for 7/120 s (58 ms) and then off, no new pulse until
+KBDUI_APP_RUMBLE_MS (300) from the request, one at 300 ms, one per frame,
+and A stopping the motor at once; and the end of a keyboard (the motor
+stopped, the memo taken)."""
 
 import os
 import pathlib
@@ -104,11 +107,27 @@ class KbduiAppTest(unittest.TestCase):
         self.assertEqual(self.frame("rumble-off")[1], [])
         self.assertEqual(self.frame("no-focus")[1], [])
 
-    def test_pulse_length(self):
+    def test_dpad_press_beats_a_resting_thumb(self):
+        """The remote whose D-pad went down this frame rumbles, not one whose D-pad is only held."""
+        self.assertEqual(self.frame("dpad-down-wins")[1], ["W2:1"])
+        self.assertEqual(self.frame("dpad-held")[1], ["W0:1"])
+
+    def test_pulse_is_the_menus(self):
+        """On from the frame after the request until 7/120 s (58 ms), off; no pulse until 300 ms from it."""
+        self.assertEqual(self.frame("pulse-request")[1], [])
         self.assertEqual(self.frame("pulse-start")[1], ["W1:1"])
         self.assertEqual(self.frame("pulse-on")[1], ["W1:1"])
-        self.assertEqual(self.frame("pulse-end")[1], ["W1:1", "W1:0"])
-        self.assertEqual(self.frame("pulse-moves")[1], ["W1:1", "W1:0", "W2:1"])
+        self.assertEqual(self.frame("pulse-off")[1], ["W1:1", "W1:0"])
+        self.assertEqual(self.frame("pulse-resting")[1], ["W1:1", "W1:0"])
+        self.assertEqual(self.frame("pulse-again")[1], ["W1:1", "W1:0", "W1:1"])
+        self.assertEqual(self.frame("pulse-one-per-frame")[1], ["W1:1"])
+
+    def test_a_stops_the_pulse(self):
+        self.assertEqual(self.frame("a-pulse")[1], ["W1:1"])
+        self.assertEqual(self.frame("a-stops")[1], ["W1:1", "W1:0"])
+        self.assertEqual(self.frame("a-stays-off")[1], ["W1:1", "W1:0"])
+        self.assertEqual(self.frame("a-early-request")[1], [])
+        self.assertEqual(self.frame("a-early")[1], [])
 
     def test_end_of_a_keyboard(self):
         f, calls = self.frame("gone")
