@@ -14,7 +14,8 @@
 //     hput MII | hrm I | hget I | hlist | hfind ID
 //   mii_host remote IN OUT OP... a Remote's two copies: get S | put S MII |
 //     rm S | secret HEX | free; OUT gets both copies of the built block
-//   mii_host first IN            the copy mii_remote_write writes first, or its refusal
+//   mii_host checknull           mii_check(NULL, &why): the result and why
+//   mii_host first IN           the copy mii_remote_write writes first, or its refusal
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -328,6 +329,13 @@ int main(int argc, char **argv) {
 		return cmd_db(argc - 2, argv + 2);
 	if (!strcmp(cmd, "remote") && argc >= 4)
 		return cmd_remote(argc - 2, argv + 2);
+	if (!strcmp(cmd, "checknull")) {
+		const char *why = "stale";
+		int r = mii_check(NULL, &why);
+
+		printf("%d %s\n", r, why ? why : "-");
+		return 0;
+	}
 	if (!strcmp(cmd, "first") && argc == 3) {
 		size_t size = 0;
 		uint8_t *mem = read_file(argv[2], &size);

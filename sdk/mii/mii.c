@@ -204,6 +204,8 @@ int mii_check(const mii *m, const char **why) {
 	const char *bad = NULL;
 	size_t i;
 
+	if (why)
+		*why = NULL;
 	if (!m)
 		return MII_E_ARG;
 	for (i = 0; i < sizeof(limits) / sizeof(limits[0]) && !bad; ++i) {

@@ -203,6 +203,10 @@ class MiiLibrary(unittest.TestCase):
         self.assertEqual(self.check(special)[0], E_INVALID)
         self.assertEqual(self.check(encode(special, local_only=1))[0], OK)
 
+    def test_check_of_no_mii(self):
+        # 2026-12-08 audit B2: *why kept whatever it held before.
+        self.assertEqual(self.host("checknull"), [f"{E_ARG} -"])
+
     def test_default_and_random_miis_pass(self):
         for sex in (0, 1):
             raw = bytes.fromhex(self.host("default", sex)[0])
