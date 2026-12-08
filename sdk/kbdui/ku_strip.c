@@ -246,7 +246,7 @@ static void words(kbdui *ui, lg_layout *l) {
 		}
 		lg_text(l, nm, ui->strip.shown[i]);
 		lg_place(l, nm, KU_STRIP_LEFT + line->x[i] + w / 2, 0, w / scale + WORD_BOX_PAD);
-		if (ui->modal >= 0 || ui->pt_out || strcmp(ui->focus_name, nm))   // pt_out: the pointer left it
+		if (ui->modal >= 0 || ui->pt == KU_PT_OUT || strcmp(ui->focus_name, nm))   // KU_PT_OUT: the pointer left it
 			lg_tint(l, nm, i == ui->k.choice ? CHOSEN_RGBA : WORD_RGBA);
 		b = ku_button_add(ui, P, nm, KU_K_STRIP_WORD, KU_PRESS_CANDIDATE, i);
 		if (b)

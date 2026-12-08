@@ -1872,6 +1872,13 @@ class KbduiTest(unittest.TestCase):
         s = self.menu(f"start:{TYPES['normal']}:0:ab", "wait:20", "p:-40:0", "p:100:100", "l", "a")
         self.assertEqual((s[-1]["focus"], s[-1]["text"], s[-1]["cursor"]), ("P_key_11", "ab", 1))
 
+    def test_pointer_lost_off_a_button_stays_off(self):
+        """The pointer on no button, then lost (the remote turned away): still nothing is pointed, so A presses
+        nothing (lost keeps a pointed key pointed, not an unpointed one); back on the key, A presses it."""
+        s = self.run_kbd(self.small, "controls:0", f"start:{TYPES['normal']}", "wait:20", "p:-40:0", "p:100:100",
+                         "p:-", "a", "p:-40:0", "a")
+        self.assertEqual([(x["focus"], x["text"]) for x in s[-2:]], [("P_key_11", ""), ("P_key_11", "q")])
+
     # ---- the phone pad's multi-tap letter: 90 frames pointed, or the key left ----
 
     PHONE_TAP = ["memo:-1:1:0:2:0", "opt:first=-1", f"start:{TYPES['normal']}", "wait:20"]

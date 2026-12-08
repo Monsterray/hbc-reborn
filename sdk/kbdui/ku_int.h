@@ -518,20 +518,19 @@ struct kbdui {
 	 * Menu's flight duration, GUIComponent: counted from point-in, started
 	 * again by A) runs from here. Holding A on a strip arrow repeats by it. */
 	uint32_t pt_since;
-	/* The pointer has left the focused pane (over no button, off the picture)
-	 * or is lost: for the Menu's timing it is not on it (no ON_MOVE), so A held
-	 * on it does not repeat, and the pointer back on it starts its pointed time
-	 * again (onPointIn). */
-	int pt_away;
-	/* The pointer is on no button (over none, or off the picture): the focused
-	 * pane was told so (Focus-OUT), nothing is pointed or lit, and A and B
-	 * press nothing (the Menu's GUIManager::update sends ON_TRIG only to a
-	 * pointed component). The focus is kept for the D-pad, whose next press
-	 * shows it again; the pointer on a button again points that one. A lost
-	 * pointer (the remote turned away) does not set it: see kbdui_update. */
-	int pt_out;
+	/* KU_PT_ON: the pointer, if any, is on the focused pane: its pointed time
+	 * runs. KU_PT_AWAY: it left the pane or is lost (the remote turned away):
+	 * for the Menu's timing it is not on it (no ON_MOVE), so A held on it does
+	 * not repeat, and the pointer back on it starts its pointed time again
+	 * (onPointIn); the focus is still shown and A presses it. KU_PT_OUT: it is
+	 * on no button (over none, or off the picture): the focused pane was told
+	 * so (Focus-OUT), nothing is pointed or lit, and A and B press nothing (the
+	 * Menu's GUIManager::update sends ON_TRIG only to a pointed component). The
+	 * focus is kept for the D-pad, whose next press shows it again; the
+	 * pointer on a button again points that one. See kbdui_update. */
+	enum { KU_PT_ON, KU_PT_AWAY, KU_PT_OUT } pt;
 
-	int pointer_seen;
+	int pointer_seen;            /* the caller's pointer was on the screen at the last update */
 	float last_x, last_y;        /* the pointer: the focus follows it when it moves */
 
 	/* The buttons (ku_controls.c): the table in charge, the buttons that went
@@ -729,6 +728,8 @@ int ku_focus_hit(kbdui *ui, float x, float y);
  * is forgotten if it is one of them (the next resolve points it again).
  * part -1: every part. */
 void ku_focus_forget(kbdui *ui, int part);
+/* Nothing is pointed; tell: the pointed pane plays its KU_IN_POINT_OUT first. */
+void ku_unpoint(kbdui *ui, int tell);
 
 /* ku_textbox.c, for the text box and the big box. */
 /* The text pane of both boxes (fs_VK_textBox_a and fs_VK_textBox_b). */

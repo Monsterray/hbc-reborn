@@ -240,12 +240,13 @@ static int leave_focus(kbdui *ui) {
 int ku_set_focus(kbdui *ui, int i, int by_pointer) {
 	int out = KBDUI_EV_FOCUS;
 
-	// The same button again only when the pointer had left it (pt_out): it is pointed again.
-	if (i < 0 || i >= ui->n || (i == ui->focus && !ui->pt_out))
+	// The same button again only when the pointer had left it (KU_PT_OUT): it is pointed again.
+	if (i < 0 || i >= ui->n || (i == ui->focus && ui->pt != KU_PT_OUT))
 		return 0;
 	if (i != ui->focus && leave_focus(ui))
 		out |= KBDUI_EV_CHANGED;
-	ui->pt_out = 0;
+	if (ui->pt == KU_PT_OUT)
+		ui->pt = KU_PT_AWAY;   // until the focus is pointed (ku_focus_resolve)
 	snprintf(ui->focus_name, sizeof(ui->focus_name), "%s", ui->b[i].name);
 	refresh(ui);
 	// The Menu's point-in: SE_SELECT, the sound and the rumble (tiToolBar.cpp:393-397 and each part's onTiEvent).
@@ -259,16 +260,12 @@ int ku_set_focus(kbdui *ui, int i, int by_pointer) {
 static int point_out(kbdui *ui) {
 	int out = KBDUI_EV_FOCUS;
 
-	if (ui->pt_out)
+	if (ui->pt == KU_PT_OUT)
 		return 0;
 	if (leave_focus(ui))
 		out |= KBDUI_EV_CHANGED;
-	ui->pt_out = 1;
-	if (ui->pt_part >= 0)
-		ku_pane_input(&ui->pl, ku_layout(ui, ui->pt_part), ui->pt_kind, ui->pt_name, KU_IN_POINT_OUT, ui->now);
-	ui->pt_part = -1;
-	ui->pt_name[0] = 0;
-	ui->pt_tint = 0;
+	ui->pt = KU_PT_OUT;
+	ku_unpoint(ui, 1);
 	refresh(ui);   // the tint goes, and the letter's end shows
 	return out;
 }
@@ -488,8 +485,7 @@ int kbdui_start(kbdui *ui, const kbdui_setting *s, uint32_t now) {
 	ui->focus_name[0] = 0;
 	ku_focus_forget(ui, -1);
 	ui->pointer_seen = 0;
-	ui->pt_away = 0;
-	ui->pt_out = 0;
+	ui->pt = KU_PT_ON;
 	ui->box.caret = -1;
 	ku_box_reset(ui);
 	ui->phone.tab_last = -1;
@@ -514,12 +510,9 @@ static void release(kbdui *ui) {
 	for (i = 0; i < KBDUI_PARTS; ++i)
 		if (ui->open[i])
 			lg_draw_last_clear(&ui->lay[i]);
-	ui->pt_part = -1;
-	ui->pt_name[0] = 0;
-	ui->pt_tint = 0;
+	ku_unpoint(ui, 0);
 	ui->pointer_seen = 0;
-	ui->pt_away = 0;
-	ui->pt_out = 0;
+	ui->pt = KU_PT_ON;
 }
 
 void kbdui_close(kbdui *ui, int ok) {
@@ -634,7 +627,8 @@ int kbdui_update(kbdui *ui, const kbdui_input *in, uint32_t now) {
 	// (GUIComponent::onPointIn), as for a point that left. A caller with no pointer at all never sets
 	// pointer_seen: nothing changes.
 	if (in && !in->pointer) {
-		ui->pt_away |= ui->pointer_seen;   // as it goes: the D-pad may point a pane after
+		if (ui->pointer_seen && ui->pt == KU_PT_ON)
+			ui->pt = KU_PT_AWAY;   // as it goes: the D-pad may point a pane after
 		ui->pointer_seen = 0;
 	} else if (in && in->pointer && (!ui->pointer_seen || in->x != ui->last_x || in->y != ui->last_y)) {
 		int hit = on_picture(in->x, in->y) ? ku_focus_hit(ui, in->x, in->y) : -1;
@@ -643,10 +637,9 @@ int kbdui_update(kbdui *ui, const kbdui_input *in, uint32_t now) {
 		ui->last_x = in->x;
 		ui->last_y = in->y;
 		if (hit < 0) {
-			ui->pt_away = 1;
 			out |= point_out(ui);
-		} else if (hit == ui->focus && ui->pt_away && !ui->pt_out) {
-			ui->pt_away = 0;
+		} else if (hit == ui->focus && ui->pt == KU_PT_AWAY) {
+			ui->pt = KU_PT_ON;
 			ui->pt_since = ui->now;
 		}
 		out |= ku_set_focus(ui, hit, 1);

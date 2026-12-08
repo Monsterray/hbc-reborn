@@ -190,12 +190,12 @@ static int repeats_held(const kbdui *ui, const ku_button *b) {
 }
 
 /* A held on b presses it again now: b is the key A went down on (only that
- * one is dragging), a key that repeats, still pointed (not pt_away), and its
+ * one is dragging), a key that repeats, still pointed (KU_PT_ON), and its
  * pointed time (from A going down on it, or from the pointer coming back to
  * it) has come to the next repeat: KU_KEY_REPEAT_FIRST frames, then every
  * KU_KEY_REPEAT_EVERY. */
 static int key_repeats_now(kbdui *ui, const ku_button *b) {
-	if (ui->pt_away || !ui->ctl.drag_name[0] || b->part != ui->ctl.drag_part || strcmp(b->name, ui->ctl.drag_name) ||
+	if (ui->pt != KU_PT_ON || !ui->ctl.drag_name[0] || b->part != ui->ctl.drag_part || strcmp(b->name, ui->ctl.drag_name) ||
 		!repeats_held(ui, b))
 		return 0;
 	if (ui->ctl.drag_since != ui->pt_since) {
@@ -207,7 +207,7 @@ static int key_repeats_now(kbdui *ui, const ku_button *b) {
 
 /* The third rule, the Menu's for the text box's scroll arrows
  * (inputform::EventHandler::onTiEvent, 4.3U 0x814274B0): A held on the
- * focused arrow scrolls again when the arrow is still pointed (not pt_away)
+ * focused arrow scrolls again when the arrow is still pointed (KU_PT_ON)
  * and its pointed time (from the point-in, or from A going down on it) has
  * come to the next repeat: KU_ARROW_REPEAT_FIRST frames (the Menu's > 59),
  * then every KU_ARROW_REPEAT_EVERY (its multiples of 20). Unlike a key's, A
@@ -215,7 +215,7 @@ static int key_repeats_now(kbdui *ui, const ku_button *b) {
  * repeat does not wait for a scroll running: doScroll does nothing then (and
  * 15 frames end before the next 20 come). */
 static int arrow_repeats_now(kbdui *ui, const ku_button *b) {
-	if (ui->pt_away || b->press != KU_PRESS_BOX_SCROLL)
+	if (ui->pt != KU_PT_ON || b->press != KU_PRESS_BOX_SCROLL)
 		return 0;
 	if (ui->ctl.arrow_since != ui->pt_since) {
 		ui->ctl.arrow_since = ui->pt_since;   // pointed again since: the wait starts over
@@ -339,7 +339,7 @@ static void run(frame *f, ku_cmd cmd, int held, int down) {
 	case KU_CMD_FOCUS_RIGHT:
 		// Ours: with the pointer on no button nothing is shown, so the first step shows the focus where it is
 		// (a button the D-pad may have), and the next ones move it.
-		if (ui->pt_out && b && !b->pointer_only)
+		if (ui->pt == KU_PT_OUT && b && !b->pointer_only)
 			f->out |= ku_set_focus(ui, ui->focus, 0);
 		else
 			f->out |= ku_set_focus(ui, ku_focus_step(ui, step[cmd - KU_CMD_FOCUS_UP][0],
@@ -365,18 +365,18 @@ static void run(frame *f, ku_cmd cmd, int held, int down) {
 	case KU_CMD_PRESS:
 		// The pointer on no button: nothing is pressed (the Menu's GUIManager::update sends ON_TRIG only to the
 		// pointed component, 4.3U 0x814461f0).
-		if (b && !ui->pt_out)
+		if (b && ui->pt != KU_PT_OUT)
 			ask = press_focus(f, 0);
 		break;
 	case KU_CMD_PRESS_BACK:
 		// Only the phone pad's typing keys (the Menu's B_CPkey_00..11); on QWERTY B is Shift, not a press.
-		if (b && !ui->pt_out && b->part == KBDUI_PART_PHONE && b->press == KU_PRESS_KEY)
+		if (b && ui->pt != KU_PT_OUT && b->part == KBDUI_PART_PHONE && b->press == KU_PRESS_KEY)
 			ask = press_focus(f, 1);
 		break;
 	case KU_CMD_ARROW_REPEAT:
 		// A held on a strip arrow presses it again (UIButton::onGUIEvent, tiCandidateBox.cpp:1576-1585), and on a
 		// text box arrow by the Menu's arrow rule (arrow_repeats_now): its Pushed and its scroll, as A down.
-		if (held && !down && b && !ui->pt_away &&
+		if (held && !down && b && ui->pt == KU_PT_ON &&
 				((b->press == KU_PRESS_CAND_PAGE && ku_strip_repeat(ui)) || arrow_repeats_now(ui, b))) {
 			kbd_event(f, ku_press_button(ui, ui->focus, 0));
 			f->out |= KBDUI_EV_PRESSED;
