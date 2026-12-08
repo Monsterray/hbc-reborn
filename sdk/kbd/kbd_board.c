@@ -271,7 +271,7 @@ static void learn_word(kbd *k) {
 	uint32_t cp;
 	int first;
 
-	if (!k->learn || !k->learned || !n || n >= sizeof(w))
+	if (!k->learned || !n || n >= sizeof(w))
 		return;
 	memcpy(w, k->text.buf + from, n);
 	w[n] = 0;
@@ -394,12 +394,19 @@ static int press_tap(kbd *k, int digit, int step, uint32_t now) {
 
 /* ---- Input ---- */
 
-void kbd_init(kbd *k, char *buf, size_t cap, const char *initial, const kbd_lexicon *lex) {
+void kbd_init(kbd *k, char *buf, size_t cap, const kbd_field *f) {
 	memset(k, 0, sizeof(*k));
-	kbd_text_init(&k->text, buf, cap, initial);
-	k->lex = lex;
-	k->learn = 1;
-	k->predict = lex && lex->dict;
+	k->text.max_chars = f->max_chars;
+	k->text.digits = f->digits;
+	k->text.dot = f->dot;
+	k->text.refuse_past_limit = f->refuse_past_limit;
+	kbd_text_init(&k->text, buf, cap, f->initial);
+	k->lex = f->lex;
+	k->learned = f->learned;
+	k->multiline = f->multiline;
+	k->mode = f->mode;
+	k->page = f->page;
+	k->predict = f->lex && f->lex->dict;
 }
 
 int kbd_type(kbd *k, uint32_t cp, uint32_t now_ms) {

@@ -185,7 +185,7 @@ int kbd_taps(const kbd_lexicon *lx, int key, int upper, uint16_t *out, int max);
 
 /* ---- Text ------------------------------------------------------------------ */
 
-typedef struct {
+typedef struct kbd_text {
 	char *buf;          /* the caller's buffer: UTF-8, NUL-terminated */
 	size_t cap;         /* its size in bytes */
 	size_t len;         /* bytes in use */
@@ -206,6 +206,10 @@ typedef struct {
 	unsigned limit_hits;   /* counts the changes the limit cut back or refused: a UI's cue for its "full" sound */
 } kbd_text;
 
+/* The text set to `initial`, put in as typed, a character at a time: a digits
+ * field leaves out what it refuses, and the limits stop it. The limits are
+ * t's already (set them, or zero t, first). KBD_OK,
+ * KBD_E_SPACE when the limit stopped it, KBD_E_FORMAT when it left some out. */
 int kbd_text_init(kbd_text *t, char *buf, size_t cap, const char *initial);
 size_t kbd_text_chars(const kbd_text *t);
 int kbd_text_insert(kbd_text *t, uint32_t cp);
@@ -314,8 +318,7 @@ enum { KBD_PHONE_TAP = 1, KBD_PHONE_T9 };
 typedef struct {
 	kbd_text text;
 	const kbd_lexicon *lex;   /* NULL: no prediction */
-	kbd_learned *learned;     /* NULL: nothing is learned */
-	int learn;                /* 0 for passwords and other private fields */
+	kbd_learned *learned;     /* NULL: nothing is learned (passwords and other private fields) */
 	int multiline;            /* Enter types a new line; else Enter is OK */
 
 	kbd_board board;
@@ -341,7 +344,20 @@ typedef struct {
 	int cands;
 } kbd;
 
-void kbd_init(kbd *k, char *buf, size_t cap, const char *initial, const kbd_lexicon *lex);
+/* A field to edit: what kbd_init sets up. Zero what it does not use. */
+typedef struct {
+	const char *initial;      /* the text it starts with (kbd_text_init), NULL: none */
+	const kbd_lexicon *lex;   /* NULL: no prediction */
+	kbd_learned *learned;     /* NULL: nothing is learned */
+	int multiline;
+	size_t max_chars;         /* kbd_text's limits */
+	int digits, dot, refuse_past_limit;
+	int mode, page;          /* the phone pad's KBD_MODE_* and the symbols page it starts on */
+} kbd_field;
+
+/* The keyboard on QWERTY for field f in buf (cap bytes), prediction on when f's
+ * lexicon has a dictionary. */
+void kbd_init(kbd *k, char *buf, size_t cap, const kbd_field *f);
 /* The QWERTY layer (KBD_LAYER_*) Shift (or a button held as Shift) and Caps select
  * now: for kbd_board_keys. */
 int kbd_layer(const kbd *k);

@@ -33,20 +33,32 @@ static size_t count_chars(const char *s, size_t n) {
 }
 
 int kbd_text_init(kbd_text *t, char *buf, size_t cap, const char *initial) {
-	size_t n = initial ? strlen(initial) : 0;
+	const char *s = initial ? initial : "";
+	size_t n = strlen(s);
+	int k = 0, e = KBD_OK, r = KBD_OK;
+	uint32_t cp;
 
-	memset(t, 0, sizeof(*t));
-	if (!buf || !cap)
-		return KBD_E_SPACE;
 	t->buf = buf;
 	t->cap = cap;
-	if (n > cap - 1)
-		n = cap - 1;
-	n = valid_prefix(initial ? initial : "", n);   /* never a cut character */
-	memmove(buf, initial ? initial : "", n);
-	buf[n] = 0;
-	t->len = t->cursor = n;
-	return n == (initial ? strlen(initial) : 0) ? KBD_OK : KBD_E_SPACE;
+	t->len = t->cursor = 0;
+	if (!buf || !cap)
+		return KBD_E_SPACE;
+	buf[0] = 0;
+	// As typed, one character at a time (its bytes: kbd_utf8_put is BMP only): the limits' one rule.
+	while (n && (k = kbd_utf8_get(s, n, &cp)) > 0) {
+		char c[5];
+
+		memcpy(c, s, (size_t) k);
+		c[k] = 0;
+		if ((e = kbd_text_replace(t, t->len, c)) == KBD_E_SPACE)
+			break;
+		if (e != KBD_OK)
+			r = e;   // a digits field's refusal: left out
+		s += k;
+		n -= (size_t) k;
+	}
+	t->limit_hits = 0;
+	return e == KBD_E_SPACE ? KBD_E_SPACE : n ? KBD_E_FORMAT : r;
 }
 
 size_t kbd_text_chars(const kbd_text *t) {

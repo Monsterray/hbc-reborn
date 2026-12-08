@@ -201,14 +201,9 @@ static int script(setup *s) {
 
 	memset(&bare, 0, sizeof(bare));
 	bare.learned = &s->learned;
-	kbd_init(&k, buf, s->cap, "", &s->lx);
-	k.learned = &s->learned;
-	k.learn = s->learn;
-	k.multiline = s->multiline;
-	k.text.max_chars = s->max_chars;
-	k.text.digits = s->digits;
-	k.text.dot = s->dot;
-	k.text.refuse_past_limit = s->refuse;
+	kbd_init(&k, buf, s->cap, &(kbd_field) { .lex = &s->lx, .learned = s->learn ? &s->learned : NULL,
+		.multiline = s->multiline, .max_chars = s->max_chars, .digits = s->digits, .dot = s->dot,
+		.refuse_past_limit = s->refuse });
 	while (fgets(line, sizeof(line), stdin)) {
 		char cmd[32], arg[64];
 		unsigned long t = 0;

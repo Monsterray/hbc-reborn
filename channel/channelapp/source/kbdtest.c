@@ -362,8 +362,8 @@ void show_keyboard_test(void) {
 	if (!kt->h.ui || !run_wii()) {
 		kbdhost_drop_ui(&kt->h);   // no art, or it did not start: HBC's own look
 		// The widgets have no dictionary dialog: the console's language's.
-		kbd_init(&kt->k, kt->text, sizeof(kt->text), "", kt->h.lex.set.lex[kt->h.lex.set.first]);
-		kt->k.learned = &kt->h.user.learned;
+		kbd_init(&kt->k, kt->text, sizeof(kt->text),
+				 &(kbd_field) { .lex = kt->h.lex.set.lex[kt->h.lex.set.first], .learned = &kt->h.user.learned });
 		status_take();
 		kbdtest_widgets_run(&kt->k, kbdhost_dict_name(&kt->h, kt->h.lex.set.first), &kt->h.user.learned,
 							status_take);

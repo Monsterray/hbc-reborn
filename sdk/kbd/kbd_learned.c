@@ -2,7 +2,7 @@
  * kbd_learned.c - the words one user types (kbd.h). Public domain.
  *
  * Saved as text, one word a line: "uses last word". Apps keep one file per
- * user and never learn from password fields (kbd.learn = 0).
+ * user and never learn from password fields (kbd.learned NULL).
  */
 
 #include <stdio.h>

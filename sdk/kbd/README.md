@@ -33,8 +33,7 @@ kbd_dict_open(&dict, zsd, zsd_size);
 kbd_learned_load_file(&learned, "sd:/wiimenu/keyboard/learned-1.txt");
 lex.dict = &dict;
 lex.learned = &learned;
-kbd_init(&k, text, sizeof(text), "", &lex);
-k.learned = &learned;
+kbd_init(&k, text, sizeof(text), &(kbd_field) { .lex = &lex, .learned = &learned });
 
 /* Each frame: */
 kbd_tick(&k, now_ms);
@@ -95,8 +94,8 @@ The file's own T9 jump table (record 1) is not used: it would save about
 
 `kbd_learned` keeps up to 256 words with their use counts, in a text file of
 `uses last word` lines. A word is learned when the user ends it (space,
-punctuation, OK) or picks it. Use one file per user, and set `k.learn = 0`
-for passwords and other private fields. `learned.clock` moves at every
+punctuation, OK) or picks it. Use one file per user, and leave `learned` out
+of the `kbd_field` of passwords and other private fields. `learned.clock` moves at every
 change, so an app saves the file only when it moved.
 
 The file is saved with `kbd_file_write`: the whole of it to `<path>.part`,

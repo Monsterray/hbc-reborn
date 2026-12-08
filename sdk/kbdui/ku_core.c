@@ -397,20 +397,15 @@ static void tr_pose(kbdui *ui) {
 	}
 }
 
-/* The caller's initial text as the field takes it: in a digits field only its
- * digits (and dots with dot), and at most `limit` characters (0: as many as
- * fit). */
-static void initial_text(const char *in, int digits, int dot, unsigned limit, char *out, size_t size) {
-	size_t at = 0, len = strlen(in), n = 0;
+/* The caller's string, as many whole characters as fit. */
+static void copy_text(const char *in, char *out, size_t size) {
+	size_t at = 0, len = strlen(in);
 	uint32_t cp;
 	int k;
 
-	while (len && (k = kbd_utf8_get(in, len, &cp)) > 0 && (!limit || n < limit) && at + (size_t) k < size) {
-		if (!digits || (cp >= '0' && cp <= '9') || (dot && cp == '.')) {
-			memcpy(out + at, in, (size_t) k);
-			at += (size_t) k;
-			++n;
-		}
+	while (len && (k = kbd_utf8_get(in, len, &cp)) > 0 && at + (size_t) k < size) {
+		memcpy(out + at, in, (size_t) k);
+		at += (size_t) k;
 		in += k;
 		len -= (size_t) k;
 	}
@@ -421,7 +416,6 @@ int kbdui_start(kbdui *ui, const kbdui_setting *s, uint32_t now) {
 	static const kbd_action to[] = { [KBD_QWERTY] = KBD_TO_QWERTY, [KBD_SYMBOLS] = KBD_TO_SYMBOLS,
 		[KBD_PHONE] = KBD_TO_PHONE, [KBD_DIGITS] = KBD_TO_DIGITS };
 	const ku_config *c;
-	char initial[KU_TEXT_BYTES];
 	kbd_board first;
 	int i;
 
@@ -441,33 +435,27 @@ int kbdui_start(kbdui *ui, const kbdui_setting *s, uint32_t now) {
 	ui->set = *s;
 	kbdui_options_effective(&s->opt, &ui->set.opt);
 	ui->now = now;
-	initial_text(s->hint ? s->hint : "", 0, 0, 0, ui->hint, sizeof(ui->hint));
+	copy_text(s->hint ? s->hint : "", ui->hint, sizeof(ui->hint));
 	// The cancel caption is copied, as the hint is: the caller's string need not outlive the start.
-	initial_text(ui->conf.cancel, 0, 0, 0, ui->cancel, sizeof(ui->cancel));
+	copy_text(ui->conf.cancel, ui->cancel, sizeof(ui->cancel));
 	ui->conf.cancel = ui->set.opt.cancel = ui->cancel;
 	ku_memo_start(ui, s->memo);
 	// Words are predicted and learned only where the strip shows them, and never in a secret field.
 	ui->words = (c->parts & (1u << KBDUI_PART_STRIP)) && !c->secret;
 	ui->dict.cur = ui->dict.at_start = ku_dict_start(s->dicts, ui->memo.dictionary);
 	ui->dict.phase = KU_DICT_CLOSED;
-	initial_text(s->initial ? s->initial : "", c->digits, c->dot, s->opt.limit, initial, sizeof(initial));
-	kbd_init(&ui->k, ui->text, sizeof(ui->text), initial,
-			 ui->words && ui->dict.cur >= 0 ? s->dicts->lex[ui->dict.cur] : NULL);
-	ui->k.learned = ui->words ? s->learned : NULL;
-	ui->k.learn = ui->words && c->learn;
-	ui->k.multiline = c->linefeed;
-	ui->k.text.max_chars = s->opt.limit;
-	ui->k.text.refuse_past_limit = c->refuse_past_limit;
-	ui->k.text.digits = c->digits;
-	ui->k.text.dot = c->dot;
-	// The memo: prediction, the phone pad's tab and the symbols page (both kept while other boards show:
-	// KBD_TO_PHONE takes the tab's case), and the board, for a field that opens on the one the user left.
+	// The memo: the phone pad's tab and the symbols page (both kept while other boards show: KBD_TO_PHONE takes
+	// the tab's case), prediction, and the board, for a field that opens on the one the user left.
+	kbd_init(&ui->k, ui->text, sizeof(ui->text), &(kbd_field) {
+		.initial = s->initial,   // kbd_text_init holds it to the field: digits, the limit
+		.lex = ui->words && ui->dict.cur >= 0 ? s->dicts->lex[ui->dict.cur] : NULL,
+		.learned = ui->words && c->learn ? s->learned : NULL,
+		.multiline = c->linefeed, .max_chars = s->opt.limit, .digits = c->digits, .dot = c->dot,
+		.refuse_past_limit = c->refuse_past_limit,
+		.mode = c->boards & (1u << KBD_PHONE) ? ui->memo.mode : 0,
+		.page = c->boards & (1u << KBD_SYMBOLS) ? ui->memo.page : 0 });
 	if (ku_memo_predicts(ui) && (ui->k.predict != 0) != (ui->memo.predict != 0))
 		kbd_do(&ui->k, KBD_PREDICT, now);
-	if (c->boards & (1u << KBD_PHONE))
-		ui->k.mode = ui->memo.mode;
-	if (c->boards & (1u << KBD_SYMBOLS))
-		ui->k.page = ui->memo.page;
 	first = c->first_saved && (c->boards & (1u << ui->memo.board)) ? ui->memo.board : c->first;
 	if (first != KBD_QWERTY)
 		kbd_do(&ui->k, to[first], now);
