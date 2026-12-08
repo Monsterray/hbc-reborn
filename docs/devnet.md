@@ -778,7 +778,7 @@ Sources for the hardware behaviour, and what is not proven:
   with AHBPROT open (`0x0d800064` reads `0xffffffff`): an app with
   `<ahb_access/>` in its `meta.xml`, and an IOS reload that keeps it (USB
   Loader GX patches ES for that). `HBCS` `safety.way_out.hw_reset` says
-  whether it is open now.
+  whether this reset is open now (AHBPROT open, not a vWii).
 - A hardware reset does not wait for IOS, so a NAND write in progress (a
   file system superblock, a title's data) is cut off. That is why STM's
   reset, which IOS takes, comes first whenever IOS still acks, and
@@ -885,8 +885,8 @@ Not yet shown:
   and switches off. `flush_at_exit`: a libogc reset function unmounts SD and
   USB on `exit()` and `SYS_ResetSystem()`, after the app's `atexit` handlers.
 - `way_out`: `ios_check` unless `HBC_AGENT_NO_IOS_CHECK`; `hw_reset` when
-  AHBPROT is open now, so a wedged IOS can be left by a system reset (see
-  [The way out](#the-way-out)).
+  AHBPROT is open now and the Wii is not a vWii, so a wedged IOS can be left
+  by a system reset (see [The way out](#the-way-out)).
 - `frames`: framebuffer flips counted at each vertical blank. `fps` is the
   last second's; `worst_ms` the longest frame and `late` the frames half again
   as long as the average, neither counting time the overlay or a

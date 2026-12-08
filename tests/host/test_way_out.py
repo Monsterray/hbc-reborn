@@ -6,10 +6,12 @@ title, then OHBC, then LULZ); a launch that does not go ahead resets the Wii
 through STM while IOS still acks, then through HW_RESETS with AHBPROT open
 (never on a vWii); an IOS that acks nothing resets through HW_RESETS; and
 with a reset in the last 10 minutes, or nothing working, it falls back on
-the stub. The model checks each ES ioctlv's vectors, raises the IPC
+the stub. HBCS's safety.way_out.hw_reset is true only with AHBPROT open and
+not on a vWii. The model checks each ES ioctlv's vectors, raises the IPC
 interrupt on a Y write as Dolphin does, and fails on any write to a register
-it does not know. What this cannot show: how a real IOS wedges, and what a
-reset does on a real Wii (see docs/devnet.md, "The way out")."""
+it does not know, and on any 0x0d8xxxxx register but HW_AHBPROT read or
+written with AHBPROT closed. What this cannot show: how a real IOS wedges,
+and what a reset does on a real Wii (see docs/devnet.md, "The way out")."""
 
 import os
 import pathlib
@@ -35,7 +37,7 @@ class WayOutTest(unittest.TestCase):
                            check=True, env=dict(os.environ, TMP=tmp, TEMP=tmp, TMPDIR=tmp))
             run = subprocess.run([str(exe)], capture_output=True, text=True, timeout=120)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        self.assertEqual(run.stdout.count("  PASS:"), 29, run.stdout)
+        self.assertEqual(run.stdout.count("  PASS:"), 30, run.stdout)
         self.assertIn("all way-out scenarios passed", run.stdout)
 
 

@@ -100,6 +100,19 @@ old path is gone, so use `-I<hbc-reborn>/sdk/hbc_agent`.
   jumping to a game) calls `hbc_agent_stop()` first.
 - **The PC.** It must reach the Wii on TCP port 4299 (Wiiload's port).
 
+### What needs AHBPROT
+
+AHBPROT is open when the app's `meta.xml` has `<ahb_access/>` (and any IOS it
+reloads keeps it). The agent reads no Hollywood register (`0x0d8xxxxx`) but
+`HW_AHBPROT` itself unless it is open.
+
+| Feature | With AHBPROT | Without |
+| --- | --- | --- |
+| [The way out](#the-way-out), step 4 | A system reset through `HW_RESETS` when IOS is wedged (not on a vWii) | Skipped: STM's reset while IOS still acks, else the reload stub, which may wait for good |
+| `hbc.py status`: `ahbprot`, `safety.way_out.hw_reset` | `true` (`hw_reset` `false` on a vWii) | `false` |
+| DEV > Info > System: Console | Names a Wii U in Wii mode | A vWii shows as a Wii (the Wii Menu row still names a vWii version) |
+| Everything else | Works | Works |
+
 ## API
 
 All in [`hbc_agent.h`](hbc_agent.h). Define `HBC_AGENT_LAYOUT_ONLY` before the

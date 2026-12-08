@@ -527,7 +527,7 @@ static s32 status_json(char *buf, size_t size) {
 			"\"ip\":\"%u.%u.%u.%u\",\"exit_requested\":%s,\"inserted\":[",
 			CHANNEL_VERSION_STR, AGENT_PROTO, name, version, uptime_ms(),
 			IOS_GetVersion(), IOS_GetRevision(),
-			read32(0x0d800064) == 0xffffffff ? "true" : "false",
+			agent_ahbprot_open() ? "true" : "false",
 			SYS_GetArena1Size(), SYS_GetArena2Size(), heap.fordblks, heap.arena,
 			stack_used(), AGENT_STACK,
 			ip >> 24, (ip >> 16) & 0xff, (ip >> 8) & 0xff, ip & 0xff,

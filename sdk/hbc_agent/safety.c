@@ -710,10 +710,11 @@ s32 safety_json(char *buf, size_t size) {
 				  took_reset ? "true" : "false", took_power ? "true" : "false",
 				  off & HBC_AGENT_NO_FLUSH || !UNMOUNT ? "false" : "true");
 	// The way out (way_out.c): checked, and whether a system reset is open
-	// to it now (AHBPROT, which the app's IOS reloads may have changed).
+	// to it now (AHBPROT, which the app's IOS reloads may have changed, and
+	// not a vWii).
 	n += snprintf(buf + n, size - n, ",\"way_out\":{\"ios_check\":%s,\"hw_reset\":%s}",
 				  off & HBC_AGENT_NO_IOS_CHECK ? "false" : "true",
-				  read32(0x0d800064) == 0xffffffff ? "true" : "false");
+				  agent_hw_reset_open() ? "true" : "false");
 	if (frames_on) {
 		u32 r = retraces, f = flips;
 

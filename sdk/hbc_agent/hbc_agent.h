@@ -49,6 +49,13 @@
  * records at 0x91800000-0x91801140 (the log target's copy, the crash block,
  * the kept log) are written only as the app stops, so an app's heap may
  * cover them.
+ *
+ * AHBPROT (meta.xml <ahb_access/>) is needed only for the way out's last
+ * reset (HW_RESETS, step 4 of "The way out" below) and to tell a Wii U in
+ * DEV > Info. Without it everything else works; the way out stops at STM's
+ * reset or the stub, and a vWii shows as a Wii. README.md, "What needs
+ * AHBPROT".
+ *
  * The thread runs below the app's main thread, so it never takes frame time
  * from a thread that waits for the next frame; an app that never blocks
  * starves it, and the tools time out.

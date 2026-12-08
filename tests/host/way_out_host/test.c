@@ -240,7 +240,14 @@ static void step(void) {
 	--m.queued;
 }
 
+// With AHBPROT closed the PowerPC reads no 0x0d8xxxxx register but HW_AHBPROT.
+static void ahbprot_rule(u32 a) {
+	if ((a & 0xfff00000) == 0x0d800000 && a != HW_AHBPROT && !m.ahbprot)
+		bad("a 0x0d8xxxxx register with AHBPROT closed");
+}
+
 static u32 hw_read(u32 a) {
+	ahbprot_rule(a);
 	switch (a) {
 	case IPC_PPCCTRL:
 		step();
@@ -259,6 +266,7 @@ static u32 hw_read(u32 a) {
 }
 
 static void hw_write(u32 a, u32 v) {
+	ahbprot_rule(a);
 	switch (a) {
 	case IPC_PPCMSG:
 		m.msg = v;
@@ -398,9 +406,31 @@ static void no_time_left(void) {
 	}
 }
 
+// What HBCS's safety.way_out.hw_reset reports: a system reset is open only
+// with AHBPROT open and not on a vWii; a vWii is seen only with AHBPROT.
+static void reset_open(void) {
+	int i;
+	bool ok = true;
+
+	for (i = 0; i < 4; ++i) {
+		m.ahbprot = i & 1;
+		m.vwii = i & 2;
+		m.bad = 0;
+		if (agent_hw_reset_open() != (m.ahbprot && !m.vwii) ||
+				agent_vwii() != (m.ahbprot && m.vwii) || m.bad)
+			ok = false;
+	}
+	printf("hw_reset open: AHBPROT open, not a vWii\n  %s\n", ok ? "PASS: as documented" : "FAIL");
+	if (!ok)
+		++failures;
+	m.ahbprot = m.vwii = false;
+	m.bad = 0;
+}
+
 int main(void) {
 	m.dead_after = -1;
 	no_time_left();
+	reset_open();
 
 	// Every close answered: HBC through ES all the same, with time limits.
 	// The stub's own launch has none, and a real wedge (2026-10-25) answered

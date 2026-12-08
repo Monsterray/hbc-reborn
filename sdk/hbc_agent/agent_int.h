@@ -51,6 +51,12 @@ extern void __reload(void) __attribute__((noreturn));
 /* way_out.c: leaves for HBC once the crash block and kept log are written,
  * checking IOS answers first (hbc_agent.h, "The way out"). */
 void agent_leave(void) __attribute__((noreturn));
+/* way_out.c: AHBPROT is open (HW_AHBPROT reads ffffffff); a Wii U in Wii
+ * mode (false without AHBPROT); and the way out may reset through
+ * HW_RESETS (AHBPROT open, not a vWii). No other file reads 0x0d8xxxxx. */
+bool agent_ahbprot_open(void);
+bool agent_vwii(void);
+bool agent_hw_reset_open(void);
 /* agent.c: a way out into the log, the crash block and the kept log; and
  * whether the last agent chose a reset under 10 minutes ago. */
 void agent_way_out_note(u32 way, const char *text);

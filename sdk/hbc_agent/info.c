@@ -49,10 +49,6 @@ static void row(ov_page *pg, const char *label, const char *fmt, ...) {
 	va_end(ap);
 }
 
-static bool ahbprot(void) {
-	return read32(0x0d800064) == 0xffffffff;
-}
-
 // A whole NAND file into a 32-byte aligned buffer; its length, or < 0.
 static s32 nand_read(const char *path, void *buf, u32 size) {
 	s32 fd = ISFS_Open(path, ISFS_OPEN_READ), n;
@@ -115,7 +111,7 @@ static void system_page(ov_page *pg) {
 	char model[24] = "", code[8] = "", serno[16] = "";
 	u32 id = 0, boot2 = 0, size = 0, pvr = mfpvr();
 	s32 lang = CONF_GetLanguage(), region = CONF_GetRegion();
-	bool wiiu = ahbprot() && (read32(0x0d8005a0) >> 16) == 0xcafe;
+	bool wiiu = agent_vwii();   // without AHBPROT a vWii shows as a Wii here
 
 	if (nand_read("/title/00000001/00000002/data/setting.txt", buf, 256) == 256) {
 		u32 key = 0x73b5dbfa, i;
@@ -151,7 +147,7 @@ static void system_page(ov_page *pg) {
 		free(tmd);
 	}
 	row(pg, "IOS", "IOS%d v%d, AHBPROT %s", IOS_GetVersion(), IOS_GetRevision(),
-		ahbprot() ? "open" : "closed");
+		agent_ahbprot_open() ? "open" : "closed");
 	if (ES_GetBoot2Version(&boot2) >= 0)
 		row(pg, "boot2", "v%u", (unsigned) boot2);
 	row(pg, "CPU", "%s, %u MHz (PVR %08x)",

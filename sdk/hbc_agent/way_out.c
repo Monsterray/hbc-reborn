@@ -394,13 +394,25 @@ static launch_end launch_hbc(u64 title, const char **why) {
 	return LAUNCH_UNSURE;
 }
 
-static bool ahbprot_open(void) {
-	return !(hbc_agent_way_out_test & WAY_TEST_AHBPROT) && hw_read(HW_AHBPROT) == 0xffffffff;
+// ---- AHBPROT: the agent's one check -------------------------------------------
+//
+// The PowerPC reaches Hollywood's 0x0d8xxxxx registers only with AHBPROT open
+// (meta.xml <ahb_access/>, kept by any IOS reload). Every other read or write
+// of one in the agent comes after this, so a closed AHBPROT touches none.
+
+bool agent_ahbprot_open(void) {
+	return hw_read(HW_AHBPROT) == 0xffffffff;
 }
 
-// On a Wii U, HW_RESETS is not shown to reboot into the vWii: STM only.
-static bool vwii(void) {
-	return (hw_read(HW_CHIPREVID) >> 16) == 0xcafe;
+// A Wii U in Wii mode. Without AHBPROT HW_CHIPREVID cannot be read: false.
+bool agent_vwii(void) {
+	return agent_ahbprot_open() && (hw_read(HW_CHIPREVID) >> 16) == 0xcafe;
+}
+
+// The way out may reset through HW_RESETS: AHBPROT open, and not a vWii
+// (nothing shows HW_RESETS reboots back into the vWii: STM only there).
+bool agent_hw_reset_open(void) {
+	return !(hbc_agent_way_out_test & WAY_TEST_AHBPROT) && agent_ahbprot_open() && !agent_vwii();
 }
 
 // Returns only when nothing happened (Dolphin ignores the bit).
@@ -527,7 +539,7 @@ static u32 way_out_run(u64 title, bool stub, bool may_reset,
 		note(HBC_WAY_STM_RESET, "agent: way out: STM hot reset\n");
 		stm_reset();
 	}
-	if (ahbprot_open() && !vwii()) {
+	if (agent_hw_reset_open()) {
 		note(HBC_WAY_RESET, "agent: way out: system reset (HW_RESETS)\n");
 		hw_reset();
 	}
