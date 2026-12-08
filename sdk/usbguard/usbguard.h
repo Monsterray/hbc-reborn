@@ -160,8 +160,8 @@ int32_t usbguard_call(usbguard_fn fn, void *arg, const usbguard_opts *opts);
 
 /* iface->startup(), iface->isInserted() and fatMountSimple(name, iface) on
  * the worker. 0: mounted. Else USBGUARD_NO_DRIVE, USBGUARD_NOT_MOUNTED,
- * USBGUARD_STUCK or USBGUARD_FREED. A startup that fails after warn_ms or
- * more is taken as d2x's -101 (see above). */
+ * USBGUARD_STUCK or USBGUARD_FREED. A failed startup is taken as d2x's -101
+ * (see above): a quick one, or a slow one with no drive, is NO_DRIVE. */
 int32_t usbguard_mount(const char *name, const DISC_INTERFACE *iface, const usbguard_opts *opts);
 
 #ifndef USBGUARD_NO_OGC

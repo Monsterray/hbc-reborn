@@ -291,6 +291,13 @@ class UsbguardTest(unittest.TestCase):
         self.assertEqual(self.results(lines), ["0"])
         self.assertEqual(len(self.get(lines, "fatMount")), 1)
 
+    def test_mount_d2x_give_up_before_warn_ms_is_stuck_too(self):
+        # d2x's give-up time, not warn_ms, decides: a warn_ms longer than d2x
+        # takes to give up must not turn the stuck drive into NO_DRIVE.
+        lines = self.run_host("mount", "warn=400", "fns=d2x,ok", "act=pull@500,replug@600")
+        self.assertEqual(self.results(lines), ["0"])
+        self.assertIn("REPLUG", [n for n, _ in self.phases(lines)])
+
 
 if __name__ == "__main__":
     unittest.main()

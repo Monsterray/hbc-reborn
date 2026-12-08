@@ -659,16 +659,16 @@ int32_t usbguard_test_reload_call(usbguard_fn fn, void *arg, const usbguard_opts
 struct mount_args {
 	const char *name;
 	const DISC_INTERFACE *iface;
-	uint32_t warn_ms;
 };
 
+/* A startup says only true or false, so every failure is d2x's -101 to
+ * call(), which tells a quick one (no drive) from d2x giving up by time. */
 static int32_t mount_fn(void *p)
 {
 	const struct mount_args *a = p;
-	uint32_t t0 = ug_now();
 
 	if (!a->iface->startup())
-		return ug_now() - t0 >= a->warn_ms ? USBGUARD_D2X_GAVE_UP : USBGUARD_NO_DRIVE;
+		return USBGUARD_D2X_GAVE_UP;
 	if (!a->iface->isInserted())
 		return USBGUARD_NO_DRIVE;
 	return fatMountSimple(a->name, a->iface) ? 0 : USBGUARD_NOT_MOUNTED;
@@ -676,16 +676,10 @@ static int32_t mount_fn(void *p)
 
 int32_t usbguard_mount(const char *name, const DISC_INTERFACE *iface, const usbguard_opts *opts)
 {
-	usbguard_opts o;
-	struct mount_args a;
-	int32_t r;
+	struct mount_args a = { name, iface };
+	int32_t r = usbguard_call(mount_fn, &a, opts);
 
-	fill(&o, opts);
-	a.name = name;
-	a.iface = iface;
-	a.warn_ms = o.warn_ms;
-	r = usbguard_call(mount_fn, &a, &o);
-	/* A slow startup failure with no drive connected, or a quick one. */
+	/* A quick startup failure, or a slow one with no drive connected. */
 	return r == USBGUARD_D2X_GAVE_UP ? USBGUARD_NO_DRIVE : r;
 }
 

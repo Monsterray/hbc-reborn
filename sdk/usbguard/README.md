@@ -143,7 +143,8 @@ and is returned as it is.
 - **Without AHBPROT:** the slower -101 returns `USBGUARD_STUCK`.
 
 `usbguard_mount` sees no -101: a `DISC_INTERFACE` startup returns only true
-or false. It takes a startup that failed after `warn_ms` or more as one.
+or false. It takes every failed startup as one, so the 6.5 s rule above
+decides; a -101 it returns is `USBGUARD_NO_DRIVE`.
 
 ## Rules for `on_wait`
 
