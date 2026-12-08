@@ -2,11 +2,18 @@
 (HBC_AGENT_VERSION_MAJOR/MINOR/PATCH in hbc_agent.h) that README.md's
 Version line, sdk/README.md's table and HBCS "agent_version" agree with;
 no HBC_AGENT_HAS_* feature macros left (the version replaced them); and the
-README's link line is the one examples/minimal links with."""
+README's link line is the one examples/minimal links with. And the agent's
+libogc-free code (portable.h, portable.c) built on the PC by
+tests/host/hbc_agent_host/test.c: the thread list's priorities match
+libogc2's own mapping."""
 
+import os
 import pathlib
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 
 root = pathlib.Path(__file__).resolve().parents[2]
@@ -46,6 +53,42 @@ class VersionTest(unittest.TestCase):
         make = (AGENT / "examples/minimal/Makefile").read_text()
         self.assertEqual(re.search(r"(?m)^LIBS = (.*)$", make).group(1).strip(), libs)
         self.assertIn("-lm", libs.split())
+
+
+CC = os.environ.get("CC") or shutil.which("clang") or shutil.which("gcc") or shutil.which("cc")
+
+
+@unittest.skipUnless(CC, "no C compiler")
+class PortableTest(unittest.TestCase):
+    """portable.h/.c built on the PC (tests/host/hbc_agent_host/test.c),
+    under AddressSanitizer where the compiler has it."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.exe = pathlib.Path(cls.tmp.name, "hbc_agent_host")
+        env = dict(os.environ, TMP=cls.tmp.name, TEMP=cls.tmp.name, TMPDIR=cls.tmp.name)
+        base = [CC, "-std=c99", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-D_CRT_SECURE_NO_WARNINGS",
+                "-I", str(AGENT), str(root / "tests/host/hbc_agent_host/test.c"),
+                *map(str, AGENT.glob("portable.c")), "-o", str(cls.exe)]
+        asan = subprocess.run(base[:1] + ["-fsanitize=address"] + base[1:], capture_output=True, env=env).returncode == 0
+        if not asan or subprocess.run([str(cls.exe)], capture_output=True).returncode != 2:
+            subprocess.run(base, check=True, env=env)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def run_host(self, name):
+        r = subprocess.run([str(self.exe), name], capture_output=True, text=True, timeout=60)
+        self.assertNotIn("AddressSanitizer", r.stderr)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn(f"PASS {name}", r.stdout)
+
+    def test_prio(self):
+        """The kept log's thread list shows libogc2's priorities 128-255 as
+        libogc2 numbers them (its __lwp_priofromcore), not as -1."""
+        self.run_host("prio")
 
 
 if __name__ == "__main__":

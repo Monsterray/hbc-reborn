@@ -10,11 +10,12 @@
 | **Changes on the Wii** | Nothing lasting, but it opens TCP port 4299 (see [below](#what-it-changes-on-the-wii)) |
 | **Since** | HBC 1.5.0 |
 
-Version 1.0.0 (`HBC_AGENT_VERSION_MAJOR`, `_MINOR`, `_PATCH`; HBCS
-`agent_version`): the first numbered agent, in HBC 1.16.5. It replaces
+Version 1.0.1 (`HBC_AGENT_VERSION_MAJOR`, `_MINOR`, `_PATCH`; HBCS
+`agent_version`). 1.0.0, the first numbered agent (HBC 1.16.5), replaces
 `HBC_AGENT_HAS_STOP` and `HBC_AGENT_HAS_PUSH_KEYS`: test
 `#ifdef HBC_AGENT_VERSION_MAJOR` instead, as every numbered agent has both
-calls.
+calls. 1.0.1 (HBC 1.16.5) shows libogc2's thread priorities above 127 in
+the kept log.
 
 **Contents:** [What it does](#what-it-does) · [Quick start](#quick-start) ·
 [Add it to your app](#add-it-to-your-app) · [API](#api) ·
@@ -334,8 +335,10 @@ the highest priority (the hang watchdog's) checks each once a second:
 [docs/devnet.md](../../docs/devnet.md) has the details and `tests/wii/agent_cost.py`
 measures what they cost.
 
-The hang watchdog is a thread at the highest priority, so a spinning app
-thread cannot hold it off; a hang with interrupts disabled stops it too. It
+The hang watchdog is a thread at `LWP_PRIO_HIGHEST` (127), so a spinning app
+thread cannot hold it off, except on libogc2, whose priorities run to 255: a
+thread above 127 that spins starves it. A hang with interrupts disabled stops
+it too. It
 pauses while the HOME overlay is open and while `hbc_agent_hold(true)` is in
 force. After a crash the agent shows libogc's crash screen for 3 s
 (`crash_reload_s`) and returns to HBC, which keeps the report until you read

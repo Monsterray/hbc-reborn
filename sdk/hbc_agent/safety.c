@@ -48,6 +48,7 @@
 #endif
 
 #include "agent_int.h"
+#include "portable.h"
 
 // ---- Small, exception-safe text -------------------------------------------
 
@@ -283,7 +284,8 @@ static const char *lwp_state(u32 s) {
 }
 #endif
 
-// One thread: its priority (libogc's LWP_* scale, 127 highest; -1 idle),
+// One thread: its priority (libogc's LWP_* scale: 127 highest on libogc 3
+// and 1.x, 255 on libogc2; -1 for libogc 3's idle thread),
 // state, stack pointer and room left, then where it is: the return
 // addresses up its stack chain, nearest first. A thread that is not running
 // was switched out inside libogc, so the first few are libogc's own wait;
@@ -354,7 +356,7 @@ static void thread_list(void) {
 			if (!thread_ok(k))
 				continue;
 			core = k->cur_prio;
-			thread_line(&t, line, k == _thr_executing, core >= 128 ? 255 ^ core : -1,
+			thread_line(&t, line, k == _thr_executing, agent_prio_from_core(core),
 						lwp_state(k->cur_state), k->context.FC_GPR[1], (u32) k->stack);
 			++n;
 		}

@@ -12,6 +12,7 @@ test's own docstring: edit the docstring, then run the script.
 | --- | --- |
 | [`bootlog_host/`](host/bootlog_host/) | HBC's start-up call log (channel/channelapp/source/bootlog.c) on the host: a poll repeated before the first frame takes one row, the kept calls leave room for later ones, and a thread id that a new thread reuses names each call by the thread that made it. |
 | [`controls_host/`](host/controls_host/) | Host test for HBC's rumble pulse (channel/channelapp/source/controls.c): which motors controls_rumble (and its pick, then start) starts and stops for the pointer's focus and the D-pad's (the controller that moved it), and whether it says there is one (view_rumble's count, issue 32). |
+| [`hbc_agent_host/`](host/hbc_agent_host/) | sdk/hbc_agent's portable code (portable.h, portable.c) on the PC, for tests/host/test_hbc_agent.py: `test NAME` runs one check and prints "PASS NAME", or "FAIL NAME: why" and exits 1. |
 | [`host_bounds.sh`](host/host_bounds.sh) | WiiPAX and wiiload refuse malformed input: a section name outside .shstrtab, and arguments that leave no room for the terminator. |
 | [`kbd_host/`](host/kbd_host/) | kbd_host - sdk/kbd on a PC, for tests/host/test_kbd.py. |
 | [`kbdui_app_host/`](host/kbdui_app_host/) | sdk/kbdui's kbdui_app (ku_app.c) on the host for tests/host/test_kbdui_app.py: libogc's pads, clock and console setting from controls_host's stand-in headers, kbdui's own calls stubbed. |

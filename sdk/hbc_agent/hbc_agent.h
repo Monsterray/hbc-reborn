@@ -104,7 +104,7 @@
  * marked new calls. HBCS "agent_version" reports it. */
 #define HBC_AGENT_VERSION_MAJOR 1
 #define HBC_AGENT_VERSION_MINOR 0
-#define HBC_AGENT_VERSION_PATCH 0
+#define HBC_AGENT_VERSION_PATCH 1
 
 /* The crash block sits in MEM2 next to hbc_netlog.h's kept copy: IOS clears
  * low memory when the reload stub boots the installed channel, and HBC reads
@@ -444,8 +444,10 @@ void hbc_agent_fatal_now(u32 code, const char *fmt, ...)
  * like a crash (HBC_CRASH_HANG, with the backtrace of the thread that called
  * hbc_agent_alive()) before the agent returns to HBC (the way out, above).
  * Call it wherever the app makes progress, once a frame is fine: it stores a
- * time. The watchdog is a thread at the highest priority, so a spinning app
- * thread cannot hold it off; a hang with interrupts disabled stops it too.
+ * time. The watchdog is a thread at LWP_PRIO_HIGHEST (127), so a spinning
+ * app thread cannot hold it off, except on libogc2, whose priorities run to
+ * 255: a thread above 127 that spins starves it. A hang with interrupts
+ * disabled stops it too.
  * It pauses while the HOME overlay is open, and while hbc_agent_hold(true)
  * is in force, for a long wait the app expects (a load, a network listing).
  * Holds nest. */

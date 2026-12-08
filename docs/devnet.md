@@ -536,17 +536,21 @@ An app linked with [`sdk/hbc_agent`](../sdk/hbc_agent/README.md) answers on port
 | Request | Agent's answer |
 | --- | --- |
 | `HBCV` | `<version> agent`, so clients can tell the app from HBC |
-| `HBCS` | JSON status: `"agent":true`, `app`, `app_version`, `uptime_ms`, IOS, memory, `agent_stack_used`/`agent_stack_size`, `ip`, mounted devices (`inserted`, `device`), `log`, `last`, `exit_requested` |
+| `HBCS` | JSON status: `"agent":true`, `agent_version` (the SDK's, `HBC_AGENT_VERSION_*`), `app`, `app_version`, `uptime_ms`, IOS, memory, `agent_stack_used`/`agent_stack_size`, `ip`, mounted devices (`inserted`, `device`), `log`, `last`, `exit_requested` |
 | `HBCF` | every file op above, on the devices the app mounted |
 | `HBCN` | sets the log target for the apps after this one |
 | `HBCX` | replies, then the app exits to HBC |
 | `HBCK` | header bytes 4-5: a count (at most 64), then that many of `udlrabh12w`; queued as controller presses (`h` is HOME, `1` and `2` the remote's buttons, `w` Test's speaker.wav button, which apps check with `hbc_agent_home_pending()`) |
 | `HBCP` | reply header, then u32 width, u32 height, and the YUYV framebuffer the VI is showing |
+| `HBCL` | the app's output so far, with the kept log's header line: `HBCL 1 live <uptime_ms> <app>\n`, then up to 4 KiB of text |
+| `HBCH` | as HBC's: DEV > Info's pages as JSON (8 KiB borrowed for the reply) |
 | `HAXX` | closes the connection without reading, then exits to HBC: the upload fails once, and the retry reaches HBC |
 
 The agent is HBC's own `devfile.c`, `devstream.c` and `tcp.c` built into a
-library, with two transfer slots instead of four, a 12 KiB worker stack and a 4 KiB
-watchdog stack (`AGENT_STACK` and `WATCHDOG_STACK` in `sdk/hbc_agent/agent.c`).
+library, with two transfer slots instead of four and a 16 KiB transfer
+worker stack instead of 32 KiB (`DEVSTREAM_SLOTS` and `DEVSTREAM_WORKER_STACK`
+in `sdk/hbc_agent/Makefile`); its own threads have a 12 KiB listener stack and
+a 4 KiB watchdog stack (`AGENT_STACK` and `WATCHDOG_STACK` in `sdk/hbc_agent/agent.c`).
 Its thread runs at priority 40 (libogc's main thread runs at 64) and at 48
 during a transfer, and it frees its transfer buffers after each request.
 
@@ -666,9 +670,10 @@ buffer count had gone below zero.
 ### Crash reports
 
 The agent installs a libogc panic handler. On a fatal exception it writes a
-196-byte block to MEM2 at `0x91800020`, then lets libogc show its crash
+208-byte block (`hbc_crash_block`) to MEM2 at `0x91800020`, then lets libogc show its crash
 screen for 3 s and return through the reload stub. `hbc_agent_fatal()` and
-the hang watchdog (`hbc_agent_alive()`, a thread at the highest priority)
+the hang watchdog (`hbc_agent_alive()`, a thread at `LWP_PRIO_HIGHEST`, 127,
+which libogc2's threads above 127 outrank)
 write the same block for the other ways an app stops. HBC takes the block in
 `main()`, clears it, and reports it in `HBCS` until `HBCC`:
 
@@ -913,7 +918,7 @@ takes it in `main()`, clears it, and serves it with `HBCL`; `HBCS` says
 `"lastlog":{"why":"fatal","bytes":812}` or `"lastlog":null`; `why` is
 `exit`, `exception`, `fatal`, `hang`, `abort` (assert or abort), `stack` or
 `power`. After a crash, fatal, hang or abort the text ends with every
-thread: its priority (libogc's scale, 127 highest), state, stack pointer,
+thread: its priority (libogc's `LWP_*` scale: 127 highest, 255 on libogc2), state, stack pointer,
 the bytes of stack it had left (the main thread, and libogc2's threads), and
 the return addresses up its stack chain, nearest first (a waiting thread's
 first few are libogc's own wait). A running
