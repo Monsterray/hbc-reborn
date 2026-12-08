@@ -31,9 +31,16 @@ struct wiimote_t **wiispk_host_remotes;
 
 // Stubs for what the driver half calls.
 void *hci_dev;
+static int alarms_started;   // on a real alarm: libogc refuses handle 0
 s32 SYS_CreateAlarm(syswd_t *a) { *a = 1; return 0; }
 s32 SYS_SetPeriodicAlarm(syswd_t a, const struct timespec *s, const struct timespec *p, alarmcallback cb,
-						 void *arg) { (void) a; (void) s; (void) p; (void) cb; (void) arg; return 0; }
+						 void *arg) {
+	(void) s; (void) p; (void) cb; (void) arg;
+	if (!a)
+		return -1;
+	alarms_started++;
+	return 0;
+}
 s32 SYS_CancelAlarm(syswd_t a) { (void) a; return 0; }
 u64 gettime(void) { return 0; }
 int wiiuse_io_write(struct wiimote_t *wm, ubyte *b, int n) {
@@ -143,8 +150,9 @@ static int test_wav(const char *path) {
 
 // Plays two sounds on remote 0 through wiispk_play, wiispk_update and the
 // timer's tick, decodes every report that reached the remote as the speaker
-// would, and prints whether the decoder ended where the encoder did.
-static void tick_run(const char *name, u32 n1, u32 n2, int fail) {
+// would, and prints whether the decoder ended where the encoder did. init:
+// whether the app calls wiispk_init (the timer must start either way).
+static void tick_run(const char *name, u32 n1, u32 n2, int fail, bool init) {
 	static struct wiimote_t fake;
 	static struct wiimote_t *table[4];
 	static s16 sound[2][400];
@@ -152,8 +160,9 @@ static void tick_run(const char *name, u32 n1, u32 n2, int fail) {
 	int pred = 0, step = 127, s, r, k, guard;
 
 	memset(spk, 0, sizeof(spk));
+	timer = 0;
 	timer_on = false;
-	n_sent = writes = 0;
+	n_sent = writes = alarms_started = 0;
 	fail_at = fail;
 	for (s = 0; s < 2; ++s)
 		for (i = 0; i < count[s]; ++i)
@@ -163,7 +172,8 @@ static void tick_run(const char *name, u32 n1, u32 n2, int fail) {
 	table[0] = &fake;
 	remotes = NULL;
 	wiispk_host_remotes = NULL;      // before WPAD_Init: nothing to find
-	printf("%s_init_early=%d\n", name, wiispk_init());
+	if (init)
+		printf("%s_init_early=%d\n", name, wiispk_init());
 	wiispk_host_remotes = table;     // WPAD_Init has run
 	printf("%s_found_later=%d\n", name, wiispk_wiimote(0) == &fake);
 	for (s = 0; s < 2; ++s) {
@@ -182,6 +192,7 @@ static void tick_run(const char *name, u32 n1, u32 n2, int fail) {
 		}
 	}
 	printf("%s_in_step=%d\n", name, pred == spk[0].co.predicted && step == spk[0].co.step);
+	printf("%s_alarms_started=%d\n", name, alarms_started);
 	printf("%s_reports=%d\n%s_sent=%u\n%s_skipped=%u\n", name, n_sent, name, spk[0].stats.sent, name,
 		   spk[0].stats.skipped);
 }
@@ -283,8 +294,8 @@ int main(int argc, char **argv) {
 	if (argc > 2 && !strcmp(argv[1], "errors"))
 		return test_errors(argv[2]);
 	if (argc > 1 && !strcmp(argv[1], "tick")) {
-		tick_run("odd", 101, 77, -1);     // odd counts: a padding nibble ends each sound
-		tick_run("fail", 120, 80, 1);     // the second report's write fails
+		tick_run("odd", 101, 77, -1, true);    // odd counts: a padding nibble ends each sound
+		tick_run("fail", 120, 80, 1, false);   // the second report's write fails; no wiispk_init
 		printf("bad_chan=%d\n", wiispk_play(-1, (s16 *) sent, 2, 0) == -1 && wiispk_play(4, (s16 *) sent, 2, 0) == -1 &&
 								 !wiispk_busy(-1) && !wiispk_busy(4) && wiispk_wiimote(4) == NULL);
 		return 0;

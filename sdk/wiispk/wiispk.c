@@ -172,8 +172,6 @@ int wiispk_init(void) {
 		spk[chan].want_volume = WIISPK_VOLUME_DEFAULT;
 		spk[chan].stats.free_min = 0xffff;
 	}
-	if (!timer)
-		SYS_CreateAlarm(&timer);
 	wiispk_wiimote(0);
 	return remotes ? 0 : -1;
 }
@@ -277,6 +275,8 @@ static void stream(int chan) {
 	spk[chan].playing = true;
 	spk[chan].next = NULL;
 	_CPU_ISR_Restore(level);
+	if (!timer)
+		SYS_CreateAlarm(&timer);
 	if (!timer_on) {
 		timer_on = true;
 		SYS_SetPeriodicAlarm(timer, &period, &period, tick, NULL);

@@ -179,6 +179,10 @@ class WiiSpkTest(unittest.TestCase):
         self.assertEqual(v["fail_skipped"], 1)
         self.assertEqual(v["fail_in_step"], 1)
         self.assertEqual(v["bad_chan"], 1)          # remotes are 0 to 3
+        # The timer stops itself after each sound and the next one starts it,
+        # with or without wiispk_init (the HOME overlay may play before it).
+        self.assertEqual(v["odd_alarms_started"], 2)
+        self.assertEqual(v["fail_alarms_started"], 2)
 
 
 if __name__ == "__main__":

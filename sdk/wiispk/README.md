@@ -77,7 +77,7 @@ number a call does nothing, or returns -1, false or NULL.
 | `void wiispk_get_stats(chan, wiispk_stats *out)` | Counters since the program started: `sent` (reports sent), `skipped` (blocks skipped because the controller was full or the send failed), `wrapped` (timer ticks where lwbt's buffer count had wrapped), `gap_max_us` (longest time between two timer ticks), `free_min` and `free_max` (the controller's free ACL buffers seen), and `sniff` (the link was put in sniff mode). |
 | `struct wiimote_t *wiispk_wiimote(chan)` | wiiuse's handle for a connected remote, or NULL. Useful for LEDs and IR settings libogc's WPAD calls do not reach. |
 
-Constants: `WIISPK_VERSION` (this library's version, `"1.2.0"`),
+Constants: `WIISPK_VERSION` (this library's version, a string),
 `WIISPK_ADPCM_RATE` 6000, `WIISPK_PCM_RATE` 3000.
 
 **Files and tests:** `wiispk.h` and `wiispk.c`; `Makefile` builds

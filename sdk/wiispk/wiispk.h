@@ -36,7 +36,7 @@
 extern "C" {
 #endif
 
-#define WIISPK_VERSION "1.2.0"
+#define WIISPK_VERSION "1.2.1"
 
 #define WIISPK_ADPCM 0x00       /* 4-bit Yamaha ADPCM, 6 kHz: the clean one */
 #define WIISPK_PCM 0x40         /* signed 8-bit PCM, 3 kHz */
