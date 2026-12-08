@@ -48,7 +48,7 @@
 extern "C" {
 #endif
 
-#define WIISPK_VERSION "1.1.0"
+#define WIISPK_VERSION "1.1.1"
 
 #define WIISPK_ADPCM 0x00      /* 4-bit Yamaha ADPCM, 6 kHz: the clean one */
 #define WIISPK_PCM 0x40         /* signed 8-bit PCM, 3 kHz */
@@ -65,7 +65,9 @@ typedef struct {
 	bool sniff;         /* the link was put in sniff mode */
 } wiispk_stats;
 
-/* Finds the remote handles; 0, or -1 if this libogc's layout is unknown. */
+/* Call after WPAD_Init. Finds the remote handles: 0, or -1 if they are not
+ * there yet (before WPAD_Init) or this libogc's layout is unknown. Every
+ * call that needs them looks again until they are found. */
 int wiispk_init(void);
 /* Advances each remote's speaker start-up; call once a frame. */
 void wiispk_update(void);

@@ -53,8 +53,7 @@ extern void *hci_dev;
 // That pattern gives the array; every entry must then be a plausible pointer
 // to a remote that knows its own channel, or nothing is used.
 
-static struct wiimote_t **remotes;
-static bool looked;
+static struct wiimote_t **remotes;   // NULL until found
 
 static bool plausible(const void *p) {
 	uintptr_t a = (uintptr_t) p;
@@ -64,7 +63,9 @@ static bool plausible(const void *p) {
 
 static struct wiimote_t **locate_remotes(void) {
 #ifndef GEKKO
-	return NULL;    // a host build (tests/host/wiispk_host) has no remotes
+	extern struct wiimote_t **wiispk_host_remotes;   // a host build's fakes (tests/host/wiispk_host)
+
+	return wiispk_host_remotes;
 #else
 	const u32 *op = (const u32 *) WPAD_Rumble;
 	register u32 sda asm("r13");
@@ -91,10 +92,8 @@ static struct wiimote_t **locate_remotes(void) {
 }
 
 struct wiimote_t *wiispk_wiimote(int chan) {
-	if (!looked) {
+	if (!remotes)        // none before WPAD_Init: look again next time
 		remotes = locate_remotes();
-		looked = true;
-	}
 	if (!remotes || chan < 0 || chan > 3 || !remotes[chan])
 		return NULL;
 	return (remotes[chan]->state & ST_CONNECTED) ? remotes[chan] : NULL;

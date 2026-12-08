@@ -70,6 +70,9 @@ class WiiSpkTest(unittest.TestCase):
 
     def test_tick_keeps_decoder_in_step(self):
         v = self.run_test("tick")
+        # Before WPAD_Init there is nothing to find; a later call finds the remotes.
+        self.assertEqual(v["odd_init_early"], -1)
+        self.assertEqual(v["odd_found_later"], 1)
         # 101 and 77 samples: 40 + 40 + 21, then 40 + 37; each sound ends on a padding nibble.
         self.assertEqual(v["odd_reports"], 5)
         self.assertEqual(v["odd_in_step"], 1)

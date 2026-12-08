@@ -18,6 +18,9 @@
 static u8 sent[64][22];
 static int n_sent, writes, fail_at = -1;
 
+// The remote table wiispk.c's host build finds: NULL is "before WPAD_Init".
+struct wiimote_t **wiispk_host_remotes;
+
 // Stubs for what the driver half calls.
 void *hci_dev;
 s32 SYS_CreateAlarm(syswd_t *a) { *a = 1; return 0; }
@@ -148,8 +151,11 @@ static void tick_run(const char *name, u32 n1, u32 n2, int fail) {
 	fake.unid = 0;
 	fake.state = ST_CONNECTED;
 	table[0] = &fake;
-	wiispk_init();       // finds nothing on a PC
-	remotes = table;     // so hand it the fake remote
+	remotes = NULL;
+	wiispk_host_remotes = NULL;      // before WPAD_Init: nothing to find
+	printf("%s_init_early=%d\n", name, wiispk_init());
+	wiispk_host_remotes = table;     // WPAD_Init has run
+	printf("%s_found_later=%d\n", name, wiispk_wiimote(0) == &fake);
 	for (s = 0; s < 2; ++s) {
 		wiispk_play(0, sound[s], count[s], WIISPK_ADPCM);
 		wiispk_update();     // set-up acknowledged: "play"
