@@ -516,6 +516,41 @@ class MiiLibrary(unittest.TestCase):
         lines, _ = self.db(self.broken_links(lambda f: None), "hlist", "count")
         self.assertEqual(lines[:3], ["attach 0", "hlist 0 1 2", "count 0 3"], "the unbroken file")
 
+    # ---- the 2026-12-08 audit: what no test reached ----------------------------------
+
+    def test_error_and_colour_names(self):
+        lines = self.host("names")
+        errors = dict(line.split(" ", 2)[1:] for line in lines if line.startswith("error"))
+        named = [errors[str(k)] for k in range(-16, 0)]
+        self.assertNotIn("unknown error", named, "every MII_E_* has its own text")
+        self.assertEqual(len(set(named)), 16)
+        self.assertEqual((errors["-17"], errors["0"], errors["1"]), ("unknown error", "done", "done"))
+        colours = dict(line.split(" ", 2)[1:] for line in lines if line.startswith("color"))
+        # RFL's favourite colours, in its order (MII_RED ... MII_BLACK).
+        self.assertEqual([colours[str(k)] for k in range(12)],
+                         ["red", "orange", "yellow", "light green", "green", "blue", "light blue", "pink",
+                          "purple", "brown", "white", "black"])
+        self.assertEqual((colours["-1"], colours["12"]), ("?", "?"))
+
+    def test_hidden_data_that_disagrees_with_its_table(self):
+        lines, f = self.db(empty_db(), "hput", mii_with(1).hex())
+        f[HDATA + 0x18] ^= 1                                   # not in the CRC
+        lines, _ = self.db(f, "hget", 0)
+        self.assertEqual(lines[:2], ["attach 0", f"hget {E_FORMAT} "])
+
+    def test_removing_the_hidden_tail(self):
+        lines, f = self.db(empty_db(), "hput", mii_with(1).hex(), "hput", mii_with(2).hex(),
+                           "hput", mii_with(3).hex(), "hrm", 2, "hlist")
+        self.assertEqual(lines[4:6], ["hrm 0", "hlist 0 1"])
+        self.assertEqual(struct.unpack_from(">hh", f, 0x1D04), (0, 1))
+        self.assertEqual(node(f, 1)[2], -1, "the new tail has no next")
+        self.assertEqual(bytes(f[NODES + 24:NODES + 36]), FREE_NODE)
+        self.assert_sealed(f)
+
+    def test_a_remote_read_too_short(self):
+        lines, _ = self.remote(self.built({0: mii_with(1)}) + bytes(BLOCK - 1))
+        self.assertEqual(lines[0].split()[:2], ["parse", str(E_ARG)])
+
     # ---- real data -------------------------------------------------------------------
 
     @unittest.skipUnless(REAL_DB and pathlib.Path(REAL_DB).is_file(), "no RFL_DB.dat copy (MII_REAL_DB)")

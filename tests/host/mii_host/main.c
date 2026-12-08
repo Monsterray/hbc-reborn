@@ -14,7 +14,8 @@
 //     hput MII | hrm I | hget I | hlist | hfind ID
 //   mii_host remote IN OUT OP... a Remote's two copies: get S | put S MII |
 //     rm S | secret HEX | free; OUT gets both copies of the built block
-//   mii_host checknull           mii_check(NULL, &why): the result and why
+//   mii_host names               mii_strerror(-17..1), mii_color_name(-1..12)
+//   mii_host checknull          mii_check(NULL, &why): the result and why
 //   mii_host first IN           the copy mii_remote_write writes first, or its refusal
 
 #include <stdio.h>
@@ -202,6 +203,7 @@ static int cmd_remote(int argc, char **argv) {
 
 	if (!mem)
 		return 2;
+	memset(&rm, 0, sizeof(rm));
 	r = mii_remote_parse(mem, size, &rm);
 	printf("parse %d copy %d secret %03x\n", r, rm.copy, rm.secret);
 	for (i = 2; i < argc; ++i) {
@@ -329,6 +331,15 @@ int main(int argc, char **argv) {
 		return cmd_db(argc - 2, argv + 2);
 	if (!strcmp(cmd, "remote") && argc >= 4)
 		return cmd_remote(argc - 2, argv + 2);
+	if (!strcmp(cmd, "names")) {
+		int k;
+
+		for (k = -17; k <= 1; ++k)
+			printf("error %d %s\n", k, mii_strerror(k));
+		for (k = -1; k <= 12; ++k)
+			printf("color %d %s\n", k, mii_color_name(k));
+		return 0;
+	}
 	if (!strcmp(cmd, "checknull")) {
 		const char *why = "stale";
 		int r = mii_check(NULL, &why);
