@@ -506,8 +506,10 @@ goes through.
   Typed mid-text the new character stays, the caret after it, and the last
   character falls off: the Console Nickname (limit 10) holding "dolphinabc",
   caret after "dolph", `z` gives "dolphzinab".
-- **1, kbdui's own rule.** The key is refused whole, mid-text too: the text
-  and the caret stay as they were, and nothing the user typed is ever cut.
+- **1, kbdui's own rule.** The key's character is refused, mid-text too: the
+  text and the caret stay as they were, and nothing the user typed is ever
+  cut. The key still does the rest: it uses up Shift and settles a multi-tap
+  letter or T9 word being formed.
 
 Either way the key gives TYPE then REFUSED `KBDUI_REFUSED_INPUT` (the Menu's
 SE 10, then SE 8), mid-text as at the end; under the Menu's rule the TYPE is

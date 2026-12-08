@@ -19,7 +19,8 @@
  * OPTIONS: --dict FILE.zsd  --extra FILE.znd (up to 4)  --learned FILE
  *          --blocked  --keys  --max N  --cap BYTES  --max-chars N
  *          --no-learn  --multiline  --digits  --dot (with --digits: '.' too)
- *          --save FILE (learned words, at the end)
+ *          --save FILE (learned words, at the end)  --refuse (refuse_past_limit)
+ *          --over N (a kbd_text.over hook: the characters past N, as kbdui's rows)
  */
 
 #include <stdio.h>
@@ -54,9 +55,18 @@ typedef struct {
 	kbd_learned learned;
 	kbd_lexicon lx;
 	int keys, max, learn, multiline, digits, dot, refuse;
-	size_t cap, max_chars;
+	size_t cap, max_chars, over;
 	const char *save;
 } setup;
+
+/* kbd_text.over: how many characters text t is past *ctx. */
+static unsigned over_chars(void *ctx, const kbd_text *t) {
+	size_t n = 0, i;
+
+	for (i = 0; i < t->len; ++i)
+		n += ((unsigned char) t->buf[i] & 0xC0) != 0x80;
+	return n > *(size_t *) ctx ? (unsigned) (n - *(size_t *) ctx) : 0;
+}
 
 static int options(setup *s, int argc, char **argv, int i) {
 	memset(s, 0, sizeof(*s));
@@ -96,6 +106,9 @@ static int options(setup *s, int argc, char **argv, int i) {
 			++i;
 		} else if (!strcmp(o, "--max-chars") && v) {
 			s->max_chars = (size_t) atoi(v);
+			++i;
+		} else if (!strcmp(o, "--over") && v) {
+			s->over = (size_t) atoi(v);
 			++i;
 		} else if (!strcmp(o, "--blocked")) {
 			s->lx.blocked_words = 1;
@@ -203,7 +216,7 @@ static int script(setup *s) {
 	bare.learned = &s->learned;
 	kbd_init(&k, buf, s->cap, &(kbd_field) { .lex = &s->lx, .learned = s->learn ? &s->learned : NULL,
 		.multiline = s->multiline, .max_chars = s->max_chars, .digits = s->digits, .dot = s->dot,
-		.refuse_past_limit = s->refuse });
+		.refuse_past_limit = s->refuse, .over = s->over ? over_chars : NULL, .over_ctx = &s->over });
 	while (fgets(line, sizeof(line), stdin)) {
 		char cmd[32], arg[64];
 		unsigned long t = 0;

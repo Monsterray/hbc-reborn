@@ -274,6 +274,30 @@ class KbdTest(unittest.TestCase):
             self.assertEqual((s[-1][0], s[-1][1]), (EV_CHANGED, text), limit)
             self.assertEqual(self.hits(*lines, args=("--max-chars", limit)), hits, limit)
 
+    def test_over_hook_refuses_with_the_option(self):
+        """kbd_text.over (kbdui's row limit; here the characters past 3): under refuse_past_limit a change that takes
+        the text further past it is refused, at the end and mid-text, and counted in limit_hits; without the option
+        the hook is not asked."""
+        lines = ("type 61", "type 62", "type 63", "type 64", "do left", "type 78")
+        s = self.script(*lines, args=("--refuse", "--over", 3))
+        self.assertEqual([(x[0], x[1]) for x in s[3:]], [(EV_NONE, "abc|"), (EV_CHANGED, "ab|c"), (EV_NONE, "ab|c")])
+        self.assertEqual(self.hits(*lines, args=("--refuse", "--over", 3)), 2)
+        self.assertEqual(self.script(*lines[:4], args=("--over", 3))[-1][1], "abcd|")
+
+    def test_over_hook_pick_keeps_the_word(self):
+        """kbd_pick under the over hook: the word fits, its space does not: the word stays, the space is refused."""
+        lines = ("type 74", "type 68", "pick 2")
+        s = self.script(*lines, args=("--refuse", "--over", 4))
+        self.assertEqual((s[-1][0], s[-1][1]), (EV_CHANGED, "them|"))
+        self.assertEqual(self.hits(*lines, args=("--refuse", "--over", 4)), 1)
+
+    def test_refused_key_uses_up_shift(self):
+        """A QWERTY key the limit refuses still uses up Shift, as one that goes in (kbdui's refuse_past_limit is off
+        in every preset)."""
+        s = self.script("type 61", "type 62", "type 63", "do shift", "press 11", "do backspace", "press 11",
+                        args=("--refuse", "--over", 3))
+        self.assertEqual([(x[0], x[1]) for x in s[4:]], [(EV_NONE, "abc|"), (EV_CHANGED, "ab|"), (EV_CHANGED, "abq|")])
+
     def test_set_lexicon(self):
         """Another dictionary (kbdui's dialog behind the Eng key): the candidates are found again from it, and a T9
         word being formed stays as it stands, as ordinary text."""
@@ -564,6 +588,11 @@ class KbdTest(unittest.TestCase):
         out = self.host("script", "--dict", self.zsd, stdin="do phone\nlayer\nmode 2\nlayer\n")
         self.assertEqual([x for x in out.split("\n") if x.startswith("layer")], ["layer 0", "layer 0"])
         self.assertEqual(self.script("do phone", "do shift", "press 1")[-1][1], "[A|")
+
+    def test_symbols_from_the_phone_pad_take_qwerty_shift(self):
+        """A letter typed (kbd_type, a USB keyboard's) with the symbols window open from the phone pad follows
+        QWERTY's Shift, not Abc's capital: small, then a capital after Shift."""
+        self.assertEqual(self.script("do phone", "do symbols", "type 61", "do shift", "type 62")[-1][1], "aB|")
 
     def test_symbol_pages(self):
         pages = [self.chars(1, 0, p) for p in range(10)]

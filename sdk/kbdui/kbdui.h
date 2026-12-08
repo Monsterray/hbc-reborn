@@ -228,14 +228,17 @@ typedef struct {
 	 * back to the limit at its end, so typed mid-text the new character
 	 * stays and the last one falls off ("dolphinabc", limit 10, caret after
 	 * "dolph", z: "dolphzinab"); at the end the new one is cut, the text
-	 * unchanged. With 1 the key is refused whole, mid-text too, and the
-	 * text is never cut. Either way the key gives TYPE then REFUSED
+	 * unchanged. With 1 its character is refused, mid-text too (the text
+	 * and the caret as they were), and the text is never cut; the key still
+	 * does the rest: it uses up Shift and settles a multi-tap letter or T9
+	 * word being formed, and a candidate whose space does not fit goes in
+	 * without the space. Either way the key gives TYPE then REFUSED
 	 * KBDUI_REFUSED_INPUT (README.md's Limits). Every base, every board.
 	 * The row limit (rows) goes the same way: by the Menu's rule a change
 	 * that lays the text out into more rows than the limit goes in and the
 	 * text is cut where the next row would start (isOverRowLimit: a line
 	 * feed and all after it, the character over the edge, or what of a
-	 * moved word no longer fits); with 1 it is refused whole. */
+	 * moved word no longer fits); with 1 the change is refused, as above. */
 	uint8_t refuse_past_limit;
 	uint8_t secret;         /* the text masked, a '*' a character; nothing predicted or learned */
 	/* The toolbar's cancel caption; NULL: "Quit" (the Menu's, but for letters'
