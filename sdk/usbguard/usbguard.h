@@ -23,11 +23,12 @@
  *     USBGUARD_PHASE_WAITING, then USBGUARD_PHASE_STUCK from warn_ms
  *     (default 5000 ms). Return false from on_wait to give up: the call then
  *     returns USBGUARD_STUCK and the worker stays blocked (see "The worker").
- *   - When the call comes back after STUCK with an error, the drive was
- *     pulled or usbguard_free() cut it off. If usbguard_free() did it, the
- *     result is USBGUARD_FREED. After a pull the library waits for the
- *     drive to be plugged back in (USBGUARD_PHASE_REPLUG) and runs the call
- *     once more; if that fails or gets stuck too, USBGUARD_FREED. A stuck
+ *   - When the call comes back after STUCK with an error: if usbguard_free()
+ *     cut the drive off, USBGUARD_FREED. With AHBPROT, if every port it met
+ *     still has its device, it was only slow and the error is returned.
+ *     After a pull (without AHBPROT, any such error) the library waits for
+ *     the drive to be plugged back in (USBGUARD_PHASE_REPLUG) and runs the
+ *     call once more; if that fails or gets stuck too, USBGUARD_FREED. A stuck
  *     call that answers successfully as the drive is pulled returns its
  *     result, after the same wait for the replug (with AHBPROT).
  *   - d2x cIOS rc3 does not block: it gives up on the drive after about
@@ -100,7 +101,7 @@
 extern "C" {
 #endif
 
-#define USBGUARD_VERSION "1.0.0"
+#define USBGUARD_VERSION "1.0.1"
 
 /* Results; see the comment at the top. */
 #define USBGUARD_STUCK (-0x7547)        /* gave up on a request that is not answering */

@@ -16,7 +16,8 @@
 //             after=pull     after the calls: the drive is pulled
 //             after=free2    after the calls: usbguard_free twice
 //   fns (one per call of the fn, the last repeats):
-//             ok (7)  fail (-5)  late (7 after 400 ms)  block (until a pull
+//             ok (7)  fail (-5)  late (7 after 400 ms)  slowfail (-5 after
+//             400 ms)  block (until a pull
 //             or a free: -4)  blockok (the same, then 3)  d2x (-101 after
 //             300 ms)  d2xfast (-101 at once)
 //   act (times from the start of the program):
@@ -141,6 +142,10 @@ static int32_t fake(void *arg)
 	if (!strcmp(k, "late")) {
 		sleep_ms(400);
 		return 7;
+	}
+	if (!strcmp(k, "slowfail")) {	// a slow error with the drive still in (an HDD spinning up)
+		sleep_ms(400);
+		return -5;
 	}
 	if (!strcmp(k, "d2x")) {
 		sleep_ms(300);

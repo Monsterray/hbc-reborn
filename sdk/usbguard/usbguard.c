@@ -610,9 +610,12 @@ static int32_t call(usbguard_fn fn, void *arg, const usbguard_opts *opts, bool k
 			if (w > 0)
 				return USBGUARD_FREED;
 		} else if (stuck && r < 0) {
-			/* The stuck request came back with an error: cut off or pulled. */
-			if (free_count != frees)
-				return USBGUARD_FREED;
+			/* The stuck request came back with an error. With AHBPROT it
+			 * is a pull only if a port it met lost its device; else it was
+			 * just slow (a disk spinning up) and the error is the answer.
+			 * Without AHBPROT a pull cannot be seen: wait and retry. */
+			if (usbguard_can_free() && (!was_in || masked_present(mask) == 1))
+				return r;
 		} else {
 			/* A stuck request can answer successfully as the drive is
 			 * pulled (IOS_Open of /dev/usb/ven gives a handle). The next
@@ -731,7 +734,10 @@ bool usbguard_default_ui(uint32_t ms, usbguard_phase phase, void *ctx)
 			else
 				printf("No button works until it is unplugged.\n");
 		} else {
-			printf("\nThe USB drive is out. Plug it back in to try again.\n");
+			/* Without AHBPROT a pull cannot be seen: REPLUG may follow a
+			 * slow error with the drive still in. */
+			printf(usbguard_can_free() ? "\nThe USB drive is out. Plug it back in to try again.\n" :
+			       "\nIf you unplugged the USB drive, plug it back in to try again.\n");
 			printf("On a GameCube controller: B = go on without it.\n");
 		}
 	}

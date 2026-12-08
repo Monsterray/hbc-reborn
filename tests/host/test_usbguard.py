@@ -86,6 +86,15 @@ class UsbguardTest(unittest.TestCase):
         self.assertEqual(self.results(lines), ["7"])
         self.assertEqual(self.calls(lines), 1)  # a success is not retried
 
+    def test_slow_failure_with_the_drive_still_in_is_returned_once(self):
+        # An HDD spinning up past warn_ms, then an error: no pull, so no
+        # replug wait and no retry, with a drive in or none at all.
+        for args in ((), ("nodrive",)):
+            lines = self.run_host(*args, "fns=slowfail,ok")
+            self.assertEqual([n for n, _ in self.phases(lines)], ["WAITING", "STUCK"], args)
+            self.assertEqual(self.results(lines), ["-5"], args)
+            self.assertEqual(self.calls(lines), 1, args)
+
     # ---- A pull --------------------------------------------------------------
 
     def test_pull_then_replug_retries_once(self):

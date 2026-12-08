@@ -105,12 +105,14 @@ Results other than the codes below are the call's own result.
    responding. Unplug it and plug it back in."
 3. `on_wait` returns true to keep waiting, or false to give up. Giving up
    returns `USBGUARD_STUCK`, and the request stays stuck in IOS.
-4. When `fn` comes back with an error after STUCK, either the drive was
-   pulled or `usbguard_free` cut it off:
+4. When `fn` comes back with an error after STUCK:
    - cut off by `usbguard_free`: `USBGUARD_FREED`, whatever the request
      answered (a stuck `IOS_Open` can still return a handle after the free;
      that handle stays open);
-   - pulled: phase `USBGUARD_PHASE_REPLUG` while the library waits for the
+   - with AHBPROT and every port it met still holding its device: it was
+     only slow (a disk spinning up), and the error is returned;
+   - pulled (without AHBPROT a pull cannot be seen, so any such error):
+     phase `USBGUARD_PHASE_REPLUG` while the library waits for the
      drive to be plugged back in. With AHBPROT it watches the ports, then
      allows 1.5 s for IOS to see the drive; without, it waits `replug_ms`.
      Then it runs `fn` **once** more. If that fails or gets stuck too, the
