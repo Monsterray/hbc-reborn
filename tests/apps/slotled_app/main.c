@@ -15,6 +15,9 @@
 //                                each
 //   slotled_app.dol save N       writes SYSCONF: Slot illumination N (0..2),
 //                                read back. Only when asked to.
+//   slotled_app.dol wpadsave N   save N with WPAD running, then WPAD_Shutdown
+//                                (libogc writes its SYSCONF copy back there),
+//                                then the file read again. Only when asked to.
 //
 // Every line goes to the TV and to sd:/slotled_test/result.txt.
 
@@ -27,6 +30,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <wiiuse/wpad.h>
 
 #include "slotled.h"
 
@@ -318,14 +322,25 @@ int main(int argc, char **argv)
 		demo();
 	} else if (!strcmp(argv[1], "ios")) {
 		ios(argc > 2 ? atoi(argv[2]) : 0, argc > 3 ? atoi(argv[3]) : SLOTLED_IOS_PATTERNS - 1);
-	} else if (argc == 3 && !strcmp(argv[1], "save")) {
+	} else if (argc == 3 && (!strcmp(argv[1], "save") || !strcmp(argv[1], "wpadsave"))) {
+		int wpad = !strcmp(argv[1], "wpadsave");
+
+		if (wpad) {
+			say("WPAD_Init: %d\n", (int)WPAD_Init());
+			hold(1000);
+		}
 		sysconf_attr("attributes before");
 		say("before: %d\n", sysconf_now());
 		say("slotled_save_level(%d): %d\n", atoi(argv[2]), slotled_save_level(atoi(argv[2])));
+		if (wpad) {
+			// WPAD_Shutdown writes libogc's whole SYSCONF copy back.
+			say("slotled_saved_level: %d\n", slotled_saved_level());
+			say("WPAD_Shutdown: %d\n", (int)WPAD_Shutdown());
+		}
 		say("SYSCONF now: %d\n", sysconf_now());
 		sysconf_attr("attributes after");
 	} else {
-		say("usage: check | demo | ios [FIRST [LAST]] | save N\n");
+		say("usage: check | demo | ios [FIRST [LAST]] | save N | wpadsave N\n");
 	}
 	say("done\n");
 	if (report) {

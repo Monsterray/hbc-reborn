@@ -13,7 +13,7 @@ slotled_app.dol: slotled_app.elf
 	$(ELF2DOL) $< $@
 
 slotled_app.elf: main.c ../../../sdk/slotled/slotled.c ../../../sdk/slotled/slotled.h
-	$(CC) $(CFLAGS) main.c ../../../sdk/slotled/slotled.c $(LDFLAGS) -lfat -logc -o $@
+	$(CC) $(CFLAGS) main.c ../../../sdk/slotled/slotled.c $(LDFLAGS) -lfat -lwiiuse -lbte -logc -o $@
 
 clean:
 	rm -f slotled_app.elf slotled_app.dol

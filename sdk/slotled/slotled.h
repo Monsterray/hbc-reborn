@@ -48,7 +48,7 @@
 extern "C" {
 #endif
 
-#define SLOTLED_VERSION "1.0.0"
+#define SLOTLED_VERSION "1.0.1"
 
 #define SLOTLED_MAX 255             /* full brightness */
 #define SLOTLED_PERIOD_US 4000      /* one modulation period: 250 Hz */
@@ -153,14 +153,17 @@ int slotled_ios_flash_raw(const uint32_t in[8], uint32_t out[8]);
 
 /* ---- The saved setting ------------------------------------------------- */
 
-/* The Wii Menu's Slot illumination, 0..2, or an error. */
+/* The Wii Menu's Slot illumination, 0..2, or an error: read from the file
+ * on the NAND. */
 int slotled_saved_level(void);
 
 /* Saves it in SYSCONF (and sets the IOS level to match). The Wii Menu
  * uses it from the next boot. Writes the NAND: only on the user's request.
  * It rewrites the file in place, as libogc's CONF_SaveChanges does, so the
  * file keeps its owner and permissions; only that one byte changes. Then it
- * reads the file back and returns SLOTLED_E_IOS if it differs. */
+ * reads the file back and returns SLOTLED_E_IOS if it differs. It changes
+ * libogc's copy of SYSCONF too (CONF_Get), so libogc's own later writes
+ * (WPAD_Shutdown's) keep the new value. */
 int slotled_save_level(int illum);
 
 /* ---- Pure parts (also on a PC) ---------------------------------------- */

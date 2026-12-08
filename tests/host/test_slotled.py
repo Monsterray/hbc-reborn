@@ -101,6 +101,14 @@ class SlotledTest(unittest.TestCase):
         self.assertEqual(self.steps("blink", 256, 100, 100), E_ARG)
         self.assertEqual(self.steps("blink", 255, 0, 100), E_ARG)
 
+    def test_a_step_is_at_most_65535_ms(self):
+        self.assertEqual(self.steps("blink", 255, 65535, 0), [(255, 0, 65535)])
+        self.assertEqual(self.steps("blink", 255, 65536, 0), E_ARG)
+        # Two dark steps that would join into one over 65535 ms stay two.
+        self.assertEqual(self.steps("blink", 0, 60000, 60000), [(0, 0, 60000), (0, 0, 60000)])
+        # ...and a join must not wrap round to a short step.
+        self.assertEqual(self.steps("blink", 0, 1, 4294967295), E_ARG)
+
     def test_pulse_fades_up_and_down(self):
         self.assertEqual(self.steps("pulse", 10, 250, 2001), [(250, 1, 1000), (10, 1, 1001)])
 

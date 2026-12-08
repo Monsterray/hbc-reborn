@@ -123,7 +123,7 @@ static int add(slotled_step *steps, size_t max, size_t *n, int level, int fade, 
 	if (!ms)
 		return 0;
 	if (*n && !fade && !steps[*n - 1].fade && steps[*n - 1].level == level &&
-	    steps[*n - 1].ms + ms <= 0xFFFF) {
+	    ms <= 0xFFFFu - steps[*n - 1].ms) {
 		steps[*n - 1].ms += ms;
 		return 0;
 	}
@@ -292,11 +292,12 @@ static int alarms_made, ticking;
 
 static slotled_step own[SLOTLED_MAX_STEPS];
 static slotled_effect cur;          /* what plays */
-static u32 periods;                 /* periods since it started */
-static int start_level, shown, ended;
+static volatile u32 periods;        /* periods since it started */
+static volatile int shown, ended;  /* read outside the timer: busy, get, wait */
+static int start_level;
 static int under;                   /* the effect's level, beneath a flash */
 static int flash_level;
-static u32 flash_left;              /* periods of flash still to show */
+static volatile u32 flash_left;     /* periods of flash still to show */
 
 static void pin(int on)
 {
@@ -610,52 +611,78 @@ int slotled_ios_flash_raw(const uint32_t in[8], uint32_t out[8])
 
 /* ---- The saved setting ------------------------------------------------- */
 
-int slotled_saved_level(void)
-{
-	u8 idl[3];
-	s32 r = CONF_Init();
+/* libogc's, not in conf.h: it changes libogc's copy of SYSCONF. */
+extern s32 CONF_Set(const char *name, const void *buffer, u32 length);
 
-	if (r < 0)
+static u8 sc[0x4000] ATTRIBUTE_ALIGN(32);
+static const char sc_path[] ATTRIBUTE_ALIGN(32) = "/shared2/sys/SYSCONF";
+
+/* Opens SYSCONF and reads all of it into sc[]: the handle, or an error. */
+static s32 sysconf_read(u32 mode)
+{
+	s32 fd = IOS_Open(sc_path, mode);
+
+	if (fd < 0)
 		return SLOTLED_E_IOS;
-	r = CONF_Get("IPL.IDL", idl, sizeof idl);
-	if (r < 2)
-		return SLOTLED_E_FORMAT;
-	return idl[r - 1] > SLOTLED_ILLUM_BRIGHT ? SLOTLED_E_FORMAT : idl[r - 1];
+	if (IOS_Read(fd, sc, sizeof sc) != (s32)sizeof sc) {
+		IOS_Close(fd);
+		return SLOTLED_E_IOS;
+	}
+	return fd;
 }
 
-/* Read the file back after closing it, in blocks, and compare. */
-static int sysconf_matches(const char *path, const u8 *want, u32 size)
+/* The file on the NAND, not libogc's copy (CONF_Get), which is the one
+ * libogc read at start-up. */
+int slotled_saved_level(void)
+{
+	s32 fd = sysconf_read(1);
+
+	if (fd < 0)
+		return fd;
+	IOS_Close(fd);
+	return slotled_sysconf_illum(sc, sizeof sc, -1);
+}
+
+/* Reads the file back after closing it, in blocks, and compares it with sc[]. */
+static int sysconf_matches(void)
 {
 	static u8 blk[0x200] ATTRIBUTE_ALIGN(32);
-	s32 fd = IOS_Open(path, 1);
+	s32 fd = IOS_Open(sc_path, 1);
 	u32 at;
 
 	if (fd < 0)
 		return 0;
-	for (at = 0; at < size; at += sizeof blk)
-		if (IOS_Read(fd, blk, sizeof blk) != (s32)sizeof blk || memcmp(blk, want + at, sizeof blk))
+	for (at = 0; at < sizeof sc; at += sizeof blk)
+		if (IOS_Read(fd, blk, sizeof blk) != (s32)sizeof blk || memcmp(blk, sc + at, sizeof blk))
 			break;
 	IOS_Close(fd);
-	return at >= size;
+	return at >= sizeof sc;
+}
+
+/* libogc writes its whole start-up copy of SYSCONF back on its next
+ * CONF_SaveChanges (WPAD_Shutdown makes one, and WPAD's pairing thread):
+ * the new byte goes into that copy too, or the save is undone. */
+static void conf_copy(int illum)
+{
+	u8 idl[3];
+	s32 n = CONF_GetLength("IPL.IDL");
+
+	if (n < 2 || n > 3 || CONF_Get("IPL.IDL", idl, (u32)n) != n || idl[n - 1] == illum)
+		return;
+	idl[n - 1] = (u8)illum;
+	CONF_Set("IPL.IDL", idl, (u32)n);
 }
 
 int slotled_save_level(int illum)
 {
-	static u8 sc[0x4000] ATTRIBUTE_ALIGN(32);
-	static const char path[] ATTRIBUTE_ALIGN(32) = "/shared2/sys/SYSCONF";
-	s32 fd, r;
+	s32 fd;
 	int old;
 
 	if (illum < SLOTLED_ILLUM_OFF || illum > SLOTLED_ILLUM_BRIGHT)
 		return SLOTLED_E_ARG;
-	fd = IOS_Open(path, 3);
+	fd = sysconf_read(3);
 	if (fd < 0)
-		return SLOTLED_E_IOS;
-	r = IOS_Read(fd, sc, sizeof sc);
-	if (r != (s32)sizeof sc) {
-		IOS_Close(fd);
-		return SLOTLED_E_IOS;
-	}
+		return fd;
 	old = slotled_sysconf_illum(sc, sizeof sc, -1);
 	if (old < 0 || memcmp(sc + sizeof sc - 4, "SCed", 4)) {
 		IOS_Close(fd);
@@ -669,8 +696,9 @@ int slotled_save_level(int illum)
 		}
 	}
 	IOS_Close(fd);
-	if (old != illum && !sysconf_matches(path, sc, sizeof sc))
+	if (old != illum && !sysconf_matches())
 		return SLOTLED_E_IOS;
+	conf_copy(illum);
 	return slotled_ios_level(illum);
 }
 

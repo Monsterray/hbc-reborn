@@ -14,6 +14,10 @@
            read-only); the job passes only if exactly the one byte changed
            and SYSCONF kept its owner and permissions. The first copy is
            the backup: put it back with tests/apps/nandput if anything is wrong.
+  wpadsave N
+           save N with WPAD running, checked after WPAD_Shutdown, which
+           writes libogc's start-up copy of SYSCONF back (RESEARCH.md item
+           12). Only on the owner's request, as save.
   sysconf  read-only: copies /shared2/sys to the PC and prints Slot
            illumination and IPL.IDL (--compare FILE: the bytes that differ
            from an earlier SYSCONF copy)
@@ -27,7 +31,7 @@ The capture card cannot see the slot light, so `demo` and `ios` are only
 as good as the person watching.
 
 usage: tests/wii/wii_slotled.py check | demo | ios [--first N] [--last N] | save N
-                            | sysconf [--compare FILE] | install | fetch
+                            | wpadsave N | sysconf [--compare FILE] | install | fetch
 queue: wiibench.py add --wii devwii --name slotled-STEP --cwd REPO -- python tests/wii/wii_slotled.py STEP
 """
 
@@ -139,6 +143,10 @@ def check_saved(after, text, value, before=None):
     attrs = re.findall(r"^attributes (?:before|after): (.*)$", text, re.M)
     need(len(attrs) == 2 and attrs[0] == attrs[1] and attrs[0].startswith("0:"), "owner and permissions unchanged")
     need(illum(after) == value, f"the SYSCONF left holds {value}")
+    if "WPAD_Init:" in text:
+        need(re.search(r"^WPAD_Init: 0$", text, re.M), "WPAD started")
+        need(re.search(rf"^slotled_saved_level: {value}$", text, re.M), "slotled_saved_level reads the new level")
+        need(re.search(r"^WPAD_Shutdown: 0$", text, re.M), "WPAD_Shutdown wrote libogc's SYSCONF copy")
     if before is not None:
         diff = [i for i in range(0x4000) if before[i] != after[i]]
         if old and int(old.group(1)) == value:
@@ -183,7 +191,7 @@ def check_report(text):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("step", choices=("check", "demo", "ios", "save", "sysconf", "install", "fetch"))
+    ap.add_argument("step", choices=("check", "demo", "ios", "save", "wpadsave", "sysconf", "install", "fetch"))
     ap.add_argument("value", nargs="?", type=int)
     ap.add_argument("--first", type=int, default=0)
     ap.add_argument("--last", type=int, default=29)
@@ -223,11 +231,11 @@ def main():
         launch("ios", str(a.first), str(a.last), wait_s=600)
     else:
         if a.value is None or not 0 <= a.value <= 2:
-            sys.exit("save takes 0, 1 or 2")
+            sys.exit(f"{a.step} takes 0, 1 or 2")
         if not NANDGET.exists():
             sys.exit("build tests/apps/nandget first: nothing was run")
         before = sysconf_copy(out / "before")
-        launch("save", str(a.value))
+        launch(a.step, str(a.value))
         text = report(out)
         after = sysconf_copy(out / "after")
         return 0 if check_saved(after, text, a.value, before) and text.rstrip().endswith("done") else 1

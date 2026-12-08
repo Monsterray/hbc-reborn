@@ -149,9 +149,12 @@ network.
   lights up.
 - The direct calls and IOS drive the same pin. While a direct effect runs, it
   wins.
-- After `slotled_save_level`, libogc's `CONF_Get` still returns the copy it
-  read at start. A later `CONF_SaveChanges` from your program writes that old
-  copy back.
+- libogc keeps the copy of SYSCONF it read at start, and writes all of it
+  back on each `CONF_SaveChanges` (`WPAD_Shutdown` makes one).
+  `slotled_save_level` changes that copy too, so the new value stays, but
+  only for libogc's copy: another library holding its own SYSCONF copy
+  could still write the old value back. Checked in Dolphin, not yet on a
+  Wii ([RESEARCH.md](RESEARCH.md), item 12).
 - `slotled_play` steps must stay valid while the effect plays.
 - Whether an IOS pattern outlives your app, what the patterns look like and
   the setting's exact size are not yet known; see

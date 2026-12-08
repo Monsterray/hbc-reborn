@@ -18,6 +18,12 @@
 
 static slotled_step steps[SLOTLED_MAX_STEPS];
 
+/* A time in ms: all of uint32_t, which atoi cannot give. */
+static uint32_t ms(const char *s)
+{
+	return (uint32_t)strtoul(s, NULL, 10);
+}
+
 static int build(int argc, char **argv, int *used)
 {
 	const char *k = argv[0];
@@ -25,16 +31,16 @@ static int build(int argc, char **argv, int *used)
 
 	if (!strcmp(k, "blink") && argc >= 4)
 		return *used = 4, slotled_build_blink(steps, SLOTLED_MAX_STEPS, atoi(argv[1]),
-		                                       atoi(argv[2]), atoi(argv[3]));
+		                                       ms(argv[2]), ms(argv[3]));
 	if (!strcmp(k, "pulse") && argc >= 4)
 		return *used = 4, slotled_build_pulse(steps, SLOTLED_MAX_STEPS, atoi(argv[1]),
-		                                       atoi(argv[2]), atoi(argv[3]));
+		                                       atoi(argv[2]), ms(argv[3]));
 	if (!strcmp(k, "heart") && argc >= 3)
 		return *used = 3, slotled_build_heartbeat(steps, SLOTLED_MAX_STEPS, atoi(argv[1]),
-		                                           atoi(argv[2]));
+		                                           ms(argv[2]));
 	if (!strcmp(k, "morse") && argc >= 4) {
 		int n = slotled_build_morse(steps, SLOTLED_MAX_STEPS, argv[1], atoi(argv[2]),
-		                            atoi(argv[3]), &chars);
+		                            ms(argv[3]), &chars);
 		*used = 4;
 		printf("chars %d\n", chars);
 		return n;
