@@ -343,7 +343,7 @@ static int press_t9(kbd *k, int digit) {
 
 	if (digit == 0) {                  /* the space key ends the word */
 		settle(k);
-		return kbd_type(k, ' ', 0);
+		return kbd_type(k, ' ');
 	}
 	if (k->composing != KBD_PHONE_T9) {
 		settle(k);
@@ -417,10 +417,9 @@ void kbd_init(kbd *k, char *buf, size_t cap, const kbd_field *f) {
 	k->predict = f->lex && f->lex->dict;
 }
 
-int kbd_type(kbd *k, uint32_t cp, uint32_t now_ms) {
+int kbd_type(kbd *k, uint32_t cp) {
 	int phone = k->board == KBD_PHONE, cased;
 
-	(void) now_ms;
 	settle(k);
 	if (phone ? phone_case(k) != KBD_CASE_LOWER : k->shift)
 		cp = kbd_upper(cp);
@@ -445,15 +444,15 @@ static int press_key(kbd *k, int i, int step, uint32_t now_ms) {
 	if (i < 0 || i >= n)
 		return KBD_EV_NONE;
 	if (keys[i].phone >= 0 && k->board == KBD_PHONE && k->mode == KBD_MODE_123)
-		return kbd_type(k, (uint32_t) ('0' + keys[i].phone), now_ms);   /* the 123 tab: digits only */
+		return kbd_type(k, (uint32_t) ('0' + keys[i].phone));   /* the 123 tab: digits only */
 	if (keys[i].phone >= 0)   /* T9 takes a key the same either way */
 		return k->predict && k->lex ? press_t9(k, keys[i].phone) : press_tap(k, keys[i].phone, step, now_ms);
 	if (keys[i].ch) {
 		/* The layer's table already holds the case: its character goes in as it is, and uses up Shift. */
 		k->shift = 0;
-		return kbd_type(k, keys[i].ch, now_ms);
+		return kbd_type(k, keys[i].ch);
 	}
-	return kbd_do(k, keys[i].act, now_ms);
+	return kbd_do(k, keys[i].act);
 }
 
 int kbd_press(kbd *k, int i, uint32_t now_ms) {
@@ -501,7 +500,7 @@ static int next_word(kbd *k) {
 	return KBD_EV_CHANGED;
 }
 
-int kbd_do(kbd *k, kbd_action a, uint32_t now_ms) {
+int kbd_do(kbd *k, kbd_action a) {
 	switch (a) {
 	case KBD_NONE:
 		return KBD_EV_NONE;
@@ -512,10 +511,10 @@ int kbd_do(kbd *k, kbd_action a, uint32_t now_ms) {
 			return KBD_EV_NONE;
 		break;
 	case KBD_SPACE:
-		return kbd_type(k, ' ', now_ms);
+		return kbd_type(k, ' ');
 	case KBD_ENTER:                    /* in a one-line field, Enter accepts */
 		if (k->multiline)
-			return kbd_type(k, '\n', now_ms);
+			return kbd_type(k, '\n');
 		/* fall through */
 	case KBD_ACCEPT:
 		settle(k);
@@ -589,7 +588,7 @@ int kbd_pick(kbd *k, int i) {
 	if (kbd_text_replace(&k->text, from, k->cand[i].word) != KBD_OK)
 		return KBD_EV_NONE;
 	settle(k);
-	kbd_type(k, ' ', 0);   /* the word went in (perhaps cut to the limit), whether the space fits or not */
+	kbd_type(k, ' ');   /* the word went in (perhaps cut to the limit), whether the space fits or not */
 	return KBD_EV_CHANGED;
 }
 
@@ -611,6 +610,7 @@ int kbd_cut(kbd *k, size_t len) {
 		return KBD_EV_NONE;
 	if (k->composing && was > k->text.len)
 		settle(k);   // the span loses its end: what is left of it is ordinary text
+	++k->text.limit_hits;   // a limit asked for it (kbd.h)
 	refresh(k);
 	return KBD_EV_CHANGED;
 }

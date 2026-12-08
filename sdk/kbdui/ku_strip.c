@@ -125,11 +125,11 @@ static float margin_of(const lg_layout *l) {
  * (Candidates::updateCandidate, tiCandidateBox.cpp:187-195). */
 static void shown_word(const char *word, char *out, size_t size) {
 	uint32_t cp = 0;
-	int n = *word ? lg_utf8_get(word, &cp) : 0;
+	int n = kbd_utf8_get(word, strlen(word), &cp);
 
 	if (n && (cp == 0x20 || cp == 0x3000)) {
 		char mark[4];
-		int m = lg_utf8_put(SPACE_MARK, mark);
+		int m = kbd_utf8_put(SPACE_MARK, mark);
 
 		snprintf(out, size, "%.*s%s", m, mark, word + n);
 	} else {

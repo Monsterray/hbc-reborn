@@ -18,6 +18,7 @@
 #include <string.h>
 
 #include "lytgx.h"
+#include "../../../sdk/kbd/kbd.h"
 #include "../../../sdk/kbdui/ku_place.h"
 
 static uint8_t *slurp(const char *path, size_t *n) {
@@ -195,7 +196,7 @@ int main(int argc, char **argv) {
 		}
 		c = lg_text_codes(p, codes, 600);
 		for (k = 0; k < c; ++k) {
-			out[lg_utf8_put(codes[k], out)] = 0;
+			out[kbd_utf8_put(codes[k], out)] = 0;
 			fputs(out, stdout);
 		}
 		printf("\n");

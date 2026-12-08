@@ -266,8 +266,8 @@ static int caret_right(kbdui *ui) {
  * refused each change that took the text past the limit or further past it
  * already (kbd_text.over, ku_box_past): a text already over it (a prefilled
  * field's) takes a change that leaves it no more rows, uncut, so a Backspace
- * deletes it back under the limit. kbd's limit_hits counts a cut or a
- * refusal (ku_feedback_after's cue). */
+ * deletes it back under the limit. kbd's limit_hits counts a cut (kbd_cut)
+ * or a refusal (ku_feedback_after's cue). */
 static void row_limit(kbdui *ui, const ku_snap *before) {
 	ku_snap now;
 	size_t at;
@@ -278,7 +278,6 @@ static void row_limit(kbdui *ui, const ku_snap *before) {
 	if ((now.text == before->text && now.len == before->len) || !ku_box_over(ui, &at))
 		return;
 	kbd_cut(&ui->k, at);
-	++ui->k.text.limit_hits;
 }
 
 /* Command cmd of a row: held and down say what its button does this frame.

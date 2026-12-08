@@ -12,7 +12,8 @@
  *   kbd_text    a UTF-8 text buffer with a cursor
  *   kbd         a keyboard: boards, shift, phone pad, candidates
  *
- * Words are UTF-8 at the API and Unicode code points (BMP) inside.
+ * Text is UTF-8 (any Unicode character, kbd_utf8_get); the words predicted
+ * and learned are BMP code points inside.
  */
 
 #ifndef KBD_H
@@ -41,9 +42,12 @@ enum {
 
 /* ---- Characters ---------------------------------------------------------- */
 
-/* One code point from UTF-8: the bytes used, or 0 for a bad sequence or n == 0. */
+/* UTF-8, strict both ways: any Unicode scalar value (U+0000-U+10FFFF but the
+ * surrogates), 1-4 bytes, shortest form. kbd_text takes nothing else
+ * (lytgx draws bad bytes as U+FFFD; valid text decodes the same in both). */
+/* One code point: the bytes used, or 0 for a bad sequence or n == 0. */
 int kbd_utf8_get(const char *s, size_t n, uint32_t *cp);
-/* Writes cp (BMP) as UTF-8: the bytes written (1-3), or 0 for an invalid cp. */
+/* Writes cp (no NUL): the bytes written (1-4), or 0 for an invalid cp. */
 int kbd_utf8_put(uint32_t cp, char *out);
 
 uint32_t kbd_lower(uint32_t cp);
@@ -199,9 +203,9 @@ typedef struct kbd_text {
 	 *    new character stays and the last one falls off; at the end the new
 	 *    one is cut (the text stays as it was: KBD_E_SPACE).
 	 * 1: refused whole, the text as it was (KBD_E_SPACE), when it would take
- *    the text past the limit or further past it (a text set longer than
- *    max_chars). A change that leaves such a text no longer goes in uncut,
- *    so a Backspace deletes it back under the limit. */
+	 *    the text past the limit or further past it (a text set longer than
+	 *    max_chars). A change that leaves such a text no longer goes in uncut,
+	 *    so a Backspace deletes it back under the limit. */
 	int refuse_past_limit;
 	/* A limit of the caller's, with refuse_past_limit only (NULL: none): how
 	 * far past it text t is, 0 when it is not (kbdui: the rows past its row
@@ -209,7 +213,7 @@ typedef struct kbd_text {
 	 * called on the text before a change and after it, changed in place. */
 	unsigned (*over)(void *ctx, const struct kbd_text *t);
 	void *over_ctx;
-	unsigned limit_hits;   /* counts the changes the limit cut back or refused: a UI's cue for its "full" sound */
+	unsigned limit_hits;   /* counts the changes a limit cut back or refused (kbd_cut's too): a UI's "full" cue */
 } kbd_text;
 
 /* The text set to `initial`, put in as typed, a character at a time: a digits
@@ -336,12 +340,19 @@ typedef struct {
 	int mode;                 /* phone pad: KBD_MODE_* (set with kbd_set_phone_mode) */
 	int capital;              /* phone pad, Abc: the next letter a capital (a new tab, after a
 	                           * space or a mark); a letter uses it up */
-	int predict;              /* phone pad: T9 instead of multi-tap */
+	/* Prediction on: T9 instead of multi-tap on the phone pad, completions on
+	 * QWERTY. A lexicon with no dictionary (lex->dict NULL: the learned words
+	 * only) starts with it off (kbd_init) and finds the learned words'
+	 * completions with it off too; KBD_PREDICT turns it on, T9 on the
+	 * learned words. */
+	int predict;
 
-	/* A provisional span [compose, text.cursor): a multi-tap letter or a T9 word. */
+	/* A provisional span [compose, text.cursor): a multi-tap letter or a T9
+	 * word. A UI reads these (and the fields above) to draw them. */
 	int composing;            /* 0, or KBD_PHONE_TAP or KBD_PHONE_T9 */
 	size_t compose;
-	int tap_key, tap_index, tap_upper;
+	int tap_key;              /* KBD_PHONE_TAP: the phone digit (0-9) of the letter being formed */
+	int tap_index, tap_upper;
 	uint32_t tap_time;
 	kbd_query typed;          /* T9: the keys pressed */
 	int choice;               /* T9: which candidate is shown */
@@ -375,8 +386,8 @@ int kbd_press(kbd *k, int key, uint32_t now_ms);  /* key i of the board shown */
  * multi-tap key steps back through its characters, and a new one starts at
  * its last (key 2: 2, C, B, A). Any other key does what kbd_press does. */
 int kbd_press_back(kbd *k, int key, uint32_t now_ms);
-int kbd_type(kbd *k, uint32_t cp, uint32_t now_ms);            /* a character (USB) */
-int kbd_do(kbd *k, kbd_action a, uint32_t now_ms);
+int kbd_type(kbd *k, uint32_t cp);   /* a character (USB) */
+int kbd_do(kbd *k, kbd_action a);
 /* A button held down as Shift (the Wii Menu's B on QWERTY): while held, the
  * keys come from the Shift layer and Shift shows lit (kbd_layer). Its release
  * turns Shift off, as the Menu does, even when the Shift key had turned it on.
@@ -413,9 +424,8 @@ int kbd_set_cursor(kbd *k, size_t at);
  * when the text is no longer): the Wii Menu's setLength, which its input
  * form calls when the text lays out into more rows than its row limit
  * (kbdui does the same). The cursor, and a letter or word being formed past
- * the cut, come back to the new end (the span settles). limit_hits does not
- * count it: the caller says why it cut. KBD_EV_CHANGED, or KBD_EV_NONE when
- * nothing was cut. */
+ * the cut, come back to the new end (the span settles); limit_hits counts
+ * the cut. KBD_EV_CHANGED, or KBD_EV_NONE when nothing was cut. */
 int kbd_cut(kbd *k, size_t len);
 
 #ifdef __cplusplus

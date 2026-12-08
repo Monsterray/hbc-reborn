@@ -300,6 +300,14 @@ class KbdTest(unittest.TestCase):
             self.assertEqual([(x[0], x[1]) for x in s[4:]],
                              [(EV_NONE, "abc|"), (EV_CHANGED, "ab|"), (EV_CHANGED, "abq|")], key)
 
+    def test_utf8_rule(self):
+        """kbd's one UTF-8 rule (kbd.h): any Unicode scalar value goes in, a 4-byte one typed too (kbd_utf8_put); a
+        surrogate or a code past U+10FFFF is refused (lytgx draws bad bytes as U+FFFD: test_lytgx)."""
+        s = self.script("type 1f600", "type 61", "type d800", "type 110000", "do backspace", "do backspace")
+        self.assertEqual([(x[0], x[1]) for x in s],
+                         [(EV_CHANGED, "\U0001f600|"), (EV_CHANGED, "\U0001f600a|"), (EV_NONE, "\U0001f600a|"),
+                          (EV_NONE, "\U0001f600a|"), (EV_CHANGED, "\U0001f600|"), (EV_CHANGED, "|")])
+
     def test_set_lexicon(self):
         """Another dictionary (kbdui's dialog behind the Eng key): the candidates are found again from it, and a T9
         word being formed stays as it stands, as ordinary text."""
@@ -486,6 +494,7 @@ class KbdTest(unittest.TestCase):
         self.assertEqual([(x[0], x[1]) for x in s[2:]], [(1, "A|"), (0, "A|")])
         s = self.script("do phone", "press 0 0", "press 1 100", "cut 1")
         self.assertEqual([x[1] for x in s[2:]], ["[.a|", ".|"])
+        self.assertEqual(self.hits("type 61", "type 62", "cut 1", "cut 9"), 1, "limit_hits counts a cut, not a no-op")
 
     def test_press_back_steps_backward(self):
         """kbd_press_back (the Wii Menu's B on a phone key): a multi-tap key starts at its last character and steps

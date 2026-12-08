@@ -750,7 +750,9 @@ void lg_reset(lg_layout *l) {
 
 /* ---- Text ---- */
 
-int lg_utf8_get(const char *s, uint32_t *code) {
+/* One code point from UTF-8, lenient: what kbd_utf8_get takes decodes the same,
+ * and a bad byte draws as U+FFFD instead of stopping the text. The bytes used. */
+static int utf8_get(const char *s, uint32_t *code) {
 	const uint8_t *u = (const uint8_t *) s;
 	int n, i;
 	uint32_t c;
@@ -774,29 +776,6 @@ int lg_utf8_get(const char *s, uint32_t *code) {
 	}
 	*code = c > 0x10FFFF || (c >= 0xD800 && c < 0xE000) ? 0xFFFD : c;
 	return n;
-}
-
-int lg_utf8_put(uint32_t c, char *out) {
-	if (c < 0x80) {
-		out[0] = (char) c;
-		return 1;
-	}
-	if (c < 0x800) {
-		out[0] = (char) (0xC0 | c >> 6);
-		out[1] = (char) (0x80 | (c & 0x3F));
-		return 2;
-	}
-	if (c < 0x10000) {
-		out[0] = (char) (0xE0 | c >> 12);
-		out[1] = (char) (0x80 | (c >> 6 & 0x3F));
-		out[2] = (char) (0x80 | (c & 0x3F));
-		return 3;
-	}
-	out[0] = (char) (0xF0 | c >> 18);
-	out[1] = (char) (0x80 | (c >> 12 & 0x3F));
-	out[2] = (char) (0x80 | (c >> 6 & 0x3F));
-	out[3] = (char) (0x80 | (c & 0x3F));
-	return 4;
 }
 
 /* The pen's move over one code at the font's scale sx: a glyph the font
@@ -927,7 +906,7 @@ int lg_text_codes(const lg_pane *p, uint32_t *out, int max) {
 		while (*s && n < max) {
 			uint32_t c;
 
-			s += lg_utf8_get(s, &c);
+			s += utf8_get(s, &c);
 			out[n++] = c;
 		}
 		return n;

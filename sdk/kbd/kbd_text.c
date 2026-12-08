@@ -45,7 +45,7 @@ int kbd_text_init(kbd_text *t, char *buf, size_t cap, const char *initial) {
 	if (!buf || !cap)
 		return KBD_E_SPACE;
 	buf[0] = 0;
-	// As typed, one character at a time (its bytes: kbd_utf8_put is BMP only): the limits' one rule.
+	// As typed, one character at a time: the limits' one rule.
 	while (n && (k = kbd_utf8_get(s, n, &cp)) > 0) {
 		char c[5];
 

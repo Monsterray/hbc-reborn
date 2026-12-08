@@ -300,7 +300,7 @@ int ku_act(kbdui *ui, kbd_action a) {
 	// The strip does not turn on or off while it scrolls (LayoutByNW4R::startTurnOn).
 	if (a == KBD_PREDICT && ku_busy(ui, KBDUI_PART_STRIP))
 		return KBD_EV_NONE;
-	return kbd_do(&ui->k, a, ui->now);
+	return kbd_do(&ui->k, a);
 }
 
 int ku_press_button(kbdui *ui, int i, int back) {
@@ -456,10 +456,10 @@ int kbdui_start(kbdui *ui, const kbdui_setting *s, uint32_t now) {
 		.mode = c->boards & (1u << KBD_PHONE) ? ui->memo.mode : 0,
 		.page = c->boards & (1u << KBD_SYMBOLS) ? ui->memo.page : 0 });
 	if (ku_memo_predicts(ui) && (ui->k.predict != 0) != (ui->memo.predict != 0))
-		kbd_do(&ui->k, KBD_PREDICT, now);
+		kbd_do(&ui->k, KBD_PREDICT);
 	first = c->first_saved && (c->boards & (1u << ui->memo.board)) ? ui->memo.board : c->first;
 	if (first != KBD_QWERTY)
-		kbd_do(&ui->k, to[first], now);
+		kbd_do(&ui->k, to[first]);
 
 	// Every run starts from rest: no animation, the first focus, the strip at its first word.
 	ku_stop_all(&ui->pl);
@@ -787,7 +787,7 @@ static void scene_pane(void *ctx, lg_layout *l, lg_pane *p, const lg_box *clip) 
 		int c = lg_text_codes(p, codes, 64), at = 0;
 
 		for (k = 0; k < c && at + 4 < (int) sizeof(it.text); ++k)
-			at += lg_utf8_put(codes[k], it.text + at);
+			at += kbd_utf8_put(codes[k], it.text + at);
 		it.text[at] = 0;
 	}
 	s->fn(s->ctx, &it);

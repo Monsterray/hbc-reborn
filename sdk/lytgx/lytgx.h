@@ -354,7 +354,9 @@ int lg_place_box(lg_layout *l, const char *name, float x, float y, float w, floa
 int lg_text_center(lg_layout *l, const char *name);
 
 /* The pane's text as UTF-32, its own or the override: the count (at most
- * max), the end of the string not stored. */
+ * max), the end of the string not stored. An override's bad UTF-8 bytes
+ * come out as U+FFFD (drawn as the font has it); valid UTF-8 decodes as
+ * kbd_utf8_get does. */
 int lg_text_codes(const lg_pane *p, uint32_t *out, int max);
 
 /* How far lg_draw moves the pen over code point `code` in text pane p, in
@@ -394,11 +396,6 @@ void lg_text_lines_free(lg_text_lines *t);
  * lg_text_advance takes it. 0, or -1 if there is no such pane (or it is no
  * text, or no memory). */
 int lg_text_caret(lg_layout *l, const wf_font *f, const char *name, int pos, lg_rect *out);
-
-/* UTF-8 <-> code points; bad bytes decode as U+FFFD. Returns the bytes used
- * (decode) or written, without a terminator (encode). */
-int lg_utf8_get(const char *s, uint32_t *code);
-int lg_utf8_put(uint32_t code, char *out);
 
 /* ---- Animations (lg_anim.c) --------------------------------------------- */
 

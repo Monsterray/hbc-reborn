@@ -7,8 +7,8 @@
  *   kbd_host taps [OPTIONS] KEY UPPER
  *                                the multi-tap cycle, as hex code points
  *   kbd_host script [OPTIONS]    drives a keyboard, a command per stdin line:
- *                                press I T, back I T (kbd_press_back), type HEX T,
- *                                do NAME T, tick T, pick I, hold 1|0 (kbd_hold_shift),
+ *                                press I T, back I T (kbd_press_back), type HEX,
+ *                                do NAME, tick T, pick I, hold 1|0 (kbd_hold_shift),
  *                                mode M, lexicon dict|none, cursor B (kbd_set_cursor),
  *                                cut B (kbd_cut); label I (the key's label
  *                                and the page) and layer (kbd_layer) print only that;
@@ -234,7 +234,7 @@ static int script(setup *s) {
 		else if (!strcmp(cmd, "hold") && n >= 2)
 			ev = kbd_hold_shift(&k, atoi(arg));
 		else if (!strcmp(cmd, "type") && n >= 2)
-			ev = kbd_type(&k, (uint32_t) strtoul(arg, NULL, 16), (uint32_t) t);
+			ev = kbd_type(&k, (uint32_t) strtoul(arg, NULL, 16));
 		else if (!strcmp(cmd, "tick") && n >= 2)
 			ev = kbd_tick(&k, (uint32_t) strtoul(arg, NULL, 10));
 		else if (!strcmp(cmd, "tapend"))   /* kbd_tap_end: the key the letter is on was left */
@@ -267,7 +267,7 @@ static int script(setup *s) {
 		} else if (!strcmp(cmd, "do") && n >= 2)
 			for (a = 0; a < sizeof(actions) / sizeof(actions[0]); ++a)
 				if (!strcmp(arg, actions[a].name))
-					ev = kbd_do(&k, actions[a].act, (uint32_t) t);
+					ev = kbd_do(&k, actions[a].act);
 		if (ev < 0) {
 			fprintf(stderr, "bad command: %s\n", line);
 			return 2;

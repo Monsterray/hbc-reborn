@@ -66,7 +66,7 @@ class LytgxTest(unittest.TestCase):
         cls.dir = pathlib.Path(cls.tmp.name)
         cls.exe = cls.dir / "lytgx_host"
         srcs = [str(root / "tests/host/lytgx_host/main.c"), str(SDK / "lg_tree.c"), str(SDK / "lg_anim.c"),
-                str(root / "sdk/kbdui/ku_place.c")] + \
+                str(root / "sdk/kbdui/ku_place.c"), str(root / "sdk/kbd/kbd_char.c")] + \
             [str(p) for p in sorted(WIIFMT.glob("*.c"))]
         base = [CC, "-std=c99", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-D_CRT_SECURE_NO_WARNINGS",
                 "-I", str(SDK), "-I", str(WIIFMT), *srcs, "-o", str(cls.exe)]
@@ -183,10 +183,11 @@ class LytgxTest(unittest.TestCase):
     def test_text_and_override(self):
         out = subprocess.run([str(self.exe), "text", str(self.arc), "t", "T_text"], capture_output=True, timeout=60)
         self.assertEqual(out.stdout.decode("utf-8").strip(), "Hié")
-        # UTF-8 in, the same code points out: 1, 2, 3 and 4 byte characters
-        for s in ("abc", "éü", "€→", "\U0001f600x"):
+        # UTF-8 in, the same code points out: 1, 2, 3 and 4 byte characters; a bad byte draws as U+FFFD (kbd refuses
+        # it: test_kbd's test_utf8_rule)
+        for raw, s in [(x.encode("utf-8"), x) for x in ("abc", "éü", "€→", "\U0001f600x")] + [(b"a\xffb", "a�b")]:
             path = self.dir / "text.txt"
-            path.write_bytes(s.encode("utf-8"))
+            path.write_bytes(raw)
             out = subprocess.run([str(self.exe), "text", str(self.arc), "t", "T_text", str(path)],
                                  capture_output=True, timeout=60)
             self.assertEqual(out.returncode, 0)

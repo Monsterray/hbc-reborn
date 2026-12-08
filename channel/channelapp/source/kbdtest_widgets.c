@@ -239,7 +239,7 @@ static int press(int at) {
 		// The symbols board's second page: #+= again.
 		if (a == KBD_TO_SYMBOLS && k->board == KBD_SYMBOLS)
 			a = KBD_NEXT_PAGE;
-		return kbd_do(k, a, t);
+		return kbd_do(k, a);
 	}
 	return KBD_EV_NONE;
 }
@@ -263,12 +263,12 @@ static void run_loop(view *v, void (*each_frame)(void)) {
 		if (bd & PADS_RIGHT)
 			move_focus(v, 1, 0);
 		if (bd & PADS_B)
-			ev = kbd_do(k, KBD_BACKSPACE, now_ms());
+			ev = kbd_do(k, KBD_BACKSPACE);
 		if (bd & PADS_PLUS)
 			ev = k->board == KBD_PHONE ? kbd_set_phone_mode(k, k->mode < KBD_MODE_UPPER ? k->mode + 1 : KBD_MODE_INITIAL)
-				: kbd_do(k, KBD_SHIFT, now_ms());   // our addition: Abc, abc, ABC round on the pad
+				: kbd_do(k, KBD_SHIFT);   // our addition: Abc, abc, ABC round on the pad
 		if (bd & PADS_MINUS)
-			ev = kbd_do(k, KBD_NEXT_WORD, now_ms());
+			ev = kbd_do(k, KBD_NEXT_WORD);
 		if (bd & PADS_A) {
 			s8 at = v->focus >= 0 ? v->focus : view_widget_at_ir(v);
 

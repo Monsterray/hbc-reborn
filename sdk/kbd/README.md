@@ -12,7 +12,7 @@ keyboard backend build on it.
 | Part | Functions | What it does |
 |---|---|---|
 | Keyboard | `kbd_init`, `kbd_press`, `kbd_press_back`, `kbd_type`, `kbd_do`, `kbd_hold_shift`, `kbd_tick`, `kbd_tap_end`, `kbd_pick`, `kbd_set_cursor`, `kbd_cut` | boards, shift and caps lock, the phone pad (a multi-tap letter ends `KBD_TAP_MS`, 1.5 s, after its last press as on the Wii Menu, or at `kbd_tap_end` when the pointer leaves its key), the candidate bar |
-| Text | `kbd_text_*` | a UTF-8 buffer with a cursor; a size limit in bytes or characters, where a change past it goes in and the text's end is cut back to the limit, as the Wii Menu does (mid-text the last character falls off), or with `refuse_past_limit` is refused whole (a text set past `max_chars` takes a change that leaves it no longer, uncut, so Backspace works) (`limit_hits` counts either, for a UI's sound); digits only for a number field (`digits`), with '.' too for an IP address (`dot`) |
+| Text | `kbd_text_*` | a UTF-8 buffer with a cursor; a size limit in bytes or characters, where a change past it goes in and the text's end is cut back to the limit, as the Wii Menu does (mid-text the last character falls off), or with `refuse_past_limit` is refused whole (a text set past `max_chars` takes a change that leaves it no longer, uncut, so Backspace works) (`limit_hits` counts either, and `kbd_cut`'s cut, for a UI's sound); digits only for a number field (`digits`), with '.' too for an IP address (`dot`) |
 | Dictionaries | `kbd_dict_open`, `kbd_words_open` | the Wii's eZiText files, read in place |
 | Prediction | `kbd_predict`, `kbd_key_of`, `kbd_taps` | completions (QWERTY) and T9 words, best first |
 | Learned words | `kbd_learn`, `kbd_learned_load_file`, `kbd_learned_save_file` | the words this user types, ranked first |
@@ -42,7 +42,7 @@ if (pointer_pressed_key >= 0)
 /* draw k.text.buf with the cursor at k.text.cursor, the span
    [k.compose, k.text.cursor) underlined while k.composing,
    and k.cand[0 .. k.cands) in the candidate bar (kbd_pick to take one) */
-if (kbd_do(&k, KBD_ACCEPT, now_ms) == KBD_EV_OK)
+if (kbd_do(&k, KBD_ACCEPT) == KBD_EV_OK)
 	kbd_learned_save_file(&learned, "sd:/wiimenu/keyboard/learned-1.txt");
 ```
 
@@ -100,6 +100,10 @@ copies them to `sd:/wiimenu/keyboard/dict/`. Never ship them with an app.
   `lexicon.blocked_words = 1` to suggest them.
 - **Phone keys and multi-tap** follow the dictionary's language (é is on 3,
   ß on 7), with US tables when there is no dictionary.
+- **Prediction off.** `k.predict` (`KBD_PREDICT`, the Wii's button) turns
+  T9 and the completions off. A lexicon without a dictionary (the learned
+  words only) starts with it off and still completes from the learned words;
+  turned on, T9 runs on the learned words.
 - **Cost.** A lookup reads about 4,000 graph cells: 25-40 µs on a PC, about
   a millisecond on the Wii. Each search stops after 2 MB of reads, so a
   damaged file cannot hang it.

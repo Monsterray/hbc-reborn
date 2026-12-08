@@ -45,11 +45,20 @@ int kbd_utf8_put(uint32_t cp, char *out) {
 		o[1] = (uint8_t) (0x80 | (cp & 0x3F));
 		return 2;
 	}
-	if (cp <= 0xFFFF && (cp < 0xD800 || cp > 0xDFFF)) {
+	if (cp >= 0xD800 && cp <= 0xDFFF)
+		return 0;
+	if (cp <= 0xFFFF) {
 		o[0] = (uint8_t) (0xE0 | cp >> 12);
 		o[1] = (uint8_t) (0x80 | (cp >> 6 & 0x3F));
 		o[2] = (uint8_t) (0x80 | (cp & 0x3F));
 		return 3;
+	}
+	if (cp <= 0x10FFFF) {
+		o[0] = (uint8_t) (0xF0 | cp >> 18);
+		o[1] = (uint8_t) (0x80 | (cp >> 12 & 0x3F));
+		o[2] = (uint8_t) (0x80 | (cp >> 6 & 0x3F));
+		o[3] = (uint8_t) (0x80 | (cp & 0x3F));
+		return 4;
 	}
 	return 0;
 }
