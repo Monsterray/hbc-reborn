@@ -23,6 +23,7 @@ test's own docstring: edit the docstring, then run the script.
 | [`mii_host/`](host/mii_host/) | Host driver for sdk/mii/mii.c's cores (tests/host/test_mii.py). |
 | [`miidraw_host/`](host/miidraw_host/) | sdk/mii's drawing (miidraw.c) on a PC, built with -DMII_NO_OGC, for tests/host/test_miidraw.py and for looking at a Mii without a Wii: |
 | [`miifx_host/`](host/miifx_host/) | sdk/mii's effects (miifx.c) on a PC, built with -DMII_NO_OGC, for tests/host/test_miifx.py: |
+| [`netlog_host/`](host/netlog_host/) | sdk/hbc_netlog/hbc_netlog.h on a PC (tests/host/test_netlog.py): the header built against stub libogc headers (include/) and a scripted fake network. |
 | [`overlay_preview/`](host/overlay_preview/) | Build and run the overlay preview, then write PNG files and a contact sheet. |
 | [`panic_host/`](host/panic_host/) | Host test of the crash screen's logic: channel/channelapp/source/panic_core.h and the stub's channel/channelapp/stub/ipc_wait.h. |
 | [`release_version.py`](host/release_version.py) | Check that the channel and retail WAD use the same release SemVer. |
@@ -57,6 +58,7 @@ test's own docstring: edit the docstring, then run the script.
 | [`test_miidraw.py`](host/test_miidraw.py) | sdk/mii's drawing (miidraw.c) on the PC, through tests/host/miidraw_host: |
 | [`test_miifx.py`](host/test_miifx.py) | sdk/mii's effects (miifx.c) on the PC, through tests/host/miifx_host: |
 | [`test_netinit.py`](host/test_netinit.py) | Run the actual network wait against a busy/failed IOS and timed requests. |
+| [`test_netlog.py`](host/test_netlog.py) | The network log header (sdk/hbc_netlog) on a PC, against stub libogc headers and a scripted fake network (tests/host/netlog_host): the block check, sends in 1024-byte pieces with partial sends looped, no-room and out-of-memory results waited out, a 2 s stall or a hard error ending the log (the rest dropped, the error kept), the agent's mute switch, a connect that is in progress, refused or never answered, the drain at close, and init again after the stream broke or closed (no recursion, one exit handler). |
 | [`test_netrecovery.py`](host/test_netrecovery.py) | Exercise cleanup supervision independently of the wedged worker mutex. |
 | [`test_overlay_ui.py`](host/test_overlay_ui.py) | Build tests/host/overlay_preview/preview.c with the host compiler and check that the overlay's scripted walk through every menu reaches each page and closes. |
 | [`test_panic_host.py`](host/test_panic_host.py) | Build tests/host/panic_host/test.c on the host: the crash screen's plain logic (channel/channelapp/source/panic_core.h: where a stack walk may read, the backtrace, the cause text, the crash block `hbc.py crash` reads) and the stub's IPC wait (channel/channelapp/stub/ipc_wait.h: a limit, late replies taken). |

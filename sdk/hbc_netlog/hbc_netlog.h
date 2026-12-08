@@ -29,13 +29,17 @@
 
 #include <gctypes.h>
 
+#define HBC_NETLOG_LIB_VERSION "1.0.1"   /* this header; HBC_NETLOG_VERSION is the block's */
+
 /* The block sits just past the reload stub's return-title words, where the
  * next app HBC starts finds it. IOS clears low memory when it boots a title,
  * so HBC also keeps a copy in MEM2 to restore after an app returns to the
  * installed channel. While an app runs that MEM2 is the app's: the agent
  * (hbc_agent.h) writes the copy only as the app stops, and an app without
  * the agent that uses that memory only costs the copy. */
+#ifndef HBC_NETLOG_ADDR   /* a host test points it at a buffer */
 #define HBC_NETLOG_ADDR 0x80002f20
+#endif
 #define HBC_NETLOG_KEEP_ADDR 0x91800000
 #define HBC_NETLOG_MAGIC 0x4842434e /* 'HBCN' */
 #define HBC_NETLOG_VERSION 1
@@ -91,6 +95,7 @@ static mutex_t hbc_netlog_lock = LWP_MUTEX_NULL;
 static const devoptab_t *hbc_netlog_prev_out;
 static const devoptab_t *hbc_netlog_prev_err;
 static bool hbc_netlog_hooked;     /* stdout/stderr point at the log */
+static bool hbc_netlog_atexit_set; /* hbc_netlog_close is registered with atexit */
 static bool hbc_netlog_failed;     /* the stream broke; later output is only counted */
 static u32 hbc_netlog_sent_bytes;
 static u32 hbc_netlog_dropped_bytes;
@@ -132,7 +137,9 @@ static inline void hbc_netlog_send(const char *ptr, size_t len) {
 			stall = 0;
 			continue;
 		}
-		/* no room (EAGAIN), or net_sendto could not allocate its copy (IPC_ENOMEM) */
+		/* No room (0, EAGAIN), or net_sendto could not allocate its copy (IPC_ENOMEM).
+		 * IPC_ENOMEM is -22, which is also newlib's -EINVAL: a real EINVAL is retried
+		 * too, for at most HBC_NETLOG_STALL_MS. */
 		if (res == 0 || res == -EAGAIN || res == -ENOMEM || res == IPC_ENOMEM) {
 			if (!stall)
 				stall = gettime();
@@ -270,7 +277,7 @@ static inline s32 hbc_netlog_init(void) {
 	hbc_netlog_block block;
 	struct sockaddr_in sa;
 	s64 start;
-	s32 res;
+	s32 res, s;
 
 	if (hbc_netlog_socket >= 0)
 		return 0;
@@ -311,22 +318,28 @@ static inline s32 hbc_netlog_init(void) {
 	sa.sin_len = sizeof(sa);
 	sa.sin_port = block.port;
 	sa.sin_addr.s_addr = block.ip;
-	if (hbc_netlog_connect(res, &sa) < 0) {
+	s = hbc_netlog_connect(res, &sa);
+	if (s < 0) {
 		net_close(res);
-		return -ETIMEDOUT;
+		return s;
 	}
 	hbc_netlog_socket = res;
 	hbc_netlog_failed = false;
-	hbc_netlog_hooked = true;
 
-	hbc_netlog_prev_out = devoptab_list[STD_OUT];
-	hbc_netlog_prev_err = devoptab_list[STD_ERR];
-	devoptab_list[STD_OUT] = &hbc_netlog_dotab_out;
-	devoptab_list[STD_ERR] = &hbc_netlog_dotab_err;
-	setvbuf(stdout, NULL, _IONBF, 0);
-	setvbuf(stderr, NULL, _IONBF, 0);
+	/* Still hooked after the stream broke: devoptab_list already points at
+	 * the log, which must not become its own "previous" output. */
+	if (!hbc_netlog_hooked) {
+		hbc_netlog_prev_out = devoptab_list[STD_OUT];
+		hbc_netlog_prev_err = devoptab_list[STD_ERR];
+		devoptab_list[STD_OUT] = &hbc_netlog_dotab_out;
+		devoptab_list[STD_ERR] = &hbc_netlog_dotab_err;
+		setvbuf(stdout, NULL, _IONBF, 0);
+		setvbuf(stderr, NULL, _IONBF, 0);
+		hbc_netlog_hooked = true;
+	}
 	/* The reload stub drops the socket without a FIN, so close it first. */
-	atexit(hbc_netlog_close);
+	if (!hbc_netlog_atexit_set)
+		hbc_netlog_atexit_set = atexit(hbc_netlog_close) == 0;
 	return 0;
 }
 

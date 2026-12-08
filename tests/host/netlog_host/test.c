@@ -1,0 +1,443 @@
+// sdk/hbc_netlog/hbc_netlog.h on a PC (tests/host/test_netlog.py): the header
+// built against stub libogc headers (include/) and a scripted fake network.
+// Run as `test CASE`; a case prints "ok" or one "FAIL" line and exits 1.
+//
+// The fake clock (one tick a millisecond) moves only when the code waits:
+// usleep and net_poll's timeout. So a timeout is reached after the same
+// number of waits as on the Wii, without waiting.
+
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <gctypes.h>
+
+// The block HBC leaves for the app, here instead of at 0x80002f20.
+static u32 test_block[8];
+#define HBC_NETLOG_ADDR ((uintptr_t) test_block)
+
+// atexit: counted, so a test sees each registration, and so the real exit
+// does not close the log.
+static int atexit_calls;
+static int test_atexit(void (*fn)(void)) {
+	(void) fn;
+	atexit_calls++;
+	return 0;
+}
+#define atexit test_atexit
+
+#ifdef NETLOG_TEST_AGENT
+// The agent's "Log to PC" switch (hbc_agent.h); without the agent it is absent.
+volatile int hbc_agent_log_muted;
+#endif
+
+#include "hbc_netlog.h"
+
+#define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); exit(1); } } while (0)
+
+// ---- The clock --------------------------------------------------------------
+
+static u64 now = 1000000;   // not 0: the send loop takes 0 as "no stall yet"
+
+u64 gettime(void) { return now; }
+int usleep(unsigned us) { now += us / 1000; return 0; }
+
+// ---- The lock: never taken twice (libogc's is not recursive) ------------------
+
+static int locked;
+s32 LWP_MutexInit(mutex_t *m, bool recursive) { (void) recursive; *m = 1; return 0; }
+s32 LWP_MutexLock(mutex_t m) { (void) m; CHECK(!locked); locked = 1; return 0; }
+s32 LWP_MutexUnlock(mutex_t m) { (void) m; CHECK(locked); locked = 0; return 0; }
+
+// ---- The console the app set up before hbc_netlog_init ------------------------
+
+static int console_writes;
+static size_t console_bytes;
+static ssize_t console_write(struct _reent *r, void *fd, const char *ptr, size_t len) {
+	(void) r; (void) fd; (void) ptr;
+	console_writes++;
+	console_bytes += len;
+	return len;
+}
+static const devoptab_t console = { "con", console_write };
+const devoptab_t *devoptab_list[3] = { NULL, &console, &console };
+
+// ---- The network ----------------------------------------------------------------
+
+#define SOCK 7
+#define ALL 0x40000000   // a write script entry: take everything offered
+
+static s32 write_script[64];
+static int write_script_len, write_calls;
+static s32 write_default = ALL;
+static int write_sizes[64];
+static char wire[16384];
+static size_t wire_len;
+
+static s32 connect_script[8];
+static int connect_script_len, connect_calls;
+static u32 flags_at_connect;
+
+static s32 poll_default;     // what net_poll returns (0: timed out)
+static s32 recv_default;     // what net_recv returns (0: the PC closed)
+static u32 sock_flags = 2;   // some flag IOS had set before us
+static int sockets_open, closes, shutdowns, shutdown_how = -1;
+
+s32 net_get_status(void) { return 0; }
+s32 net_init(void) { return 0; }
+s32 net_socket(u32 d, u32 t, u32 p) { (void) d; (void) t; (void) p; sockets_open++; return SOCK; }
+s32 net_close(s32 s) { CHECK(s == SOCK); closes++; sockets_open--; return 0; }
+s32 net_shutdown(s32 s, u32 how) { CHECK(s == SOCK); shutdowns++; shutdown_how = how; return 0; }
+s32 net_recv(s32 s, void *mem, s32 len, u32 f) { (void) s; (void) mem; (void) len; (void) f; return recv_default; }
+
+s32 net_fcntl(s32 s, u32 cmd, u32 flags) {
+	CHECK(s == SOCK);
+	if (cmd == F_GETFL)
+		return sock_flags;
+	CHECK(cmd == F_SETFL);
+	sock_flags = flags;
+	return 0;
+}
+
+s32 net_poll(struct pollsd *sds, s32 n, s32 timeout) {
+	CHECK(n == 1 && sds->socket == SOCK && timeout >= 0 && timeout <= 100);
+	now += timeout;
+	return poll_default;
+}
+
+s32 net_connect(s32 s, struct sockaddr *sa, u32 len) {
+	struct sockaddr_in *in = (struct sockaddr_in *) sa;
+
+	CHECK(s == SOCK && len == sizeof(*in));
+	CHECK(in->sin_family == AF_INET && in->sin_port == 4405 && in->sin_addr.s_addr == 0xc0a80102);
+	flags_at_connect = sock_flags;
+	connect_calls++;
+	return connect_script[connect_calls <= connect_script_len ? connect_calls - 1 : connect_script_len - 1];
+}
+
+s32 net_write(s32 s, const void *data, s32 size) {
+	s32 r = write_calls < write_script_len ? write_script[write_calls] : write_default;
+
+	CHECK(s == SOCK && size > 0);
+	CHECK(write_calls < 64);
+	write_sizes[write_calls++] = size;
+	if (r <= 0)
+		return r;
+	if (r > size)
+		r = size;
+	CHECK(wire_len + r <= sizeof(wire));
+	memcpy(wire + wire_len, data, r);
+	wire_len += r;
+	return r;
+}
+
+// ---- Helpers ------------------------------------------------------------------------
+
+// The block as docs/devnet.md describes it: magic 'HBCN', version 1, the PC's
+// address and port, check = magic ^ version ^ ip ^ port.
+static void put_block(u32 magic, u32 version, u32 ip, u16 port, u32 check) {
+	memset(test_block, 0, sizeof(test_block));
+	test_block[0] = magic;
+	test_block[1] = version;
+	test_block[2] = ip;
+	((u16 *) test_block)[6] = port;
+	test_block[4] = check;
+}
+
+static void good_block(void) {
+	put_block(0x4842434e, 1, 0xc0a80102, 4405, 0x4842434e ^ 1 ^ 0xc0a80102 ^ 4405);
+}
+
+static void start(void) {
+	good_block();
+	connect_script[0] = 0;
+	connect_script_len = 1;
+	CHECK(hbc_netlog_init() == 0);
+	CHECK(devoptab_list[STD_OUT] != &console && devoptab_list[STD_ERR] != &console);
+}
+
+static char text[4096];
+
+static void out(size_t len) {
+	for (size_t i = 0; i < len; ++i)
+		text[i] = 'a' + i % 26;
+	CHECK(devoptab_list[STD_OUT]->write_r(NULL, NULL, text, len) == (ssize_t) len);
+}
+
+static void stats(u32 *sent, u32 *dropped, s32 *last) {
+	u32 errors;
+	hbc_netlog_stats(sent, dropped, &errors, last);
+}
+
+// ---- Cases ------------------------------------------------------------------------------
+
+static void case_check(void) {
+	hbc_netlog_block b = { 0x4842434e, 1, 0xc0a80102, 4405, 0, 0, { 0, 0, 0 } };
+	CHECK(sizeof(b) == 32);
+	CHECK(hbc_netlog_check(&b) == (0x4842434eu ^ 1 ^ 0xc0a80102u ^ 4405));
+}
+
+// No block, a damaged one, port 0: no PC, nothing opened, stdout untouched.
+static void case_no_block(void) {
+	CHECK(hbc_netlog_init() == -ENOENT);
+	put_block(0x4842434e, 1, 0xc0a80102, 4405, 0);
+	CHECK(hbc_netlog_init() == -ENOENT);
+	put_block(0x4842434e, 2, 0xc0a80102, 4405, 0x4842434e ^ 2 ^ 0xc0a80102 ^ 4405);
+	CHECK(hbc_netlog_init() == -ENOENT);
+	put_block(0x4842434e, 1, 0xc0a80102, 0, 0x4842434e ^ 1 ^ 0xc0a80102);
+	CHECK(hbc_netlog_init() == -ENOENT);
+	CHECK(sockets_open == 0 && connect_calls == 0 && atexit_calls == 0);
+	CHECK(devoptab_list[STD_OUT] == &console);
+}
+
+// Output reaches the console and, in pieces of at most 1024 bytes, the PC.
+static void case_chunks(void) {
+	u32 sent, dropped;
+	s32 last;
+
+	start();
+	out(3000);
+	CHECK(console_writes == 1 && console_bytes == 3000);
+	CHECK(write_calls == 3 && write_sizes[0] == 1024 && write_sizes[1] == 1024 && write_sizes[2] == 952);
+	CHECK(wire_len == 3000 && !memcmp(wire, text, 3000));
+	stats(&sent, &dropped, &last);
+	CHECK(sent == 3000 && dropped == 0 && last == 0);
+}
+
+// A send that takes part of the data: the rest follows, in order.
+static void case_partial(void) {
+	u32 sent, dropped;
+	s32 last;
+
+	write_default = 100;
+	start();
+	out(1500);
+	CHECK(wire_len == 1500 && !memcmp(wire, text, 1500));
+	CHECK(write_calls == 15);
+	stats(&sent, &dropped, &last);
+	CHECK(sent == 1500 && dropped == 0 && last == 0);
+}
+
+// No room (0, EAGAIN) and IOS out of memory (ENOMEM, IPC_ENOMEM) are waited
+// out: nothing is lost and the log stays open.
+static void case_retry(void) {
+	s32 script[] = { 0, -EAGAIN, -ENOMEM, IPC_ENOMEM, 300, -EAGAIN };
+	u32 sent, dropped;
+	s32 last;
+
+	memcpy(write_script, script, sizeof(script));
+	write_script_len = 6;
+	start();
+	out(1000);
+	CHECK(wire_len == 1000 && !memcmp(wire, text, 1000));
+	stats(&sent, &dropped, &last);
+	CHECK(sent == 1000 && dropped == 0 && last == 0);
+	CHECK(closes == 0);
+	out(10);
+	CHECK(wire_len == 1010);
+}
+
+// A send that makes no progress for 2 s ends the log: the rest and everything
+// later is counted as dropped, and nothing waits again.
+static void case_stall(void) {
+	u32 sent, dropped;
+	s32 last;
+	u64 t;
+	int calls;
+
+	write_default = -EAGAIN;
+	start();
+	t = now;
+	out(500);
+	CHECK(now - t >= 2000 && now - t <= 2200);
+	stats(&sent, &dropped, &last);
+	CHECK(sent == 0 && dropped == 500 && last == -ETIMEDOUT);
+	CHECK(closes == 1 && sockets_open == 0);
+	calls = write_calls;
+	t = now;
+	out(40);
+	CHECK(write_calls == calls && now == t);
+	CHECK(console_writes == 2);
+	stats(&sent, &dropped, &last);
+	CHECK(dropped == 540 && last == -ETIMEDOUT);
+}
+
+// A hard error ends the log at once: what is left is dropped, the error kept.
+static void case_hard_error(void) {
+	s32 script[] = { 100, -ECONNRESET };
+	u32 sent, dropped;
+	s32 last;
+	u64 t = now;
+
+	memcpy(write_script, script, sizeof(script));
+	write_script_len = 2;
+	start();
+	out(700);
+	CHECK(now == t);
+	stats(&sent, &dropped, &last);
+	CHECK(sent == 100 && dropped == 600 && last == -ECONNRESET);
+	CHECK(closes == 1 && write_calls == 2);
+	out(5);
+	CHECK(write_calls == 2);
+	stats(&sent, &dropped, &last);
+	CHECK(dropped == 605);
+}
+
+// The agent's "Log to PC" switch off: the console still gets the output, the
+// PC does not, and nothing counts as dropped.
+static void case_mute(void) {
+#ifdef NETLOG_TEST_AGENT
+	u32 sent, dropped;
+	s32 last;
+
+	start();
+	hbc_agent_log_muted = 1;
+	out(50);
+	CHECK(console_writes == 1 && write_calls == 0);
+	stats(&sent, &dropped, &last);
+	CHECK(sent == 0 && dropped == 0 && last == 0);
+	hbc_agent_log_muted = 0;
+	out(50);
+	CHECK(console_writes == 2 && wire_len == 50);
+#else
+	CHECK(!"built without NETLOG_TEST_AGENT");
+#endif
+}
+
+// Connecting: in progress, then connected (0 or EISCONN). The socket is
+// non-blocking while it connects and blocking again for the sends, with the
+// other flags as they were.
+static void case_connect(void) {
+	s32 script[] = { -EINPROGRESS, -EALREADY, -EINPROGRESS, -EISCONN };
+
+	good_block();
+	memcpy(connect_script, script, sizeof(script));
+	connect_script_len = 4;
+	CHECK(hbc_netlog_init() == 0);
+	CHECK(connect_calls == 4);
+	CHECK(flags_at_connect == (2 | 4));   // IOS's O_NONBLOCK is 4
+	CHECK(sock_flags == 2);
+	CHECK(sockets_open == 1 && atexit_calls == 1);
+}
+
+// A PC that never answers (a firewall drops the SYN): about 2 s, then
+// -ETIMEDOUT, the socket closed and stdout untouched.
+static void case_connect_timeout(void) {
+	u64 t = now;
+
+	good_block();
+	connect_script[0] = -EINPROGRESS;
+	connect_script_len = 1;
+	CHECK(hbc_netlog_init() == -ETIMEDOUT);
+	CHECK(now - t >= 2000 && now - t <= 2200);
+	CHECK(sockets_open == 0 && sock_flags == 2);
+	CHECK(devoptab_list[STD_OUT] == &console && atexit_calls == 0);
+}
+
+// A refusal is reported as itself, not as a timeout.
+static void case_connect_refused(void) {
+	good_block();
+	connect_script[0] = -EINPROGRESS;
+	connect_script[1] = -ECONNREFUSED;
+	connect_script_len = 2;
+	CHECK(hbc_netlog_init() == -ECONNREFUSED);
+	CHECK(sockets_open == 0 && devoptab_list[STD_OUT] == &console);
+}
+
+// Close: the end of the stream (shutdown of the write side), then a wait
+// for the PC to close its end, then the close; stdout back to the console.
+// A second close does nothing.
+static void case_close(void) {
+	u64 t;
+
+	start();
+	out(10);
+	poll_default = 1;   // readable at once: the PC closed (recv 0)
+	t = now;
+	hbc_netlog_close();
+	CHECK(shutdowns == 1 && shutdown_how == 1 && closes == 1 && sockets_open == 0);
+	CHECK(now - t <= 100);
+	CHECK(devoptab_list[STD_OUT] == &console && devoptab_list[STD_ERR] == &console);
+	hbc_netlog_close();
+	CHECK(shutdowns == 1 && closes == 1);
+	out(5);
+	CHECK(write_calls == 1 && console_writes == 2);
+}
+
+// A PC that never closes its end: the close waits 1.5 s in all, not longer.
+static void case_close_linger(void) {
+	u64 t;
+
+	start();
+	poll_default = 0;
+	t = now;
+	hbc_netlog_close();
+	CHECK(now - t >= 1500 && now - t <= 1600);
+	CHECK(closes == 1 && sockets_open == 0);
+}
+
+// NB1: init again after the stream broke. The console must stay the previous
+// output (not the log itself, which would call itself forever), and the exit
+// handler is registered once.
+static void case_reinit_after_break(void) {
+	s32 script[] = { -ECONNRESET };
+
+	memcpy(write_script, script, sizeof(script));
+	write_script_len = 1;
+	start();
+	out(10);
+	CHECK(sockets_open == 0);
+	connect_script_len = 1;
+	CHECK(hbc_netlog_init() == 0);
+	console_writes = 0;
+	CHECK(hbc_netlog_write_out(NULL, NULL, "x", 1) == 1);
+	CHECK(console_writes == 1);
+	CHECK(wire_len == 1 && wire[0] == 'x');
+	CHECK(atexit_calls == 1);
+	hbc_netlog_close();
+	CHECK(devoptab_list[STD_OUT] == &console && devoptab_list[STD_ERR] == &console);
+}
+
+// Init again after a close hooks stdout again, with one exit handler.
+static void case_reinit_after_close(void) {
+	start();
+	hbc_netlog_close();
+	CHECK(devoptab_list[STD_OUT] == &console);
+	CHECK(hbc_netlog_init() == 0);
+	CHECK(devoptab_list[STD_OUT] != &console);
+	out(3);
+	CHECK(console_writes == 1 && wire_len == 3);
+	CHECK(atexit_calls == 1);
+}
+
+static const struct { const char *name; void (*fn)(void); } cases[] = {
+	{ "check", case_check },
+	{ "no_block", case_no_block },
+	{ "chunks", case_chunks },
+	{ "partial", case_partial },
+	{ "retry", case_retry },
+	{ "stall", case_stall },
+	{ "hard_error", case_hard_error },
+	{ "mute", case_mute },
+	{ "connect", case_connect },
+	{ "connect_timeout", case_connect_timeout },
+	{ "connect_refused", case_connect_refused },
+	{ "close", case_close },
+	{ "close_linger", case_close_linger },
+	{ "reinit_after_break", case_reinit_after_break },
+	{ "reinit_after_close", case_reinit_after_close },
+};
+
+int main(int argc, char **argv) {
+	for (size_t i = 0; argc == 2 && i < sizeof(cases) / sizeof(cases[0]); ++i) {
+		if (!strcmp(argv[1], cases[i].name)) {
+			cases[i].fn();
+			CHECK(!locked);
+			printf("ok\n");
+			return 0;
+		}
+	}
+	printf("FAIL unknown case\n");
+	return 2;
+}
