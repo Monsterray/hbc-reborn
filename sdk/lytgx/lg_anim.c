@@ -21,7 +21,6 @@ struct lg_anim {
 	int n;
 	int *entry;              /* the bound entries' numbers in the file */
 	int *pane;               /* and their panes */
-	uint64_t skip;           /* lg_anim_skip */
 };
 
 /* The pane whose material is called name (the pane called so first). */
@@ -144,11 +143,6 @@ void lg_anim_free(lg_anim *a) {
 	free(a);
 }
 
-void lg_anim_skip(lg_anim *a, uint64_t slots) {
-	if (a)
-		a->skip = slots;
-}
-
 int lg_anim_frames(const lg_anim *a) {
 	return a ? a->a.frames : 0;
 }
@@ -189,7 +183,7 @@ void lg_anim_frame(lg_anim *a, float frame) {
 				p->an->vis = v >= 0.5f;
 				continue;
 			}
-			if ((s = slot(&c, e.material)) < 0 || (a->skip >> s & 1))
+			if ((s = slot(&c, e.material)) < 0)
 				continue;
 			if (!p->an) {
 				if (!(p->an = calloc(1, sizeof(*p->an))))

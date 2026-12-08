@@ -79,6 +79,23 @@ static void place(lg_layout *l, lg_pane *q) {
 	q->alpha = (parent ? parent->alpha : 1.0f) * alpha * q->fade;
 }
 
+/* The end of pane i's subtree: the first pane after it that is not under it. */
+static int subtree_end(const lg_layout *l, int i) {
+	int end = i + 1;
+
+	while (end < l->count && l->pane[end].p.depth > l->pane[i].p.depth)
+		++end;
+	return end;
+}
+
+/* Pane q and its subtree laid out again, after a change to q's own values. */
+static void relayout_from(lg_layout *l, lg_pane *q) {
+	int i, end = subtree_end(l, (int) (q - l->pane));
+
+	for (i = (int) (q - l->pane); i < end; ++i)
+		place(l, &l->pane[i]);
+}
+
 int lg_open(lg_layout *l, const wf_u8 *arc, const char *name, int opaque) {
 	char path[96];
 	const uint8_t *d;
@@ -119,7 +136,6 @@ int lg_open(lg_layout *l, const wf_u8 *arc, const char *name, int opaque) {
 
 int lg_place_box(lg_layout *l, const char *name, float x, float y, float w, float h) {
 	lg_pane *q = lg_find(l, name);
-	int i;
 
 	if (!q)
 		return -1;
@@ -129,29 +145,23 @@ int lg_place_box(lg_layout *l, const char *name, float x, float y, float w, floa
 		q->p.size[0] = w;
 	if (h > 0)
 		q->p.size[1] = h;
-	l->dirty = 1;
-	for (i = (int) (q - l->pane); i < l->count; ++i)
-		place(l, &l->pane[i]);
+	relayout_from(l, q);
 	return 0;
 }
 
 int lg_scale(lg_layout *l, const char *name, float sx, float sy) {
 	lg_pane *q = lg_find(l, name);
-	int i;
 
 	if (!q)
 		return -1;
 	q->p.scale[0] = sx;
 	q->p.scale[1] = sy;
-	l->dirty = 1;
-	for (i = (int) (q - l->pane); i < l->count; ++i)
-		place(l, &l->pane[i]);
+	relayout_from(l, q);
 	return 0;
 }
 
 int lg_shift(lg_layout *l, const char *name, float dx, float dy, float fade) {
 	lg_pane *q = name ? lg_find(l, name) : l->count ? &l->pane[0] : NULL;
-	int i;
 
 	if (!q)
 		return -1;
@@ -161,8 +171,7 @@ int lg_shift(lg_layout *l, const char *name, float dx, float dy, float fade) {
 	q->shift[0] = dx;
 	q->shift[1] = dy;
 	q->fade = fade;
-	for (i = (int) (q - l->pane); i < l->count; ++i)
-		place(l, &l->pane[i]);
+	relayout_from(l, q);
 	return 0;
 }
 
@@ -567,15 +576,6 @@ static const lg_box *clip_of(const lg_layout *l, int i, int last, lg_box *b) {
 	return cut ? b : NULL;
 }
 
-/* The end of pane i's subtree: the first pane after it that is not under it. */
-static int subtree_end(const lg_layout *l, int i) {
-	int end = i + 1;
-
-	while (end < l->count && l->pane[end].p.depth > l->pane[i].p.depth)
-		++end;
-	return end;
-}
-
 /* Panes from..to-1 moved in the world by (dx, dy). */
 static void move_world(lg_layout *l, int from, int to, float dx, float dy) {
 	int k;
@@ -606,8 +606,7 @@ static void visit_repeated(lg_layout *l, int i, int last, visit_fn fn, void *ctx
 		fn(ctx, l, p, clip_of(l, i, last, &b));
 		visit_range(l, i + 1, end, last, fn, ctx);
 	}
-	for (k = i; k < end; ++k)
-		place(l, &l->pane[k]);
+	relayout_from(l, p);
 }
 
 /* fn for panes from..to-1 in file order. A pane not shown hides its subtree,
@@ -647,13 +646,10 @@ void lg_visit(lg_layout *l, visit_fn fn, void *ctx) {
 		lg_relayout(l);
 	visit_range(l, 0, l->count, -1, fn, ctx);
 	for (k = 0; k < l->lasts; ++k) {
-		int i = l->last[k], end = i + 1;
+		int i = l->last[k];
 
-		if (i < 0 || i >= l->count || !shown_with_parents(l, i))
-			continue;
-		while (end < l->count && l->pane[end].p.depth > l->pane[i].p.depth)
-			++end;
-		visit_range(l, i, end, i, fn, ctx);
+		if (i >= 0 && i < l->count && shown_with_parents(l, i))
+			visit_range(l, i, subtree_end(l, i), i, fn, ctx);
 	}
 }
 

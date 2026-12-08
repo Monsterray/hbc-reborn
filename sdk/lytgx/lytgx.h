@@ -52,12 +52,12 @@ typedef struct {
 
 /* What animations set on a pane (lg_anim_frame): slots 0-9 translate xyz,
  * rotate xyz, scale xy, size wh; 10 alpha (0-255); 11-26 vertex colours
- * (top-left RGBA, top-right, bottom-left, bottom-right); 27-38 material
- * colours (black, white, third; RGBA). Bit n of `set` says slot n holds a
- * value; vis is -1 (not animated), 0 or 1. */
+ * (top-left RGBA, top-right, bottom-left, bottom-right); 27-34 material
+ * colours (black, white; RGBA). Bit n of `set` says slot n holds a value;
+ * vis is -1 (not animated), 0 or 1. */
 typedef struct {
 	uint64_t set;
-	float v[39];
+	float v[35];
 	int8_t vis;
 } lg_pane_anim;
 
@@ -418,10 +418,6 @@ lg_anim *lg_anim_bind(lg_layout *l, const wf_u8 *arc, const char *name, const ch
  * is missing. */
 lg_anim *lg_anim_bind_as(lg_layout *l, const wf_u8 *arc, const char *name, const char *entry, const char *pane);
 void lg_anim_free(lg_anim *a);
-
-/* Leaves out the curves for the slots of lg_pane_anim whose bits are set
- * (bits 6 and 7: scale), from the next lg_anim_frame on. */
-void lg_anim_skip(lg_anim *a, uint64_t slots);
 
 /* The animation's length in frames (60 a second). */
 int lg_anim_frames(const lg_anim *a);
