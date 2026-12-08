@@ -495,7 +495,9 @@ static s16 *convert(reader read, void *ctx, int in_rate, int out_rate, u32 max_o
 	}
 	for (i = 0; n < max_out; ++i) {
 		double centre = i * ratio;
-		long first = (long) floor(centre) - half + 1, last = (long) floor(centre) + half;
+		long base = (long) centre, first = base - half + 1, last = base + half;
+		// The tap at base + j is |phase - 32 j| table steps from the centre.
+		int phase = (int) ((centre - base) * PHASES + 0.5), idx = phase + (half - 1) * PHASES;
 		float acc = 0;
 		long k;
 
@@ -519,12 +521,9 @@ static s16 *convert(reader read, void *ctx, int in_rate, int out_rate, u32 max_o
 		}
 		if (done && first >= win_start + win_len)
 			break;
-		for (k = first; k <= last; ++k) {
-			int idx = (int) floor(fabs(centre - k) * PHASES + 0.5);
-
-			if (k >= win_start && k < win_start + win_len && idx <= taps)
-				acc += win[k - win_start] * kern[idx];
-		}
+		for (k = first; k <= last; ++k, idx -= PHASES)
+			if (k >= win_start && k < win_start + win_len)
+				acc += win[k - win_start] * kern[idx < 0 ? -idx : idx];
 		if (n == cap) {
 			s16 *more = realloc(out, cap * 2 * sizeof(s16));
 

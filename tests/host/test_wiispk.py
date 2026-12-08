@@ -85,6 +85,15 @@ class WiiSpkTest(unittest.TestCase):
         self.assertGreater(v["snr_ours_ffmpeg"], 15)
         self.assertGreaterEqual(v["snr_ours_shiftadd"], v["snr_libogc_shiftadd"])
 
+    def test_resample(self):
+        v = self.run_test("resample")
+        for rate in (32000, 3000):            # down and up to 6 kHz, one second of 1 kHz
+            self.assertAlmostEqual(v[f"from{rate}_samples"], 6000, delta=20)
+            self.assertEqual(v[f"from{rate}_samples"], v[f"from{rate}_old_samples"])
+            self.assertAlmostEqual(v[f"from{rate}_tone"], 19660 / math.sqrt(2), delta=300)   # RMS of 0.6 FS
+            # The phase found once per output sample picks the taps the per-tap floor did.
+            self.assertLessEqual(v[f"from{rate}_max_diff"], 2)
+
     def test_refusals(self):
         wav = pathlib.Path(self.tmp.name, "ok.wav")
         riff(wav, 1, 1, 16, b"".join(struct.pack("<h", int(x * 32767)) for x in tone(0.2)))

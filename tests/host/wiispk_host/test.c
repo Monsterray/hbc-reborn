@@ -186,6 +186,71 @@ static void tick_run(const char *name, u32 n1, u32 n2, int fail) {
 		   spk[0].stats.skipped);
 }
 
+// The resampler as it was up to wiispk 1.1.3, which found each tap's table
+// entry with floor and fabs, for in-memory input.
+static s16 *old_resample(const s16 *in, u32 count, int in_rate, int out_rate, u32 *out_count) {
+	double ratio = (double) in_rate / out_rate;
+	float fc = 0.45f * (in_rate < out_rate ? in_rate : out_rate) / in_rate;
+	int half = (int) ceilf(4.f / fc), taps = half * 32, t;
+	float *kern = malloc((taps + 1) * sizeof(float));
+	s16 *out = malloc((size_t) ((count + half) / ratio + 2) * sizeof(s16));
+	u32 i, n = 0;
+
+	for (t = 0; t <= taps; ++t) {
+		float x = (float) t / 32, a = 3.14159265f * x / half;
+		float s = x == 0 ? 1.f : sinf(2.f * 3.14159265f * fc * x) / (2.f * 3.14159265f * fc * x);
+
+		kern[t] = 2.f * fc * s * (0.42f + 0.5f * cosf(a) + 0.08f * cosf(2.f * a));
+	}
+	for (i = 0;; ++i) {
+		double centre = i * ratio;
+		long first = (long) floor(centre) - half + 1, last = (long) floor(centre) + half, k;
+		float acc = 0;
+
+		if (first >= (long) count)
+			break;
+		for (k = first; k <= last; ++k) {
+			int idx = (int) floor(fabs(centre - k) * 32 + 0.5);
+
+			if (k >= 0 && k < (long) count && idx <= taps)
+				acc += in[k] * kern[idx];
+		}
+		acc = acc > 32767.f ? 32767.f : acc < -32768.f ? -32768.f : acc;
+		out[n++] = (s16) acc;
+	}
+	free(kern);
+	*out_count = n;
+	return out;
+}
+
+// wiispk_resample on a tone, down (32 kHz) and up (3 kHz) to 6 kHz: its
+// length, the tone's level, and the largest difference from old_resample.
+static int test_resample(void) {
+	static const int rates[2] = { 32000, 3000 };
+	static s16 in[32000];
+	int r;
+
+	for (r = 0; r < 2; ++r) {
+		u32 count = rates[r], i, n = 0, n_old = 0;
+		s16 *out, *ref;
+		int diff = 0;
+
+		for (i = 0; i < count; ++i)   // one second of 1 kHz at 0.6 of full scale
+			in[i] = (s16) (19660 * sin(2 * 3.14159265358979 * 1000 * i / rates[r]));
+		out = wiispk_resample(in, count, rates[r], 6000, &n);
+		ref = old_resample(in, count, rates[r], 6000, &n_old);
+		for (i = 0; i < n && i < n_old; ++i)
+			if (abs(out[i] - ref[i]) > diff)
+				diff = abs(out[i] - ref[i]);
+		printf("from%d_samples=%u\nfrom%d_old_samples=%u\n", rates[r], n, rates[r], n_old);
+		printf("from%d_tone=%.1f\nfrom%d_max_diff=%d\n", rates[r], level(out + 600, n - 1200, 1000, 6000), rates[r],
+			   diff);
+		free(out);
+		free(ref);
+	}
+	return 0;
+}
+
 // Each refused call: whether it returned NULL, and errno.
 static void refused(const char *name, s16 *got) {
 	printf("%s_null=%d\n%s_errno=%d\n", name, got == NULL, name, got ? 0 : errno);
@@ -213,6 +278,8 @@ static int test_errors(const char *wav) {
 int main(int argc, char **argv) {
 	if (argc > 2 && !strcmp(argv[1], "wav"))
 		return test_wav(argv[2]);
+	if (argc > 1 && !strcmp(argv[1], "resample"))
+		return test_resample();
 	if (argc > 2 && !strcmp(argv[1], "errors"))
 		return test_errors(argv[2]);
 	if (argc > 1 && !strcmp(argv[1], "tick")) {
