@@ -700,10 +700,15 @@ static int play_add(vff *v, const mboard_session *s, uint64_t now, const uint8_t
 		if (read_file(v, foff, msg, &size))
 			return v->err;
 		count = (int) get32(msg + 0x74);
-		list = get32(msg + 0x52c) + 0x400;
-		if (count < 0 || count > MAX_TITLES || list + 8 + (uint32_t) count * ENTRY > size ||
-				memcmp(msg + list, "03_0", 4))
+		list = get32(msg + 0x52c);
+		/* The list ("03_0" and the entries) inside the file, compared
+		 * before any sum that could wrap. */
+		if (count < 0 || count > MAX_TITLES || size < TEXT_AT)
 			return MBOARD_E_FORMAT;
+		len = 0x400 + 8 + (uint32_t) count * ENTRY;
+		if (size < len || list > size - len || memcmp(msg + 0x400 + list, "03_0", 4))
+			return MBOARD_E_FORMAT;
+		list += 0x400;
 		memcpy(entries, msg + list + 8, (uint32_t) count * ENTRY);
 		for (i = 0; i < count; ++i) {
 			uint8_t *e = entries + i * ENTRY;

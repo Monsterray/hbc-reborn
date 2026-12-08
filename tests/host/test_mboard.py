@@ -363,6 +363,26 @@ class MboardTest(unittest.TestCase):
         self.assertEqual(codes[13], E_FULL)
         self.assertEqual(codes[14], 2)
 
+    def test_play_damaged_list_offset(self):
+        """A day's message whose list offset (0x52c) points outside the file
+        is refused with E_FORMAT and nothing is written. 0xFFFFFBF8 + 0x400
+        wraps to 0xFFFFFFF8, and before 1.0.0 the size check passed and the
+        list was read 4 GiB past the buffer."""
+        name, tid, start, end, now = test_cdblog.SESSIONS[0]
+        for bad in (0xFFFFFBF8, 0xFFFFFC00, 0x2000):
+            with self.subTest(offset=hex(bad)):
+                img = self.dir / "cdb_bad.vff"
+                img.write_bytes(test_cdblog.empty_vff())
+                self.assertEqual(self.host("play", img, name, tid, start, end, now,
+                                           test_cdblog.WIIID.hex()), 2)
+                data = bytearray(img.read_bytes())
+                msg = data.index(b"CDBFILE\x02", test_cdblog.ref.DATA)
+                self.assertEqual(data[msg + 0x14:msg + 0x20], b"playtimelog\0")
+                struct.pack_into(">I", data, msg + 0x52c, bad)
+                img.write_bytes(data)
+                self.assertEqual(self.host("play", img, name, tid, start, end, now), E_FORMAT)
+                self.assertEqual(img.read_bytes(), bytes(data))
+
     # ---- Receive box ------------------------------------------------------
 
     def box(self, ctl=None, mbx=None, name="box"):
