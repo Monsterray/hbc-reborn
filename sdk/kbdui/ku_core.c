@@ -640,13 +640,10 @@ int kbdui_update(kbdui *ui, const kbdui_input *in, uint32_t now) {
 		kbdui_close(ui, ev == KBD_EV_OK);
 		return out | KBDUI_EV_STATE;
 	}
-	if (ev == KBD_EV_CHANGED) {
-		refresh(ui);
-		out |= KBDUI_EV_CHANGED;
-	}
-	// The text box's calc after the input (the Menu's Base::calc follows updateInput), on the rows that refresh
-	// laid out: its scroll goes on, or starts toward the caret an edit or a caret move left out of the window.
-	if (ku_box_calc(ui)) {
+	// The text box's calc after the input (the Menu's Base::calc follows updateInput), on the rows of the text as
+	// it is now: its scroll goes on, or starts toward the caret an edit or a caret move left out of the window.
+	// Then one refresh for both.
+	if (ku_box_calc(ui) | (ev == KBD_EV_CHANGED)) {
 		refresh(ui);
 		out |= KBDUI_EV_CHANGED;
 	}

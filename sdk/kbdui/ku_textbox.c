@@ -288,8 +288,10 @@ void ku_box_arrows(kbdui *ui, int part, int fresh) {
 int ku_box_calc(kbdui *ui) {
 	ku_snap s;
 	float lh = ui->box.lh, was = ui->box.scroll;
-	int up, down, arrows_changed = 0;
+	int part = ku_box_part(ui), up, down, arrows_changed = 0;
 
+	if (part >= 0)
+		box_layout(ui, part);   // the rows of the text as it is now: the refresh after the calc shows these
 	if (!box_rows_on(ui))
 		return 0;
 	// An edit or a caret move since the last calc (a command that asked for one set follow already: the Menu's

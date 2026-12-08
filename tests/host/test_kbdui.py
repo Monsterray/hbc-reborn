@@ -3181,7 +3181,7 @@ class KbduiTest(unittest.TestCase):
         sweep again under a row limit with refuse_past_limit ("refuse": each command counts the rows first). The
         figures are printed (the clean-up's plan compares them before and after; the Wii's own time per frame is
         kbdtest's status, "cost"); checked only that the box lays a text out once (a key wraps at most once, a move or
-        a scroll never)."""
+        a scroll never) and that a key refreshes the keyboard once."""
         arcs = [("small", self.boxed)] + ([("wii", MENU_U8)] if MENU_U8 and os.path.exists(MENU_U8) else [])
         for name, arc in arcs:
             start = ["advance:fake", f"start:{TYPES['normal']}:0:{self.FIVE}", "wait:20"]
@@ -3211,6 +3211,8 @@ class KbduiTest(unittest.TestCase):
                     continue
                 self.assertGreater(c["updates"], 0, label)
                 self.assertLessEqual(c["wrap"], c["updates"] if label == "type" else 0, label)
+                if label == "type":   # the key's change and the box's calc: one refresh
+                    self.assertLessEqual(c["refresh"], c["updates"], label)
                 print(f"  {label:<11} {c['updates']:3} " +
                       " ".join(f"{c[k] / c['updates']:7.1f}" for k in ("find", "relayout", "refresh", "wrap", "alloc")))
 
