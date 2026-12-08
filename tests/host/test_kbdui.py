@@ -3177,17 +3177,19 @@ class KbduiTest(unittest.TestCase):
     def test_cost_per_frame(self):
         """What a scripted session costs per update (kbdui_host's count): lg_find, lg_relayout, refresh, the text
         box's wraps and the texts lytgx allocates, for typing (A on the focus, 20 times), a D-pad sweep, a text box
-        scroll by its down arrow (A, then 15 frames) and, on the Wii's files, a strip page by its right arrow. The
-        figures are printed, not checked (beyond sanity): the clean-up's plan compares them before and after (the Wii's
-        own time per frame is kbdtest's status, "cost")."""
+        scroll by its down arrow (A, then 15 frames) and, on the Wii's files, a strip page by its right arrow, and the
+        sweep again under a row limit with refuse_past_limit ("refuse": each command counts the rows first). The
+        figures are printed (the clean-up's plan compares them before and after; the Wii's own time per frame is
+        kbdtest's status, "cost"); checked only that the box lays a text out once (a key wraps at most once, a move or
+        a scroll never)."""
         arcs = [("small", self.boxed)] + ([("wii", MENU_U8)] if MENU_U8 and os.path.exists(MENU_U8) else [])
         for name, arc in arcs:
             start = ["advance:fake", f"start:{TYPES['normal']}:0:{self.FIVE}", "wait:20"]
             graph = self.nav(arc, *start, *["a"] * 20)
             x, y, w, h = graph["P_txtScrll_UP"]["rect"]   # the caret on the last row: the window can go up
             up = f"p:{x + w / 2:.1f}:{y + h / 2:.1f}"
-            segs = [("type", ["a"] * 20), ("sweep", ["r"] * 10 + ["d"] * 3 + ["l"] * 10 + ["u"] * 3),
-                    ("box scroll", [up, "a", "hold:250"])]
+            sweep = ["r"] * 10 + ["d"] * 3 + ["l"] * 10 + ["u"] * 3
+            segs = [("type", ["a"] * 20), ("sweep", sweep), ("box scroll", [up, "a", "hold:250"])]
             if name == "wii":
                 graph = self.nav(arc, *start, "2", "wait:1000", f"cands:{','.join(self.LONG)}", "wait:20")
                 x, y, w, h = graph["P_prdc_scrl_Rght"]["rect"]
@@ -3198,11 +3200,17 @@ class KbduiTest(unittest.TestCase):
                 tokens += [*seg, "count"]
             counts = [dict(zip(f[1::2], map(int, f[2::2]))) for f in
                       (line.split() for line in self.host("run", arc, *tokens).splitlines() if line.startswith("count"))]
+            segs.append(("refuse", sweep))
+            counts += [dict(zip(f[1::2], map(int, f[2::2]))) for f in
+                       (line.split() for line in self.host("run", arc, *start[:1], "opt:rows=9", "opt:refuse=1",
+                                                           *start[1:], "count", *sweep, "count").splitlines()
+                        if line.startswith("count"))][1:]
             print(f"\n{name}: per update   find relayout refresh wrap alloc")
             for (label, _), c in zip(segs, counts[1:]):
                 if label == "-":
                     continue
                 self.assertGreater(c["updates"], 0, label)
+                self.assertLessEqual(c["wrap"], c["updates"] if label == "type" else 0, label)
                 print(f"  {label:<11} {c['updates']:3} " +
                       " ".join(f"{c[k] / c['updates']:7.1f}" for k in ("find", "relayout", "refresh", "wrap", "alloc")))
 

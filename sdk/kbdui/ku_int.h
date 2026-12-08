@@ -562,11 +562,15 @@ struct kbdui {
 	/* The parts' own state. */
 	struct {
 		int caret;               /* code points into what the box shows, -1 for none (the text box or the big box) */
-		/* The text box's rows at the last sync (ku_box_rows), when the art
-		 * has an advance to measure with; nrows 0 otherwise (and for the
-		 * big box). */
+		/* The rows of the text (ku_textbox.c's box_layout, their one
+		 * writer): rows of the text laid, laid_n of them, laid out for
+		 * laid_part (-1 for none: laid out again at the next ask). nrows is
+		 * laid_n for a measured box (ku_box_measured), else 0 (the big box,
+		 * or no advance). */
 		ku_row rows[KU_ROWS_MAX];
-		int nrows;
+		int nrows, laid_n, laid_part;
+		size_t laid_len;
+		char laid[KU_TEXT_BYTES];
 		/* The text box's window on its rows (ku_textbox.c), the Menu's
 		 * inputform::Base: the text pane's line height (getLineHeight), height
 		 * and the rows it holds at the last sync; the first row put into the
@@ -819,6 +823,9 @@ typedef struct {
 } ku_counts;
 extern ku_counts ku_count;
 
+/* part's text pane when its box lays its text out in measured rows (a rows
+ * part, the art's advance), else NULL: the text's lines. */
+lg_pane *ku_box_measured(kbdui *ui, int part);
 /* The rows of the text in part's box as kbdui draws them: the Menu's in the
  * normal text box with the art's advance (at words with the config's wrap,
  * at the character without it), the text's lines otherwise (the big box, or

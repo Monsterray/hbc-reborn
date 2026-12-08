@@ -218,19 +218,24 @@ static float box_advance(void *ctx, uint32_t code) {
 	return m->art->advance(m->ctx, m->p, code);
 }
 
-/* The text of part's box as ku_box_rows reads and measures it: the normal
- * text box's pane with the art's advance, else nothing measured (adv NULL,
- * only the line feeds break). */
+lg_pane *ku_box_measured(kbdui *ui, int part) {
+	lg_layout *l = ku_layout(ui, part);
+
+	return ku_rows_part(part) && ui->art->advance && l ? lg_find(l, KU_BOX_TEXT) : NULL;
+}
+
+/* The text of part's box as ku_box_rows reads and measures it: the measured
+ * box's pane with the art's advance, else nothing measured (adv NULL, only
+ * the line feeds break). */
 static wrap_in box_in(kbdui *ui, int part, box_metrics *m) {
 	const kbd_text *t = &ui->k.text;
-	lg_layout *l = ku_layout(ui, part);
 	wrap_in w = { t->buf, t->len > KU_TEXT_BYTES ? KU_TEXT_BYTES : t->len, ui->cfg->secret ? KU_SECRET_CHAR : 0,
 	              NULL, m, 0 };
 
 	m->art = ui->art;
-	m->p = l ? lg_find(l, KU_BOX_TEXT) : NULL;
+	m->p = ku_box_measured(ui, part);
 	m->ctx = ku_font_ctx(ui, part);
-	if (ku_rows_part(part) && m->p && ui->art->advance) {
+	if (m->p) {
 		w.adv = box_advance;
 		w.width = m->p->size[0];
 	}

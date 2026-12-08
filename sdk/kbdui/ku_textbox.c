@@ -79,20 +79,38 @@ static int show_rows(const kbd_text *t, const ku_row *rows, int n, int first, in
 	return (int) at;
 }
 
+/* The one writer of box.rows and box.nrows: the rows of part's text as it is
+ * now (ku_box_rows), laid out again only when the text or the part changed
+ * since the last time (a keystroke wraps once, however many ask). The count;
+ * nrows the same for a measured box (ku_box_measured), else 0. The config's
+ * mask and wrap are the start's, and a start empties the cache
+ * (ku_box_reset). */
+static int box_layout(kbdui *ui, int part) {
+	const kbd_text *t = &ui->k.text;
+	size_t len = t->len > KU_TEXT_BYTES ? KU_TEXT_BYTES : t->len;   // ku_box_rows' cut
+
+	if (part != ui->box.laid_part || len != ui->box.laid_len || memcmp(ui->box.laid, t->buf, len)) {
+		int n = ku_box_rows(ui, part, ui->box.rows, KU_ROWS_MAX);
+
+		ui->box.laid_n = n < KU_ROWS_MAX ? n : KU_ROWS_MAX;   // KU_ROWS_MAX's bound: cannot be over
+		ui->box.nrows = ku_box_measured(ui, part) ? ui->box.laid_n : 0;
+		ui->box.laid_part = part;
+		ui->box.laid_len = len;
+		memcpy(ui->box.laid, t->buf, len);
+	}
+	return ui->box.laid_n;
+}
+
 void ku_box_sync(kbdui *ui, int part) {
 	lg_layout *l = ku_layout(ui, part);
-	lg_pane *p = lg_find(l, KU_BOX_TEXT);
+	lg_pane *p = ku_box_measured(ui, part);
 	uint32_t mask = ui->cfg->secret ? KU_SECRET_CHAR : 0;
 	char s[KU_TEXT_BYTES + 64];
 	// The rows the Menu lays the whole text out in (at words with word wrap, at the character without); the
 	// text's lines without an advance to measure with (an app's own art) and in the big box: every one is shown.
-	int n = ku_box_rows(ui, part, ui->box.rows, KU_ROWS_MAX), from = 0, to;
+	int n = box_layout(ui, part), from = 0, to = n - 1;
 
-	if (n > KU_ROWS_MAX)
-		n = KU_ROWS_MAX;   // cannot happen (KU_ROWS_MAX's bound); the stored ones only
-	to = n - 1;
-	ui->box.nrows = 0;
-	if (ku_rows_part(part) && ui->art->advance && p) {
+	if (p) {
 		// The Menu draws every row, moved up by its scroll and cut by a scissor at the pane (LayoutByNW4R::draw
 		// 0x81425FD8, textdrawer::Base::beginDraw's GXSetScissor); lytgx draws DRAW_LINES at most, so kbdui puts in
 		// only the rows that reach into the box (the held ones and the one partly shown while it scrolls), moved up
@@ -221,6 +239,7 @@ void ku_box_reset(kbdui *ui) {
 	ui->box.follow = 0;
 	ui->box.up = ui->box.down = 0;
 	ui->box.edited = 0;
+	ui->box.laid_part = -1;
 	box_seen(ui);   // the initial text is no edit (Base::init sets mfScrollY 0, not the flag)
 }
 
@@ -342,7 +361,7 @@ int ku_box_row_move(kbdui *ui, int dir) {
 	if (!ku_action_allowed(ui, a))
 		return KBD_EV_NONE;
 	// The rows of the text as it is now (a command before this one in the same frame may have changed it).
-	n = ui->box.nrows = ku_box_rows(ui, part, ui->box.rows, KU_ROWS_MAX);
+	n = box_layout(ui, part);
 	r = ku_row_of(ui->box.rows, n, t->cursor);
 	x = ku_box_pen(ui, part, &ui->box.rows[r], t->cursor);   // cursorX
 	cy = r * lh - ui->box.scroll;   // cursorY: the caret row's top in the box
@@ -372,20 +391,14 @@ static int limit_part(const kbdui *ui) {
 }
 
 int ku_box_count(kbdui *ui) {
-	return ku_box_rows(ui, limit_part(ui), NULL, 0);
+	return box_layout(ui, limit_part(ui));
 }
 
 int ku_box_over(kbdui *ui, size_t *at) {
-	int part = limit_part(ui), n;
-	lg_layout *l = ku_layout(ui, part);
+	int part = limit_part(ui);
 
-	if (!ui->cfg->rows)
-		return 0;
-	// The rows the next sync lays out anyway (ku_box_sync's, kept in step with it); without an advance (or in the
-	// big box) the text's lines.
-	n = ku_box_rows(ui, part, ui->box.rows, KU_ROWS_MAX);
-	ui->box.nrows = ku_rows_part(part) && ui->art->advance && l && lg_find(l, KU_BOX_TEXT) ? n : 0;
-	return ku_box_cut(ui, part, ui->box.rows, n, ui->cfg->rows, at);
+	// The rows the next sync shows (box_layout's); without an advance (or in the big box) the text's lines.
+	return ui->cfg->rows && ku_box_cut(ui, part, ui->box.rows, box_layout(ui, part), ui->cfg->rows, at);
 }
 
 int kbdui_textbox(const kbdui *ui, kbdui_textbox_info *out) {
