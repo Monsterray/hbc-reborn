@@ -34,7 +34,6 @@
 
 /* ---- The state machine ---- */
 
-#define NONE KU_STATES
 #define NORMAL KU_ST_NORMAL
 #define FOCUS_IN KU_ST_FOCUS_IN
 #define FOCUS_OUT KU_ST_FOCUS_OUT
@@ -50,14 +49,9 @@
 #define FADE_IN KU_ST_FADE_IN
 #define FADE_OUT KU_ST_FADE_OUT
 #define OFF KU_ST_OFF
-/* The arrows' inputs (SHOW, HIDE) for every other machine: nothing. */
-#define NO_SH NONE, NONE
-/* The Shift and Caps inputs and the arrows', for a button or a toggle:
- * nothing. */
-#define NO_SC NONE, NONE, NONE, NO_SH
-/* A state the machine never enters (another machine's). */
-#define NO_ROW { NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE }
-#define NO_ARROW [FADE_IN] = NO_ROW, [FADE_OUT] = NO_ROW, [OFF] = NO_ROW
+/* A cell holds its state + 1, so every cell not listed is 0, none. */
+#define N(st) (KU_ST_##st + 1)
+#define NONE 0
 
 /* Columns: PRESS, POINT_IN, POINT_OUT, FINISHED, CLOSE, ON, OFF, RELEASE, SHOW, HIDE (ku_input).
  *
@@ -91,68 +85,66 @@
  * scroll to, so never to a hidden one: ku_press_button). Pointed while it
  * fades in, Focus-IN; while it fades out or is off, nothing (a hidden arrow
  * cannot be pointed). CLOSE, ours (the Menu's sendRelease ends the hover), is
- * the button's.
- *
- * Every cell is given: an unlisted one would be NORMAL. */
-const uint8_t ku_next[KU_MACHINES][KU_STATES][KU_INPUTS] = {
+ * the button's. */
+
+/* The rows a button, a toggle and an arrow share; hide: the arrow's HIDE,
+ * which fades it out from each. */
+#define BUTTON_ROWS(hide) \
+	[NORMAL] =    { N(PUSHED), N(FOCUS_IN), NONE,         NONE,         NONE,         [KU_IN_HIDE] = hide }, \
+	[FOCUS_IN] =  { N(PUSHED), NONE,        N(FOCUS_OUT), N(ROLL_OVER), N(FOCUS_OUT), [KU_IN_HIDE] = hide }, \
+	[FOCUS_OUT] = { N(PUSHED), N(FOCUS_IN), NONE,         N(NORMAL),    NONE,         [KU_IN_HIDE] = hide }, \
+	[ROLL_OVER] = { N(PUSHED), NONE,        N(FOCUS_OUT), NONE,         N(FOCUS_OUT), [KU_IN_HIDE] = hide }
+static const uint8_t table[KU_MACHINES][KU_STATES][KU_INPUTS] = {
 	[KU_M_BUTTON] = {
-		[NORMAL] =     { PUSHED, FOCUS_IN, NONE,      NONE,      NONE,      NO_SC },
-		[FOCUS_IN] =   { PUSHED, NONE,     FOCUS_OUT, ROLL_OVER, FOCUS_OUT, NO_SC },
-		[FOCUS_OUT] =  { PUSHED, FOCUS_IN, NONE,      NORMAL,    NONE,      NO_SC },
-		[ROLL_OVER] =  { PUSHED, NONE,     FOCUS_OUT, NONE,      FOCUS_OUT, NO_SC },
-		[PUSHED] =     { PUSHED, NONE,     FOCUS_OUT, ROLL_OVER, FOCUS_OUT, NO_SC },
-		[TOGGLE_ON] =  { PUSHED, NONE,     NONE,      NONE,      NONE,      NO_SC },
-		[TOGGLE_OFF] = { PUSHED, NONE,     NONE,      NONE,      NONE,      NO_SC },
-		[ON_FOCUS_IN] = NO_ROW, [ON_FOCUS_OUT] = NO_ROW, [ON_NORMAL] = NO_ROW, [ON_PUSHED] = NO_ROW,
-		[ON_FOCUS_OUT_OFF] = NO_ROW, NO_ARROW,
+		BUTTON_ROWS(NONE),
+		[PUSHED] =     { N(PUSHED), NONE, N(FOCUS_OUT), N(ROLL_OVER), N(FOCUS_OUT) },
+		[TOGGLE_ON] =  { N(PUSHED) },
+		[TOGGLE_OFF] = { N(PUSHED) },
 	},
 	[KU_M_TOGGLE] = {
-		[NORMAL] =     { PUSHED, FOCUS_IN, NONE,      NONE,      NONE,      NO_SC },
-		[FOCUS_IN] =   { PUSHED, NONE,     FOCUS_OUT, ROLL_OVER, FOCUS_OUT, NO_SC },
-		[FOCUS_OUT] =  { PUSHED, FOCUS_IN, NONE,      NORMAL,    NONE,      NO_SC },
-		[ROLL_OVER] =  { PUSHED, NONE,     FOCUS_OUT, NONE,      FOCUS_OUT, NO_SC },
-		[PUSHED] =     { NONE,   NONE,     NONE,      TOGGLE_ON, TOGGLE_ON, NO_SC },
-		[TOGGLE_ON] =  { NONE,   NONE,     NONE,      NONE,      NONE,      NO_SC },
-		[TOGGLE_OFF] = { PUSHED, FOCUS_IN, NONE,      NORMAL,    NONE,      NO_SC },
-		[ON_FOCUS_IN] = NO_ROW, [ON_FOCUS_OUT] = NO_ROW, [ON_NORMAL] = NO_ROW, [ON_PUSHED] = NO_ROW,
-		[ON_FOCUS_OUT_OFF] = NO_ROW, NO_ARROW,
+		BUTTON_ROWS(NONE),
+		[PUSHED] =     { NONE,      NONE,        NONE, N(TOGGLE_ON), N(TOGGLE_ON) },
+		[TOGGLE_OFF] = { N(PUSHED), N(FOCUS_IN), NONE, N(NORMAL) },
 	},
-	/* Columns: PRESS, IN, OUT, FINISHED, CLOSE, ON, OFF, RELEASE, then SHOW, HIDE (NO_SH). */
+	/* Columns: PRESS, IN, OUT, FINISHED, CLOSE, ON, OFF, RELEASE. */
 	[KU_M_SHIFT_CAPS] = {
-		[NORMAL] =       { NONE, FOCUS_IN,    NONE,         NONE,      NONE,         ON_FOCUS_OUT, FOCUS_OUT, NONE, NO_SH },
-		[FOCUS_IN] =     { NONE, NONE,        FOCUS_OUT,    ROLL_OVER, FOCUS_OUT,    PUSHED,       ON_PUSHED, NONE, NO_SH },
-		[FOCUS_OUT] =    { NONE, FOCUS_IN,    NONE,         NORMAL,    NONE,         ON_FOCUS_OUT, FOCUS_OUT, NONE, NO_SH },
-		[ROLL_OVER] =    { NONE, NONE,        FOCUS_OUT,    NONE,      FOCUS_OUT,    PUSHED,       ON_PUSHED, NONE, NO_SH },
-		[PUSHED] =       { NONE, NONE,        ON_FOCUS_OUT, TOGGLE_ON, ON_FOCUS_OUT, PUSHED,       ON_PUSHED, ROLL_OVER,
-						   NO_SH },
-		[TOGGLE_ON] =    { NONE, NONE,        ON_FOCUS_OUT, NONE,      ON_FOCUS_OUT, PUSHED,       ON_PUSHED, ROLL_OVER,
-						   NO_SH },
-		[TOGGLE_OFF] =   { NONE, FOCUS_IN,    NONE,         NORMAL,    NONE,         ON_FOCUS_OUT, FOCUS_OUT, NONE, NO_SH },
-		[ON_FOCUS_IN] =  { NONE, NONE,        ON_FOCUS_OUT, TOGGLE_ON, ON_FOCUS_OUT, PUSHED,       ON_PUSHED, ROLL_OVER,
-						   NO_SH },
-		[ON_FOCUS_OUT] = { NONE, ON_FOCUS_IN, NONE,         ON_NORMAL, NONE,         ON_FOCUS_OUT, FOCUS_OUT,
-						   KU_KEEP | ON_FOCUS_OUT_OFF, NO_SH },
-		[ON_NORMAL] =    { NONE, ON_FOCUS_IN, NONE,         NONE,      NONE,         ON_FOCUS_OUT, FOCUS_OUT, TOGGLE_OFF,
-						   NO_SH },
-		[ON_PUSHED] =    { NONE, NONE,        FOCUS_OUT,    ROLL_OVER, FOCUS_OUT,    PUSHED,       ON_PUSHED, NONE, NO_SH },
-		[ON_FOCUS_OUT_OFF] = { NONE, NONE,    NONE,         NORMAL,    NONE,         ON_FOCUS_OUT, FOCUS_OUT, NONE, NO_SH },
-		NO_ARROW,
+		[NORMAL] =       { NONE, N(FOCUS_IN),    NONE,            NONE,         NONE,
+						   N(ON_FOCUS_OUT), N(FOCUS_OUT) },
+		[FOCUS_IN] =     { NONE, NONE,           N(FOCUS_OUT),    N(ROLL_OVER), N(FOCUS_OUT),
+						   N(PUSHED),       N(ON_PUSHED) },
+		[FOCUS_OUT] =    { NONE, N(FOCUS_IN),    NONE,            N(NORMAL),    NONE,
+						   N(ON_FOCUS_OUT), N(FOCUS_OUT) },
+		[ROLL_OVER] =    { NONE, NONE,           N(FOCUS_OUT),    NONE,         N(FOCUS_OUT),
+						   N(PUSHED),       N(ON_PUSHED) },
+		[PUSHED] =       { NONE, NONE,           N(ON_FOCUS_OUT), N(TOGGLE_ON), N(ON_FOCUS_OUT),
+						   N(PUSHED),       N(ON_PUSHED),  N(ROLL_OVER) },
+		[TOGGLE_ON] =    { NONE, NONE,           N(ON_FOCUS_OUT), NONE,         N(ON_FOCUS_OUT),
+						   N(PUSHED),       N(ON_PUSHED),  N(ROLL_OVER) },
+		[TOGGLE_OFF] =   { NONE, N(FOCUS_IN),    NONE,            N(NORMAL),    NONE,
+						   N(ON_FOCUS_OUT), N(FOCUS_OUT) },
+		[ON_FOCUS_IN] =  { NONE, NONE,           N(ON_FOCUS_OUT), N(TOGGLE_ON), N(ON_FOCUS_OUT),
+						   N(PUSHED),       N(ON_PUSHED),  N(ROLL_OVER) },
+		[ON_FOCUS_OUT] = { NONE, N(ON_FOCUS_IN), NONE,            N(ON_NORMAL), NONE,
+						   N(ON_FOCUS_OUT), N(FOCUS_OUT),  KU_KEEP | N(ON_FOCUS_OUT_OFF) },
+		[ON_NORMAL] =    { NONE, N(ON_FOCUS_IN), NONE,            NONE,         NONE,
+						   N(ON_FOCUS_OUT), N(FOCUS_OUT),  N(TOGGLE_OFF) },
+		[ON_PUSHED] =    { NONE, NONE,           N(FOCUS_OUT),    N(ROLL_OVER), N(FOCUS_OUT),
+						   N(PUSHED),       N(ON_PUSHED) },
+		[ON_FOCUS_OUT_OFF] = { NONE, NONE,       NONE,            N(NORMAL),    NONE,
+							   N(ON_FOCUS_OUT), N(FOCUS_OUT) },
 	},
-	/* Columns: PRESS, IN, OUT, FINISHED, CLOSE, then ON, OFF, RELEASE (none), then SHOW, HIDE. */
 	[KU_M_ARROW] = {
-		[NORMAL] =     { PUSHED, FOCUS_IN, NONE,      NONE,      NONE,      NONE, NONE, NONE, NONE,    FADE_OUT },
-		[FOCUS_IN] =   { PUSHED, NONE,     FOCUS_OUT, ROLL_OVER, FOCUS_OUT, NONE, NONE, NONE, NONE,    FADE_OUT },
-		[FOCUS_OUT] =  { PUSHED, FOCUS_IN, NONE,      NORMAL,    NONE,      NONE, NONE, NONE, NONE,    FADE_OUT },
-		[ROLL_OVER] =  { PUSHED, NONE,     FOCUS_OUT, NONE,      FOCUS_OUT, NONE, NONE, NONE, NONE,    FADE_OUT },
-		[PUSHED] =     { PUSHED, NONE,     FOCUS_OUT, ROLL_OVER, FOCUS_OUT, NONE, NONE, NONE, NONE,    FADE_OUT },
-		[TOGGLE_ON] = NO_ROW, [TOGGLE_OFF] = NO_ROW,
-		[ON_FOCUS_IN] = NO_ROW, [ON_FOCUS_OUT] = NO_ROW, [ON_NORMAL] = NO_ROW, [ON_PUSHED] = NO_ROW,
-		[ON_FOCUS_OUT_OFF] = NO_ROW,
-		[FADE_IN] =    { PUSHED, FOCUS_IN, NONE,      NORMAL,    NONE,      NONE, NONE, NONE, NONE,    FADE_OUT },
-		[FADE_OUT] =   { PUSHED, NONE,     NONE,      OFF,       NONE,      NONE, NONE, NONE, NONE,    FADE_OUT },
-		[OFF] =        { PUSHED, NONE,     NONE,      NONE,      NONE,      NONE, NONE, NONE, FADE_IN, NONE },
+		BUTTON_ROWS(N(FADE_OUT)),
+		[PUSHED] =   { N(PUSHED), NONE,        N(FOCUS_OUT), N(ROLL_OVER), N(FOCUS_OUT), [KU_IN_HIDE] = N(FADE_OUT) },
+		[FADE_IN] =  { N(PUSHED), N(FOCUS_IN), NONE,         N(NORMAL),    NONE,         [KU_IN_HIDE] = N(FADE_OUT) },
+		[FADE_OUT] = { N(PUSHED), NONE,        NONE,         N(OFF),       NONE,         [KU_IN_HIDE] = N(FADE_OUT) },
+		[OFF] =      { N(PUSHED), [KU_IN_SHOW] = N(FADE_IN) },
 	},
 };
+
+int ku_next(ku_machine m, ku_state st, ku_input in) {
+	return table[m][st][in] ? table[m][st][in] - 1 : KU_STATES;
+}
 
 int ku_state_lit(ku_state st) {
 	return st == PUSHED || st == TOGGLE_ON || st == ON_FOCUS_IN || st == ON_FOCUS_OUT || st == ON_NORMAL;
@@ -391,21 +383,11 @@ static int go(ku_player *pl, lg_layout *l, int kind, const char *pane, ku_state 
 			first = bound;
 		if (bound && !do_settle)
 			break;   // it plays: ku_tick gives its FINISHED
-		st = (ku_state) ku_next[ku_kinds[kind].machine][st][KU_IN_FINISHED];
+		st = (ku_state) ku_next(ku_kinds[kind].machine, st, KU_IN_FINISHED);
 		if (st == KU_STATES)
 			break;
 	}
 	return first;
-}
-
-/* An animation of pane's state runs on it. */
-static int pane_playing(const ku_player *pl, const lg_layout *l, const char *pane) {
-	int i;
-
-	for (i = 0; i < pl->n; ++i)
-		if (pl->run[i].tag == KU_TAG_PANE && pl->run[i].l == l && !strcmp(pl->run[i].only, pane))
-			return 1;
-	return 0;
 }
 
 int ku_pane_input(ku_player *pl, lg_layout *l, int kind, const char *pane, ku_input in, uint32_t now) {
@@ -413,17 +395,14 @@ int ku_pane_input(ku_player *pl, lg_layout *l, int kind, const char *pane, ku_in
 
 	if (!l || kind < 0 || kind >= KU_KINDS || (int) in < 0 || in >= KU_INPUTS)
 		return -1;
-	to = ku_next[ku_kinds[kind].machine][ku_pane_state(pl, l, pane)][in];
+	to = ku_next(ku_kinds[kind].machine, ku_pane_state(pl, l, pane), in);
 	if (to == KU_STATES)
 		return -1;
 	if (to & KU_KEEP) {
-		to &= ~KU_KEEP;
-		// Only the state changes: the animation playing goes on, and its end is the new state's FINISHED.
-		// With none playing (never, as the table is), the new state plays its own file.
-		if (pane_playing(pl, l, pane)) {
-			keep(pl, l, kind, pane, (ku_state) to, 1);
-			return 1;
-		}
+		// Only the state changes: the animation playing goes on, and its end is the new state's FINISHED. One
+		// plays: a KU_KEEP cell's state (ON_FOCUS_OUT) is left at once when it has nothing to play (go).
+		keep(pl, l, kind, pane, (ku_state) (to & ~KU_KEEP), 1);
+		return 1;
 	}
 	return go(pl, l, kind, pane, (ku_state) to, 0, now);
 }

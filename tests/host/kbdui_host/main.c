@@ -15,6 +15,7 @@
 //                                     in FONT at a font size FONT_W across with that spacing: "rows N", then
 //                                     "row START END end|lf|wrap" for each
 //   kbdui_host kinds                  each kind and state: "kind state file|- button|toggle|shift_caps|arrow"
+//   kbdui_host table                  every cell of ku_next: "MACHINE STATE NEXT..." (an input each, - none)
 //   kbdui_host seq KIND INPUT...      the states the transition table (ku_next) takes a pane of KIND through
 //                 from rest, one an input (press in out finished close on off release show hide): "STATE ..."
 //                 (- for no change)
@@ -502,6 +503,23 @@ int main(int argc, char **argv) {
 			}
 		return 0;
 	}
+	if (!strcmp(argv[1], "table")) {
+		// table: every cell of ku_next, a line per machine and state: "MACHINE STATE" and each input's next state
+		// ("-" none, "+" before a KU_KEEP one)
+		int m, in, to;
+
+		for (m = 0; m < KU_MACHINES; ++m)
+			for (t = 0; t < KU_STATES; ++t) {
+				printf("%s %s", machines[m], states[t]);
+				for (in = 0; in < KU_INPUTS; ++in) {
+					to = ku_next((ku_machine) m, (ku_state) t, (ku_input) in);
+					printf(" %s%s", to != KU_STATES && (to & KU_KEEP) ? "+" : "",
+						   to == KU_STATES ? "-" : states[to & ~KU_KEEP]);
+				}
+				printf("\n");
+			}
+		return 0;
+	}
 	if (!strcmp(argv[1], "seq") && argc >= 3) {
 		// seq KIND INPUT...: the states ku_next takes a pane of the kind through from NORMAL, one an input
 		// (as if every state had its file: a FINISHED comes only as an input). A KU_KEEP cell (only the state
@@ -519,7 +537,7 @@ int main(int argc, char **argv) {
 				;
 			if (in == KU_INPUTS)
 				return 2;
-			to = ku_next[ku_kinds[k].machine][st][in];
+			to = ku_next(ku_kinds[k].machine, (ku_state) st, (ku_input) in);
 			if (to != KU_STATES)
 				st = to & ~KU_KEEP;
 			printf("%s%s%s", i > 3 ? " " : "", to != KU_STATES && (to & KU_KEEP) ? "+" : "",

@@ -90,12 +90,13 @@ typedef enum {
 	KU_MACHINES
 } ku_machine;
 
-/* The transition table (ku_anim.c): the state an input takes a pane to in
- * each state, KU_STATES for none. A state with nothing to play for the pane
- * counts as finished at once. A cell with KU_KEEP changes the state and lets
- * the animation playing go on (the Menu changing a flag, not the animation). */
+/* The transition table (ku_anim.c): the state input `in` takes a pane of
+ * machine m in state st to, KU_STATES for none. A state with nothing to play
+ * for the pane counts as finished at once. With KU_KEEP set the state changes
+ * and the animation playing goes on (the Menu changing a flag, not the
+ * animation). */
 #define KU_KEEP 0x80
-extern const uint8_t ku_next[KU_MACHINES][KU_STATES][KU_INPUTS];
+int ku_next(ku_machine m, ku_state st, ku_input in);
 /* A toggle in state st shows it lit (Pushed ends lit; ON_PUSHED and
  * ON_FOCUS_OUT_OFF are already off). */
 int ku_state_lit(ku_state st);

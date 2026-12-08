@@ -59,6 +59,7 @@ symbols window's modality, the lit tab, the strip and the drawing order. The
 file belongs to Nintendo and stays outside the repository. The look itself
 is checked on a Wii with tests/wii/wii_kbdtest.py."""
 
+import hashlib
 import os
 import pathlib
 import re
@@ -452,6 +453,14 @@ class KbduiTest(unittest.TestCase):
 
     def seq(self, kind, *inputs):
         return self.host("seq", kind, *inputs).split()
+
+    def test_next_table_unchanged(self):
+        """Every cell of the transition table (ku_next), each machine's every state and input, as it was before the
+        table went sparse (develop 7d12c51): a change of any cell changes the hash."""
+        table = self.host("table")
+        self.assertEqual(len(table.splitlines()), 4 * 15, table)
+        self.assertEqual(hashlib.sha256(table.encode()).hexdigest(),
+                         "db4ae03d2dddebc8628940a0ca8c548c52e94cf187595c00152cf1db718107fb", table)
 
     def test_button_transitions(self):
         """The Menu's NormalButtonAnmPane (tiToolBar.cpp:275-320) and CandidateTextAnmPane, for every button kind."""
