@@ -66,7 +66,8 @@ Firewall.
 | --- | --- |
 | `s32 hbc_netlog_init(void)` | Connects to the PC HBC named and sends `stdout` and `stderr` there. Returns 0 when connected, a negative value otherwise. Waits for a network start-up another thread began (the agent's, for example). |
 | `void hbc_netlog_close(void)` | Flushes and closes the log so the PC sees its end. It sends the end of the stream, then waits (at most 1.5 s in all) for the PC to read it and close its side before closing, because IOS resets a socket closed with data still queued and a PC drops unread data on a reset. `exit()` does this for you; call it before leaving any other way (a loader that jumps to a game). Safe to call twice. |
-| `void hbc_netlog_stats(u32 *sent, u32 *dropped, u32 *errors, s32 *last_error)` | Bytes the network accepted, bytes lost after the stream broke, the number of failed sends, and the error that ended the stream (0: none). Any pointer may be NULL. Print `dropped` before your last line so a short log is explained. |
+| `void hbc_netlog_stats(u32 *sent, u32 *dropped, s32 *last_error)` | Bytes the network accepted, bytes lost after the stream broke, and the error that ended the stream (0: none; `hbc_netlog_init()` again clears it once it connects). Any pointer may be NULL. Print `dropped` before your last line so a short log is explained. |
+| `bool hbc_netlog_valid(const hbc_netlog_block *b)`, `void hbc_netlog_fill(hbc_netlog_block *b, u32 ip, u16 port)` | Check or write the block HBC leaves for the app (`fill` with port 0 clears it; the caller flushes the cache). In the layout-only part, for HBC and the agent. |
 | `HBC_NETLOG_DEFAULT_PORT` | 4405, the PC's log port when `hbc.py` sets none. |
 | `HBC_NETLOG_LAYOUT_ONLY` | Define before the include to get only the shared block layout (`hbc_netlog_block`), as HBC itself does. |
 

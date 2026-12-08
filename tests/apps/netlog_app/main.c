@@ -7,7 +7,7 @@
 
 int main(int argc, char **argv) {
 	int i;
-	u32 sent, dropped, errors;
+	u32 sent, dropped;
 	s32 last;
 
 	if (hbc_netlog_init() < 0)
@@ -19,9 +19,9 @@ int main(int argc, char **argv) {
 	/* a burst, so the end of the stream is a real test of the drain at close */
 	for (i = 0; i < 400; ++i)
 		printf("netlog_app: line %03d ................................\n", i);
-	hbc_netlog_stats(&sent, &dropped, &errors, &last);
-	printf("netlog_app: stats sent=%u dropped=%u errors=%u last=%d\n", (unsigned)sent,
-	       (unsigned)dropped, (unsigned)errors, (int)last);
+	hbc_netlog_stats(&sent, &dropped, &last);
+	printf("netlog_app: stats sent=%u dropped=%u last=%d\n", (unsigned)sent,
+	       (unsigned)dropped, (int)last);
 	fprintf(stderr, "netlog_app: done\n");
 
 	exit(0);

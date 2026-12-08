@@ -165,10 +165,7 @@ static void out(size_t len) {
 	CHECK(devoptab_list[STD_OUT]->write_r(NULL, NULL, text, len) == (ssize_t) len);
 }
 
-static void stats(u32 *sent, u32 *dropped, s32 *last) {
-	u32 errors;
-	hbc_netlog_stats(sent, dropped, &errors, last);
-}
+#define stats hbc_netlog_stats
 
 // ---- Cases ------------------------------------------------------------------------------
 
@@ -176,6 +173,33 @@ static void case_check(void) {
 	hbc_netlog_block b = { 0x4842434e, 1, 0xc0a80102, 4405, 0, 0, { 0, 0, 0 } };
 	CHECK(sizeof(b) == 32);
 	CHECK(hbc_netlog_check(&b) == (0x4842434eu ^ 1 ^ 0xc0a80102u ^ 4405));
+}
+
+// fill writes the block docs/devnet.md describes; valid accepts exactly that.
+static void case_valid_fill(void) {
+	hbc_netlog_block b;
+	static const u32 zero[8];
+
+	memset(&b, 0xa5, sizeof(b));
+	hbc_netlog_fill(&b, 0xc0a80102, 4405);
+	CHECK(b.magic == 0x4842434e && b.version == 1 && b.ip == 0xc0a80102 && b.port == 4405);
+	CHECK(b.flags == 0 && !b.reserved[0] && !b.reserved[1] && !b.reserved[2]);
+	CHECK(b.check == (0x4842434eu ^ 1 ^ 0xc0a80102u ^ 4405));
+	CHECK(hbc_netlog_valid(&b));
+	b.version = 2;
+	b.check = hbc_netlog_check(&b);
+	CHECK(!hbc_netlog_valid(&b));      // another version
+	hbc_netlog_fill(&b, 0xc0a80102, 4405);
+	b.ip ^= 1;
+	CHECK(!hbc_netlog_valid(&b));      // check does not match
+	hbc_netlog_fill(&b, 0xc0a80102, 4405);
+	b.magic ^= 1;
+	b.check = hbc_netlog_check(&b);
+	CHECK(!hbc_netlog_valid(&b));      // not HBCN
+	memset(&b, 0xa5, sizeof(b));
+	hbc_netlog_fill(&b, 0xc0a80102, 0);
+	CHECK(!memcmp(&b, zero, sizeof(b)));   // port 0 clears it
+	CHECK(!hbc_netlog_valid(&b));
 }
 
 // No block, a damaged one, port 0: no PC, nothing opened, stdout untouched.
@@ -385,11 +409,17 @@ static void case_reinit_after_break(void) {
 
 	memcpy(write_script, script, sizeof(script));
 	write_script_len = 1;
+	s32 last;
+
 	start();
 	out(10);
 	CHECK(sockets_open == 0);
+	stats(NULL, NULL, &last);
+	CHECK(last == -ECONNRESET);
 	connect_script_len = 1;
 	CHECK(hbc_netlog_init() == 0);
+	stats(NULL, NULL, &last);
+	CHECK(last == 0);                  // a working stream again
 	console_writes = 0;
 	CHECK(hbc_netlog_write_out(NULL, NULL, "x", 1) == 1);
 	CHECK(console_writes == 1);
@@ -413,6 +443,7 @@ static void case_reinit_after_close(void) {
 
 static const struct { const char *name; void (*fn)(void); } cases[] = {
 	{ "check", case_check },
+	{ "valid_fill", case_valid_fill },
 	{ "no_block", case_no_block },
 	{ "chunks", case_chunks },
 	{ "partial", case_partial },

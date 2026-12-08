@@ -1,10 +1,11 @@
 """The network log header (sdk/hbc_netlog) on a PC, against stub libogc
-headers and a scripted fake network (tests/host/netlog_host): the block
-check, sends in 1024-byte pieces with partial sends looped, no-room and
+headers and a scripted fake network (tests/host/netlog_host): the block's
+check, fill and validity, sends in 1024-byte pieces with partial sends looped, no-room and
 out-of-memory results waited out, a 2 s stall or a hard error ending the log
 (the rest dropped, the error kept), the agent's mute switch, a connect that
 is in progress, refused or never answered, the drain at close, and init
-again after the stream broke or closed (no recursion, one exit handler).
+again after the stream broke or closed (no recursion, one exit handler,
+the old error cleared).
 
 The fake clock moves only when the code waits, so the 2 s and 1.5 s limits
 are checked without waiting. Real sockets, IOS's own blocking and the
@@ -21,7 +22,7 @@ root = pathlib.Path(__file__).resolve().parents[2]
 CC = os.environ.get("CC") or shutil.which("clang") or shutil.which("gcc") or shutil.which("cc")
 host = root / "tests/host/netlog_host"
 
-CASES = ["check", "no_block", "chunks", "partial", "retry", "stall", "hard_error", "connect",
+CASES = ["check", "valid_fill", "no_block", "chunks", "partial", "retry", "stall", "hard_error", "connect",
          "connect_timeout", "connect_refused", "close", "close_linger", "reinit_after_break",
          "reinit_after_close"]
 AGENT_CASES = ["mute", "chunks"]   # built with the agent's hbc_agent_log_muted

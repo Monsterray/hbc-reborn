@@ -29,7 +29,7 @@
 
 #include <gctypes.h>
 
-#define HBC_NETLOG_LIB_VERSION "1.0.1"   /* this header; HBC_NETLOG_VERSION is the block's */
+#define HBC_NETLOG_LIB_VERSION "2.0.0"   /* this header; HBC_NETLOG_VERSION is the block's */
 
 /* The block sits just past the reload stub's return-title words, where the
  * next app HBC starts finds it. IOS clears low memory when it boots a title,
@@ -55,8 +55,29 @@ typedef struct {
 	u32 reserved[3];
 } hbc_netlog_block;
 
+_Static_assert(sizeof(hbc_netlog_block) == 32, "hbc_netlog_block is 32 bytes");
+
 static inline u32 hbc_netlog_check(const hbc_netlog_block *b) {
 	return b->magic ^ b->version ^ b->ip ^ b->port;
+}
+
+/* True when b names a PC: this magic and version, a matching check, a port. */
+static inline bool hbc_netlog_valid(const hbc_netlog_block *b) {
+	return b->magic == HBC_NETLOG_MAGIC && b->version == HBC_NETLOG_VERSION &&
+		   b->check == hbc_netlog_check(b) && b->port;
+}
+
+/* Fills b for the PC at ip:port (network byte order), or clears it when port
+ * is 0. The caller flushes it from the data cache. */
+static inline void hbc_netlog_fill(hbc_netlog_block *b, u32 ip, u16 port) {
+	*b = (hbc_netlog_block) { 0 };
+	if (port) {
+		b->magic = HBC_NETLOG_MAGIC;
+		b->version = HBC_NETLOG_VERSION;
+		b->ip = ip;
+		b->port = port;
+		b->check = hbc_netlog_check(b);
+	}
 }
 
 #ifndef HBC_NETLOG_LAYOUT_ONLY
@@ -82,6 +103,9 @@ static inline u32 hbc_netlog_check(const hbc_netlog_block *b) {
 #define HBC_NETLOG_POLLOUT 0x0008
 /* ... and for "readable" (POLLRDNORM). */
 #define HBC_NETLOG_POLLIN 0x0001
+/* IOS's O_NONBLOCK for net_fcntl, which passes flags to IOS as they are
+ * (newlib's O_NONBLOCK is 0x4000). */
+#define HBC_NETLOG_IOS_NONBLOCK 4
 
 /* A send that makes no progress for this long (the PC is gone, the network is down)
  * ends the log: the rest is counted as dropped and nothing waits again. */
@@ -96,23 +120,21 @@ static const devoptab_t *hbc_netlog_prev_out;
 static const devoptab_t *hbc_netlog_prev_err;
 static bool hbc_netlog_hooked;     /* stdout/stderr point at the log */
 static bool hbc_netlog_atexit_set; /* hbc_netlog_close is registered with atexit */
-static bool hbc_netlog_failed;     /* the stream broke; later output is only counted */
 static u32 hbc_netlog_sent_bytes;
 static u32 hbc_netlog_dropped_bytes;
-static u32 hbc_netlog_send_errors; /* failed sends, not counting retried ones */
-static s32 hbc_netlog_last_error;  /* the last negative result that ended the log, 0 if none */
+/* The error that ended the stream, 0 while it works. After one, later output is
+ * only counted as dropped. */
+static s32 hbc_netlog_last_error;
 
 /* What the log did so far: bytes the network accepted, bytes lost (after the stream
- * broke), the number of send failures and the error that ended the stream (0: none).
- * Any pointer may be NULL. Bytes the network accepted may still be lost on the way
- * if the PC resets the connection; a clean close (hbc_netlog_close) rules that out. */
-static inline void hbc_netlog_stats(u32 *sent, u32 *dropped, u32 *errors, s32 *last_error) {
+ * broke) and the error that ended the stream (0: none). Any pointer may be NULL.
+ * Bytes the network accepted may still be lost on the way if the PC resets the
+ * connection; a clean close (hbc_netlog_close) rules that out. */
+static inline void hbc_netlog_stats(u32 *sent, u32 *dropped, s32 *last_error) {
 	if (sent)
 		*sent = hbc_netlog_sent_bytes;
 	if (dropped)
 		*dropped = hbc_netlog_dropped_bytes;
-	if (errors)
-		*errors = hbc_netlog_send_errors;
 	if (last_error)
 		*last_error = hbc_netlog_last_error;
 }
@@ -124,7 +146,7 @@ static inline void hbc_netlog_send(const char *ptr, size_t len) {
 	s32 res = 0;
 
 	if (hbc_netlog_socket < 0) {
-		if (hbc_netlog_failed)
+		if (hbc_netlog_last_error)
 			hbc_netlog_dropped_bytes += len;
 		return;
 	}
@@ -156,10 +178,8 @@ static inline void hbc_netlog_send(const char *ptr, size_t len) {
 			}
 		}
 		/* a hard error, or a stall that ran out: the stream is over */
-		hbc_netlog_send_errors++;
 		hbc_netlog_last_error = res;
 		hbc_netlog_dropped_bytes += len;
-		hbc_netlog_failed = true;
 		net_close(hbc_netlog_socket);
 		hbc_netlog_socket = -1;
 		return;
@@ -246,7 +266,7 @@ static inline s32 hbc_netlog_connect(s32 s, struct sockaddr_in *sa) {
 	s32 res;
 
 	if (flags >= 0)
-		net_fcntl(s, F_SETFL, flags | 4);
+		net_fcntl(s, F_SETFL, flags | HBC_NETLOG_IOS_NONBLOCK);
 
 	for (;;) {
 		res = net_connect(s, (struct sockaddr *) sa, sizeof(*sa));
@@ -268,7 +288,7 @@ static inline s32 hbc_netlog_connect(s32 s, struct sockaddr_in *sa) {
 
 	/* Blocking sends: IOS can misreport a non-blocking send to a full buffer. */
 	if (flags >= 0)
-		net_fcntl(s, F_SETFL, flags & ~4);
+		net_fcntl(s, F_SETFL, flags & ~HBC_NETLOG_IOS_NONBLOCK);
 	return res;
 }
 
@@ -284,8 +304,7 @@ static inline s32 hbc_netlog_init(void) {
 
 	DCInvalidateRange((void *) HBC_NETLOG_ADDR, sizeof(block));
 	memcpy(&block, (const void *) HBC_NETLOG_ADDR, sizeof(block));
-	if (block.magic != HBC_NETLOG_MAGIC || block.version != HBC_NETLOG_VERSION ||
-			block.check != hbc_netlog_check(&block) || !block.port)
+	if (!hbc_netlog_valid(&block))
 		return -ENOENT;
 
 	/* libogc's net_init() never returns if it runs while another thread's
@@ -324,7 +343,7 @@ static inline s32 hbc_netlog_init(void) {
 		return s;
 	}
 	hbc_netlog_socket = res;
-	hbc_netlog_failed = false;
+	hbc_netlog_last_error = 0;
 
 	/* Still hooked after the stream broke: devoptab_list already points at
 	 * the log, which must not become its own "previous" output. */

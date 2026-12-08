@@ -414,30 +414,18 @@ bool devnet_take_app_change(char *dirname, size_t size) {
 	return found;
 }
 
-static void write_block(hbc_netlog_block *block, u32 ip, u16 port) {
-	memset(block, 0, sizeof(*block));
-	if (port) {
-		block->magic = HBC_NETLOG_MAGIC;
-		block->version = HBC_NETLOG_VERSION;
-		block->ip = ip;
-		block->port = port;
-		block->check = hbc_netlog_check(block);
-	}
-	DCFlushRange(block, sizeof(*block));
-}
-
-static bool valid_block(const hbc_netlog_block *block) {
-	return block->magic == HBC_NETLOG_MAGIC && block->version == HBC_NETLOG_VERSION &&
-			block->check == hbc_netlog_check(block) && block->port;
-}
-
 // The low-memory block is for the next app; the MEM2 copy outlives the title
 // launch that brings the installed channel back after that app.
 static void set_log_target(u32 ip, u16 port) {
+	hbc_netlog_block *low = (hbc_netlog_block *) HBC_NETLOG_ADDR;
+	hbc_netlog_block *keep = (hbc_netlog_block *) HBC_NETLOG_KEEP_ADDR;
+
 	log_ip = ip;
 	log_port = port;
-	write_block((hbc_netlog_block *) HBC_NETLOG_ADDR, ip, port);
-	write_block((hbc_netlog_block *) HBC_NETLOG_KEEP_ADDR, ip, port);
+	hbc_netlog_fill(low, ip, port);
+	DCFlushRange(low, sizeof(*low));
+	hbc_netlog_fill(keep, ip, port);
+	DCFlushRange(keep, sizeof(*keep));
 }
 
 bool devnet_handle(s32 s, const u8 *hdr, u32 client_ip) {
@@ -687,9 +675,9 @@ void devnet_init(void) {
 	// when a loader started this HBC directly, only in the MEM2 copy after
 	// a title launch (which clears low memory).
 	DCInvalidateRange(block, sizeof(*block));
-	if (valid_block(block))
+	if (hbc_netlog_valid(block))
 		set_log_target(block->ip, block->port);
-	else if (valid_block(&kept))
+	else if (hbc_netlog_valid(&kept))
 		set_log_target(kept.ip, kept.port);
 }
 

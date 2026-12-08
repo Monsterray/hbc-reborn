@@ -552,9 +552,8 @@ static s32 status_json(char *buf, size_t size) {
 		n += snprintf(buf + n, size - n, "],\"device\":null");
 
 	DCInvalidateRange(block, sizeof(*block));
-	if (block->magic == HBC_NETLOG_MAGIC && block->check == hbc_netlog_check(block) &&
-			block->port)
-		n += snprintf(buf + n, size - n, ",\"log\":\"%u.%u.%u.%u:%u\"",
+	if (hbc_netlog_valid(block))
+		n +=snprintf(buf + n, size - n, ",\"log\":\"%u.%u.%u.%u:%u\"",
 				block->ip >> 24, (block->ip >> 16) & 0xff, (block->ip >> 8) & 0xff,
 				block->ip & 0xff, block->port);
 	else
@@ -591,24 +590,15 @@ static s32 status_json(char *buf, size_t size) {
 	return n;
 }
 
-static void write_block(hbc_netlog_block *block, u32 ip, u16 port) {
-	memset(block, 0, sizeof(*block));
-	if (port) {
-		block->magic = HBC_NETLOG_MAGIC;
-		block->version = HBC_NETLOG_VERSION;
-		block->ip = ip;
-		block->port = port;
-		block->check = hbc_netlog_check(block);
-	}
-	DCFlushRange(block, sizeof(*block));
-}
-
 // HBCN: the log target for the apps after this one, in low memory, where
 // HBC reads it. Its MEM2 copy, which HBC restores after its title launch, is
 // written as the app stops (lastlog_write): nothing of the agent's touches
 // the app's MEM2 while it runs.
 static void set_log_target(u32 ip, u16 port) {
-	write_block((hbc_netlog_block *) HBC_NETLOG_ADDR, ip, port);
+	hbc_netlog_block *block = (hbc_netlog_block *) HBC_NETLOG_ADDR;
+
+	hbc_netlog_fill(block, ip, port);
+	DCFlushRange(block, sizeof(*block));
 }
 
 // Leaves the app for HBC, through the reload stub like any other exit().
