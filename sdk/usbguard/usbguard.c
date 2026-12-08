@@ -582,7 +582,7 @@ static int32_t call(usbguard_fn fn, void *arg, const usbguard_opts *opts, bool k
 		unsigned frees = free_count;
 		/* The ports with a device now: only they count as "the drive". */
 		uint32_t mask = ehci_drive_mask();
-		bool stuck = false, was_in = mask != 0;
+		bool stuck = false, pulled;
 		uint32_t took;
 		int32_t r = run(fn, arg, &o, &stuck, &took);
 
@@ -593,7 +593,10 @@ static int32_t call(usbguard_fn fn, void *arg, const usbguard_opts *opts, bool k
 		 * but the drive is gone, so the answer is not trusted. */
 		if (stuck && free_count != frees && !(keep_ok && r >= 0))
 			return USBGUARD_FREED;
-		if (r == USBGUARD_D2X_GAVE_UP) {
+		/* A port the call met lost its device (never without AHBPROT). */
+		pulled = mask && masked_present(mask) == 0;
+		/* A stuck request that failed on a pull is a pull, -101 or not. */
+		if (r == USBGUARD_D2X_GAVE_UP && !(stuck && pulled)) {
 			int w;
 
 			/* A quicker answer than d2x's give-up, or no drive: as it is. */
@@ -614,15 +617,14 @@ static int32_t call(usbguard_fn fn, void *arg, const usbguard_opts *opts, bool k
 			 * is a pull only if a port it met lost its device; else it was
 			 * just slow (a disk spinning up) and the error is the answer.
 			 * Without AHBPROT a pull cannot be seen: wait and retry. */
-			if (usbguard_can_free() && (!was_in || masked_present(mask) == 1))
+			if (usbguard_can_free() && !pulled)
 				return r;
 		} else {
 			/* A stuck request can answer successfully as the drive is
 			 * pulled (IOS_Open of /dev/usb/ven gives a handle). The next
 			 * call needs the drive back, so with AHBPROT wait for the
 			 * replug before returning the result. */
-			if (stuck && was_in && free_count == frees && !o.no_retry &&
-			    masked_present(mask) == 0)
+			if (stuck && pulled && free_count == frees && !o.no_retry)
 				wait_replug(&o, took, mask);
 			return r;
 		}

@@ -141,6 +141,9 @@ and is returned as it is.
   stuck. The phase stays STUCK until the drive is pulled (or freed), then
   REPLUG and one retry. With no drive connected, the -101 is returned.
 - **Without AHBPROT:** the slower -101 returns `USBGUARD_STUCK`.
+- A -101 from a call that went STUCK and then lost its drive is a pull, as
+  in step 4 (with AHBPROT): REPLUG and one retry. A mount stuck on IOS58
+  whose startup fails as the drive comes out is the common case.
 
 `usbguard_mount` sees no -101: a `DISC_INTERFACE` startup returns only true
 or false. It takes every failed startup as one, so the 6.5 s rule above

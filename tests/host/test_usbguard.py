@@ -298,6 +298,14 @@ class UsbguardTest(unittest.TestCase):
         self.assertEqual(self.results(lines), ["0"])
         self.assertIn("REPLUG", [n for n, _ in self.phases(lines)])
 
+    def test_mount_startup_failing_on_a_pull_retries_after_the_replug(self):
+        # IOS58: the startup blocks, the pull makes it fail. That is a pull,
+        # not d2x giving up with no drive.
+        lines = self.run_host("mount", "fns=block,ok", "act=pull@300,replug@500")
+        self.assertEqual([n for n, _ in self.phases(lines)], ["WAITING", "STUCK", "REPLUG"])
+        self.assertEqual(self.results(lines), ["0"])
+        self.assertEqual(self.calls(lines), 2)
+
 
 if __name__ == "__main__":
     unittest.main()
