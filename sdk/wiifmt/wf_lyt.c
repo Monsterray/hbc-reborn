@@ -106,7 +106,7 @@ static uint8_t clamp8(int v) {
 }
 
 int wf_lyt_material(const wf_lyt *l, int i, wf_material *m) {
-	uint32_t len, at, end, k;
+	uint32_t len, off, next, at, end, k;
 	int j;
 	const uint8_t *s;
 
@@ -114,10 +114,14 @@ int wf_lyt_material(const wf_lyt *l, int i, wf_material *m) {
 	if (!l->mat1 || i < 0 || i >= l->materials || !section(l, l->mat1, &len) ||
 			12 + 4 * (uint32_t) (i + 1) > len)
 		return WF_E_NOTFOUND;
-	at = l->mat1 + be32(l->d + l->mat1 + 12 + 4 * (uint32_t) i);
-	end = i + 1 < l->materials ? l->mat1 + be32(l->d + l->mat1 + 12 + 4 * (uint32_t) (i + 1)) : l->mat1 + len;
-	if (at + 64 > l->mat1 + len || end < at + 64 || end > l->mat1 + len)
+	/* Offsets from mat1: compared with its length before they are added. */
+	off = be32(l->d + l->mat1 + 12 + 4 * (uint32_t) i);
+	next = i + 1 < l->materials && 12 + 4 * (uint32_t) (i + 2) <= len ?
+	       be32(l->d + l->mat1 + 12 + 4 * (uint32_t) (i + 1)) : len;
+	if (off > len || next > len || next < off || next - off < 64)
 		return WF_E_SHORT;
+	at = l->mat1 + off;
+	end = l->mat1 + next;
 	s = l->d + at;
 	memcpy(m->name, s, 20);
 	m->name[20] = 0;

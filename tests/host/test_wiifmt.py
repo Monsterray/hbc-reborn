@@ -628,6 +628,14 @@ class WiifmtTest(unittest.TestCase):
         self.assertTrue(out[7].endswith('font 0 size 18 text "Hi\\u00E9"'), out[7])
         self.assertIn("vis 0", out[8])
 
+    def test_layout_material_offset_wraps(self):
+        """A material offset that wraps past 2^32 (mat1 + offset = 0xFFFFFFE0) is damage, not a read 32 bytes
+        before the buffer (4 GB past it on a 64-bit PC): wiifmt 0.1.0 added the offset before comparing."""
+        lyt = bytearray(brlyt())
+        mat1 = lyt.index(b"mat1")
+        lyt[mat1 + 12:mat1 + 16] = struct.pack(">I", (0xFFFFFFE0 - mat1) & 0xFFFFFFFF)
+        self.assertIn(f"error material {E_SHORT}", self.run_host("lyt", self.put("wrap.brlyt", bytes(lyt)), ok=False))
+
     def test_animation(self):
         out = self.run_host("anim", self.put("a.brlan", brlan()), 0, 5, 10, 20, -4).splitlines()
         self.assertEqual(out[0], "anim frames 10 loop 1 textures 2 entries 2")
