@@ -168,8 +168,10 @@ The creation ID is two big-endian words at 0x18 (`RFL_Database.c`):
     (`RFLiIsTemporaryID`, `RFLiIsValidOnNAND`).
 - **The first word's low 28 bits** are the creation time: seconds since
   2006-01-01, in 4-second units. RFL computes
-  `OSTicksToSeconds((OSGetTime() - 11505369649262175) >> 2)`. The constant
-  is 2006-01-01 in the Wii's time base (`RFLiSetCreateID`).
+  `OSTicksToSeconds((OSGetTime() - 11505369649262175) >> 2)`
+  (`RFLiSetCreateID`). The constant is 49,262,175 ticks (0.81 s) after
+  2006-01-01 00:00 in the Wii's time base (60.75 MHz from 2000-01-01), not
+  that midnight exactly; the library uses it as RFL does.
 - **The second word** comes from the Wii's Wi-Fi MAC address
   (`createLowAddr_`):
   - its top byte is the sum of the MAC's first three bytes, with the top bit

@@ -35,7 +35,7 @@
   (`mii_remote_read()` and `mii_remote_write()`).
 - **Drawing.** It draws a Mii with GX: the head as the Wii draws it, from the
   user's own face models (`sd:/wiimenu/mii/RFL_Res.dat`, saved with HOME > HBC > Save
-  Mii faces), all seven expressions, and a body, posed. Capture it into a
+  Wii Menu art), all seven expressions, and a body, posed. Capture it into a
   texture with alpha, make a head icon, or draw it in your own 3D scene.
   HBC's avatar ([avatar.c](../../channel/channelapp/source/avatar.c)) is the
   worked example: your favourite Mii stands beside the app list, breathes,
