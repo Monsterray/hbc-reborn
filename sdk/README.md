@@ -13,15 +13,30 @@ API, and exactly what the library changes on the Wii.
 | [hbc_netlog](hbc_netlog/README.md) | 2.0.2 | Your app's `printf` output on the PC, through `tools/hbc.py log` | Public domain | Nothing lasting: a TCP connection to the PC while the app runs |
 | [hbc_agent](hbc_agent/README.md) | none | HBC's tools inside your running app: files, status, restart, crash reports, a HOME overlay, the app's last output kept in MEM2 for `hbc.py lastlog` | **GPL v2+** | Listens on TCP 4299 while the app runs; writes files only when the PC asks |
 | [wiispk](wiispk/README.md) | 1.2.1 | Clean Wii Remote speaker sound, and any PCM WAV file as the speaker's 6 kHz sound | zlib | Nothing saved; the remote's Bluetooth link stays in sniff mode once set, as the Wii's own software leaves it |
-| [slotled](slotled/README.md) | 1.1.1 | The disc-slot light: levels, effects, IOS patterns, the saved setting | zlib | Only the light, except `slotled_save_level`, which writes one byte of SYSCONF |
+| [slotled](slotled/README.md) | 1.1.2 | The disc-slot light: levels, effects, IOS patterns, the saved setting | zlib | Only the light, except `slotled_save_level`, which writes one byte of SYSCONF |
 | [mboard](mboard/README.md) | none | Message Board posts, mail to other Wiis, the address book, the play history | Public domain | Writes the WiiConnect24 mail boxes and address book on the NAND; the play history needs AHBPROT |
 | [mii](mii/README.md) | 1.1.1 | Miis: read, make, edit and draw them, the Mii database, a Remote's Miis | Public domain | Writes the Mii database or a Remote's Miis only when the app saves |
-| [usbguard](usbguard/README.md) | 1.0.1 | An app that survives a stuck USB drive: guarded calls, mounts and IOS reloads, a warning, the software unplug | Public domain | Nothing, except `usbguard_free`, which disables every USB port with a drive on it until the drive is replugged |
+| [usbguard](usbguard/README.md) | 2.0.0 | An app that survives a stuck USB drive: guarded calls, mounts and IOS reloads, a warning, the software unplug | Public domain | Nothing, except `usbguard_free`, which disables every USB port with a drive on it until the drive is replugged |
 | [lytgx](lytgx/README.md) | 0.11.0 | The Wii's own layouts (BRLYT) drawn with GX: pane tree, pictures, windows, text in the system font | Public domain | Nothing |
 | [kbdui](kbdui/README.md) | 0.29.1 | The Wii Menu's software keyboard from the user's own copy of its art: QWERTY, phone pad, symbols, word prediction; start, poll, read the text | Public domain | Nothing; the app saves the learned words if it wants |
 
 Planned: [sdk/wc24](../docs/plans/wc24.md), all of WiiConnect24. Ideas for later
 are in [docs/review.md](../docs/review.md)'s open items.
+
+### What needs AHBPROT
+
+AHBPROT is open when the app's `meta.xml` has `<ahb_access/>` (and any IOS it
+reloads keeps it). Only these features need it; everything else in every SDK
+works without it. Each library reads no `0x0d8xxxxx` register but
+`HW_AHBPROT` while it is closed; its README's "What needs AHBPROT" has the
+details.
+
+| SDK | Needs AHBPROT for | Without it |
+| --- | --- | --- |
+| hbc_agent | The way out's last reset (`HW_RESETS`) for a wedged IOS; naming a Wii U in DEV > Info | STM's reset or the reload stub; a vWii shows as a Wii |
+| mboard | The play history (`mboard_log_play`) | `MBOARD_E_NO_AHBPROT` |
+| usbguard | Seeing pulls and replugs on the EHCI ports, `usbguard_free`, `usbguard_check` | The replug is waited for by time; no software unplug |
+| slotled, hbc_netlog, wiispk, mii, lytgx, kbdui | Nothing | |
 
 ## Using one
 
