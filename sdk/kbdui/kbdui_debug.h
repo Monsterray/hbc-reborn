@@ -1,9 +1,9 @@
 /*
  * kbdui_debug.h - what kbdui shows a test or a status report, beyond the app
- * API of kbdui.h: kbd's state, the animations, the strip's line, the text
- * box's window and the draw as a list. HBC's keyboard test and playground
- * and the PC tests (tests/host/test_kbdui.py) read them; an app need not.
- * Public domain.
+ * API of kbdui.h: the queries, the names for logs, the options' rules, kbd's
+ * state, the animations, the strip's line, the text box's window and the
+ * draw as a list. HBC's keyboard test and playground and the PC tests
+ * (tests/host/test_kbdui.py) read them; an app need not. Public domain.
  */
 
 #ifndef KBDUI_DEBUG_H_INCLUDED
@@ -14,6 +14,58 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/* What an update did (kbdui_update's result, bits). Apart from kbd's
+ * KBD_EV_* values, so the two cannot be mixed up. */
+enum {
+	KBDUI_EV_CHANGED = 1 << 4,   /* the text, the board or the candidates */
+	KBDUI_EV_FOCUS = 1 << 5,     /* the focus moved */
+	KBDUI_EV_PRESSED = 1 << 6,   /* a button was pressed */
+	KBDUI_EV_STATE = 1 << 7      /* the state changed */
+};
+
+/* 0 (taking input), KBDUI_SUSPENDED (drawn) or KBDUI_SUSPENDED_HIDDEN. */
+enum { KBDUI_SUSPENDED = 1, KBDUI_SUSPENDED_HIDDEN = 2 };
+int kbdui_suspended(const kbdui *ui);
+
+/* The dictionary in use (KBDUI_DICT_*), -1 without dicts. */
+int kbdui_dictionary(const kbdui *ui);
+/* The hint the box shows now: the setting's while the text is empty, else "". */
+const char *kbdui_hint(const kbdui *ui);
+/* The options in use since the last start (kbdui_options_effective of the setting's). */
+void kbdui_options_get(const kbdui *ui, kbdui_options *out);
+
+/* What kbdui uses of o: each option with no meaning for its base or box
+ * cleared, the rules between them applied (dictionary and learn need
+ * predict; secret turns predict off; rows 1 turns wrap off; first is a board
+ * the field has), cancel never NULL. KBDUI_OK, or KBDUI_E_UNSUPPORTED for a
+ * base or a box out of range. */
+int kbdui_options_effective(const kbdui_options *o, kbdui_options *out);
+/* The preset's options: KBDUI_OK, or KBDUI_E_UNSUPPORTED (out unchanged). */
+int kbdui_preset_options(kbdui_preset p, kbdui_options *out);
+
+/* Names for status reports and logs, "" for an unknown value: the preset's
+ * ("mii_name"), the Wii Menu KeyboardType it mirrors ("NUMERIC_WITH_SEPERATOR",
+ * "" for kbdui's own), a feedback kind's ("type"), a dictionary's eZiText
+ * name ("ENAM"). */
+const char *kbdui_preset_name(kbdui_preset p);
+const char *kbdui_preset_menu(kbdui_preset p);
+const char *kbdui_feedback_name(kbdui_fb_kind k);
+const char *kbdui_dict_name(int d);
+
+/* A pane's name with its NUL, with room for kbdui's own (NW4R stores 16 bytes). */
+#define KBDUI_NAME 28
+
+typedef struct {
+	char name[KBDUI_NAME];   /* the button's pane: "P_key_11", "W_ChngTag_02" */
+	float x, y;              /* its centre in plane units */
+	char ch[8];              /* the character a key types (UTF-8), "" for others */
+} kbdui_focus_info;
+
+/* The focused button: 0, or -1 if there is none. */
+int kbdui_focus(kbdui *ui, kbdui_focus_info *out);
+/* The modal part shown (KBDUI_PART_SYMBOLS, KBDUI_PART_DICT), -1 for none. */
+int kbdui_modal(const kbdui *ui);
 
 /* The keyboard's state: board, shift, phone mode, symbols page, prediction,
  * text, candidates. */

@@ -13,6 +13,7 @@
 #include "view.h"
 #include "title.h"
 #include "kbdhost.h"
+#include "../../../sdk/kbdui/kbdui_debug.h"
 
 // This Wii's learned words and memo (%08lx: its console ID; kbdui_user: each
 // written back only when it changed). Without a learned file of its own, the

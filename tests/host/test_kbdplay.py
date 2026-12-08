@@ -23,6 +23,7 @@ CHECK = r"""
 #include <stdio.h>
 #include <string.h>
 #include "kbdplay_fields.h"
+#include "../../../sdk/kbdui/kbdui_debug.h"
 
 static kp_texts t;
 
