@@ -99,18 +99,6 @@ static int ios_write(void *ctx, u32 off, const void *buf, u32 len) {
 	return 0;
 }
 
-static const char *result_name(int res) {
-	switch (res) {
-	case MBOARD_OK: return "added";
-	case MBOARD_COMBINED: return "added to its line";
-	case MBOARD_CREATED: return "a new day";
-	case MBOARD_E_IO: return "NAND error";
-	case MBOARD_E_FORMAT: return "unknown format, nothing written";
-	case MBOARD_E_FULL: return "the day is full";
-	default: return "out of memory";
-	}
-}
-
 static void log_session(const mboard_session *s) {
 	static u8 wiiid[32] ATTRIBUTE_ALIGN(32);
 	mboard_io io;
@@ -137,7 +125,7 @@ static void log_session(const mboard_session *s) {
 		res = mboard_play_vff(&io, s, gettime(), have_id ? wiiid : NULL);
 		IOS_Close(fd);
 		hlog("Play log: %u min, %s\n", (unsigned) ((s->end - s->start) / MBOARD_TICKS_PER_SEC / 60),
-			 result_name(res));
+			 mboard_strerror(res));
 	}
 	if (patched)
 		nand_relock();

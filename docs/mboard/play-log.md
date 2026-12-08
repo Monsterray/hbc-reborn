@@ -111,7 +111,8 @@ half, since 1.10.9; it was HBC's own `cdblog.c` before):
   writes, and puts it back. Without AHBPROT, or as a DOL with no installed
   title, there is no play log.
 - `HBCS` `startup` gets `playlog_logged` or `playlog_failed`; DEV > Log shows
-  each line HBC adds ("Play log: 12 min, added").
+  each line HBC adds ("Play log: 12 min, done", the result's
+  `mboard_strerror()`).
 
 ## Dolphin profile
 

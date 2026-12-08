@@ -537,6 +537,16 @@ class MboardTest(unittest.TestCase):
                               capture_output=True, text=True).stdout
         self.assertIn("<ahb_access/>", text)
 
+    def test_strerror_names_what_happened(self):
+        """MBOARD_OK is "done" for every call, not "posted"; E_ARG is any bad
+        argument, not only text or an ID. HBC's play log prints these."""
+        def name(code):
+            return subprocess.run([str(self.exe), "strerror", str(code)], check=True,
+                                  capture_output=True, text=True).stdout.strip()
+        self.assertEqual((name(0), name(E_ARG)), ("done", "bad argument"))
+        self.assertEqual(len({name(c) for c in range(-11, 4)}), 15)   # one name each
+        self.assertEqual(name(-12), "unknown error")
+
     def test_refusals_change_nothing(self):
         def ctl_with(**kw):
             ctl = empty_ctl()

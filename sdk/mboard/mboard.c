@@ -359,6 +359,13 @@ static uint16_t mkdir_in(vff *v, uint16_t parent, const char *name11, stamp s, c
 	return v->err ? 0 : c;
 }
 
+/* The folder name11 in dir: its cluster, or 0. */
+static uint16_t cd(vff *v, uint16_t dir, const char *name11) {
+	uint32_t off = find(v, dir, name11);
+
+	return off ? entry_cluster(v, off) : 0;
+}
+
 static uint16_t subdir(vff *v, uint16_t parent, const char *name11, stamp s, const char *lfn) {
 	uint32_t off = find(v, parent, name11);
 
@@ -628,17 +635,15 @@ static uint32_t find_day(vff *v, const civil *c) {
 	uint32_t off, found = 0;
 	uint8_t e[32], head[0x20];
 	char n11[11];
-	uint16_t dir = 0, hour, cur;
+	uint16_t dir, hour, cur;
 	int i, j, k;
 
 	num83(n11, c->y, 4);
-	if (!(dir = find(v, dir, n11) ? entry_cluster(v, find(v, dir, n11)) : 0))
-		return 0;
+	dir = cd(v, 0, n11);
 	num83(n11, c->mo - 1, 2);
-	if (!(dir = find(v, dir, n11) ? entry_cluster(v, find(v, dir, n11)) : 0))
-		return 0;
+	dir = dir ? cd(v, dir, n11) : 0;
 	num83(n11, c->d, 2);
-	if (!(dir = find(v, dir, n11) ? entry_cluster(v, find(v, dir, n11)) : 0))
+	if (!(dir = dir ? cd(v, dir, n11) : 0))
 		return 0;
 	for (i = 0; (off = dir_at(v, dir, i)) && !rd(v, off, e, 32) && e[0]; ++i) {
 		if (!is_dir_entry(e))
@@ -647,11 +652,8 @@ static uint32_t find_day(vff *v, const civil *c) {
 		for (j = 0; (off = dir_at(v, hour, j)) && !rd(v, off, e, 32) && e[0]; ++j) {
 			if (!is_dir_entry(e))
 				continue;
-			cur = le16(e + 26);
-			off = find(v, cur, "HAEA_#1    ");
-			cur = off ? entry_cluster(v, off) : 0;
-			off = cur ? find(v, cur, "LOG        ") : 0;
-			cur = off ? entry_cluster(v, off) : 0;
+			cur = cd(v, le16(e + 26), "HAEA_#1    ");
+			cur = cur ? cd(v, cur, "LOG        ") : 0;
 			for (k = 0; cur && (off = dir_at(v, cur, k)) && !rd(v, off, e, 32) && e[0]; ++k) {
 				if (e[0] == 0xe5 || e[11] & 0x18 || !is_cluster(v, le16(e + 26)))
 					continue;
@@ -1018,7 +1020,6 @@ static uint32_t compose(buf *b, offsets *o, const mboard_env *env, uint64_t to, 
 										  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
 	civil c = civil_from_secs((uint64_t) (env->utc - 946684800));
 	uint8_t alt[2 * (MBOARD_TITLE_MAX + 1)];
-	unsigned tl;
 	int i;
 
 	/* For the send box, the SMTP envelope KD hands the server (the SDK's
@@ -1070,12 +1071,12 @@ static uint32_t compose(buf *b, offsets *o, const mboard_env *env, uint64_t to, 
 	put_hex(b, LED_DEFAULT, 8);
 	put_str(b, "\r\n");
 
-	/* The alt name with its terminating NUL, then the face. */
-	tl = (unsigned) p->title_len < MBOARD_TITLE_MAX ? (unsigned) p->title_len : MBOARD_TITLE_MAX;
-	for (i = 0; i < (int) tl; ++i)
+	/* The alt name with its terminating NUL, then the face. mboard_utf16
+	 * kept the title and body within their limits. */
+	for (i = 0; i < p->title_len; ++i)
 		put16(alt + 2 * i, p->title[i]);
-	put16(alt + 2 * tl, 0);
-	put_b64_field(b, "X-Wii-AltName:", alt, (uint32_t) (2 * (tl + 1)));
+	put16(alt + 2 * i, 0);
+	put_b64_field(b, "X-Wii-AltName:", alt, (uint32_t) (2 * (i + 1)));
 	if (p->face)
 		put_b64_field(b, "X-WiiFace:", p->face, MBOARD_FACE_SIZE);
 	if (!p->reply)
@@ -1117,7 +1118,7 @@ static uint32_t compose(buf *b, offsets *o, const mboard_env *env, uint64_t to, 
 		uint8_t raw[2 * MBOARD_BODY_MAX];
 		uint32_t n = 0;
 
-		for (i = 0; i < p->body_len && i < MBOARD_BODY_MAX; ++i, n += 2)
+		for (i = 0; i < p->body_len; ++i, n += 2)
 			put16(raw + n, p->body[i]);
 		if (p->b64_text)
 			put_b64_body(b, raw, n);
@@ -1595,14 +1596,14 @@ int mboard_utf16(uint16_t *out, int max, const char *in) {
 
 const char *mboard_strerror(int result) {
 	switch (result) {
-	case MBOARD_OK: return "posted";
+	case MBOARD_OK: return "done";
 	case MBOARD_COMBINED: return "added to the title's line";
 	case MBOARD_CREATED: return "today's first line";
 	case MBOARD_E_IO: return "NAND error";
 	case MBOARD_E_FORMAT: return "unexpected file format, nothing written";
 	case MBOARD_E_FULL: return "full";
 	case MBOARD_E_MEM: return "out of memory";
-	case MBOARD_E_ARG: return "bad text or ID";
+	case MBOARD_E_ARG: return "bad argument";
 	case MBOARD_E_BUSY: return "WiiConnect24 busy, try again";
 	case MBOARD_E_NO_ID: return "no Wii number";
 	case MBOARD_E_DENIED: return "permission denied";

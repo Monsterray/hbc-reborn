@@ -199,7 +199,7 @@ def post(out):
     ok &= snapshot(after, [MBOX, MENU])
     for name in ("post_result.txt", "play_result.txt"):
         print(f"-- {name} --\n" + (out / name).read_text(errors="replace"), flush=True)
-    ok = check(ok, "mboard_post: 0 (posted)" in (out / "post_result.txt").read_text(errors="replace"),
+    ok = check(ok, "mboard_post: 0 (done)" in (out / "post_result.txt").read_text(errors="replace"),
                "mboard_post returned MBOARD_OK")
     ok = check(ok, "mboard_log_play: " in (out / "play_result.txt").read_text(errors="replace") and
                "mboard_log_play: -" not in (out / "play_result.txt").read_text(errors="replace"),
@@ -267,7 +267,7 @@ def full(out):
     tool("get", "sd:/mboard_test/result.txt", str(out / "full_result.txt"))
     report = (out / "full_result.txt").read_text(errors="replace")
     print(f"-- full_result.txt --\n{report}", flush=True)
-    ok = check(ok, "mboard_post_msg: 0 (posted)" in report, "mboard_post_msg returned MBOARD_OK")
+    ok = check(ok, "mboard_post_msg: 0 (done)" in report, "mboard_post_msg returned MBOARD_OK")
     ok = check(ok, "a Mii from the Wii's database" in report, "the app took the Mii from the database")
     ok &= snapshot(after, [MBOX, MENU])
 
