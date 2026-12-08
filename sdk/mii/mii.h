@@ -305,7 +305,9 @@ int mii_hidden_find(const mii_db *db, const uint8_t id[MII_ID_SIZE]);
 /* Add or update a copy of a Mii, as RFL does: in its own place if there,
  * else in a free one, else in place of the oldest. Returns the index.
  * MII_E_INVALID if it fails mii_check, has a temporary ID or is local only;
- * MII_E_EXISTS if it is in the 100 slots. Isolation is not checked. */
+ * MII_E_EXISTS if it is in the 100 slots, or is one of this Wii's own
+ * (db->home) already in the hidden database, which RFL never updates.
+ * Isolation is not checked. */
 int mii_hidden_put(mii_db *db, const mii *m);
 int mii_hidden_remove(mii_db *db, int index);
 
@@ -368,7 +370,8 @@ int mii_wifi_mac(uint8_t mac[6]);
 /* A new creation ID on m, from this Wii's clock and Wi-Fi MAC. Each call
  * gives a new ID, even within the same 4 seconds. */
 int mii_make_id(mii *m);
-/* 1 if m was made on this Wii. */
+/* 1 if m was made on this Wii: its ID's second word is this Wii's, and it
+ * is not a DS or temporary ID (RFLiIsMyHomeID). */
 int mii_is_home(const mii *m);
 
 /* chan 0-3: WPAD_Init() first, and the Remote connected (WPAD_Probe(chan,

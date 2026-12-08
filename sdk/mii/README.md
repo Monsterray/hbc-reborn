@@ -174,7 +174,7 @@ Rules for every call:
 | `void mii_default(mii *m, int sex)` | A plain Mii to edit: every part in range, named "Mii", height and build in the middle, no creation ID. `sex` is `MII_MALE` or `MII_FEMALE`. |
 | `void mii_random(mii *m, int sex, int age, uint32_t *seed)` | A random Mii in the Wii's proportions. `sex`: `MII_MALE`, `MII_FEMALE`, `MII_ANY`. `age`: `MII_CHILD`, `MII_ADULT`, `MII_ELDER`, `MII_ANY`. `*seed` is any number (the time, say) and is advanced, so a loop makes a different Mii each time. Named "Mii", no creation ID. |
 | `int mii_make_id(mii *m)` | A new creation ID on `m`, from this Wii's clock and Wi-Fi MAC. Each call gives a new ID, even within the same 4 seconds. |
-| `int mii_is_home(const mii *m)` | 1 if `m` was made on this Wii. |
+| `int mii_is_home(const mii *m)` | 1 if `m` was made on this Wii: its ID's second word is this Wii's, and it is not a DS or temporary ID (RFLiIsMyHomeID). |
 | `int mii_wifi_mac(uint8_t mac[6])` | This Wii's Wi-Fi MAC, which RFL builds its IDs from. Needs no `net_init()`. Just after an app is launched from HBC the first call waits up to 8 s for IOS's network module. The answer is kept; after `MII_E_IO` the next call asks again at once. |
 | `int mii_id_empty(id)`, `int mii_same_id(a, b)` | Is the creation ID all zero (no Mii), and are two IDs equal. |
 | `uint32_t mii_id_flags(id)`, `uint32_t mii_id_time(id)` | The flags (`MII_ID_NORMAL`, `MII_ID_DS`, `MII_ID_TEMP`) and the creation time: seconds since 2006-01-01 00:00 (local time on the Wii that made it), a multiple of 4. |
@@ -210,7 +210,7 @@ emptied; read its fields only through these calls.
 | `int mii_hidden_first(db)`, `int mii_hidden_next(db, index)` | Walk the hidden database oldest first: `for (i = mii_hidden_first(db); i >= 0; i = mii_hidden_next(db, i))`. Both return -1 at the end. An index stays the Mii's until it is removed. |
 | `int mii_hidden_get(db, index, m)` | A hidden Mii. Hidden Miis keep no birthday, favourite or creator's name. |
 | `int mii_hidden_find(db, id)` | The index holding that creation ID. |
-| `int mii_hidden_put(db, m)` | Adds or updates a copy, as RFL does: in its own place if there, else in a free one, else in place of the oldest. Returns the index. `MII_E_INVALID` if it fails `mii_check`, has a temporary ID or is local only; `MII_E_EXISTS` if it is in the 100 slots. Isolation is not checked. |
+| `int mii_hidden_put(db, m)` | Adds or updates a copy, as RFL does: in its own place if there, else in a free one, else in place of the oldest. Returns the index. `MII_E_INVALID` if it fails `mii_check`, has a temporary ID or is local only; `MII_E_EXISTS` if it is in the 100 slots, or is one of this Wii's own (`db->home`) already there, which RFL never updates. Isolation is not checked: the Wii Menu refuses a Mii that comes on a letter while `mii_db_isolated` (RFLiNWC24Msg2HiddenAsync), so do the same for Miis from letters. |
 | `int mii_hidden_remove(db, index)` | Removes a hidden Mii. |
 
 ### A Wii Remote's Miis

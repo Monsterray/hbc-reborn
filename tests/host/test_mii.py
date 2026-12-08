@@ -547,6 +547,35 @@ class MiiLibrary(unittest.TestCase):
         self.assertEqual(bytes(f[NODES + 24:NODES + 36]), FREE_NODE)
         self.assert_sealed(f)
 
+    # ---- the Wii Menu 4.3's RFL (ReVa, 2026-12-08) -----------------------------------
+
+    def test_home_ids(self):
+        # RFLiIsMyHomeID: the second word, and neither a DS (bit 30) nor a
+        # temporary (bit 29) ID.
+        for word0, home, want in ((0x80000101, 0xC0FFEE00, 1), (0xC0000101, 0xC0FFEE00, 0),
+                                  (0xA0000101, 0xC0FFEE00, 0), (0x80000101, 0x12345678, 0)):
+            idb = struct.pack(">II", word0, 0xC0FFEE00).hex()
+            self.assertEqual(self.host("ishome", idb, f"{home:08x}"), [f"ishome {want}"], hex(word0))
+
+    def test_this_wiis_own_hidden_mii_is_not_updated(self):
+        # RFLiOneDataToHiddenDB leaves an existing hidden entry alone when its
+        # ID is this Wii's own.
+        a = mii_with(1)
+        lines, f = self.db(empty_db(), "home", "c0ffee00", "hput", a.hex())
+        self.assertEqual(lines[2], "hput 0", "a new one goes in")
+        lines, g = self.db(f, "home", "c0ffee00", "hput", encode(a, height=1).hex())
+        self.assertEqual(lines[2], f"hput {E_EXISTS}")
+        self.assertEqual(g, f, "nothing written")
+        lines, _ = self.db(f, "hput", encode(a, height=1).hex())
+        self.assertEqual(lines[1], "hput 0", "home unknown: updated as any other")
+
+    def test_a_hidden_update_keeps_the_sex_bit(self):
+        # RFL sets the node's sex bit only in create_ and overwrite_.
+        lines, f = self.db(empty_db(), "hput", mii_with(1, sex=1).hex(), "hput", mii_with(1, sex=0).hex())
+        self.assertEqual(lines[1:3], ["hput 0", "hput 0"])
+        self.assertEqual(node(f, 0)[1], 1)
+        self.assertEqual(decode(f[HDATA:])["sex"], 0, "the data is the new Mii's")
+
     def test_a_remote_read_too_short(self):
         lines, _ = self.remote(self.built({0: mii_with(1)}) + bytes(BLOCK - 1))
         self.assertEqual(lines[0].split()[:2], ["parse", str(E_ARG)])

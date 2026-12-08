@@ -15,7 +15,8 @@
 //   mii_host remote IN OUT OP... a Remote's two copies: get S | put S MII |
 //     rm S | secret HEX | free; OUT gets both copies of the built block
 //   mii_host names               mii_strerror(-17..1), mii_color_name(-1..12)
-//   mii_host checknull          mii_check(NULL, &why): the result and why
+//   mii_host ishome ID HOME      1 if the ID is this Wii's own (HOME: its second word)
+//   mii_host checknull         mii_check(NULL, &why): the result and why
 //   mii_host first IN           the copy mii_remote_write writes first, or its refusal
 
 #include <stdio.h>
@@ -338,6 +339,13 @@ int main(int argc, char **argv) {
 			printf("error %d %s\n", k, mii_strerror(k));
 		for (k = -1; k <= 12; ++k)
 			printf("color %d %s\n", k, mii_color_name(k));
+		return 0;
+	}
+	if (!strcmp(cmd, "ishome") && argc == 4) {
+		uint8_t id[MII_ID_SIZE];
+
+		unhex(argv[2], id, sizeof(id));
+		printf("ishome %d\n", is_home(id, (uint32_t) strtoul(argv[3], NULL, 16)));
 		return 0;
 	}
 	if (!strcmp(cmd, "checknull")) {

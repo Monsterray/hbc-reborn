@@ -474,8 +474,9 @@ void mii_id_make(uint8_t id[MII_ID_SIZE], uint64_t ticks, const uint8_t mac[6]) 
 	put32(id + 4, mii_id_home(mac));
 }
 
+/* RFLiIsMyHomeID: neither a DS nor a temporary ID. */
 static int is_home(const uint8_t id[MII_ID_SIZE], uint32_t home) {
-	return get32(id + 4) == home && !(get32(id) & MII_ID_DS);
+	return get32(id + 4) == home && !(get32(id) & (MII_ID_DS | MII_ID_TEMP));
 }
 
 /* ---- Files -------------------------------------------------------------------------- */
@@ -818,9 +819,10 @@ static void dirty(mii_db *db, int i) {
 	db->dirty[i >> 3] |= (uint8_t) (1 << (i & 7));
 }
 
-/* RFLiOneDataToHiddenDB and writeData_ (RFL_HiddenDatabase.c). */
+/* RFLiOneDataToHiddenDB and writeData_ (RFL_HiddenDatabase.c; the Wii Menu
+ * 4.3's RFL checked to match). */
 int mii_hidden_put(mii_db *db, const mii *m) {
-	uint8_t raw[MII_SIZE], *h, *n;
+	uint8_t raw[MII_SIZE], *h;
 	int i, t;
 
 	if (!db || !db->file || !m)
@@ -831,6 +833,8 @@ int mii_hidden_put(mii_db *db, const mii *m) {
 		return MII_E_EXISTS;
 
 	i = mii_hidden_find(db, m->id);
+	if (i >= 0 && db->home && is_home(m->id, db->home))
+		return MII_E_EXISTS;     /* RFL never updates this Wii's own Mii there */
 	if (i < 0) {
 		for (i = 0; i < MII_HIDDEN_SLOTS && !mii_id_empty(node_at(db, i)); ++i)
 			;
@@ -843,6 +847,9 @@ int mii_hidden_put(mii_db *db, const mii *m) {
 		}
 		t = tail(db);
 		clear_node(db, i);
+		memcpy(node_at(db, i), m->id, MII_ID_SIZE);
+		/* The sex bit: set only on a new node, as RFL does. */
+		put16(node_at(db, i) + 8, m->sex ? 0x8000 : 0);
 		set_prev(db, i, t);
 		set_next(db, i, -1);
 		if (t >= 0)
@@ -858,10 +865,6 @@ int mii_hidden_put(mii_db *db, const mii *m) {
 	memcpy(h, raw, 0x36);
 	memset(h + 0x36, 0, HMII - 0x36);
 	dirty(db, i);
-
-	n = node_at(db, i);
-	memcpy(n, m->id, MII_ID_SIZE);
-	put16(n + 8, (uint16_t) ((get16(n + 8) & 0x7fff) | (m->sex ? 0x8000 : 0)));
 	seal(db);
 	return i;
 }
