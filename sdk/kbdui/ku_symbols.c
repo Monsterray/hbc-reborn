@@ -30,7 +30,7 @@ static void sync(kbdui *ui, int part, int fresh) {
 	lg_hide(l, "N_SGNkeyall_01", 1);    // the second set of keys, for the page slide
 	lg_hide(l, "N_SGN_Bound_ALL", 1);   // the hit panes' group
 	for (i = 0; i < n && i < KEYS; ++i) {
-		s[kbd_utf8_put(keys[i].ch, s)] = 0;
+		kbd_key_label(&ui->k, KBD_SYMBOLS, i, s, sizeof(s));
 		ku_textf(l, "T_SGNkey_%02d", i, s);
 		ku_button_addf(ui, part, "P_SGNkey_%02d", i, KU_K_SIGN_KEY, KU_PRESS_KEY, i);
 	}

@@ -2,12 +2,13 @@
 
 #include <stdio.h>
 
+#include "../kbd/kbd.h"
 #include "ku_place.h"
 
 void ku_place_phone(lg_layout *cp) {
 	int i;
 
-	for (i = 0; i < KU_TABS; ++i) {
+	for (i = 0; i < KBD_MODES; ++i) {
 		char nm[24];
 
 		snprintf(nm, sizeof(nm), "W_ChngTag_%02d", i);

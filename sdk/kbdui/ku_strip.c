@@ -93,11 +93,10 @@ int ku_strip_next_page(const float *w, int n, int base, float area, float margin
 	return i - 1 < n ? i - 1 : -1;
 }
 
-int ku_strip_prev_page(const float *w, int n, int base, float area, float margin) {
+int ku_strip_prev_page(const float *w, int base, float area, float margin) {
 	float left = -margin;
 	int i = base - 1;
 
-	(void) n;
 	while (left <= area) {
 		if (i < 0)
 			return 0;
@@ -286,7 +285,7 @@ int ku_strip_page(kbdui *ui, int dir) {
 	} else {
 		if (ui->strip.base <= 0)
 			return KBD_EV_NONE;
-		idx = ku_strip_prev_page(ui->strip.w, ui->strip.count, ui->strip.base, KU_STRIP_W, margin_of(l));
+		idx = ku_strip_prev_page(ui->strip.w, ui->strip.base, KU_STRIP_W, margin_of(l));
 	}
 	if (idx < 0 || idx == ui->strip.base)
 		return KBD_EV_NONE;
@@ -360,7 +359,7 @@ static void sync(kbdui *ui, int part, int fresh) {
 	lay(ui, l);
 	words(ui, l);
 	arrows(ui, l);
-	ku_hide_all(l, hidden, (int) (sizeof(hidden) / sizeof(hidden[0])));
+	ku_hide_all(l, hidden, KU_COUNT(hidden));
 	lg_hide(l, k->predict ? "P_OnBtn" : "P_OffBtn", 1);
 	ku_button_add(ui, P, "W_OnOff_Area", KU_K_STRIP_BUTTON, KU_PRESS_ACTION, KBD_PREDICT);
 	// The words inside the text area across (UITextArea::Draw's scissor); at rest the pointed one is drawn

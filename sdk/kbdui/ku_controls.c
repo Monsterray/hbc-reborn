@@ -168,9 +168,9 @@ static int action_types(const kbdui *ui, kbd_action a) {
  * a tab, the toolbar, Eng, a strip word). */
 static int repeats_held(const kbdui *ui, const ku_button *b) {
 	const kbd_key *keys, *k;
-	size_t i;
+	int i;
 
-	for (i = 0; i < sizeof(repeat_keys) / sizeof(repeat_keys[0]); ++i)
+	for (i = 0; i < KU_COUNT(repeat_keys); ++i)
 		if (!strcmp(b->name, repeat_keys[i]))
 			return 1;
 	if (!ui->cfg->repeat_typing)

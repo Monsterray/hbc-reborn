@@ -44,8 +44,6 @@ static const int draw_order[] = {
 	KBDUI_PART_TOOLBAR, KBDUI_PART_QWERTY, KBDUI_PART_PHONE, KBDUI_PART_STRIP, KBDUI_PART_SYMBOLS, KBDUI_PART_DICT,
 };
 
-#define COUNT(a) ((int) (sizeof(a) / sizeof((a)[0])))
-
 /* ---- Helpers the parts share ---- */
 
 lg_layout *ku_layout(kbdui *ui, int part) {
@@ -115,6 +113,20 @@ void ku_hide_all(lg_layout *l, const char *const *names, int count) {
 		lg_hide(l, names[i], 1);
 }
 
+void ku_own_buttons(kbdui *ui, int part, const ku_own *own, int n, int fresh) {
+	lg_layout *l = ku_layout(ui, part);
+	int i;
+
+	for (i = 0; i < n; ++i) {
+		if (fresh)
+			ku_pane_set(&ui->pl, l, own[i].kind, own[i].pane, KU_ST_NORMAL, 1, ui->now);
+		if (ku_action_allowed(ui, own[i].act))
+			ku_button_add(ui, part, own[i].pane, own[i].kind, KU_PRESS_ACTION, own[i].act);
+		else
+			lg_hide(l, own[i].pane, 1);
+	}
+}
+
 /* ---- Making and freeing ---- */
 
 kbdui *kbdui_new(const kbdui_art *art) {
@@ -181,7 +193,7 @@ static void refresh(kbdui *ui) {
 			lg_reset(&ui->lay[i]);
 	ui->n = 0;
 	ui->modal = -1;
-	for (i = 0; i < COUNT(sync_order); ++i)
+	for (i = 0; i < KU_COUNT(sync_order); ++i)
 		if (parts[sync_order[i]]->modal && ku_part_shown(ui, sync_order[i]))
 			ui->modal = sync_order[i];
 	fresh = board != ui->last_board;
@@ -194,7 +206,7 @@ static void refresh(kbdui *ui) {
 		ku_focus_forget(ui, -1);
 		ui->last_board = board;
 	}
-	for (i = 0; i < COUNT(sync_order); ++i) {
+	for (i = 0; i < KU_COUNT(sync_order); ++i) {
 		int p = sync_order[i];
 
 		if (!ku_part_shown(ui, p))
@@ -377,7 +389,7 @@ static void tr_pose(kbdui *ui) {
 	int i;
 
 	ui->tr_fade = fade;
-	for (i = 0; i < COUNT(tr_parts); ++i) {
+	for (i = 0; i < KU_COUNT(tr_parts); ++i) {
 		lg_layout *l = ku_layout(ui, tr_parts[i].part);
 
 		if (l)
@@ -591,7 +603,7 @@ int kbdui_update(kbdui *ui, const kbdui_input *in, uint32_t now) {
 		return out;
 	}
 	// The parts' own timing (a dialog's fade has ended): what they show changed.
-	for (i = 0; i < COUNT(sync_order); ++i)
+	for (i = 0; i < KU_COUNT(sync_order); ++i)
 		if (parts[sync_order[i]]->tick && ku_part_shown(ui, sync_order[i]))
 			changed |= parts[sync_order[i]]->tick(ui);
 	if (changed) {
@@ -718,7 +730,7 @@ int ku_draw_list(kbdui *ui, ku_op *ops, int max) {
 
 	if (ku_hidden(ui) || ui->suspended == KBDUI_SUSPENDED_HIDDEN)
 		return 0;
-	for (i = 0; i < COUNT(draw_order) && n < max; ++i) {
+	for (i = 0; i < KU_COUNT(draw_order) && n < max; ++i) {
 		int p = draw_order[i];
 
 		if (!ku_part_shown(ui, p))

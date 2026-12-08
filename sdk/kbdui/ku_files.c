@@ -138,7 +138,7 @@ void kbdui_lexicon_load(kbdui_lexicon *x, const char *dir, const kbd_learned *le
 	memset(x, 0, sizeof(*x));
 	x->set.group = g;
 	// A language with no row (Japanese, Chinese, Korean) has zeros there: not of the EU group, and English in the US one.
-	x->set.first = lang >= 0 && lang < (s32) (sizeof(by_lang) / sizeof(by_lang[0])) ? by_lang[lang][g] : -1;
+	x->set.first = lang >= 0 && lang < KU_COUNT(by_lang) ? by_lang[lang][g] : -1;
 	if (x->set.first < 0 || ku_dicts[x->set.first].group != g)
 		x->set.first = by_lang[CONF_LANG_ENGLISH][g];
 	snprintf(path, sizeof(path), "%s/eZTSystem%s.arc", dir, sets[g]);

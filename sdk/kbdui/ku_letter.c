@@ -21,8 +21,6 @@
 
 #include "ku_int.h"
 
-#define COUNT(a) ((int) (sizeof(a) / sizeof((a)[0])))
-
 /* memo::init 0x8144275C sets the text's colour (the file's is 0x646464). */
 #define TEXT_RGBA 0x141414FFu
 /* The paper is never shorter than 4 rows (memo::InputForm::draw 0x81442880: mnLine >= 4). */
@@ -58,7 +56,7 @@ void ku_letter_pose(kbdui *ui, int part) {
 
 	if (!l)
 		return;
-	ku_hide_all(l, not_shown, COUNT(not_shown));
+	ku_hide_all(l, not_shown, KU_COUNT(not_shown));
 	lg_repeat(l, "N_Body", bodies, 0, -step);
 	lg_shift(l, "N_Footer", 0, -(bodies - 1) * step, 1);
 	// The paper (and its text) up by the scroll; the band and the arrows stay (EditMemoState: N_Memo's y).

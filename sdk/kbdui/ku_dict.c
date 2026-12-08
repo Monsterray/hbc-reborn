@@ -27,15 +27,15 @@
  * English / Français / Español, and "Eng", "Fra", "Esp" on the button). The
  * EU group's are not recorded: each language's own name. */
 const ku_dict_info ku_dicts[KBDUI_DICTS] = {
-	[KBDUI_DICT_US_ENGLISH] = { KBDUI_GROUP_US, "ENAM", "P_PRDC_US_US", "English", "Eng" },
-	[KBDUI_DICT_US_FRENCH] = { KBDUI_GROUP_US, "FRCA", "P_PRDC_US_Fre", "Fran\xc3\xa7" "ais", "Fra" },
-	[KBDUI_DICT_US_SPANISH] = { KBDUI_GROUP_US, "ESSA", "P_PRDC_US_Spa", "Espa\xc3\xb1ol", "Esp" },
-	[KBDUI_DICT_EU_ENGLISH] = { KBDUI_GROUP_EU, "ENUK", "P_PRDC_EU_UK", "English", "Eng" },
-	[KBDUI_DICT_EU_GERMAN] = { KBDUI_GROUP_EU, "DE", "P_PRDC_EU_Ger", "Deutsch", "Deu" },
-	[KBDUI_DICT_EU_FRENCH] = { KBDUI_GROUP_EU, "FREU", "P_PRDC_EU_Fre", "Fran\xc3\xa7" "ais", "Fra" },
-	[KBDUI_DICT_EU_SPANISH] = { KBDUI_GROUP_EU, "ESEU", "P_PRDC_EU_Spa", "Espa\xc3\xb1ol", "Esp" },
-	[KBDUI_DICT_EU_ITALIAN] = { KBDUI_GROUP_EU, "IT", "P_PRDC_EU_Ita", "Italiano", "Ita" },
-	[KBDUI_DICT_EU_DUTCH] = { KBDUI_GROUP_EU, "NL", "P_PRDC_EU_Dut", "Nederlands", "Nld" },
+	[KBDUI_DICT_US_ENGLISH] = { KBDUI_GROUP_US, "ENAM", "P_PRDC_US_US", "T_PRDC_US_US", "English", "Eng" },
+	[KBDUI_DICT_US_FRENCH] = { KBDUI_GROUP_US, "FRCA", "P_PRDC_US_Fre", "T_PRDC_US_Fre", "Fran\xc3\xa7" "ais", "Fra" },
+	[KBDUI_DICT_US_SPANISH] = { KBDUI_GROUP_US, "ESSA", "P_PRDC_US_Spa", "T_PRDC_US_Spa", "Espa\xc3\xb1ol", "Esp" },
+	[KBDUI_DICT_EU_ENGLISH] = { KBDUI_GROUP_EU, "ENUK", "P_PRDC_EU_UK", "T_PRDC_EU_UK", "English", "Eng" },
+	[KBDUI_DICT_EU_GERMAN] = { KBDUI_GROUP_EU, "DE", "P_PRDC_EU_Ger", "T_PRDC_EU_Ger", "Deutsch", "Deu" },
+	[KBDUI_DICT_EU_FRENCH] = { KBDUI_GROUP_EU, "FREU", "P_PRDC_EU_Fre", "T_PRDC_EU_Fre", "Fran\xc3\xa7" "ais", "Fra" },
+	[KBDUI_DICT_EU_SPANISH] = { KBDUI_GROUP_EU, "ESEU", "P_PRDC_EU_Spa", "T_PRDC_EU_Spa", "Espa\xc3\xb1ol", "Esp" },
+	[KBDUI_DICT_EU_ITALIAN] = { KBDUI_GROUP_EU, "IT", "P_PRDC_EU_Ita", "T_PRDC_EU_Ita", "Italiano", "Ita" },
+	[KBDUI_DICT_EU_DUTCH] = { KBDUI_GROUP_EU, "NL", "P_PRDC_EU_Dut", "T_PRDC_EU_Dut", "Nederlands", "Nld" },
 };
 
 #define TITLE_PANE "T_PRDC_title"
@@ -58,8 +58,6 @@ static const char *const fade_panes[] = { "N_PRDCkeytop_all", "N_PRDCkey_US", "N
  * buttons (ours: the recording has every word list). */
 #define OFF_TINT 0xA0A0A0FFu
 #define OFF_TEXT 0x8C8C8CFFu
-
-#define COUNT(a) ((int) (sizeof(a) / sizeof((a)[0])))
 
 static int in_group(const kbdui_dicts *ds, int d) {
 	return d >= 0 && d < KBDUI_DICTS && ku_dicts[d].group == ds->group;
@@ -90,17 +88,12 @@ const char *kbdui_dict_name(int d) {
 	return d >= 0 && d < KBDUI_DICTS ? ku_dicts[d].file : "";
 }
 
-/* The caption pane of a toggle: T_ for its P_. */
-static void caption_of(const char *pane, char *out, size_t size) {
-	snprintf(out, size, "T%s", pane + 1);
-}
-
 /* A fade on the panes it moves; the dialog's phase waits for it. */
 static void fade(kbdui *ui, const char *file) {
 	lg_layout *l = ku_layout(ui, P);
 	int i;
 
-	for (i = 0; i < COUNT(fade_panes); ++i)
+	for (i = 0; i < KU_COUNT(fade_panes); ++i)
 		if (ku_play(&ui->pl, l, file, fade_panes[i], NULL, ui->now))
 			ku_tag_last(&ui->pl, KU_TAG_DIALOG);
 }
@@ -152,7 +145,6 @@ static int shown(const kbdui *ui) {
 static void sync(kbdui *ui, int part, int fresh) {
 	lg_layout *l = ku_layout(ui, part);
 	const kbdui_dicts *ds = ui->set.dicts;
-	char cap[KU_NAME];
 	int d;
 
 	(void) fresh;
@@ -161,11 +153,10 @@ static void sync(kbdui *ui, int part, int fresh) {
 	for (d = 0; d < KBDUI_DICTS; ++d) {
 		if (!in_group(ds, d))
 			continue;
-		caption_of(ku_dicts[d].pane, cap, sizeof(cap));
-		lg_text(l, cap, ku_dicts[d].caption);
+		lg_text(l, ku_dicts[d].caption_pane, ku_dicts[d].caption);
 		if (!ku_dict_available(ui, d)) {
 			lg_tint(l, ku_dicts[d].pane, OFF_TINT);
-			lg_tint(l, cap, OFF_TEXT);
+			lg_tint(l, ku_dicts[d].caption_pane, OFF_TEXT);
 		} else if (ui->dict.phase == KU_DICT_OPEN) {
 			// Buttons only between the fades, as the Menu takes no input while its window moves.
 			ku_button_add(ui, part, ku_dicts[d].pane, KU_K_DICT_PLATE, KU_PRESS_DICT, d);

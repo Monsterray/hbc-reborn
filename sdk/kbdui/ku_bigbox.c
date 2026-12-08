@@ -65,7 +65,7 @@ static void sync(kbdui *ui, int part, int fresh) {
 	lg_layout *l = ku_layout(ui, part);
 
 	(void) fresh;
-	ku_hide_all(l, hidden, (int) (sizeof(hidden) / sizeof(hidden[0])));
+	ku_hide_all(l, hidden, KU_COUNT(hidden));
 	lg_hide(l, BARS, !ui->cfg->separators);
 	ku_box_sync(ui, part);
 	fit(ui, l);

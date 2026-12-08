@@ -31,8 +31,7 @@
  * N_KeyChange_all. The hit panes B_ChngTag_* go with them. The x holds only
  * until the tabs' rest poses settle, since those files animate it: _normal
  * puts a tab at x -20, _toggle-ON the lit one at -8, 12 nearer the keys (as
- * on lrwii, 2026-11-27); the y and the size stay. */
-#define KU_TABS 4
+ * on lrwii, 2026-11-27); the y and the size stay. One a phone mode (KBD_MODES). */
 #define KU_TAB_X 4.0f
 #define KU_TAB_Y0 38.0f
 #define KU_TAB_PITCH 53.0f

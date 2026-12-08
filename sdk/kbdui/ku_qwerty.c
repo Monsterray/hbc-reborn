@@ -9,21 +9,15 @@
 
 #include "ku_int.h"
 
-#define P KBDUI_PART_QWERTY
-
 #define FN KU_K_QWERTY_FN
 #define TOGGLE KU_K_QWERTY_TOGGLE
 
-/* The board's own buttons: what they do and their kind, in the order they are added. */
-static const struct {
-	const char *pane;
-	kbd_action act;
-	int kind;
-} own[] = {
-	{ "P_key_DELETE", KBD_BACKSPACE, FN }, { "P_key_LF", KBD_ENTER, FN }, { "P_key_SHIFT", KBD_SHIFT, TOGGLE },
-	{ "P_key_CAPS", KBD_CAPS, TOGGLE }, { "P_key_SPACE", KBD_SPACE, FN },
-	{ "W_USEU_Chng_sign", KBD_TO_SYMBOLS, FN },    // "More": the symbols window
-	{ "W_USEU_prdc_lang", KBD_LANGUAGE, FN },      // "Eng": the dictionary dialog (prediction on or off is 2 and the strip's button)
+/* The board's own buttons, in the order they are added. */
+static const ku_own own[] = {
+	{ "P_key_DELETE", FN, KBD_BACKSPACE }, { "P_key_LF", FN, KBD_ENTER }, { "P_key_SHIFT", TOGGLE, KBD_SHIFT },
+	{ "P_key_CAPS", TOGGLE, KBD_CAPS }, { "P_key_SPACE", FN, KBD_SPACE },
+	{ "W_USEU_Chng_sign", FN, KBD_TO_SYMBOLS },    // "More": the symbols window
+	{ "W_USEU_prdc_lang", FN, KBD_LANGUAGE },      // "Eng": the dictionary dialog (prediction on or off is 2 and the strip's button)
 };
 
 /* Shift [0] and Caps [1]: their panes. */
@@ -67,41 +61,29 @@ static int shown(const kbdui *ui) {
 	return ui->under == KBD_QWERTY;
 }
 
-/* The Wii's rest colours and poses: the file's _normal animation, which the
- * Wii plays when a board appears (a plate's colour is not in its layout). */
-static void rest(kbdui *ui, lg_layout *l, int keys) {
-	char nm[KU_NAME];
-	int i;
-
-	for (i = 0; i < keys; ++i) {
-		snprintf(nm, sizeof(nm), "P_key_%02d", i);
-		ku_pane_set(&ui->pl, l, KU_K_QWERTY_KEY, nm, KU_ST_NORMAL, 1, ui->now);
-	}
-	for (i = 0; i < (int) (sizeof(own) / sizeof(own[0])); ++i)
-		ku_pane_set(&ui->pl, l, own[i].kind, own[i].pane, KU_ST_NORMAL, 1, ui->now);
-}
-
 static void sync(kbdui *ui, int part, int fresh) {
 	lg_layout *l = ku_layout(ui, part);
 	const kbd_key *keys;
 	int n = ku_board_keys(ui, KBD_QWERTY, &keys), i;
-	char s[8];
+	char s[8], nm[KU_NAME];
 
-	if (fresh)
-		rest(ui, l, n);
-	ku_hide_all(l, hidden, (int) (sizeof(hidden) / sizeof(hidden[0])));
+	ku_hide_all(l, hidden, KU_COUNT(hidden));
 	for (i = 0; i < n; ++i) {
-		s[kbd_utf8_put(keys[i].ch, s)] = 0;
+		// A new board: the Wii's rest colours and poses, the file's _normal animation, which the Wii plays when a
+		// board appears (a plate's colour is not in its layout).
+		snprintf(nm, sizeof(nm), "P_key_%02d", i);
+		if (fresh)
+			ku_pane_set(&ui->pl, l, KU_K_QWERTY_KEY, nm, KU_ST_NORMAL, 1, ui->now);
+		kbd_key_label(&ui->k, KBD_QWERTY, i, s, sizeof(s));
 		ku_textf(l, "T_key_%02d", i, s);
-		if (!keys[i].ch && keys[i].act == KBD_NONE) {
-			char nm[KU_NAME];
-
-			snprintf(nm, sizeof(nm), "P_key_%02d", i);   // an empty place of the grid
-			lg_hide(l, nm, 1);
-		} else {
-			ku_button_addf(ui, P, "P_key_%02d", i, KU_K_QWERTY_KEY, KU_PRESS_KEY, i);
-		}
+		if (!keys[i].ch && keys[i].act == KBD_NONE)
+			lg_hide(l, nm, 1);   // an empty place of the grid
+		else
+			ku_button_add(ui, part, nm, KU_K_QWERTY_KEY, KU_PRESS_KEY, i);
 	}
+	// A button whose action the field does not allow is not there (More without the symbols, Eng without
+	// prediction).
+	ku_own_buttons(ui, part, own, KU_COUNT(own), fresh);
 	// The US Wii's labels (recording 2026-11-27).
 	lg_text(l, "T_key_SPACE", "space");
 	lg_text(l, "T_key_SHIFT", "Shift");
@@ -111,13 +93,6 @@ static void sync(kbdui *ui, int part, int fresh) {
 	lg_hide(l, ui->k.predict ? "P_prdc_OFF" : "P_prdc_ON", 1);
 	light(ui, l, fresh, 0, (kbd_layer(&ui->k) & KBD_LAYER_SHIFT) != 0);
 	light(ui, l, fresh, 1, ui->k.caps != 0);
-	// A button whose action the field does not allow is not there (More without the symbols, Eng without
-	// prediction).
-	for (i = 0; i < (int) (sizeof(own) / sizeof(own[0])); ++i)
-		if (ku_action_allowed(ui, own[i].act))
-			ku_button_add(ui, P, own[i].pane, own[i].kind, KU_PRESS_ACTION, own[i].act);
-		else
-			lg_hide(l, own[i].pane, 1);
 }
 
 const ku_part ku_part_qwerty = {

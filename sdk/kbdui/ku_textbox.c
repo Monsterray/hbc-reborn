@@ -28,20 +28,19 @@
 #define CARET_W 2.5f
 #define CARET_DX -1.0f
 
-/* How many rows the box's text pane holds: its height over the Menu's line
- * height (getLineHeight 0x814356DC: the font's height plus the line spacing,
- * times the pane's scale, 1 here), at least one. T_2l_TextBox: 76 / 37, two. */
-static int rows_held(const lg_pane *p) {
-	float lh = p->p.font_size[1] + p->p.line_space;
-	int n = lh > 0 ? (int) (p->size[1] / lh) : 1;
-
-	return n > 0 ? n : 1;
-}
-
 /* The Menu's line height (getLineHeight 0x814356DC): the font's height plus
  * the line spacing, times the pane's scale (1 here). T_2l_TextBox: 37. */
 static float line_h(const lg_pane *p) {
 	return p->p.font_size[1] + p->p.line_space;
+}
+
+/* How many rows the box's text pane holds: its height over the line height,
+ * at least one. T_2l_TextBox: 76 / 37, two. */
+static int rows_held(const lg_pane *p) {
+	float lh = line_h(p);
+	int n = lh > 0 ? (int) (p->size[1] / lh) : 1;
+
+	return n > 0 ? n : 1;
 }
 
 /* What the box shows with word wrap: rows first..last of the n rows of the
@@ -90,9 +89,7 @@ static int box_layout(kbdui *ui, int part) {
 	size_t len = t->len > KU_TEXT_BYTES ? KU_TEXT_BYTES : t->len;   // ku_box_rows' cut
 
 	if (part != ui->box.laid_part || len != ui->box.laid_len || memcmp(ui->box.laid, t->buf, len)) {
-		int n = ku_box_rows(ui, part, ui->box.rows, KU_ROWS_MAX);
-
-		ui->box.laid_n = n < KU_ROWS_MAX ? n : KU_ROWS_MAX;   // KU_ROWS_MAX's bound: cannot be over
+		ui->box.laid_n = ku_box_rows(ui, part, ui->box.rows, KU_ROWS_MAX);   // all stored: KU_ROWS_MAX's bound
 		ui->box.nrows = ku_box_measured(ui, part) ? ui->box.laid_n : 0;
 		ui->box.laid_part = part;
 		ui->box.laid_len = len;
@@ -202,7 +199,7 @@ int ku_box_part(const kbdui *ui) {
 	static const int parts[] = { KBDUI_PART_TEXTBOX, KBDUI_PART_LETTER, KBDUI_PART_PHOTO_LETTER };
 	int i;
 
-	for (i = 0; i < 3; ++i)
+	for (i = 0; i < KU_COUNT(parts); ++i)
 		if (ku_part_shown(ui, parts[i]))
 			return parts[i];
 	return -1;

@@ -13,6 +13,9 @@
 /* A pane name with room for ours: NW4R stores 16 bytes (wf_pane.name). */
 #define KU_NAME 28
 
+/* The entries of an array. */
+#define KU_COUNT(a) ((int) (sizeof(a) / sizeof((a)[0])))
+
 /* The most buttons one refresh adds: the QWERTY board's 47 keys and 7 own
  * buttons, 20 candidate words, 3 strip buttons and the toolbar's 4 make 81;
  * the symbols window (modal) has 23, the dictionary dialog (modal) 6. */
@@ -338,7 +341,8 @@ int ku_box_busy(const kbdui *ui, int part);
 typedef struct {
 	kbdui_group group;
 	const char *file;      /* the eZiText name: eZTSystem<file>.zsd, eZTNintendo<file>.znd */
-	const char *pane;      /* its toggle (P_PRDC_US_US); the caption is the T_ pane of the same name */
+	const char *pane;      /* its toggle (P_PRDC_US_US) */
+	const char *caption_pane;   /* the toggle's caption (T_PRDC_US_US) */
 	const char *caption;   /* what the toggle says ("English") */
 	const char *label;     /* the Eng button's label while it is in use ("Eng") */
 } ku_dict_info;
@@ -386,7 +390,7 @@ void ku_strip_lay(const float *w, int n, int base, float offset, float area, flo
  * the area is a page of its own), -1 for none; and of the page before it,
  * which ends where this one starts, 0 at the start. */
 int ku_strip_next_page(const float *w, int n, int base, float area, float margin);
-int ku_strip_prev_page(const float *w, int n, int base, float area, float margin);
+int ku_strip_prev_page(const float *w, int base, float area, float margin);
 
 /* ---- Controls (ku_controls.c) ------------------------------------------------------ */
 
@@ -697,6 +701,15 @@ const char *ku_lang_label(const kbdui *ui);
 void ku_textf(lg_layout *l, const char *fmt, int i, const char *s);
 /* Hides each pane of a list. */
 void ku_hide_all(lg_layout *l, const char *const *names, int count);
+/* A board's button that is no key of kbd's board: its pane, kind (KU_K_*) and action. */
+typedef struct {
+	const char *pane;
+	int kind;
+	kbd_action act;
+} ku_own;
+/* Each own button of part: put at rest first on a new board (fresh), then added when the config allows its action
+ * (ku_action_allowed), else hidden (More without the symbols, Enter without line feeds). */
+void ku_own_buttons(kbdui *ui, int part, const ku_own *own, int n, int fresh);
 
 /* What the US Wii writes on the symbols button (recording 2026-11-27). */
 #define KU_LABEL_OTHERS "More"

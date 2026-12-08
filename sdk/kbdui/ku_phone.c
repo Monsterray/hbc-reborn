@@ -21,8 +21,6 @@
 
 #include "ku_int.h"
 
-#define P KBDUI_PART_PHONE
-
 /* A key's letters at this share of the file's size, so ".,?@" and "PQRS"
  * fit the key (ours, set on lrwii 2026-11-22; the Wii shrinks them in code).
  * A digit keeps the file's size. */
@@ -36,17 +34,10 @@ typedef struct {
 
 #define KEY(n) { "W_CPkey_" #n, "T_CPkey_" #n, KU_K_PHONE_KEY }
 
-/* A button of the pad that is not a key of kbd's board: an action. */
-typedef struct {
-	const char *pane;
-	int kind;
-	kbd_action act;
-} face_own;
-
 typedef struct {
 	kbd_board board;
 	const face_key *keys;      /* as many as kbd_board_keys gives */
-	const face_own *own;
+	const ku_own *own;
 	int own_count;
 	const char *const *hidden;
 	int hidden_count;
@@ -63,7 +54,7 @@ static const face_key phone_keys[12] = {
 	{ "W_othersBT_EU", NULL, KU_K_PHONE_FN },     // More
 };
 
-static const face_own phone_own[] = {
+static const ku_own phone_own[] = {
 	{ "W_CPkey_DELETE", KU_K_PHONE_KEY, KBD_BACKSPACE },
 	{ "W_CPkey_LF", KU_K_PHONE_KEY, KBD_ENTER },
 };
@@ -88,11 +79,9 @@ static const char *const digit_hidden[] = {
 	"N_CP_LF_all", "N_CP_onlyEU", "N_KeyChange_all",
 };
 
-#define COUNT(a) ((int) (sizeof(a) / sizeof((a)[0])))
-
 static const face faces[] = {
-	{ KBD_PHONE, phone_keys, phone_own, COUNT(phone_own), phone_hidden, COUNT(phone_hidden), 1, 1 },
-	{ KBD_DIGITS, digit_keys, NULL, 0, digit_hidden, COUNT(digit_hidden), 0, 0 },
+	{ KBD_PHONE, phone_keys, phone_own, KU_COUNT(phone_own), phone_hidden, KU_COUNT(phone_hidden), 1, 1 },
+	{ KBD_DIGITS, digit_keys, NULL, 0, digit_hidden, KU_COUNT(digit_hidden), 0, 0 },
 };
 
 /* The tabs, in kbd's mode order (KBD_MODE_*), as the US Wii labels them. */
@@ -101,7 +90,7 @@ static const char *const tabs[KBD_MODES] = { "Abc", "abc", "ABC", "123" };
 static const face *face_of(const kbdui *ui) {
 	int i;
 
-	for (i = 0; i < COUNT(faces); ++i)
+	for (i = 0; i < KU_COUNT(faces); ++i)
 		if (faces[i].board == ui->under)
 			return &faces[i];
 	return NULL;
@@ -109,15 +98,6 @@ static const face *face_of(const kbdui *ui) {
 
 static int shown(const kbdui *ui) {
 	return face_of(ui) != NULL;
-}
-
-static void rest(kbdui *ui, lg_layout *l, const face *f, int count) {
-	int i;
-
-	for (i = 0; i < count; ++i)
-		ku_pane_set(&ui->pl, l, f->keys[i].kind, f->keys[i].pane, KU_ST_NORMAL, 1, ui->now);
-	for (i = 0; i < f->own_count; ++i)
-		ku_pane_set(&ui->pl, l, f->own[i].kind, f->own[i].pane, KU_ST_NORMAL, 1, ui->now);
 }
 
 /* The tabs are toggles: the lit one toggle-ON (white, slid out), the others
@@ -150,14 +130,14 @@ static void sync(kbdui *ui, int part, int fresh) {
 	char s[16];
 	int i, count = ku_board_keys(ui, f->board, &keys);
 
-	if (fresh)
-		rest(ui, l, f, count);
 	if (f->tabs && (fresh || ui->k.mode != ui->phone.tab_last))
 		rest_tabs(ui, l, fresh);
 	ku_hide_all(l, f->hidden, f->hidden_count);
 	for (i = 0; i < count; ++i) {
 		const face_key *fk = &f->keys[i];
 
+		if (fresh)   // a new board: the keys at rest
+			ku_pane_set(&ui->pl, l, fk->kind, fk->pane, KU_ST_NORMAL, 1, ui->now);
 		if (fk->label) {
 			// One line a key, as the Wii writes them; letters smaller, a digit at the file's size.
 			int letters = keys[i].phone >= 0 && ui->k.mode != KBD_MODE_123;
@@ -172,17 +152,13 @@ static void sync(kbdui *ui, int part, int fresh) {
 		if (keys[i].ch == '.' && f->board == KBD_DIGITS && !ui->cfg->dot)
 			lg_hide(l, fk->pane, 1);
 		else if (keys[i].ch || keys[i].phone >= 0)
-			ku_button_add(ui, P, fk->pane, fk->kind, KU_PRESS_KEY, i);
+			ku_button_add(ui, part, fk->pane, fk->kind, KU_PRESS_KEY, i);
 		else if (ku_action_allowed(ui, keys[i].act))
-			ku_button_add(ui, P, fk->pane, fk->kind, KU_PRESS_ACTION, keys[i].act);
+			ku_button_add(ui, part, fk->pane, fk->kind, KU_PRESS_ACTION, keys[i].act);
 		else
 			lg_hide(l, fk->pane, 1);
 	}
-	for (i = 0; i < f->own_count; ++i)
-		if (ku_action_allowed(ui, f->own[i].act))
-			ku_button_add(ui, P, f->own[i].pane, f->own[i].kind, KU_PRESS_ACTION, f->own[i].act);
-		else
-			lg_hide(l, f->own[i].pane, 1);   // Enter, in a field without line feed
+	ku_own_buttons(ui, part, f->own, f->own_count, fresh);   // Enter hidden in a field without line feed
 	if (f->eu) {
 		lg_text(l, "T_othersBT_EU", KU_LABEL_OTHERS);
 		lg_text(l, "N_prdc_EU_lang", ku_lang_label(ui));
@@ -193,7 +169,7 @@ static void sync(kbdui *ui, int part, int fresh) {
 	// Our addition, kept from the Japanese layout: the four modes as tabs.
 	for (i = 0; i < KBD_MODES; ++i) {
 		ku_textf(l, "T_ChngTag_%02d", i, tabs[i]);
-		ku_button_addf(ui, P, "W_ChngTag_%02d", i, KU_K_PHONE_TAB, KU_PRESS_PHONE_MODE, i);
+		ku_button_addf(ui, part, "W_ChngTag_%02d", i, KU_K_PHONE_TAB, KU_PRESS_PHONE_MODE, i);
 	}
 }
 

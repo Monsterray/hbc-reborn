@@ -562,7 +562,7 @@ int main(int argc, char **argv) {
 
 			ku_strip_lay(w, n, b, 0, area, margin, &line);
 			printf("base %d next %d prev %d line %d %d %d\n", b, ku_strip_next_page(w, n, b, area, margin),
-				   ku_strip_prev_page(w, n, b, area, margin), line.begin, line.end, line.whole);
+				   ku_strip_prev_page(w, b, area, margin), line.begin, line.end, line.whole);
 		}
 		return 0;
 	}
