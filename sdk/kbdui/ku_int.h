@@ -104,6 +104,17 @@ int ku_state_lit(ku_state st);
  * util::Animation::getValue (4.3U 0x8141F30C), hermiteInterporation with
  * both slopes 0, the smoothstep 3u^2 - 2u^3 of u in [0, 1]. */
 float ku_ease(float u);
+/* The text box's and the strip's scrolls (util::Animation): a value eased
+ * from `from` to `to` over KU_TWEEN_FRAMES from t0, while on (the text box's
+ * autoScroll and doScroll take 15 frames, lbl_81694D88). */
+#define KU_TWEEN_FRAMES 15
+typedef struct {
+	int on;
+	uint32_t t0;
+	float from, to;
+} ku_tween;
+/* The value now; past the end `to`, and on goes 0. */
+float ku_tween_step(ku_tween *t, uint32_t now);
 
 /* The kinds of pane, each a row of ku_kinds. */
 enum {
@@ -377,17 +388,6 @@ void ku_strip_lay(const float *w, int n, int base, float offset, float area, flo
 int ku_strip_next_page(const float *w, int n, int base, float area, float margin);
 int ku_strip_prev_page(const float *w, int n, int base, float area, float margin);
 
-/* A scroll between pages: the offset goes from `from` to `to` over
- * KU_STRIP_SCROLL_FRAMES; at the end the base moves by `diff` and the offset
- * is 0 (StartScrollToIdx, onAnmEvent). */
-#define KU_STRIP_SCROLL_FRAMES 15
-typedef struct {
-	int on;
-	uint32_t t0;
-	float from, to;
-	int diff;
-} ku_strip_scroll;
-
 /* ---- Controls (ku_controls.c) ------------------------------------------------------ */
 
 /* A row of a controls table: a button, when it acts, and the command. */
@@ -395,6 +395,12 @@ typedef struct ku_control ku_control;
 
 /* The KBDUI_IN_* bits the controls follow (a repeat's clock each). */
 #define KU_BUTTON_BITS 16
+
+/* A repeat's clock: the time its repeats count from, and how many were made
+ * (a new `since` starts the count again). */
+typedef struct {
+	uint32_t since, done;
+} ku_repeat;
 
 /* The Wii Menu's button repeat, for the D-pad and Minus (inputform's
  * updateRepeatInput, 4.3U 0x81426b1c): a held button acts again 29 frames
@@ -534,25 +540,21 @@ struct kbdui {
 	float last_x, last_y;        /* the pointer: the focus follows it when it moves */
 
 	/* The buttons (ku_controls.c): the table in charge, the buttons that went
-	 * down under it and are still held, and each one's repeat clock: when it
-	 * went down and the repeats since. */
+	 * down under it and are still held, and each one's repeat clock (from
+	 * when it went down). */
 	struct {
 		const ku_control *table;
 		uint32_t armed;
-		uint32_t down_at[KU_BUTTON_BITS];
-		uint32_t repeats[KU_BUTTON_BITS];
+		ku_repeat button[KU_BUTTON_BITS];
 		/* The key A went down on, while A stays held (the Menu's
 		 * mbDragging): only it repeats. drag_name "" for none. Its repeats
-		 * count from drag_since, the pointed time they were counted on
-		 * (pt_since; a new one, the pointer back on the key, starts again). */
+		 * count from the pointed time (pt_since; a new one, the pointer back
+		 * on the key, starts again). */
 		int drag_part;
 		char drag_name[KU_NAME];
-		uint32_t drag_since;
-		uint32_t drag_repeats;
-		/* A held on a text box arrow: the repeats made on the pointed time
-		 * that started at arrow_since (pt_since; a new one starts again). */
-		uint32_t arrow_since;
-		uint32_t arrow_repeats;
+		ku_repeat drag;
+		/* A held on a text box arrow: its repeats, on the pointed time too. */
+		ku_repeat arrow;
 	} ctl;
 
 	ku_player pl;
@@ -578,11 +580,7 @@ struct kbdui {
 		float lh, height;
 		int held, first;
 		float scroll;
-		struct {
-			int on;
-			uint32_t t0;
-			float from, to;
-		} anim;
+		ku_tween anim;
 		int follow;
 		int up, down;
 		/* The text changed since the start (the letters' mbEdited: their
@@ -607,7 +605,11 @@ struct kbdui {
 		float offset;
 		ku_strip_line line;
 		int left, right;         /* the arrows shown: set at rest only (updateDisplay) */
-		ku_strip_scroll scroll;
+		/* A scroll between pages: the offset eases to the next page's; at the
+		 * end the base moves by scroll_diff and the offset is 0
+		 * (StartScrollToIdx, onAnmEvent). */
+		ku_tween scroll;
+		int scroll_diff;
 		/* The list laid out: each candidate as the strip writes it and its
 		 * width in the area's units. A new list starts again at its first. */
 		int count;

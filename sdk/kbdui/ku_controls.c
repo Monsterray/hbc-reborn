@@ -132,22 +132,18 @@ static int bit_of(uint32_t button) {
 	return i;
 }
 
-/* A repeat is due now: `first` frames after `since`, then every `next`, with
- * *done of them made so far. A late frame acts once, not once for each repeat
- * it missed. */
-static int repeat_due(const kbdui *ui, uint32_t since, uint32_t *done, int first, int next) {
+/* The one rule of every repeat: one of r is due now, `first` frames after
+ * `since`, then every `next`. A new since starts r's count again. A late frame
+ * acts once, not once for each repeat it missed. */
+static int repeat_due(const kbdui *ui, ku_repeat *r, uint32_t since, int first, int next) {
 	int frames = (int) ((ui->now - since) * KU_FRAMES_PER_MS);
 
-	if (frames < first + next * (int) *done)
+	if (r->since != since)
+		*r = (ku_repeat) { since, 0 };
+	if (frames < first + next * (int) r->done)
 		return 0;
-	*done = (uint32_t) ((frames - first) / next + 1);
+	r->done = (uint32_t) ((frames - first) / next + 1);
 	return 1;
-}
-
-/* A KU_ON_REPEAT row's button acts again now: KU_REPEAT_FIRST frames after it
- * went down, then every KU_REPEAT_NEXT. */
-static int repeats_now(kbdui *ui, int bit) {
-	return repeat_due(ui, ui->ctl.down_at[bit], &ui->ctl.repeats[bit], KU_REPEAT_FIRST, KU_REPEAT_NEXT);
 }
 
 /* The keys A held repeats in the Menu (its strcmps, 4.3U 0x81415bac and table
@@ -198,30 +194,21 @@ static int key_repeats_now(kbdui *ui, const ku_button *b) {
 	if (ui->pt != KU_PT_ON || !ui->ctl.drag_name[0] || b->part != ui->ctl.drag_part || strcmp(b->name, ui->ctl.drag_name) ||
 		!repeats_held(ui, b))
 		return 0;
-	if (ui->ctl.drag_since != ui->pt_since) {
-		ui->ctl.drag_since = ui->pt_since;   // pointed again since: the wait starts over
-		ui->ctl.drag_repeats = 0;
-	}
-	return repeat_due(ui, ui->pt_since, &ui->ctl.drag_repeats, KU_KEY_REPEAT_FIRST, KU_KEY_REPEAT_EVERY);
+	return repeat_due(ui, &ui->ctl.drag, ui->pt_since, KU_KEY_REPEAT_FIRST, KU_KEY_REPEAT_EVERY);
 }
 
 /* The third rule, the Menu's for the text box's scroll arrows
  * (inputform::EventHandler::onTiEvent, 4.3U 0x814274B0): A held on the
- * focused arrow scrolls again when the arrow is still pointed (KU_PT_ON)
- * and its pointed time (from the point-in, or from A going down on it) has
- * come to the next repeat: KU_ARROW_REPEAT_FIRST frames (the Menu's > 59),
- * then every KU_ARROW_REPEAT_EVERY (its multiples of 20). Unlike a key's, A
- * need not have gone down on it (the Menu checks no mbDragging there). The
- * repeat does not wait for a scroll running: doScroll does nothing then (and
- * 15 frames end before the next 20 come). */
+ * focused arrow (still pointed: the caller's KU_PT_ON) scrolls again when its
+ * pointed time (from the point-in, or from A going down on it) has come to the
+ * next repeat: KU_ARROW_REPEAT_FIRST frames (the Menu's > 59), then every
+ * KU_ARROW_REPEAT_EVERY (its multiples of 20). Unlike a key's, A need not have
+ * gone down on it (the Menu checks no mbDragging there). The repeat does not
+ * wait for a scroll running: doScroll does nothing then (and 15 frames end
+ * before the next 20 come). */
 static int arrow_repeats_now(kbdui *ui, const ku_button *b) {
-	if (ui->pt != KU_PT_ON || b->press != KU_PRESS_BOX_SCROLL)
-		return 0;
-	if (ui->ctl.arrow_since != ui->pt_since) {
-		ui->ctl.arrow_since = ui->pt_since;   // pointed again since: the wait starts over
-		ui->ctl.arrow_repeats = 0;
-	}
-	return repeat_due(ui, ui->pt_since, &ui->ctl.arrow_repeats, KU_ARROW_REPEAT_FIRST, KU_ARROW_REPEAT_EVERY);
+	return b->press == KU_PRESS_BOX_SCROLL &&
+		   repeat_due(ui, &ui->ctl.arrow, ui->pt_since, KU_ARROW_REPEAT_FIRST, KU_ARROW_REPEAT_EVERY);
 }
 
 static void kbd_event(frame *f, int ev) {
@@ -254,8 +241,7 @@ static ku_ask press_focus(frame *f, int back) {
 	if (!back) {
 		ui->ctl.drag_part = b->part;
 		snprintf(ui->ctl.drag_name, sizeof(ui->ctl.drag_name), "%s", b->name);
-		ui->ctl.drag_since = ui->pt_since;
-		ui->ctl.drag_repeats = 0;
+		ui->ctl.drag = (ku_repeat) { ui->pt_since, 0 };
 	}
 	return press(f, back);
 }
@@ -461,12 +447,11 @@ int ku_controls_run(kbdui *ui, const kbdui_input *in, int *ev) {
 	}
 	ui->ctl.armed = (ui->ctl.armed & held) | down;
 	for (i = 0; i < KU_BUTTON_BITS; ++i)
-		if (down & (1u << i)) {
-			ui->ctl.down_at[i] = ui->now;
-			ui->ctl.repeats[i] = 0;
-		}
+		if (down & (1u << i))
+			ui->ctl.button[i] = (ku_repeat) { ui->now, 0 };
 	for (c = table; c->button && !f.stop; ++c) {
 		int is_down = (down & c->button) != 0, is_held = (ui->ctl.armed & c->button) != 0;
+		ku_repeat *r = &ui->ctl.button[bit_of(c->button)];
 
 		switch (c->when) {
 		case KU_ON_DOWN:
@@ -474,7 +459,8 @@ int ku_controls_run(kbdui *ui, const kbdui_input *in, int *ev) {
 				run(&f, (ku_cmd) c->cmd, 1, 1);
 			break;
 		case KU_ON_REPEAT:
-			if (is_down || (is_held && repeats_now(ui, bit_of(c->button))))
+			// The D-pad and Minus: KU_REPEAT_FIRST frames after the button went down, then every KU_REPEAT_NEXT.
+			if (is_down || (is_held && repeat_due(ui, r, r->since, KU_REPEAT_FIRST, KU_REPEAT_NEXT)))
 				run(&f, (ku_cmd) c->cmd, 1, is_down);
 			break;
 		default:

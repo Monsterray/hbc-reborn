@@ -266,7 +266,8 @@ static void scroll_to(kbdui *ui, lg_layout *l, int idx) {
 		to -= m + ui->strip.w[c];
 	for (c = ui->strip.base - 1; c >= idx; --c)
 		to += m + ui->strip.w[c];
-	ui->strip.scroll = (ku_strip_scroll) { 1, ui->now, ui->strip.offset, to, idx - ui->strip.base };
+	ui->strip.scroll = (ku_tween) { 1, ui->now, ui->strip.offset, to };
+	ui->strip.scroll_diff = idx - ui->strip.base;
 }
 
 /* A press scrolls at rest only (the busy hook keeps presses out while a
@@ -309,20 +310,14 @@ static int busy(const kbdui *ui) {
  * smoothstep ku_ease, as the text box's scroll) and at its end moves the
  * base (UITextArea::onAnmEvent). */
 static int tick(kbdui *ui) {
-	ku_strip_scroll *s = &ui->strip.scroll;
-	float f;
-
 	if (stale(ui))
 		return 1;
-	if (!s->on)
+	if (!ui->strip.scroll.on)
 		return 0;
-	f = (ui->now - s->t0) * KU_FRAMES_PER_MS;
-	if (f >= KU_STRIP_SCROLL_FRAMES) {
-		s->on = 0;
-		ui->strip.base = ui->strip.base + s->diff < 0 ? 0 : ui->strip.base + s->diff;
+	ui->strip.offset = ku_tween_step(&ui->strip.scroll, ui->now);
+	if (!ui->strip.scroll.on) {
+		ui->strip.base = ui->strip.base + ui->strip.scroll_diff < 0 ? 0 : ui->strip.base + ui->strip.scroll_diff;
 		ui->strip.offset = 0;
-	} else {
-		ui->strip.offset = s->from + (s->to - s->from) * ku_ease(f / KU_STRIP_SCROLL_FRAMES);
 	}
 	return 1;
 }

@@ -162,6 +162,15 @@ float ku_ease(float u) {
 	return u * u * (3 - 2 * u);
 }
 
+float ku_tween_step(ku_tween *t, uint32_t now) {
+	float f = (float) (now - t->t0) * KU_FRAMES_PER_MS;
+
+	if (f < KU_TWEEN_FRAMES)
+		return t->from + ku_ease(f / KU_TWEEN_FRAMES) * (t->to - t->from);
+	t->on = 0;
+	return t->to;
+}
+
 /* ---- The kinds ---- */
 
 #define ASC "fs_VK_ascii_keytop_a_"

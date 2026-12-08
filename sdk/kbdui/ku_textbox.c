@@ -180,9 +180,6 @@ int ku_box_draw(kbdui *ui, int part, ku_op *ops, int max) {
 
 /* ---- The window on the rows: the Menu's inputform::Base ---- */
 
-/* The scroll's length: autoScroll and doScroll animate over 15 frames (lbl_81694D88). */
-#define SCROLL_FRAMES 15.0f
-
 int ku_box_part(const kbdui *ui) {
 	static const int parts[] = { KBDUI_PART_TEXTBOX, KBDUI_PART_LETTER, KBDUI_PART_PHOTO_LETTER };
 	int i;
@@ -229,10 +226,7 @@ void ku_box_reset(kbdui *ui) {
 
 /* The scroll animated from where it is to `to` (util::Animation, 15 frames). */
 static void scroll_to(kbdui *ui, float to) {
-	ui->box.anim.on = 1;
-	ui->box.anim.t0 = ui->now;
-	ui->box.anim.from = ui->box.scroll;
-	ui->box.anim.to = to;
+	ui->box.anim = (ku_tween) { 1, ui->now, ui->box.scroll, to };
 }
 
 /* ---- The scroll arrows: P_txtScrll_UP and _DOWN in N_txt_scrl ---- */
@@ -288,15 +282,7 @@ int ku_box_calc(kbdui *ui) {
 		box_seen(ui);
 	}
 	if (ui->box.anim.on) {
-		// util::Animation::getValue 0x8141F30C: hermiteInterporation with both slopes 0, a smoothstep.
-		float f = (float) (ui->now - ui->box.anim.t0) * KU_FRAMES_PER_MS, u = f / SCROLL_FRAMES;
-
-		if (f >= SCROLL_FRAMES) {
-			ui->box.scroll = ui->box.anim.to;
-			ui->box.anim.on = 0;
-		} else {
-			ui->box.scroll = ui->box.anim.from + ku_ease(u) * (ui->box.anim.to - ui->box.anim.from);
-		}
+		ui->box.scroll = ku_tween_step(&ui->box.anim, ui->now);
 	} else if (ui->box.follow) {
 		// autoScroll 0x81420CA8, only while no scroll runs: the caret row's middle kept inside the box, by the
 		// fewest whole rows. A flag set while a scroll runs waits for it to end.

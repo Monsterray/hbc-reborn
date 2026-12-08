@@ -206,7 +206,7 @@ void ku_feedback_after(kbdui *ui, const ku_snap *was, ku_ask ask) {
 	if (now.predict != was->predict)
 		ku_feedback_push(ui, KBDUI_FB_PREDICT, now.predict != 0);
 	if (now.scrolling && !was->scrolling)
-		ku_feedback_push(ui, KBDUI_FB_SCROLL, ui->strip.scroll.diff < 0 ? -1 : 1);
+		ku_feedback_push(ui, KBDUI_FB_SCROLL, ui->strip.scroll_diff < 0 ? -1 : 1);
 	if (now.dict_phase != was->dict_phase) {
 		if (was->dict_phase == KU_DICT_CLOSED)
 			ku_feedback_push(ui, KBDUI_FB_WINDOW_OPEN, KBDUI_PART_DICT);
