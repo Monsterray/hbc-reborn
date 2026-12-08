@@ -39,9 +39,9 @@
  *     table that points to it, and reads it back. It refuses a file someone
  *     else changed since it was loaded (MII_E_CHANGED).
  *   - A Remote keeps two copies of its Miis. mii_remote_write writes first
- *     the copy that is not whole, then the other, each read back, so a
+ *     the copy a reader does not take, then the other, each read back, so a
  *     whole set survives an interruption. A Remote whose copies are both broken
- *     reads as MII_E_FORMAT, never as an empty set to write over.
+ *     reads as MII_E_FORMAT, never as an empty set, and is never written over.
  *
  * docs/mii/README.md has the formats, their sources and the proof on a Wii. This
  * file and mii.c are in the public domain: copy them into your project.
@@ -378,8 +378,9 @@ int mii_remote_read(int chan, mii_remote *r);
  * as a backup; mii_remote_parse reads them. */
 int mii_remote_read_raw(int chan, uint8_t mem[2 * MII_REMOTE_BLOCK]);
 /* Write r to both copies, each read back. It reads the Remote first and
- * writes first the copy that is not whole, so the other survives an
- * interruption. */
+ * writes first the copy a reader does not take, so the other survives an
+ * interruption. MII_E_FORMAT, nothing written, if the Remote holds a damaged
+ * set (mii_remote_parse). */
 int mii_remote_write(int chan, const mii_remote *r);
 #endif
 

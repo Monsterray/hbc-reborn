@@ -224,7 +224,7 @@ Remote holds two copies, from `MII_REMOTE_ADDR` (`0x0FCA`), each
 | --- | --- |
 | `int mii_remote_read(int chan, mii_remote *r)` | Reads channel 0 to 3 (about 1 s). Call `WPAD_Init()` first and have the Remote connected (`WPAD_Probe(chan, NULL) == WPAD_ERR_NONE`; a few seconds after `WPAD_Init`, or a button press). |
 | `int mii_remote_read_raw(int chan, uint8_t mem[2 * MII_REMOTE_BLOCK])` | Both copies as the Remote holds them, to keep as a backup; `mii_remote_parse` reads them. |
-| `int mii_remote_write(int chan, const mii_remote *r)` | Writes `r` to both copies, each read back (about 8 s). It reads the Remote first and writes first the copy that is not whole, so the other survives an interruption. |
+| `int mii_remote_write(int chan, const mii_remote *r)` | Writes `r` to both copies, each read back (about 8 s). It reads the Remote first and writes first the copy a reader does not take, so the other survives an interruption. `MII_E_FORMAT`, nothing written, if the Remote holds a damaged set. |
 | `int mii_remote_parse(const uint8_t *mem, size_t size, mii_remote *r)` | Parses both copies (2 x `MII_REMOTE_BLOCK` bytes). Like RFL it drops slots marked deleted and Miis the Wii would refuse, so writing the set back removes those. `MII_E_FORMAT` if a copy is there but neither copy's CRC is right: do not write over that Remote. |
 | `void mii_remote_build(const mii_remote *r, uint8_t block[MII_REMOTE_BLOCK])` | One copy, for writing. |
 | `int mii_remote_get(r, slot, m)` | A copy of the slot's Mii; `MII_E_EMPTY` for none. |
@@ -764,11 +764,12 @@ the SD card.
   - **Store a Mii the Wii would refuse.** Every put checks the Mii first.
   - **Save over someone else's write** (`MII_E_CHANGED`).
   - **Treat a damaged Remote as an empty one.** A Remote whose two copies are
-    both broken reads as `MII_E_FORMAT`.
+    both broken reads as `MII_E_FORMAT`, and `mii_remote_write` refuses it the
+    same way.
   - **Pick a Remote slot for you.** `mii_remote_put` writes the slot you name,
     so use `mii_remote_free_slot`.
-- **Interrupted writes.** `mii_remote_write` writes first the copy that is
-  not whole, then the other, each read back, so a whole set survives an
+- **Interrupted writes.** `mii_remote_write` writes first the copy a reader
+  does not take, then the other, each read back, so a whole set survives an
   interruption.
 - **Save from your own program,** not while the Mii Channel or a game using
   RFL runs. They keep their own copy and would write it back over yours.

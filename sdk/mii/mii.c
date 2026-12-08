@@ -887,6 +887,26 @@ int mii_hidden_remove(mii_db *db, int index) {
 #define RC_SLOTS 0x008
 #define RC_DELETED 0x2EC
 #define RC_CRC 0x2EE
+#define RNCD 0x524e4344
+
+static int whole(const uint8_t *block) {
+	return get32(block) == RNCD && !mii_crc16(block, MII_REMOTE_BLOCK);
+}
+
+/* The copy mii_remote_write writes first: the one a reader does not take, so
+ * the other still holds a whole set, old or new, whatever happens part way.
+ * Neither copy whole: a new Remote has neither at all (an empty set), but a
+ * magic with a bad CRC is a set damaged or misread, never one to write over
+ * (RFL fails its load too): MII_E_FORMAT. */
+static int write_first(const uint8_t *mem) {
+	if (whole(mem))
+		return 1;
+	if (whole(mem + MII_REMOTE_BLOCK))
+		return 0;
+	if (get32(mem) == RNCD || get32(mem + MII_REMOTE_BLOCK) == RNCD)
+		return MII_E_FORMAT;
+	return 0;
+}
 
 int mii_remote_parse(const uint8_t *mem, size_t size, mii_remote *r) {
 	int c, i;
@@ -895,11 +915,13 @@ int mii_remote_parse(const uint8_t *mem, size_t size, mii_remote *r) {
 		return MII_E_ARG;
 	memset(r, 0, sizeof(*r));
 	r->copy = -1;
+	if ((c = write_first(mem)) < 0)
+		return c;
 	for (c = 0; c < 2; ++c) {
 		const uint8_t *b = mem + c * MII_REMOTE_BLOCK;
 		uint16_t deleted;
 
-		if (get32(b) != 0x524e4344 || mii_crc16(b, MII_REMOTE_BLOCK))
+		if (!whole(b))
 			continue;
 		r->copy = (int8_t) c;
 		r->secret = get16(b + RC_SECRET) & 0x3ff;
@@ -918,12 +940,7 @@ int mii_remote_parse(const uint8_t *mem, size_t size, mii_remote *r) {
 		}
 		return MII_OK;
 	}
-	/* Neither copy whole. A new Remote has neither at all: an empty set. A
-	 * magic with a bad CRC is a set damaged or misread: never one to write
-	 * over (RFL fails its load too). */
-	if (get32(mem) == 0x524e4344 || get32(mem + MII_REMOTE_BLOCK) == 0x524e4344)
-		return MII_E_FORMAT;
-	return MII_OK;
+	return MII_OK;               /* a new Remote */
 }
 
 int mii_remote_free_slot(const mii_remote *r) {
@@ -941,7 +958,7 @@ void mii_remote_build(const mii_remote *r, uint8_t block[MII_REMOTE_BLOCK]) {
 	int i;
 
 	memset(block, 0, MII_REMOTE_BLOCK);
-	put32(block, 0x524e4344);
+	put32(block, RNCD);
 	put16(block + RC_SECRET, r->secret & 0x3ff);
 	for (i = 0; i < MII_REMOTE_SLOTS; ++i)
 		memcpy(block + RC_SLOTS + i * MII_SIZE, r->raw[i], MII_SIZE);
@@ -1429,14 +1446,9 @@ int mii_remote_read(int chan, mii_remote *r) {
 	return mii_remote_parse(mem, sizeof(mem), r);
 }
 
-static int whole(const u8 *block) {
-	return get32(block) == 0x524e4344 && !mii_crc16(block, MII_REMOTE_BLOCK);
-}
-
-/* Each copy written, then read back, before the other is touched. The copy
- * written first is the one that is not whole now (read again here, not taken
- * from r): whatever happens part way, the other copy still holds a whole set,
- * old or new, and a reader takes it. */
+/* Each copy written, then read back, before the other is touched, in
+ * write_first's order from the Remote as it is now (read again here, not
+ * taken from r). */
 int mii_remote_write(int chan, const mii_remote *r) {
 	struct wiimote_t *wm;
 	int k, first, res;
@@ -1447,7 +1459,8 @@ int mii_remote_write(int chan, const mii_remote *r) {
 		return res;
 	if ((res = rm_read(wm, MII_REMOTE_ADDR, rm_mem, sizeof(rm_mem))) < 0)
 		return res;
-	first = whole(rm_mem) && !whole(rm_mem + MII_REMOTE_BLOCK) ? 1 : 0;
+	if ((first = write_first(rm_mem)) < 0)
+		return first;
 	mii_remote_build(r, rm_block);
 	for (k = 0; k < 2; ++k) {
 		u32 addr = MII_REMOTE_ADDR + (u32) (first ^ k) * MII_REMOTE_BLOCK;

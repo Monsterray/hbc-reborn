@@ -14,12 +14,13 @@
 //     hput MII | hrm I | hget I | hlist | hfind ID
 //   mii_host remote IN OUT OP... a Remote's two copies: get S | put S MII |
 //     rm S | secret HEX | free; OUT gets both copies of the built block
+//   mii_host first IN            the copy mii_remote_write writes first, or its refusal
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#include "mii.h"
+#include "../../../sdk/mii/mii.c"   /* its static Remote parts too */
 
 static size_t unhex(const char *s, uint8_t *out, size_t max) {
 	size_t n = 0;
@@ -327,6 +328,15 @@ int main(int argc, char **argv) {
 		return cmd_db(argc - 2, argv + 2);
 	if (!strcmp(cmd, "remote") && argc >= 4)
 		return cmd_remote(argc - 2, argv + 2);
+	if (!strcmp(cmd, "first") && argc == 3) {
+		size_t size = 0;
+		uint8_t *mem = read_file(argv[2], &size);
+
+		if (!mem || size != 2 * MII_REMOTE_BLOCK)
+			return 2;
+		printf("first %d\n", write_first(mem));
+		return 0;
+	}
 	fprintf(stderr, "usage: see the top of tests/host/mii_host/main.c\n");
 	return 2;
 }

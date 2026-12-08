@@ -145,7 +145,7 @@ class MiiLibrary(unittest.TestCase):
         subprocess.run([CC, "-std=c99", "-O2", "-Wall", "-Wextra", "-Werror",
                         "-D_CRT_SECURE_NO_WARNINGS", "-DMII_NO_OGC",
                         "-I", str(root / "sdk/mii"), str(root / "tests/host/mii_host/main.c"),
-                        str(root / "sdk/mii/mii.c"), "-o", str(cls.exe)], check=True)
+                        "-o", str(cls.exe)], check=True)
 
     @classmethod
     def tearDownClass(cls):
@@ -468,6 +468,19 @@ class MiiLibrary(unittest.TestCase):
         self.assertEqual(lines[0].split()[1], str(E_FORMAT))
         lines, _ = self.remote(bytes(2 * BLOCK))
         self.assertEqual(lines[0], "parse 0 copy -1 secret 000", "a new Remote: an empty set")
+
+    def test_a_damaged_remote_is_never_written_over(self):
+        # 2026-12-08 audit B1: mii_remote_write wrote over a Remote whose
+        # copies were both damaged; only mii_remote_parse refused it. The
+        # copy written first is the one a reader (RFL: the first whole copy)
+        # does not take.
+        a = mii_with(1)
+        good, bad = self.built({0: a}), self.built({0: a}, good_crc=False)
+        src = self.dir / "first"
+        for mem, want in ((bad + bad, E_FORMAT), (bad + bytes(BLOCK), E_FORMAT), (bytes(BLOCK) + bad, E_FORMAT),
+                          (bytes(2 * BLOCK), 0), (good + bad, 1), (bad + good, 0), (good + good, 1)):
+            src.write_bytes(mem)
+            self.assertEqual(self.host("first", src), [f"first {want}"])
 
     def broken_links(self, change):
         """A database with three hidden Miis (0 <- 1 <- 2), then change(f)
