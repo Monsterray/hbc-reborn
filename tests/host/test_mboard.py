@@ -474,6 +474,16 @@ class MboardTest(unittest.TestCase):
         self.assertEqual(self.post(c, m, title, body + "and more"), 0)
         self.check_box(c.read_bytes(), m.read_bytes(), [(1, title[:34], body)])
 
+    def test_box_folder_grows_past_8_clusters(self):
+        """/mb holds two entries a message (its long name and 8.3 name) beside
+        "." and "..": 70 posts need 142 entries, 9 clusters. Before 1.0.0 a
+        folder stopped at 8 clusters (128 entries) and the 64th post was
+        E_FULL in a box that holds 255."""
+        c, m = self.box()
+        posts = [(i, "WiiStation", f"post {i}") for i in range(1, 71)]
+        self.assertEqual([self.post(c, m, body=b) for _, _, b in posts], [0] * 70)
+        self.check_box(c.read_bytes(), m.read_bytes(), posts)
+
     def test_a_failed_control_write_is_retried_in_place(self):
         """The message file is written first; if the control file never gets
         its entry, the next post takes the same id and reuses the file."""

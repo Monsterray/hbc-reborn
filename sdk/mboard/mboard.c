@@ -87,7 +87,8 @@ static uint32_t crc32(const uint8_t *p, uint32_t n) {
 #define CL 0x200u
 #define ROOT_LEN 0x1000u
 #define FAT_MAX 0x14000u
-#define DIR_MAX 128  /* entries a directory may have: 8 clusters */
+#define DIR_MAX 512  /* entries a folder may have, 32 clusters: a full receive box's /mb
+                        is 255 messages of 2 entries, and "." and ".." */
 
 typedef struct {
 	const mboard_io *io;
@@ -231,32 +232,28 @@ static uint16_t alloc(vff *v, uint16_t after, int zero) {
 	return c;
 }
 
-/* The byte offsets of a directory's entries (the root is a fixed area). */
-static int slots(vff *v, uint16_t start, uint32_t *offs) {
-	int n = 0, i, guard = 0;
+/* Entry i of a directory as a byte offset, or 0 past its end: the root is a
+ * fixed area, a folder its cluster chain up to DIR_MAX entries. */
+static uint32_t dir_at(vff *v, uint16_t dir, int i) {
+	int k;
 
-	if (!start) {
-		for (i = 0; i < (int) (ROOT_LEN / 32); ++i)
-			offs[n++] = v->root + 32 * i;
-		return n;
-	}
-	for (; is_cluster(v, start) && guard < DIR_MAX / 16; start = fat_get(v, start), ++guard)
-		for (i = 0; i < (int) (CL / 32); ++i)
-			offs[n++] = at(v, start) + 32 * i;
-	return n;
+	if (!dir)
+		return i < (int) (ROOT_LEN / 32) ? v->root + 32 * (uint32_t) i : 0;
+	if (i >= DIR_MAX)
+		return 0;
+	for (k = i / (CL / 32); k && is_cluster(v, dir); --k)
+		dir = fat_get(v, dir);
+	return is_cluster(v, dir) ? at(v, dir) + 32 * (uint32_t) (i % (CL / 32)) : 0;
 }
 
 static uint32_t find(vff *v, uint16_t dir, const char *name11) {
-	uint32_t offs[DIR_MAX];
 	uint8_t e[32];
-	int n = slots(v, dir, offs), i;
+	uint32_t off;
+	int i;
 
-	for (i = 0; i < n && !rd(v, offs[i], e, 32); ++i) {
-		if (!e[0])
-			break;
+	for (i = 0; (off = dir_at(v, dir, i)) && !rd(v, off, e, 32) && e[0]; ++i)
 		if (e[0] != 0xe5 && e[11] != 0x0f && !memcmp(e, name11, 11))
-			return offs[i];
-	}
+			return off;
 	return 0;
 }
 
@@ -268,32 +265,30 @@ static uint16_t entry_cluster(vff *v, uint32_t off) {
 	return le16(e + 26);
 }
 
-/* n consecutive free entries, growing the directory when it has none. */
+/* need (1 or 2) consecutive free entries, growing a folder by one cluster
+ * (16 entries) when it has none and is not at DIR_MAX. */
 static int free_slots(vff *v, uint16_t dir, int need, uint32_t *out) {
-	uint32_t offs[DIR_MAX];
 	uint8_t e[32];
-	int n, i, run, tries;
+	uint32_t off;
+	uint16_t last;
+	int i, run, grown;
 
-	for (tries = 0; tries < 4 && !v->err; ++tries) {
-		n = slots(v, dir, offs);
-		for (i = 0, run = 0; i < n && !rd(v, offs[i], e, 32); ++i) {
+	for (grown = 0; !v->err; grown = 1) {
+		for (i = 0, run = 0; (off = dir_at(v, dir, i)) && !rd(v, off, e, 32); ++i) {
 			if (e[0] == 0 || e[0] == 0xe5) {
-				out[run++] = offs[i];
+				out[run++] = off;
 				if (run == need)
 					return 0;
 			} else {
 				run = 0;
 			}
 		}
-		if (!dir || v->err)
+		if (!dir || grown || v->err || dir_at(v, dir, DIR_MAX - 1))
 			break;
-		{
-			uint16_t last = dir;
-			while (is_cluster(v, fat_get(v, last)))
-				last = fat_get(v, last);
-			if (!alloc(v, last, 1))
-				break;
-		}
+		for (last = dir; is_cluster(v, fat_get(v, last));)
+			last = fat_get(v, last);
+		if (!alloc(v, last, 1))
+			break;
 	}
 	if (!v->err)
 		v->err = MBOARD_E_FULL;
@@ -615,11 +610,11 @@ static int is_dir_entry(const uint8_t *e) {
 
 /* The last playtimelog message under the day's folder, or 0. */
 static uint32_t find_day(vff *v, const civil *c) {
-	uint32_t hours[DIR_MAX], mins[DIR_MAX], files[DIR_MAX], found = 0;
+	uint32_t off, found = 0;
 	uint8_t e[32], head[0x20];
 	char n11[11];
-	uint16_t dir = 0;
-	int nh, nm, nf, i, j, k;
+	uint16_t dir = 0, hour, cur;
+	int i, j, k;
 
 	num83(n11, c->y, 4);
 	if (!(dir = find(v, dir, n11) ? entry_cluster(v, find(v, dir, n11)) : 0))
@@ -630,15 +625,11 @@ static uint32_t find_day(vff *v, const civil *c) {
 	num83(n11, c->d, 2);
 	if (!(dir = find(v, dir, n11) ? entry_cluster(v, find(v, dir, n11)) : 0))
 		return 0;
-	nh = slots(v, dir, hours);
-	for (i = 0; i < nh && !rd(v, hours[i], e, 32) && e[0]; ++i) {
+	for (i = 0; (off = dir_at(v, dir, i)) && !rd(v, off, e, 32) && e[0]; ++i) {
 		if (!is_dir_entry(e))
 			continue;
-		nm = slots(v, le16(e + 26), mins);
-		for (j = 0; j < nm && !rd(v, mins[j], e, 32) && e[0]; ++j) {
-			uint16_t cur;
-			uint32_t off;
-
+		hour = le16(e + 26);
+		for (j = 0; (off = dir_at(v, hour, j)) && !rd(v, off, e, 32) && e[0]; ++j) {
 			if (!is_dir_entry(e))
 				continue;
 			cur = le16(e + 26);
@@ -646,15 +637,12 @@ static uint32_t find_day(vff *v, const civil *c) {
 			cur = off ? entry_cluster(v, off) : 0;
 			off = cur ? find(v, cur, "LOG        ") : 0;
 			cur = off ? entry_cluster(v, off) : 0;
-			if (!cur)
-				continue;
-			nf = slots(v, cur, files);
-			for (k = 0; k < nf && !rd(v, files[k], e, 32) && e[0]; ++k) {
+			for (k = 0; cur && (off = dir_at(v, cur, k)) && !rd(v, off, e, 32) && e[0]; ++k) {
 				if (e[0] == 0xe5 || e[11] & 0x18 || !is_cluster(v, le16(e + 26)))
 					continue;
 				if (!rd(v, at(v, le16(e + 26)), head, sizeof(head)) &&
 						!memcmp(head, "CDBFILE\x02", 8) && !memcmp(head + 0x14, "playtimelog", 12))
-					found = files[k];
+					found = off;
 			}
 		}
 	}
