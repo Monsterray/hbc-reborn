@@ -109,7 +109,7 @@ typedef struct {
 	float stretch;           /* the root pane's X scale for it: lg_stretch(aspect) */
 	int last[LG_DRAW_LAST];  /* lg_draw_last: pane indices, the oldest first */
 	int lasts;
-	void *gx;                /* lg_gx.c's texture cache */
+	void *tex;               /* lg_tex's cache */
 } lg_layout;
 
 /* ---- The tree (lg_tree.c) ----------------------------------------------- */
@@ -226,7 +226,13 @@ typedef struct {
 	float uv[8];
 } lg_wpiece;
 
-int lg_window_pieces(const lg_layout *l, const lg_pane *p, lg_wpiece *out, int max);
+int lg_window_pieces(lg_layout *l, const lg_pane *p, lg_wpiece *out, int max);
+
+/* Texture idx of the layout's list (arc/timg/NAME, its first image), looked
+ * up in the archive once and kept until lg_close: NULL when it is not there
+ * or does not read. The drawing and lg_window_pieces take theirs from here
+ * (an archive lookup walks every file: about 0.6 ms on a Wii). */
+const wf_tex *lg_tex(lg_layout *l, int idx);
 
 /* ---- Drawing order and clipping ------------------------------------------ */
 

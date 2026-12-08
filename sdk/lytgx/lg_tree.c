@@ -306,23 +306,45 @@ static uint32_t be32(const uint8_t *b) {
 	return (uint32_t) b[0] << 24 | (uint32_t) b[1] << 16 | (uint32_t) b[2] << 8 | b[3];
 }
 
-/* The size of material mat's first texture in texels. */
-static int material_tex_size(const lg_layout *l, int mat, float *w, float *h) {
-	wf_material m;
+typedef struct {
 	wf_tex t;
+	uint8_t state;           /* 0 not looked up, 1 read, 2 not */
+} tex_slot;
+
+const wf_tex *lg_tex(lg_layout *l, int idx) {
+	tex_slot *s;
+	const char *name;
+	char path[96];
 	const uint8_t *d;
 	uint32_t n;
-	char path[96];
+
+	if (idx < 0 || idx >= l->lyt.textures || !l->arc)
+		return NULL;
+	if (!l->tex && !(l->tex = calloc(l->lyt.textures, sizeof(tex_slot))))
+		return NULL;
+	s = &((tex_slot *) l->tex)[idx];
+	if (!s->state) {
+		s->state = 2;
+		++lg_count.tex_finds;
+		if ((name = wf_lyt_texture(&l->lyt, idx))) {
+			snprintf(path, sizeof(path), "arc/timg/%s", name);
+			if (wf_u8_find(l->arc, path, &d, &n) == WF_OK && wf_tpl_get(d, n, 0, &s->t) == WF_OK)
+				s->state = 1;
+		}
+	}
+	return s->state == 1 ? &s->t : NULL;
+}
+
+/* The size of material mat's first texture in texels. */
+static int material_tex_size(lg_layout *l, int mat, float *w, float *h) {
+	wf_material m;
+	const wf_tex *t;
 
 	++lg_count.materials;
-	++lg_count.tex_finds;
-	if (wf_lyt_material(&l->lyt, mat, &m) != WF_OK || !m.textures)
+	if (wf_lyt_material(&l->lyt, mat, &m) != WF_OK || !m.textures || !(t = lg_tex(l, m.tex[0])))
 		return -1;
-	snprintf(path, sizeof(path), "arc/timg/%s", wf_lyt_texture(&l->lyt, m.tex[0]));
-	if (wf_u8_find(l->arc, path, &d, &n) != WF_OK || wf_tpl_get(d, n, 0, &t) != WF_OK)
-		return -1;
-	*w = (float) t.w;
-	*h = (float) t.h;
+	*w = (float) t->w;
+	*h = (float) t->h;
 	return 0;
 }
 
@@ -345,7 +367,7 @@ static void piece(lg_wpiece *q, int mat, int content, float x0, float y0, float 
 	memcpy(q->uv, uv, sizeof(q->uv));
 }
 
-int lg_window_pieces(const lg_layout *l, const lg_pane *p, lg_wpiece *out, int max) {
+int lg_window_pieces(lg_layout *l, const lg_pane *p, lg_wpiece *out, int max) {
 	static const float full[8] = { 0, 0, 1, 0, 0, 1, 1, 1 };
 	/* A one-material frame is that texture at the top left, mirrored for the others. */
 	static const int around[4] = { FLIP_NONE, FLIP_H, FLIP_V, ROTATE_180 };
@@ -427,7 +449,7 @@ void lg_close(lg_layout *l) {
 	lg_reset(l);
 	for (i = 0; i < l->count; ++i)
 		free(l->pane[i].an);
-	free(l->gx);
+	free(l->tex);
 	free(l->pane);
 	memset(l, 0, sizeof(*l));
 }

@@ -23,44 +23,20 @@
 
 #define SHEETS 16
 
-/* ---- Textures of a layout, found once in the archive ---- */
+/* ---- Textures of a layout (lg_tex) ---- */
 
-typedef struct {
-	wf_tex t;
-	uint8_t state;           /* 0 not looked up, 1 usable, 2 not */
-} tex_slot;
+/* Texture idx as GX takes it: 32-byte aligned, and no palette format (those
+ * need GX_InitTlutObj; the layouts here use none). */
+static const wf_tex *get_tex(lg_layout *l, int idx) {
+	const wf_tex *t = lg_tex(l, idx);
 
-static tex_slot *get_tex(lg_layout *l, int idx) {
-	tex_slot *s;
-	const char *name;
-	char path[96];
-	const uint8_t *d;
-	uint32_t n;
-
-	if (idx < 0 || idx >= l->lyt.textures)
-		return NULL;
-	if (!l->gx && !(l->gx = calloc(l->lyt.textures, sizeof(tex_slot))))
-		return NULL;
-	s = &((tex_slot *) l->gx)[idx];
-	if (!s->state) {
-		s->state = 2;
-		if ((name = wf_lyt_texture(&l->lyt, idx))) {
-			snprintf(path, sizeof(path), "arc/timg/%s", name);
-			++lg_count.tex_finds;
-			/* Palette formats need GX_InitTlutObj; the layouts here use none. */
-			if (wf_u8_find(l->arc, path, &d, &n) == WF_OK && wf_tpl_get(d, n, 0, &s->t) == WF_OK &&
-					!((uintptr_t) s->t.data & 31) && s->t.fmt != WF_C4 && s->t.fmt != WF_C8 &&
-					s->t.fmt != WF_C14X2)
-				s->state = 1;
-		}
-	}
-	return s->state == 1 ? s : NULL;
+	return t && !((uintptr_t) t->data & 31) && t->fmt != WF_C4 && t->fmt != WF_C8 && t->fmt != WF_C14X2 ? t : NULL;
 }
 
-static void load_tex(const tex_slot *s, int wrap_s, int wrap_t) {
+static void load_tex(const wf_tex *t, int wrap_s, int wrap_t) {
 	GXTexObj o;
 
-	GX_InitTexObj(&o, (void *) s->t.data, s->t.w, s->t.h, s->t.fmt, wrap_s, wrap_t, GX_FALSE);
+	GX_InitTexObj(&o, (void *) t->data, t->w, t->h, t->fmt, wrap_s, wrap_t, GX_FALSE);
 	GX_InitTexObjFilterMode(&o, GX_LINEAR, GX_LINEAR);
 	GX_LoadTexObj(&o, GX_TEXMAP0);
 	++lg_count.tex_loads;
@@ -163,9 +139,9 @@ static void quad(const lg_pane *p, float x0, float y0, float x1, float y1, const
 }
 
 /* The material's two TEV stages. Returns its first texture, or NULL. */
-static const tex_slot *use_material(lg_layout *l, const lg_pane *p, int mat) {
+static const wf_tex *use_material(lg_layout *l, const lg_pane *p, int mat) {
 	wf_material m;
-	const tex_slot *t = NULL;
+	const wf_tex *t = NULL;
 	int16_t k0[4], k1[4];   /* the material's colours, lg_material_colours */
 
 	++lg_count.materials;

@@ -603,6 +603,12 @@ class LytgxTest(unittest.TestCase):
         """lg_window_pieces through lytgx_host: (content, [frame pieces]) as dicts; the frame in the order
         corner, strip(s) of each corner: LT, top, left, RT, right, LB, bottom, RB."""
         out = self.run_host("window", arc, layout, pane).splitlines()
+        # lg_tex: the frame's textures are looked up in the archive once (each a walk of the whole archive, about
+        # 0.6 ms on a Wii: four per window per frame were 9 ms of the keyboard's 10), not again when drawn again.
+        finds = out.pop().split()
+        self.assertEqual(finds[0], "tex_finds")
+        self.assertLessEqual(int(finds[1]), 4, finds)
+        self.assertEqual(finds[1], finds[2], "a second layout of the window looked its textures up again")
         count = int(out[0].split()[1])
         self.assertEqual(len(out) - 1, count, out)
         pieces = []

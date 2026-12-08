@@ -143,6 +143,10 @@ int main(int argc, char **argv) {
 				printf(" %.4f", pc[i].uv[k]);
 			printf("\n");
 		}
+		// the archive lookups the first layout of it made, and a second one (each frame draws it again)
+		k = (int) lg_count.tex_finds;
+		lg_window_pieces(&l, p, pc, LG_WINDOW_PIECES);
+		printf("tex_finds %d %d\n", k, (int) lg_count.tex_finds);
 	} else if (!strcmp(argv[1], "hit") && argc >= 7) {
 		lg_pane *p = lg_find(&l, argv[4]);
 
