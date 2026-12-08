@@ -335,6 +335,28 @@ class LytgxTest(unittest.TestCase):
         self.assertEqual(len(at), 2)
         self.assertEqual(at[0], at[1])
 
+    def test_caret_past_32_lines(self):
+        """lg_text_caret (lg_text_layout, which lg_draw walks too) on 41 lines: every line's caret one line feed below
+        the one before, the centred lines' pens right of the wider last line's, a position past the end at the end.
+        Before lytgx 0.10.0 a caret past line 32 was -1."""
+        font = self.dir / "font.brfnt"
+        font.write_bytes(test_wiifmt.font()[0])
+        text = self.dir / "lines.txt"
+        text.write_bytes(b"A\n" * 40 + b"AB")
+        out = self.run_host("caret", self.arc, "t", "T_text", font, text, *range(0, 82, 2), 81, 82, 999).splitlines()
+        rows = [tuple(map(float, line.split())) for line in out]
+        self.assertEqual(len(rows), 44)
+        step = rows[1][1] - rows[0][1]
+        self.assertGreater(step, 0)
+        for k, (x, y, h) in enumerate(rows[:41]):
+            self.assertAlmostEqual(y, rows[0][1] + k * step, places=2, msg=k)
+            self.assertEqual(h, rows[0][2])
+        self.assertEqual({x for x, y, h in rows[:40]}, {rows[0][0]}, "the 'A' lines start alike")
+        self.assertLess(rows[40][0], rows[0][0], "the wider 'AB' line starts left of them")
+        self.assertGreater(rows[41][0], rows[40][0], "after the A")
+        self.assertEqual(rows[43], rows[42], "past the end: the end")
+        self.assertEqual(self.run_host("caret", self.arc, "t", "P_pic", font, "-", 0).strip(), "-1", "no text")
+
     def test_null_name_and_text_are_refused(self):
         self.assertIn("null find 0 text -1", self.visit("null:N_area"))
 

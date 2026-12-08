@@ -803,17 +803,121 @@ int lg_utf8_put(uint32_t c, char *out) {
 	return 4;
 }
 
-float lg_text_advance(const wf_font *f, const lg_pane *p, uint32_t code) {
-	float ts = p->tscale > 0 ? p->tscale : 1.0f;
+/* The pen's move over one code at the font's scale sx: a glyph the font
+ * cannot give moves it by the spacing alone. */
+static float advance(const wf_font *f, const lg_pane *p, float sx, uint32_t code) {
 	wf_glyph_width w;
-	int g;
+	int g = wf_font_glyph(f, code, NULL);
 
+	if (g < 0 || wf_font_width(f, g, &w) < 0)
+		w.advance = 0;
+	return w.advance * sx + p->p.char_space;
+}
+
+static float scale_of(const wf_font *f, const lg_pane *p, int down) {
+	float ts = p->tscale > 0 ? p->tscale : 1.0f;
+
+	return down ? ts * p->p.font_size[1] / f->height : ts * p->p.font_size[0] / f->width;
+}
+
+float lg_text_advance(const wf_font *f, const lg_pane *p, uint32_t code) {
 	if (!f || !f->width || p->p.kind != WF_TXT)
 		return 0;
-	g = wf_font_glyph(f, code, NULL);
-	if (g < 0 || wf_font_width(f, g, &w) < 0)
-		w.advance = 0;   // as lg_gx.c's pen: a glyph the font cannot give moves it by the spacing alone
-	return w.advance * (ts * p->p.font_size[0] / f->width) + p->p.char_space;
+	return advance(f, p, scale_of(f, p, 0), code);
+}
+
+int lg_text_layout(const wf_font *f, const lg_pane *p, lg_text_lines *t) {
+	float w = p->size[0], h = p->size[1], x0, y0, x1, y1, bx, bw = 0, lw = 0;
+	int i, s, room;
+
+	if (!f || !f->width || !f->height || p->p.kind != WF_TXT)
+		return -1;
+	t->sx = scale_of(f, p, 0);
+	t->sy = scale_of(f, p, 1);
+	if (t->sx <= 0 || t->sy <= 0)
+		return -1;
+	room = (p->text ? (int) strlen(p->text) : p->p.text_len / 2) + 1;   // codes, at most, and the end
+	if (room > t->room) {
+		uint32_t *c = realloc(t->code, room * sizeof(*c));
+		float *x = c ? realloc(t->x, room * sizeof(*x)) : NULL;
+
+		if (c)
+			t->code = c;
+		if (!x)
+			return -1;
+		t->x = x;
+		t->room = room;
+	}
+	t->n = lg_text_codes(p, t->code, room - 1);
+	t->lf = f->line_feed * t->sy + p->p.line_space;
+	/* each code's advance, and the widest line */
+	t->lines = 1;
+	for (i = 0; i <= t->n; ++i)
+		if (i < t->n && t->code[i] != '\n')
+			lw += t->x[i] = advance(f, p, t->sx, t->code[i]);
+		else {
+			bw = lw > bw ? lw : bw;
+			lw = 0;
+			t->lines += i < t->n;
+		}
+	/* the block in the pane's rectangle, then each line's pen from its start */
+	x0 = -w * (p->p.origin % 3) / 2;
+	y0 = -h * (p->p.origin / 3) / 2;
+	x1 = x0 + w;
+	y1 = y0 + h;
+	bx = x0 + (x1 - x0 - bw) * (p->p.text_origin % 3) / 2 + p->text_off[0];
+	t->top = y0 + (y1 - y0 - ((t->lines - 1) * t->lf + f->height * t->sy)) * (p->p.text_origin / 3) / 2 +
+	         p->text_off[1];   // the block ends with the last line's glyph cells
+	for (s = 0; s <= t->n; s = i + 1) {
+		float pen;
+
+		lw = 0;
+		for (i = s; i < t->n && t->code[i] != '\n'; ++i)
+			lw += t->x[i];
+		pen = bx + (bw - lw) * p->p.text_align / 2;
+		for (i = s; i < t->n && t->code[i] != '\n'; ++i) {
+			float a = t->x[i];
+
+			t->x[i] = pen;
+			pen += a;
+		}
+		t->x[i] = pen;   // the line's end: its '\n', or the text's
+	}
+	return 0;
+}
+
+void lg_text_lines_free(lg_text_lines *t) {
+	free(t->code);
+	free(t->x);
+	memset(t, 0, sizeof(*t));
+}
+
+int lg_text_caret(lg_layout *l, const wf_font *f, const char *name, int pos, lg_rect *out) {
+	lg_text_lines t = { 0 };
+	lg_pane *p = lg_find(l, name);
+	int i, line = 0;
+	float cy[2];
+
+	if (!p)
+		return -1;
+	if (l->dirty)
+		lg_relayout(l);
+	if (lg_text_layout(f, p, &t) < 0) {
+		lg_text_lines_free(&t);
+		return -1;
+	}
+	pos = pos < 0 ? 0 : pos > t.n ? t.n : pos;
+	for (i = 0; i < pos; ++i)
+		line += t.code[i] == '\n';
+	/* the glyph cells' top to bottom, in the pane's frame, then through its matrix */
+	cy[0] = t.top + line * t.lf + (f->ascent - f->baseline) * t.sy;
+	cy[1] = cy[0] + f->cell_h * t.sy;
+	out->x = p->m[0] * t.x[pos] + p->m[1] * cy[0] + p->m[2];
+	out->y = p->m[3] * t.x[pos] + p->m[4] * cy[0] + p->m[5];
+	out->w = 0;
+	out->h = p->m[4] * (cy[1] - cy[0]);
+	lg_text_lines_free(&t);
+	return 0;
 }
 
 int lg_text_codes(const lg_pane *p, uint32_t *out, int max) {

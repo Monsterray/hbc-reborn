@@ -307,43 +307,12 @@ static const uint8_t *font_sheet(lg_font *f, int idx) {
 	return f->s[pick].data;
 }
 
-static float advance(lg_font *f, uint32_t code, float sx, float cs, wf_glyph_width *w, int *glyph) {
-	*glyph = wf_font_glyph(&f->f, code, NULL);
-	if (*glyph < 0 || wf_font_width(&f->f, *glyph, w) < 0) {
-		w->left = 0;
-		w->glyph_w = 0;
-		w->advance = 0;
-	}
-	return w->advance * sx + cs;
-}
-
-float lg_font_width(lg_font *f, const char *utf8, float sx, float char_space) {
-	float w = 0;
-
-	while (*utf8) {
-		uint32_t c;
-		wf_glyph_width gw;
-		int g;
-
-		utf8 += lg_utf8_get(utf8, &c);
-		w += advance(f, c, sx, char_space, &gw, &g);
-	}
-	return w;
-}
-
 /* ---- Text ---- */
 
-#define MAX_TEXT 512
-
 static void draw_text(lg_layout *l, lg_pane *p, lg_font *f) {
-	uint32_t codes[MAX_TEXT];
-	int n = lg_text_codes(p, codes, MAX_TEXT), i, lines = 1;
-	float ts = p->tscale > 0 ? p->tscale : 1.0f;
-	float sx = ts * p->p.font_size[0] / f->f.width, sy = ts * p->p.font_size[1] / f->f.height;
-	float lf = f->f.line_feed * sy + p->p.line_space, bw = 0, bh, bx, by, x0, y0, x1, y1, w, h;
-	float lw[32];
+	static lg_text_lines t;   // its buffers kept for the next text
 	uint32_t top, bottom, col[4];
-	int cur = -1;
+	int i, line = 0, cur = -1;
 
 	(void) l;
 	/* A tint replaces the colour of a text: the Wii sets some in code (the file's has no alpha). */
@@ -353,142 +322,48 @@ static void draw_text(lg_layout *l, lg_pane *p, lg_font *f) {
 		lg_text_colours(p, &top, &bottom);
 	col[0] = col[1] = shade(p, top, 0);
 	col[2] = col[3] = shade(p, bottom, 0);
-	if (n <= 0 || sx <= 0 || sy <= 0)
+	if (lg_text_layout(&f->f, p, &t) < 0 || !t.n)
 		return;
-	/* the width of each line (the first 32) */
-	memset(lw, 0, sizeof(lw));
-	for (i = 0; i < n; ++i) {
-		wf_glyph_width gw;
-		int g;
-
-		if (codes[i] == '\n') {
-			if (lines < 32)
-				++lines;
-			continue;
-		}
-		lw[lines - 1] += advance(f, codes[i], sx, p->p.char_space, &gw, &g);
-	}
-	for (i = 0; i < lines; ++i)
-		if (lw[i] > bw)
-			bw = lw[i];
-	bh = (lines - 1) * lf + f->f.height * sy;   /* the block ends with the last line's glyph cells */
-	rect_of(p, &x0, &y0, &x1, &y1);
-	w = x1 - x0;
-	h = y1 - y0;
-	bx = x0 + (w - bw) * (p->p.text_origin % 3) / 2 + p->text_off[0];   /* lg_text_offset */
-	by = y0 + (h - bh) * (p->p.text_origin / 3) / 2 + p->text_off[1];
-
 	GX_SetNumTevStages(1);
 	GX_SetTevOrder(GX_TEVSTAGE0, GX_TEXCOORD0, GX_TEXMAP0, GX_COLOR0A0);
 	GX_SetTevColorIn(GX_TEVSTAGE0, GX_CC_ZERO, GX_CC_ZERO, GX_CC_ZERO, GX_CC_RASC);
 	GX_SetTevAlphaIn(GX_TEVSTAGE0, GX_CA_ZERO, GX_CA_TEXA, GX_CA_RASA, GX_CA_ZERO);
 	tev_out(GX_TEVSTAGE0);
-	{
-		int line = 0;
-		float pen = bx + (bw - lw[0]) * p->p.text_align / 2;
-
-		for (i = 0; i < n; ++i) {
-			wf_glyph_width gw;
-			int g, sheet, cx, cy;
-			float adv;
-
-			if (codes[i] == '\n') {
-				++line;
-				pen = bx + ((line < 32 ? bw - lw[line] : 0)) * p->p.text_align / 2;
-				continue;
-			}
-			adv = advance(f, codes[i], sx, p->p.char_space, &gw, &g);
-			if (gw.glyph_w && line < 32 && wf_font_cell(&f->f, g, &sheet, &cx, &cy) >= 0) {
-				if (sheet != cur) {
-					const uint8_t *data = font_sheet(f, sheet);
-					GXTexObj o;
-
-					if (!data) {
-						pen += adv;
-						continue;
-					}
-					GX_InitTexObj(&o, (void *) data, f->f.sheet_w, f->f.sheet_h, f->f.sheet_fmt, GX_CLAMP,
-					              GX_CLAMP, GX_FALSE);
-					GX_InitTexObjFilterMode(&o, GX_LINEAR, GX_LINEAR);
-					GX_LoadTexObj(&o, GX_TEXMAP0);
-					++lg_count.tex_loads;
-					cur = sheet;
-				}
-				{
-					float uv[8], gx0 = pen + gw.left * sx, gy0 = by + line * lf + (f->f.ascent - f->f.baseline) * sy;
-					float s0 = (float) cx / f->f.sheet_w, s1 = (float) (cx + gw.glyph_w) / f->f.sheet_w;
-					float t0 = (float) cy / f->f.sheet_h, t1 = (float) (cy + f->f.cell_h) / f->f.sheet_h;
-
-					uv[0] = s0; uv[1] = t0; uv[2] = s1; uv[3] = t0;
-					uv[4] = s0; uv[5] = t1; uv[6] = s1; uv[7] = t1;
-					++lg_count.glyphs;
-					quad(p, gx0, gy0, gx0 + gw.glyph_w * sx, gy0 + f->f.cell_h * sy, col, uv);
-				}
-			}
-			pen += adv;
-		}
-	}
-}
-
-int lg_text_caret(lg_layout *l, lg_font *f, const char *name, int pos, lg_rect *out) {
-	uint32_t codes[MAX_TEXT];
-	lg_pane *p = lg_find(l, name);
-	int n, i, lines = 1, line = 0;
-	float ts, sx, sy, lf, bw = 0, bh, x0, y0, x1, y1, bx, by, lw[32], pen;
-	float cy[2];
-
-	if (!p || !f)
-		return -1;
-	if (l->dirty)
-		lg_relayout(l);
-	n = lg_text_codes(p, codes, MAX_TEXT);
-	ts = p->tscale > 0 ? p->tscale : 1.0f;
-	sx = ts * p->p.font_size[0] / f->f.width;
-	sy = ts * p->p.font_size[1] / f->f.height;
-	lf = f->f.line_feed * sy + p->p.line_space;
-	if (sx <= 0 || sy <= 0)
-		return -1;
-	memset(lw, 0, sizeof(lw));
-	for (i = 0; i < n; ++i) {
+	for (i = 0; i < t.n; ++i) {
 		wf_glyph_width gw;
-		int g;
+		int g, sheet, cx, cy;
 
-		if (codes[i] == '\n') {
-			if (lines < 32)
-				++lines;
-			continue;
-		}
-		lw[lines - 1] += advance(f, codes[i], sx, p->p.char_space, &gw, &g);
-	}
-	for (i = 0; i < lines; ++i)
-		if (lw[i] > bw)
-			bw = lw[i];
-	bh = (lines - 1) * lf + f->f.height * sy;
-	rect_of(p, &x0, &y0, &x1, &y1);
-	bx = x0 + (x1 - x0 - bw) * (p->p.text_origin % 3) / 2 + p->text_off[0];   /* lg_text_offset */
-	by = y0 + (y1 - y0 - bh) * (p->p.text_origin / 3) / 2 + p->text_off[1];
-	pen = bx + (bw - lw[0]) * p->p.text_align / 2;
-	for (i = 0; i < n && i < pos; ++i) {
-		wf_glyph_width gw;
-		int g;
-
-		if (codes[i] == '\n') {
+		if (t.code[i] == '\n') {
 			++line;
-			pen = bx + (line < 32 ? bw - lw[line] : 0) * p->p.text_align / 2;
 			continue;
 		}
-		pen += advance(f, codes[i], sx, p->p.char_space, &gw, &g);
+		if ((g = wf_font_glyph(&f->f, t.code[i], NULL)) < 0 || wf_font_width(&f->f, g, &gw) < 0 || !gw.glyph_w ||
+		    wf_font_cell(&f->f, g, &sheet, &cx, &cy) < 0)
+			continue;
+		if (sheet != cur) {
+			const uint8_t *data = font_sheet(f, sheet);
+			GXTexObj o;
+
+			if (!data)
+				continue;
+			GX_InitTexObj(&o, (void *) data, f->f.sheet_w, f->f.sheet_h, f->f.sheet_fmt, GX_CLAMP, GX_CLAMP,
+			              GX_FALSE);
+			GX_InitTexObjFilterMode(&o, GX_LINEAR, GX_LINEAR);
+			GX_LoadTexObj(&o, GX_TEXMAP0);
+			++lg_count.tex_loads;
+			cur = sheet;
+		}
+		{
+			float uv[8], gx0 = t.x[i] + gw.left * t.sx, gy0 = t.top + line * t.lf + (f->f.ascent - f->f.baseline) * t.sy;
+			float s0 = (float) cx / f->f.sheet_w, s1 = (float) (cx + gw.glyph_w) / f->f.sheet_w;
+			float t0 = (float) cy / f->f.sheet_h, t1 = (float) (cy + f->f.cell_h) / f->f.sheet_h;
+
+			uv[0] = s0; uv[1] = t0; uv[2] = s1; uv[3] = t0;
+			uv[4] = s0; uv[5] = t1; uv[6] = s1; uv[7] = t1;
+			++lg_count.glyphs;
+			quad(p, gx0, gy0, gx0 + gw.glyph_w * t.sx, gy0 + f->f.cell_h * t.sy, col, uv);
+		}
 	}
-	if (line > 31)
-		return -1;
-	/* the glyph cells' top to bottom, in the pane's frame, then through its matrix */
-	cy[0] = by + line * lf + (f->f.ascent - f->f.baseline) * sy;
-	cy[1] = cy[0] + f->f.cell_h * sy;
-	out->x = p->m[0] * pen + p->m[1] * cy[0] + p->m[2];
-	out->y = p->m[3] * pen + p->m[4] * cy[0] + p->m[5];
-	out->w = 0;
-	out->h = p->m[4] * (cy[1] - cy[0]);
-	return 0;
 }
 
 /* ---- Layouts ---- */

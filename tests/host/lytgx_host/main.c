@@ -4,6 +4,7 @@
 //   lytgx_host shift ARC LAYOUT (NAME|- DX DY FADE)...   lg_shift each pane (- the root), lg_reset, then as "all"
 //   lytgx_host hit  ARC LAYOUT PANE X Y     1 or 0
 //   lytgx_host text ARC LAYOUT PANE [FILE]  the pane's text (after lg_text with FILE's UTF-8 if given)
+//   lytgx_host caret ARC LAYOUT PANE FONT FILE|- POS...   lg_text_caret before each POS: "x y h", or -1
 //   lytgx_host anim ARC LAYOUT ANIM ONLY|- FRAME PANE...   the panes with that frame of the animation shown
 //   lytgx_host visit ARC LAYOUT STEP...     lg_visit's order and clips after the steps (lg_draw_last, lg_clip)
 //   lytgx_host tex  ARC LAYOUT              each texture: "name ok|missing|misaligned"
@@ -151,6 +152,26 @@ int main(int argc, char **argv) {
 		lg_pane *p = lg_find(&l, argv[4]);
 
 		printf("%d\n", p ? lg_hit(p, (float) atof(argv[5]), (float) atof(argv[6])) : -1);
+	} else if (!strcmp(argv[1], "caret") && argc >= 7) {
+		// caret ARC LAYOUT PANE FONT FILE|- POS...: "x y h" (or -1) of lg_text_caret, the text from FILE if given
+		size_t fn, tn;
+		uint8_t *fd = slurp(argv[5], &fn), *t = strcmp(argv[6], "-") ? slurp(argv[6], &tn) : NULL;
+		wf_font f;
+		lg_rect c;
+
+		if (!fd || wf_font_open(&f, fd, fn) != WF_OK)
+			return 1;
+		if (t) {
+			t[tn] = 0;
+			lg_text(&l, argv[4], (const char *) t);
+			free(t);
+		}
+		for (i = 7; i < argc; ++i)
+			if (lg_text_caret(&l, &f, argv[4], atoi(argv[i]), &c))
+				printf("-1\n");
+			else
+				printf("%.3f %.3f %.3f\n", c.x, c.y, c.h);
+		free(fd);
 	} else if (!strcmp(argv[1], "text") && argc >= 5) {
 		lg_pane *p = lg_find(&l, argv[4]);
 		uint32_t codes[600];

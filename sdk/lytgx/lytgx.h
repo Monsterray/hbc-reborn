@@ -368,6 +368,33 @@ int lg_text_codes(const lg_pane *p, uint32_t *out, int max);
  * rows with this and puts the '\n's in. */
 float lg_text_advance(const wf_font *f, const lg_pane *p, uint32_t code);
 
+/* A text pane's text as lg_draw lays it out (lg_text_layout), in the pane's
+ * own units (before its matrix, x right, y down): its lines at the '\n's, as
+ * many as it has. x[i] is the pen before code i (each line's first starts
+ * where the line's alignment puts it, lg_text_offset included; a '\n''s is its
+ * line's end), x[n] the pen after the last. Line k's glyph cells start at
+ * y = top + k * lf + (ascent - baseline) * sy; sx and sy scale the font's
+ * units to the pane's. room is the buffers' size, kept for the next call. */
+typedef struct {
+	uint32_t *code;
+	float *x;
+	int n, lines, room;
+	float sx, sy, lf, top;
+} lg_text_lines;
+
+/* Lays text pane p out in font f into t: zero t before the first call; its
+ * buffers grow and are kept (lg_text_lines_free). 0, or -1 for a pane that is
+ * no text, a font or size of 0, or no memory. */
+int lg_text_layout(const wf_font *f, const lg_pane *p, lg_text_lines *t);
+void lg_text_lines_free(lg_text_lines *t);
+
+/* Where a caret before code point `pos` of text pane `name` stands (its own
+ * text or the override; pos past the end: the end): out->x, out->y the top of
+ * the glyph cells, out->h their height, w 0; in the world. f is the font as
+ * lg_text_advance takes it. 0, or -1 if there is no such pane (or it is no
+ * text, or no memory). */
+int lg_text_caret(lg_layout *l, const wf_font *f, const char *name, int pos, lg_rect *out);
+
 /* UTF-8 <-> code points; bad bytes decode as U+FFFD. Returns the bytes used
  * (decode) or written, without a terminator (encode). */
 int lg_utf8_get(const char *s, uint32_t *code);
@@ -418,11 +445,8 @@ typedef struct lg_font lg_font;
  * are unpacked as they are needed, about 16 at a time, 64 KiB each. */
 lg_font *lg_font_load(const void *file, size_t size);
 void lg_font_free(lg_font *f);
-/* The font as wiifmt reads it (for lg_text_advance). */
+/* The font as wiifmt reads it (for lg_text_advance, lg_text_caret). */
 const wf_font *lg_font_wf(const lg_font *f);
-
-/* The width of utf8 on one line, in layout units, at scale sx. */
-float lg_font_width(lg_font *f, const char *utf8, float sx, float char_space);
 
 /* Where on the screen the layout goes: the EFB viewport (pixels) and the
  * part of the layout's plane it shows, centred on its middle (so a 608x456
@@ -444,11 +468,6 @@ void lg_draw(lg_layout *l, lg_font *font);
 
 /* The picture pane `name` stretched over the whole window (a background). */
 void lg_draw_fill(lg_layout *l, const char *name);
-
-/* Where a caret before code point `pos` of text pane `name` stands (its own
- * text or the override): out->x, out->y the top of the glyph cells, out->h
- * their height, w 0; in the world. 0, or -1 if there is no such pane. */
-int lg_text_caret(lg_layout *l, lg_font *f, const char *name, int pos, lg_rect *out);
 
 /* A flat rectangle in layout units, RGBA. */
 void lg_fill(lg_rect r, uint32_t rgba);

@@ -16,7 +16,7 @@
 
 #include "ku_int.h"
 
-/* lytgx draws a text's first 32 lines (lg_gx.c's draw_text). */
+/* The rows kbdui hands lytgx at most: the draw's cost stays bounded. */
 #define DRAW_LINES 32
 
 /* The caret: the Wii draws a red bar (recording 2026-11-27), 2.5 units of the
@@ -109,7 +109,7 @@ void ku_box_sync(kbdui *ui, int part) {
 
 	if (p) {
 		// The Menu draws every row, moved up by its scroll and cut by a scissor at the pane (LayoutByNW4R::draw
-		// 0x81425FD8, textdrawer::Base::beginDraw's GXSetScissor); lytgx draws DRAW_LINES at most, so kbdui puts in
+		// 0x81425FD8, textdrawer::Base::beginDraw's GXSetScissor); kbdui puts in
 		// only the rows that reach into the box (the held ones and the one partly shown while it scrolls), moved up
 		// by the scroll past the first of them, and clips the pane by its own rectangle the same way.
 		int first, last;
@@ -131,7 +131,7 @@ void ku_box_sync(kbdui *ui, int part) {
 		ui->box.first = first;
 		if (ku_is_letter(part)) {
 			// Every row on the paper (the Menu draws them all, cut only by the paper's text area, which grows with
-			// them), as far as lytgx draws: DRAW_LINES rows around the band, the pen down past the rows above them
+			// them), DRAW_LINES rows around the band, the pen down past the rows above them
 			// and one unit in.
 			from = first > DRAW_LINES / 2 ? first - DRAW_LINES / 2 : 0;
 			to = from + DRAW_LINES - 1;
