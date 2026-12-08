@@ -1,27 +1,26 @@
 /*
- * hbc_netlog.h - stream an app's stdout and stderr to a PC over the network.
+ * hbc_netlog.h - an app's stdout and stderr on a PC, over the network.
+ * Public domain: copy it into your project. Header only, needs only libogc.
+ * README.md has a quick start, the reference and the design notes;
+ * examples/minimal is a whole app.
  *
- * Run `python3 tools/hbc.py log` (or `tools/hbc.py run app.dol`) on the PC.
- * It registers itself with the Homebrew Channel, which leaves the PC's address
- * in a small low-memory block for the next app it launches. In the app:
+ * On the PC, `python3 tools/hbc.py log` (or `hbc.py run app.dol`) tells the
+ * Homebrew Channel its address; HBC leaves it in a 32-byte block in low
+ * memory for the next app it starts. The API, in the order an app uses it:
  *
- *     #include "hbc_netlog.h"
+ *   hbc_netlog_init()    once, after any console setup: connects to that PC
+ *                        and sends stdout and stderr there as well as to the
+ *                        console. 0 when connected; -ENOENT when HBC named
+ *                        no PC, else the network's or the connection's error.
+ *   printf, fprintf(stderr, ...)
+ *   hbc_netlog_stats()   bytes sent, bytes dropped, the error that ended the
+ *                        stream (0: none).
+ *   hbc_netlog_close()   ends the stream and puts stdout back; exit() calls
+ *                        it. Call it before leaving any other way.
  *
- *     int main(void) {
- *         // ... video and console setup, if any ...
- *         hbc_netlog_init();   // returns 0 when connected
- *         printf("hello from the Wii\n");
- *     }
- *
- * Output still reaches any console installed before hbc_netlog_init(). The
- * connection closes at exit(); call hbc_netlog_close() before leaving any
- * other way. hbc_netlog_init() gives up within about 5 s when the network
- * or the PC is unavailable, and waits for a network start-up another thread
- * began (such as hbc_agent.h's). The header needs nothing beyond libogc.
- *
- * Define HBC_NETLOG_LAYOUT_ONLY to get only the shared block layout.
- *
- * This file is in the public domain; copy it into your project.
+ * Do not print from an interrupt handler or an alarm callback: a write takes
+ * a mutex. HBC_NETLOG_LAYOUT_ONLY gives only the block (hbc_netlog_block,
+ * _check, _valid, _fill), with nothing beyond gctypes.h, for HBC and the agent.
  */
 
 #ifndef HBC_NETLOG_H
@@ -29,7 +28,7 @@
 
 #include <gctypes.h>
 
-#define HBC_NETLOG_LIB_VERSION "2.0.0"   /* this header; HBC_NETLOG_VERSION is the block's */
+#define HBC_NETLOG_LIB_VERSION "2.0.1"   /* this header; HBC_NETLOG_VERSION is the block's */
 
 /* The block sits just past the reload stub's return-title words, where the
  * next app HBC starts finds it. IOS clears low memory when it boots a title,
@@ -91,8 +90,32 @@ static inline void hbc_netlog_fill(hbc_netlog_block *b, u32 ip, u16 port) {
 #include <sys/iosupport.h>
 #include <network.h>
 #include <ogc/cache.h>
+#include <ogc/ipc.h>
 #include <ogc/lwp_watchdog.h>
 #include <ogc/mutex.h>
+
+/* ---- The API (defined below) ------------------------------------------------ */
+
+/* Connects to the PC HBC named and sends stdout and stderr there too. Returns 0
+ * when connected (also when already connected); -ENOENT when there is no
+ * valid block (HBC named no PC); -ETIMEDOUT when another thread's network
+ * start-up does not finish within HBC_NETLOG_BUSY_MS, or the PC does not answer
+ * within HBC_NETLOG_CONNECT_MS; -ENOMEM when no mutex is left; else
+ * net_init's, net_socket's or the
+ * connection's own error (-ECONNREFUSED, -EHOSTUNREACH, ...). Init again after
+ * the stream broke reconnects and clears the error. */
+static inline s32 hbc_netlog_init(void);
+/* What the log did so far: bytes the network accepted, bytes lost after the
+ * stream broke, and the error that ended it (0: none). Any pointer may be NULL.
+ * Accepted bytes can still be lost if the PC resets the connection; a clean
+ * close (hbc_netlog_close) rules that out. */
+static inline void hbc_netlog_stats(u32 *sent, u32 *dropped, s32 *last_error);
+/* Flushes, sends the end of the stream, waits (at most HBC_NETLOG_LINGER_MS) for
+ * the PC to read it and close its end, closes, and puts stdout and stderr back.
+ * exit() calls it; safe to call twice. */
+static inline void hbc_netlog_close(void);
+
+/* ---- How it works ------------------------------------------------------------- */
 
 /* How long hbc_netlog_init waits for the network and for the PC, and for a
  * network start-up another thread began (hbc_agent.h starts one). */
@@ -107,8 +130,10 @@ static inline void hbc_netlog_fill(hbc_netlog_block *b, u32 ip, u16 port) {
  * (newlib's O_NONBLOCK is 0x4000). */
 #define HBC_NETLOG_IOS_NONBLOCK 4
 
-/* A send that makes no progress for this long (the PC is gone, the network is down)
- * ends the log: the rest is counted as dropped and nothing waits again. */
+/* Sends that keep returning without progress (0, EAGAIN, out of memory) for this
+ * long end the log: the rest is counted as dropped and nothing waits again. The
+ * socket is blocking, so a send IOS itself holds (the PC gone without a reset) is
+ * not cut off by this; how long IOS holds one is not measured yet. */
 #define HBC_NETLOG_STALL_MS 2000
 /* hbc_netlog_close waits at most this long, in all, for the PC to read the log
  * and close its end, so exit time stays bounded when the PC is gone. */
@@ -126,10 +151,6 @@ static u32 hbc_netlog_dropped_bytes;
  * only counted as dropped. */
 static s32 hbc_netlog_last_error;
 
-/* What the log did so far: bytes the network accepted, bytes lost (after the stream
- * broke) and the error that ended the stream (0: none). Any pointer may be NULL.
- * Bytes the network accepted may still be lost on the way if the PC resets the
- * connection; a clean close (hbc_netlog_close) rules that out. */
 static inline void hbc_netlog_stats(u32 *sent, u32 *dropped, s32 *last_error) {
 	if (sent)
 		*sent = hbc_netlog_sent_bytes;
@@ -243,7 +264,6 @@ static inline void hbc_netlog_drain_close(void) {
 	hbc_netlog_socket = -1;
 }
 
-/* Flush and close the log so the PC sees its end. Safe to call twice. */
 static inline void hbc_netlog_close(void) {
 	if (!hbc_netlog_hooked)
 		return;
@@ -292,7 +312,6 @@ static inline s32 hbc_netlog_connect(s32 s, struct sockaddr_in *sa) {
 	return res;
 }
 
-/* Returns 0 when connected, or a negative error code. */
 static inline s32 hbc_netlog_init(void) {
 	hbc_netlog_block block;
 	struct sockaddr_in sa;

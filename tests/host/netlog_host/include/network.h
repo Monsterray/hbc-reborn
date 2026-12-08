@@ -8,7 +8,6 @@
 #define AF_INET 2
 #define SOCK_STREAM 1
 #define IPPROTO_IP 0
-#define IPC_ENOMEM -22   /* libogc's ogc/ipc.h; newlib's EINVAL is 22 too */
 
 struct in_addr { u32 s_addr; };
 struct sockaddr { u8 sa_len; u8 sa_family; char sa_data[14]; };

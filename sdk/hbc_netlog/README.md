@@ -1,34 +1,23 @@
-# hbc_netlog
+# hbc_netlog: your app's `printf` on your PC
 
-*Your app's `printf` on your PC, over the network.*
+hbc_netlog sends everything an app writes to `stdout` and `stderr` to
+`tools/hbc.py` on the PC, as it happens, and leaves an on-screen console the
+app set up first working as before. It finds the PC by itself: `hbc.py`
+tells the Homebrew Channel its address, and HBC hands it to the next app it
+starts.
 
-| | |
-| --- | --- |
-| **Files** | [`hbc_netlog.h`](hbc_netlog.h), header only |
-| **Needs** | libogc (or libogc2), a Wii on the same network as the PC |
-| **Licence** | Public domain |
-| **Changes on the Wii** | Nothing lasting (see [below](#what-it-changes-on-the-wii)) |
-| **Since** | HBC 1.2.0 |
-
-**Contents:** [What it does](#what-it-does) · [Quick start](#quick-start) ·
-[Add it to your app](#add-it-to-your-app) · [API](#api) ·
-[What it changes on the Wii](#what-it-changes-on-the-wii) · [Limits](#limits) ·
-[Licence](#licence)
-
-## What it does
-
-- Sends everything your app writes to `stdout` and `stderr` to
-  `tools/hbc.py` on your PC, as it happens.
-- Leaves an on-screen console you set up first working as before.
-- Finds the PC on its own: `hbc.py` tells HBC its address, and HBC hands it
-  to the next app it starts, also after that app returns to the installed
-  channel.
-- Gives up within about 5 seconds when there is no network or no PC, so a
-  release build that keeps it does no harm.
+One header, public domain, needs only libogc (libogc2 r1 builds it too).
+Version 2.0.1 (`HBC_NETLOG_LIB_VERSION`), with HBC since 1.2.0.
 
 ## Quick start
 
-In the app, once, after any video or console setup:
+Add the header's folder to your compiler flags; there is nothing to link
+beyond libogc:
+
+```make
+CFLAGS += -I<hbc-reborn>/sdk/hbc_netlog
+LIBS    = -logc
+```
 
 ```c
 #include "hbc_netlog.h"
@@ -37,7 +26,7 @@ int main(int argc, char **argv) {
     // ... VIDEO_Init, console setup, etc. ...
     hbc_netlog_init();                   // 0 when connected; harmless otherwise
     printf("hello from the Wii, argc=%d\n", argc);
-    return 0;                            // the log closes at exit()
+    return 0;                            // exit() closes the log
 }
 ```
 
@@ -49,53 +38,111 @@ python3 tools/hbc.py run myapp.dol -- --verbose    # "--" before arguments that 
 python3 tools/hbc.py log                           # or: wait for apps started from the Wii's menu
 ```
 
-[`tests/apps/netlog_app`](../../tests/apps/netlog_app) is a complete example.
+[`examples/minimal`](examples/minimal/main.c) is that as a whole app with a
+text console (`make -C sdk/hbc_netlog/examples/minimal`, then `hbc.py run
+sdk/hbc_netlog/examples/minimal/netlog_minimal.dol`). It also prints
+`hbc_netlog_stats` and goes back to HBC after 10 s.
+[`tests/apps/netlog_app`](../../tests/apps/netlog_app) is the test suite's.
 
-## Add it to your app
+### What it needs
 
-Copy `hbc_netlog.h` into your project, or add `-I<hbc-reborn>/sdk/hbc_netlog`
-to your compiler flags. There is nothing to link.
+- **Started by this HBC** (1.2.0 or later): from the PC with `hbc.py run`,
+  or from the Wii's menu while `hbc.py log` runs. Started any other way, the
+  app finds no PC and `hbc_netlog_init()` returns `-ENOENT`.
+- **Inbound TCP on the PC's log port**: 4405 (`HBC_NETLOG_DEFAULT_PORT`), or
+  the port given with `hbc.py --log-port`. On Windows, allow it once in
+  Windows Defender Firewall.
+- **Print from threads only**, never from an interrupt handler or an alarm
+  callback: each write takes a mutex.
 
-The PC must accept inbound TCP on the log port: 4405 by default, or choose one
-with `hbc.py --log-port`. On Windows, allow it once in Windows Defender
-Firewall.
+## Reference
 
-## API
+In `hbc_netlog.h`'s order.
 
 | Name | What it does |
 | --- | --- |
-| `s32 hbc_netlog_init(void)` | Connects to the PC HBC named and sends `stdout` and `stderr` there. Returns 0 when connected, a negative value otherwise. Waits for a network start-up another thread began (the agent's, for example). |
-| `void hbc_netlog_close(void)` | Flushes and closes the log so the PC sees its end. It sends the end of the stream, then waits (at most 1.5 s in all) for the PC to read it and close its side before closing, because IOS resets a socket closed with data still queued and a PC drops unread data on a reset. `exit()` does this for you; call it before leaving any other way (a loader that jumps to a game). Safe to call twice. |
-| `void hbc_netlog_stats(u32 *sent, u32 *dropped, s32 *last_error)` | Bytes the network accepted, bytes lost after the stream broke, and the error that ended the stream (0: none; `hbc_netlog_init()` again clears it once it connects). Any pointer may be NULL. Print `dropped` before your last line so a short log is explained. |
-| `bool hbc_netlog_valid(const hbc_netlog_block *b)`, `void hbc_netlog_fill(hbc_netlog_block *b, u32 ip, u16 port)` | Check or write the block HBC leaves for the app (`fill` with port 0 clears it; the caller flushes the cache). In the layout-only part, for HBC and the agent. |
+| `s32 hbc_netlog_init(void)` | Connects to the PC HBC named and sends `stdout` and `stderr` there as well. 0 when connected (also when already connected). `-ENOENT`: HBC named no PC. `-ETIMEDOUT`: another thread's network start-up (the agent's, for example) did not finish within 10 s, or the PC did not answer within 2 s. `-ENOMEM`: no mutex left. Otherwise the error `net_init`, `net_socket` or the connection gave (`-ECONNREFUSED`, `-EHOSTUNREACH`, ...). After the stream broke, calling it again reconnects and clears the old error. |
+| `void hbc_netlog_stats(u32 *sent, u32 *dropped, s32 *last_error)` | Bytes the network accepted, bytes lost after the stream broke, and the error that ended the stream (0: none). Any pointer may be NULL. Print `dropped` before your last line so a short log is explained. Accepted bytes can still be lost if the PC resets the connection; a clean close rules that out. |
+| `void hbc_netlog_close(void)` | Flushes, sends the end of the stream, waits (at most 1.5 s in all) for the PC to read it and close its side, closes, and puts `stdout` and `stderr` back. `exit()` calls it; call it before leaving any other way (a loader that jumps to a game). Safe to call twice. |
+| `HBC_NETLOG_LIB_VERSION` | This header's version, `"2.0.1"`. |
 | `HBC_NETLOG_DEFAULT_PORT` | 4405, the PC's log port when `hbc.py` sets none. |
-| `HBC_NETLOG_LAYOUT_ONLY` | Define before the include to get only the shared block layout (`hbc_netlog_block`), as HBC itself does. |
+| `HBC_NETLOG_*_MS` | The limits below: `INIT` 3000, `BUSY` 10000, `CONNECT` 2000, `STALL` 2000, `LINGER` 1500. |
 
-The block HBC leaves for the app is at `HBC_NETLOG_ADDR` (`0x80002f20`), with a
-copy at `HBC_NETLOG_KEEP_ADDR` (`0x91800000`, MEM2). Its format is in
-[docs/devnet.md](../../docs/devnet.md).
+For HBC and the agent, `HBC_NETLOG_LAYOUT_ONLY` before the include gives
+only the block, with nothing beyond `gctypes.h`:
 
-## What it changes on the Wii
+| Name | What it does |
+| --- | --- |
+| `hbc_netlog_block` | The 32-byte block: magic `'HBCN'` (`HBC_NETLOG_MAGIC`), version 1 (`HBC_NETLOG_VERSION`), the PC's IP and port (network byte order), flags (0), check, 12 reserved bytes. Its format is in [docs/devnet.md](../../docs/devnet.md). |
+| `HBC_NETLOG_ADDR`, `HBC_NETLOG_KEEP_ADDR` | Where HBC leaves it (`0x80002f20`) and its copy in MEM2 (`0x91800000`). |
+| `u32 hbc_netlog_check(const hbc_netlog_block *b)` | `magic ^ version ^ ip ^ port`. |
+| `bool hbc_netlog_valid(const hbc_netlog_block *b)` | True when the magic, version and check match and the port is not 0. |
+| `void hbc_netlog_fill(hbc_netlog_block *b, u32 ip, u16 port)` | Writes a valid block for that PC, or clears it when `port` is 0. The caller flushes it from the data cache. |
+
+### What it changes on the Wii
 
 | Part | What changes | How long it lasts |
 | --- | --- | --- |
 | The network | One TCP connection from the Wii to the PC. | While the app runs. |
-| Low memory | Reads the 32-byte block HBC left at `0x80002f20`. | Nothing is written. |
-| MEM2 | HBC keeps a copy of the block, and of the app's last output, at `0x91800000`. | Until the next app or a power-off. |
+| `stdout`, `stderr` | Their devoptab entries point at the log (which calls the previous ones first), and both become unbuffered. | Until `hbc_netlog_close()` or exit. |
+| Low memory | Reads the block HBC left at `0x80002f20`. | Nothing is written. |
 
-It installs nothing and writes no files.
+It installs nothing, writes no files and does not touch MEM2. (HBC keeps the
+block's MEM2 copy; the agent, [`sdk/hbc_agent`](../hbc_agent/README.md),
+writes that copy and the app's last output as an app stops.)
 
-## Limits
+## Design notes
 
-- The app must be started by this HBC (1.2.0 or later), from the PC or from
-  the Wii's menu with `hbc.py log` running. Started any other way, it finds no
-  PC and `hbc_netlog_init()` returns an error.
-- Output written before `hbc_netlog_init()` stays on the Wii.
-- On a slow network, a burst of output can hold up the thread that writes it. A send
-  that makes no progress for 2 s ends the log: later output is counted as dropped
-  (`hbc_netlog_stats`), not waited for.
-- Partial sends are looped; a full socket (`EAGAIN`) and IOS running out of memory for
-  the send copy (`IPC_ENOMEM`) are retried within that 2 s.
+- **Output first goes to the previous output.** Each write calls the console
+  (or whatever `stdout` was) first, then sends. Output written before
+  `hbc_netlog_init()` stays on the Wii.
+- **Connecting is bounded; the network start-up is waited for.** The connect
+  is non-blocking with a 2 s limit, so a firewall that drops the attempt
+  costs 2 s. libogc's `net_init()` never returns if it runs while another
+  thread's start-up is in progress, so init waits up to 10 s for that one
+  first; starting the network itself takes up to 3 s of retries plus however
+  long one `net_init()` call takes. With the network already up, no PC costs
+  at most about 2 s, so a release build can keep the call.
+- **Sends are blocking**, because IOS can misreport a non-blocking send into
+  a full buffer. Each `printf` is one send (unbuffered), in pieces of at most
+  1024 bytes, with partial sends looped. A send that returns no progress (0,
+  `EAGAIN`, or `IPC_ENOMEM`/`-ENOMEM`, IOS out of memory for its copy) is
+  retried; 2 s of that ends the log. A hard error ends it at once. After the
+  end, later output is only counted as dropped, and nothing waits again.
+- **Not measured yet: a send IOS itself holds.** With a blocking socket, a
+  PC that vanishes without a reset (cable pulled, PC asleep) may hold a send
+  inside IOS until its TCP gives up, and the 2 s limit does not cut that
+  short. A slow network can hold up the printing thread the same way. How
+  long that lasts on a Wii has not been measured: don't count on the 2 s
+  there.
+- **`IPC_ENOMEM` is -22, which is also newlib's `-EINVAL`**: a real `EINVAL`
+  is retried for the 2 s too. Bounded, so left as it is.
+- **The close drains.** IOS closes a socket that still has data queued or
+  unread with a reset, and a PC that gets a reset drops what it has not read:
+  that cut the end off logs. So close sends the end of the stream (shutdown
+  of the write side), waits for the PC to close its end, then closes. The
+  reload stub drops the socket without any of this, hence the `atexit`
+  handler (registered once).
+- **The agent's "Log to PC" switch** (`hbc_agent_log_muted`, a weak symbol:
+  absent without the agent) stops the sends without counting anything as
+  dropped; the console still gets the output.
+- **Init again is safe.** After the stream broke, `stdout` still points at
+  the log; init then reconnects without hooking again (hooking again made the
+  log its own "previous" output, which called itself until the stack ran out,
+  before 1.0.1).
+- **Tests**: [`tests/host/test_netlog.py`](../../tests/host/test_netlog.py)
+  runs the header on a PC against a scripted network and a fake clock (sends,
+  retries, the 2 s stall, connect, the drain, init again). Real sockets are
+  `tests/dolphin/dolphin_smoke.py --devnet` and `tests/wii/wii_devnet.py`.
+
+## Versions
+
+| Version | HBC | Changes |
+| --- | --- | --- |
+| 2.0.1 | 1.16.5 | The API at the top of the header; this README; `examples/minimal`; includes `ogc/ipc.h`, so it builds with libogc2 r1. |
+| 2.0.0 | 1.16.5 | `hbc_netlog_stats` lost `errors` (always 0 or 1); `hbc_netlog_valid` and `hbc_netlog_fill` for the block. |
+| 1.0.1 | 1.16.5 | Init after a broken stream no longer recurses; one `atexit` handler; a refused connect returns its own error. |
+| (none) | 1.2.0 to 1.16.4 | The header before it had a version. |
 
 ## Licence
 
