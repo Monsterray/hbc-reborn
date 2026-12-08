@@ -115,7 +115,6 @@ void ku_box_sync(kbdui *ui, int part) {
 		int first, last;
 		float lh = line_h(p);
 
-		ui->box.nrows = n;
 		ui->box.lh = lh;
 		// The letters' window is a band of two rows (memo::InputForm::calc gives the text pane 2 * lineH in edit
 		// mode); the other rows show on the paper, which moves up by the scroll under it (ku_letter.c).

@@ -692,9 +692,9 @@ class KbduiTest(unittest.TestCase):
 
     @REAL
     def test_real_letter_past_32_rows_shows_the_band(self):
-        """lytgx draws 32 lines of a text: a letter of 40 rows (prefilled past its limit) puts in the 32 around the
-        band, the first 32 at the start (the window at the top), the last ones once the band has gone to the caret
-        at the end."""
+        """kbdui puts 32 rows of a letter in its pane (ku_textbox.c's DRAW_LINES): a letter of 40 rows (prefilled
+        past its limit) puts in the 32 around the band, the first 32 at the start (the window at the top), the last
+        ones once the band has gone to the caret at the end."""
         text = "%0A".join(f"r{i:02d}" for i in range(40))
         start = ["advance:fake", "controls:1", f"preset:{PRESETS['letter']}:{text}", "wait:20"]
         for tokens, ends in (([], ["r30", "r31"]), (["l", "wait:400"], ["r38", "r39"])):

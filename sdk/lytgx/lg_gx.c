@@ -309,12 +309,11 @@ static const uint8_t *font_sheet(lg_font *f, int idx) {
 
 /* ---- Text ---- */
 
-static void draw_text(lg_layout *l, lg_pane *p, lg_font *f) {
+static void draw_text(lg_pane *p, lg_font *f) {
 	static lg_text_lines t;   // its buffers kept for the next text
 	uint32_t top, bottom, col[4];
 	int i, line = 0, cur = -1;
 
-	(void) l;
 	/* A tint replaces the colour of a text: the Wii sets some in code (the file's has no alpha). */
 	if (p->tint)
 		top = bottom = 0xFFFFFFFFu;
@@ -435,7 +434,7 @@ static void draw_one(void *ctx, lg_layout *l, lg_pane *p, const lg_box *clip) {
 		draw_wnd(l, p);
 		lg_count.ticks_wnd += gettime() - t0;
 	} else {
-		draw_text(l, p, font);
+		draw_text(p, font);
 		lg_count.ticks_text += gettime() - t0;
 	}
 }
