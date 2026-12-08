@@ -2,7 +2,7 @@
 
 Text entry for Wii homebrew: the US boards, the phone pad (multi-tap and T9)
 and word prediction from the Wii's own dictionaries. Public domain.
-Version 0.3.0.
+Version 0.4.0.
 
 This is the core: plain C99 with no libogc, tested on a PC
 (`tests/host/test_kbd.py`). The on-screen keyboard that draws it with the Wii
@@ -11,7 +11,7 @@ keyboard backend build on it.
 
 | Part | Functions | What it does |
 |---|---|---|
-| Keyboard | `kbd_init`, `kbd_press`, `kbd_press_back`, `kbd_type`, `kbd_do`, `kbd_hold_shift`, `kbd_tick`, `kbd_tap_end`, `kbd_pick` | boards, shift and caps lock, the phone pad (a multi-tap letter ends `KBD_TAP_MS`, 1.5 s, after its last press as on the Wii Menu, or at `kbd_tap_end` when the pointer leaves its key), the candidate bar |
+| Keyboard | `kbd_init`, `kbd_press`, `kbd_press_back`, `kbd_type`, `kbd_do`, `kbd_hold_shift`, `kbd_tick`, `kbd_tap_end`, `kbd_pick`, `kbd_set_cursor`, `kbd_cut` | boards, shift and caps lock, the phone pad (a multi-tap letter ends `KBD_TAP_MS`, 1.5 s, after its last press as on the Wii Menu, or at `kbd_tap_end` when the pointer leaves its key), the candidate bar |
 | Text | `kbd_text_*` | a UTF-8 buffer with a cursor; a size limit in bytes or characters, where a change past it goes in and the text's end is cut back to the limit, as the Wii Menu does (mid-text the last character falls off), or with `refuse_past_limit` is refused whole (a text set past `max_chars` takes a change that leaves it no longer, uncut, so Backspace works) (`limit_hits` counts either, for a UI's sound); digits only for a number field (`digits`), with '.' too for an IP address (`dot`) |
 | Dictionaries | `kbd_dict_open`, `kbd_words_open` | the Wii's eZiText files, read in place |
 | Prediction | `kbd_predict`, `kbd_key_of`, `kbd_taps` | completions (QWERTY) and T9 words, best first |
@@ -46,6 +46,18 @@ if (kbd_do(&k, KBD_ACCEPT, now_ms) == KBD_EV_OK)
 	kbd_learned_save_file(&learned, "sd:/wiimenu/keyboard/learned-1.txt");
 ```
 
+`kbd_field` holds everything a field sets up: the initial text, which goes in
+through the field's own limits (a digits field leaves the rest out), the
+lexicon and learned words, `multiline`, the text's limits (`max_chars`,
+`digits`, `dot`, `refuse_past_limit`), a limit of the caller's (`over`, see
+below) and the phone tab and symbols page to start on. Zero what it does not
+use.
+
+`over(ctx, t)`, with `refuse_past_limit`, says how far past a limit of the
+caller's the text is (0: not past it); a change that makes it larger is
+refused whole, as one past `max_chars` is. kbdui's row limit is one: the rows
+the text lays out into in its box. The initial text is not held to it.
+
 `kbd_board_keys` gives each board's keys in the order of the Wii's panes
 (`T_key_00`..., `T_SGNkey_00`...), so a renderer can label Nintendo's layout.
 `kbd_board_keys(k.board, kbd_layer(&k), k.page, &keys)` gives the keys shown.
@@ -62,6 +74,11 @@ QWERTY key has four characters, one a layer (`KBD_LAYER_*`), picked by Shift
 | Caps | capital | plain | `2` `Q` `` ` `` |
 | Shift | capital | shifted | `\` `Q` `?` |
 | Shift with Caps | small | shifted | `\` `q` `?` |
+
+The phone pad's case is apart from QWERTY's Shift (kbd 0.4.0): its tab
+(`k.mode`: Abc, abc, ABC, 123) and, in Abc, `k.capital`, the next letter a
+capital (set by a new tab, a space or a mark; a letter uses it up).
+`kbd_layer` is QWERTY's only.
 
 ## Prediction
 

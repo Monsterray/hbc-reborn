@@ -533,9 +533,11 @@ option, after every command that changed the text, Enter or any other key:
   character over the box's edge, that character on; at a word moved by word
   wrap, the part of the word that no longer fits the last row. Typed
   mid-text, the text's end falls off, as under the character limit.
-- **1, kbdui's own rule.** A command that takes the text past the limit, or
-  further past it (more rows than before), is undone whole: the text, the
-  caret and a letter or a word being formed stay as they were.
+- **1, kbdui's own rule.** A change that takes the text past the limit, or
+  further past it (more rows than before), is refused whole: the text and the
+  caret stay as they were (sdk/kbd's `kbd_text.over`, as for the character
+  limit). A candidate whose word fits but whose space does not goes in
+  without the space; a T9 key whose longer word does not fit is not kept.
 
 Either way the key gives its own event, then REFUSED `KBDUI_REFUSED_INPUT`.
 The caller's initial text is not cut to the row limit (To do). Under rule 1
@@ -622,7 +624,7 @@ An art with no `advance`
 Up and Down go by the text's lines. The big box is never broken into rows;
 a line wider than its pane shows the end that fits, measured back from the
 end with the `advance` (without one, the whole line). The letters put the 32
-rows around their band in the text pane (lytgx draws 32 lines of a text).
+rows around their band in the text pane.
 
 ### The big box
 
@@ -1162,6 +1164,16 @@ checked on a Wii with `tests/wii/wii_kbdtest.py`.
       One fix: `kbd_key_label` takes the board, so the phone pad keeps its
       labels under the symbols window (it showed the window's symbols).
       Host tests only (`test_cost_per_frame` prints and checks the counts).
+- [x] Phase 3 of the clean-up, part c (kbdui 0.26.0, kbd 0.4.0, lytgx
+      0.10.0): one text layout in lytgx, `lg_text_layout`, so a text has no
+      32-line or 512-character cap any more (L-S1, L-B3); `relayout_from`
+      lays out only the subtree that moved (L-S7); kbd's QWERTY Shift apart
+      from the phone pad's case (L-B2); `kbd_init` takes a `kbd_field`, and
+      the initial text goes in through the field's own limits (L-S4); the row
+      limit under `refuse_past_limit` is kbd's `over` hook, refused per
+      change, in place of a copy of the whole keyboard each command (L-S5,
+      C-S3), and a T9 key the limit refuses is no longer kept. Host tests
+      only.
 - [ ] Record the Menu with the remote turned away while A is held on
       Backspace (Dolphin's emulated IR, or the bench capture card): whether
       KPAD keeps the last point there, and so whether the repeat runs on.

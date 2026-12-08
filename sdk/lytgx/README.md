@@ -176,6 +176,15 @@ nothing (lytgx 0.3.0).
   Animation files too (lytgx 0.9.0): `lg_anim_bind` looks each file up
   once per layout (and archive), so binding it again, as kbdui does on
   every focus move, makes no walk.
+- One text layout (lytgx 0.10.0): `lg_text_layout` lays a text pane out in
+  a font, pure C, into an `lg_text_lines` the caller keeps (its buffers
+  grow; `lg_text_lines_free`): every line and code point, no 32-line or
+  512-character cap. The drawing and `lg_text_caret`, which now takes the
+  font as wiifmt reads it (`lg_font_wf`), both walk it, so a PC test sees
+  the caret a frame draws. `lg_font_width` is gone (`lg_text_advance`
+  measures). `lg_place_box`, `lg_scale` and `lg_shift` lay out again only
+  the pane's subtree, at once, not the whole tree at the next draw; and
+  `lg_anim_skip` is gone.
 - Counting: `lg_count` counts `lg_find`, `lg_relayout`, `lg_text`'s
   allocations and `lg_anim_bind`'s archive lookups (`anim_finds`) (host
   tests), and the drawing's work (panes, quads, glyphs,
