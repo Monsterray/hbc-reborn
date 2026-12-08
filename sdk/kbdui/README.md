@@ -1148,6 +1148,20 @@ checked on a Wii with `tests/wii/wii_kbdtest.py`.
       transitions, read through `ku_next()`, with a host test that every
       cell is as before (C-S4), and the dead KU_KEEP fallback gone (C-S5).
       Behaviour unchanged; host tests only.
+- [x] Phase 3 of the clean-up, part b (kbdui 0.25.0, kbd 0.3.0): the parts'
+      sync, draw and busy hooks take the part, so the text box and both
+      letters share one of each and eleven one-line wrappers are gone, a part
+      whose animation scales it sets `.relayout` (P-S3); one writer of the
+      text box's rows, `box_layout`, which lays a text out again only when
+      the text or the part changed: a key wraps once, not twice, a focus move
+      or scroll never, and under a row limit with `refuse_past_limit` a
+      D-pad step no longer wraps 3.4 times (P-S1, P-S2, P-P5); a command's
+      change and the box's calc share one refresh, 1.9 to 1.0 a key (C-P1,
+      P-P1, part); `ku_own_buttons` for the boards' own buttons, key labels
+      from `kbd_key_label`, one `KU_COUNT`, small items (P-S5, P-S6, P-S8).
+      One fix: `kbd_key_label` takes the board, so the phone pad keeps its
+      labels under the symbols window (it showed the window's symbols).
+      Host tests only (`test_cost_per_frame` prints and checks the counts).
 - [ ] Record the Menu with the remote turned away while A is held on
       Backspace (Dolphin's emulated IR, or the bench capture card): whether
       KPAD keeps the last point there, and so whether the repeat runs on.
