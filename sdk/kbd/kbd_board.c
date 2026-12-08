@@ -425,14 +425,14 @@ int kbd_type(kbd *k, uint32_t cp, uint32_t now_ms) {
 	if (phone ? phone_case(k) != KBD_CASE_LOWER : k->shift)
 		cp = kbd_upper(cp);
 	cased = kbd_lower(cp) != cp;
+	if (!phone && cased)
+		k->shift = 0;   /* a letter uses up Shift, taken or refused (as a key does: press_key) */
 	if (!kbd_is_word_char(cp))
 		learn_word(k);
 	if (kbd_text_insert(&k->text, cp) != KBD_OK)
 		return KBD_EV_NONE;
 	if (phone)   /* Abc: a capital again for the next word, a letter uses it up */
 		k->capital = !kbd_is_word_char(cp) || (k->capital && !cased);
-	else if (cased)
-		k->shift = 0;   /* a letter uses up Shift */
 	refresh(k);
 	return KBD_EV_CHANGED;
 }

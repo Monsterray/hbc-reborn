@@ -293,10 +293,12 @@ class KbdTest(unittest.TestCase):
 
     def test_refused_key_uses_up_shift(self):
         """A QWERTY key the limit refuses still uses up Shift, as one that goes in (kbdui's refuse_past_limit is off
-        in every preset)."""
-        s = self.script("type 61", "type 62", "type 63", "do shift", "press 11", "do backspace", "press 11",
-                        args=("--refuse", "--over", 3))
-        self.assertEqual([(x[0], x[1]) for x in s[4:]], [(EV_NONE, "abc|"), (EV_CHANGED, "ab|"), (EV_CHANGED, "abq|")])
+        in every preset); so does a letter typed (kbd_type, a USB keyboard's)."""
+        for key in ("press 11", "type 71"):
+            s = self.script("type 61", "type 62", "type 63", "do shift", key, "do backspace", key,
+                            args=("--refuse", "--over", 3))
+            self.assertEqual([(x[0], x[1]) for x in s[4:]],
+                             [(EV_NONE, "abc|"), (EV_CHANGED, "ab|"), (EV_CHANGED, "abq|")], key)
 
     def test_set_lexicon(self):
         """Another dictionary (kbdui's dialog behind the Eng key): the candidates are found again from it, and a T9
