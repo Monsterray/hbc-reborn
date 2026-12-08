@@ -23,14 +23,14 @@ CFLAGS = -DGEKKO -mrvl -mcpu=750 -meabi -mhard-float -O2 -std=gnu99 -Wall -Wextr
          -I$(DEVKITPRO)/libogc/include $(EXTRA_CFLAGS)
 
 SOURCES = ku_core.c ku_controls.c ku_config.c ku_memo.c ku_anim.c ku_focus.c ku_place.c ku_bg.c ku_textbox.c ku_wrap.c ku_letter.c ku_bigbox.c ku_qwerty.c ku_phone.c \
-          ku_symbols.c ku_strip.c ku_toolbar.c ku_dict.c ku_feedback.c ku_user.c ku_gx.c ku_files.c
+          ku_symbols.c ku_strip.c ku_toolbar.c ku_dict.c ku_feedback.c ku_user.c ku_app.c ku_gx.c ku_files.c
 OBJECTS = $(SOURCES:%.c=build/%.o)
 
 libkbdui.a: $(OBJECTS)
 	rm -f $@
 	$(AR) rcs $@ $^
 
-build/%.o: %.c kbdui.h kbdui_debug.h ku_int.h ku_place.h ../lytgx/lytgx.h ../kbd/kbd.h ../wiifmt/wiifmt.h
+build/%.o: %.c kbdui.h kbdui_app.h kbdui_debug.h ku_int.h ku_place.h ../lytgx/lytgx.h ../kbd/kbd.h ../wiifmt/wiifmt.h
 	mkdir -p build
 	$(CC) $(CFLAGS) -c $< -o $@
 

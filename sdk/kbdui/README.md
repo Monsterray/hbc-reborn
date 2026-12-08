@@ -20,6 +20,27 @@ animation state machine for every pane.
 
 ## Use
 
+The short way is `kbdui_app.h` (`ku_app.c`): it loads the art, the
+dictionaries and the user's files from a folder, reads the Wii Remotes (with
+a Classic Controller) and the GameCube controllers, rumbles as the Wii Menu
+does, and draws the keyboard over the whole picture. `examples/minimal` is a
+whole app on it (`make -C sdk/kbdui/examples/minimal`): it asks for one line
+and shows it, or says on a text console that the art is missing.
+
+```c
+static kbdui_app app;                   // large: not on the stack
+kbdui_app_open(&app, "sd:/wiimenu", NULL, NULL, NULL);   // KBDUI_E_FILE (app.ui NULL) without the art
+kbdui_setting s = kbdui_app_setting(&app, KBDUI_PRESET_NORMAL);
+kbdui_app_start(&app, &s);
+while (kbdui_app_frame(&app, mode->fbWidth, mode->efbHeight))   // the pads, the update, the rumble, the draw
+	;   // then GX_CopyDisp and the next framebuffer, as each frame
+if (kbdui_pressed_ok(app.ui))
+	use(kbdui_text(app.ui));
+kbdui_app_close(&app);                  // the user's files saved (with paths given), all freed
+```
+
+The whole API underneath, for an app with its own input, files or drawing:
+
 ```c
 kbdui_art art;                          // sofkeybd.ash and the system font, from the SD card
 kbdui_lexicon lex;                      // the console's group of dictionaries (any may be missing)
@@ -989,6 +1010,8 @@ look against reference values without a Wii.
 | `ku_wrap.c` | the text box's rows: the Menu's word wrap and break at the box's edge, the caret's x on its row, the character under an x, and where the row limit cuts (The text box, Limits) | yes |
 | `ku_gx.c` | carries out the draw list with GX; the font's text metrics | no (libogc) |
 | `ku_files.c` | loads sofkeybd.ash, the font and the dictionaries from the SD card | no (libogc) |
+| `kbdui_app.h`, `ku_app.c` | the keyboard in an app in a few calls: the files from one folder, the pads and the pointer, the clock, the Wii Menu's rumble (HBC's `kbdhost.c` uses its files, buttons, pointer and clock) | on stand-in headers (`tests/host/test_kbdui_app.py`) |
+| `examples/minimal` | the smallest app: one line of text, shown on a text console | |
 | `Makefile` | `libkbdui.a` (with liblytgx, libkbd and libwiifmt); HBC builds the files into its own link instead | |
 
 Tests: `tests/host/test_kbdui.py` (with `tests/host/kbdui_host/main.c`):
@@ -1192,6 +1215,11 @@ checked on a Wii with `tests/wii/wii_kbdtest.py`.
       ones typed too; lytgx draws bad bytes as U+FFFD, its codec private); a
       letter typed through `kbd_type` that is refused uses up Shift as a key
       does (issue 37). Host tests only.
+- [x] kbdui 0.28.0: `kbdui_app.h` (`ku_app.c`), the keyboard in an app in a
+      few calls (open, setting, start, frame, close), and `examples/minimal`
+      on it; HBC's `kbdhost.c` takes its files, buttons, pointer and clock.
+      libwiifmt.a gets `wf_anim.c`, which lytgx's animations need. Host tests
+      (`test_kbdui_app.py`); the example showed the keyboard on lrwii.
 - [ ] Record the Menu with the remote turned away while A is held on
       Backspace (Dolphin's emulated IR, or the bench capture card): whether
       KPAD keeps the last point there, and so whether the repeat runs on.

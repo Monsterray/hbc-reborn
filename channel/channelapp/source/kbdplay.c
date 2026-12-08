@@ -119,18 +119,18 @@ static int keyboard_json(char *buf, int size) {
 	if (kp->field < 0)
 		return snprintf(buf, size, ",\"keyboard\":{\"open\":false}");
 	k = &kp_fields[kp->field];
-	text = kbdui_text(kp->h.ui);
+	text = kbdui_text(kp->h.app.ui);
 	fs = kp_focus_show(kp->field, kp->local);
 	n = snprintf(buf, size, ",\"keyboard\":{\"open\":true,\"state\":\"%s\",\"field\":\"%s\",\"preset\":\"%s\","
 				 "\"type\":\"%s\",\"secret\":%s,\"board\":%d,\"length\":%d,\"text\":\"", kbdhost_state_name(&kp->h),
 				 k->title, kbdui_preset_name(k->preset), kbdhost_type_name(&kp->h), k->secret ? "true" : "false",
-				 kbdui_kbd(kp->h.ui)->board, kp_length(text));
+				 kbdui_kbd(kp->h.app.ui)->board, kp_length(text));
 	if (n < size && !k->secret)
 		n += kbdhost_json_str(buf + n, size - n, text);
 	if (n < size)
 		n += snprintf(buf + n, size - n, "\",\"hint\":\"");
 	if (n < size)
-		n += kbdhost_json_str(buf + n, size - n, kbdui_hint(kp->h.ui));
+		n += kbdhost_json_str(buf + n, size - n, kbdui_hint(kp->h.app.ui));
 	if (n < size)
 		n += snprintf(buf + n, size - n, "\"");
 	if (n < size && fs != KP_FOCUS_NONE)
@@ -253,10 +253,10 @@ static void focus_from_view(void) {
 // Field f's keyboard until it has gone: OK keeps its text, Cancel (or 1)
 // the old one.
 static void edit(int f) {
-	kbdui *ui = kp->h.ui;
-	kbdui_setting s = { .dicts = &kp->h.lex.set, .memo = &kp->h.user.memo, .learned = &kp->h.user.learned };
+	kbdui *ui = kp->h.app.ui;
+	kbdui_setting s = kbdui_app_setting(&kp->h.app, KBDUI_PRESET_DEFAULT);   // the field's preset: kp_setting
 
-	if (kp_setting(&kp->texts, f, &s) != KBDUI_OK || kbdui_start(ui, &s, kbdhost_now_ms()) != KBDUI_OK)
+	if (kp_setting(&kp->texts, f, &s) != KBDUI_OK || kbdui_app_start(&kp->h.app, &s) != KBDUI_OK)
 		return;
 	kp->field = f;
 	kp->local = controls_local();   // the frame whose A opened it: at the Wii, or the PC's
@@ -278,13 +278,13 @@ static void edit(int f) {
 		if (bd & PADS_1)
 			kbdui_close(ui, 0);
 		kbdhost_input(&in, bd, bh);
-		kbdui_update(ui, &in, kbdhost_now_ms());
+		kbdui_update(ui, &in, kbdui_app_ms());
 		kbdhost_feedback(&kp->h);   // the update's, and a close's above
 		status_take();
 	}
 	if (kbdui_pressed_ok(ui))
 		kp_store(&kp->texts, f, kbdui_text(ui));
-	kbdui_memo_get(ui, &kp->h.user.memo);   // what the user left, for the next keyboard (saved at the end)
+	kbdui_memo_get(ui, &kp->h.app.user.memo);   // what the user left, for the next keyboard (saved at the end)
 	kbdui_stop(ui);
 	kbdhost_under(&kp->h, false);
 	kp->field = -1;
@@ -350,7 +350,7 @@ bool show_keyboard_playground(const view *sub_view) {
 	if (!kp)
 		return false;
 	kbdhost_load(&kp->h);
-	if (!kp->h.ui) {
+	if (!kp->h.app.ui) {
 		kbdhost_free(&kp->h);
 		free(kp);
 		kp = NULL;

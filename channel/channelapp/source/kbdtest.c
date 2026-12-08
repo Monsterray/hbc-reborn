@@ -85,7 +85,7 @@ static const kbdtest_field fields[] = {
 
 // What the test reads and runs, kept for as long as it is open.
 static struct {
-	kbdhost h;              // the files, the dictionaries and the "wii" look (h.ui; NULL for the widgets)
+	kbdhost h;              // the files, the dictionaries and the "wii" look (h.app.ui; NULL for the widgets)
 	int field;              // the "wii" look's field: an index in fields
 	kbdui_controls controls;   // the "wii" look's controls (HBCB c switches them)
 	char again[512];        // the text a field opens again with (HBCB c), "" for a new field
@@ -147,16 +147,16 @@ static int status_wii_json(char *buf, int size) {
 	kbdui_memo m;
 	int n, i;
 
-	kbdui_memo_get(kt->h.ui, &m);
+	kbdui_memo_get(kt->h.app.ui, &m);
 	n = snprintf(buf, size, ",\"preset\":\"%s\",\"controls\":\"%s\",\"suspended\":%d,\"hint\":\"", kbdui_preset_name(p),
-				 kt->controls == KBDUI_CONTROLS_MENU ? "menu" : "kbdui", kbdui_suspended(kt->h.ui));
+				 kt->controls == KBDUI_CONTROLS_MENU ? "menu" : "kbdui", kbdui_suspended(kt->h.app.ui));
 	if (n < size)
-		n += kbdhost_json_str(buf + n, size - n, kbdui_hint(kt->h.ui));
+		n += kbdhost_json_str(buf + n, size - n, kbdui_hint(kt->h.app.ui));
 	if (n < size)
 		n += snprintf(buf + n, size - n,
 					  "\",\"memo\":{\"dictionary\":%d,\"predict\":%d,\"page\":%d,\"board\":%d,\"mode\":%d},"
 					  "\"memo_file\":\"%s\",\"feedback\":{",
-					  m.dictionary, m.predict, m.page, m.board, m.mode, kt->h.user.memo_path);
+					  m.dictionary, m.predict, m.page, m.board, m.mode, kt->h.app.user.memo_path);
 	// The feedback counted by kind since the test opened, the pulses it started, and the console's setting.
 	for (i = 0; i < KBDUI_FB_KINDS && n < size; ++i)
 		n += snprintf(buf + n, size - n, "%s\"%s\":%u", i ? "," : "", kbdui_feedback_name((kbdui_fb_kind) i),
@@ -193,7 +193,7 @@ static int status_wii_json(char *buf, int size) {
 
 // The keyboard's state as HBCS's "keyboard" member.
 static int status_json(char *buf, int size) {
-	kbdui *ui = kt->h.ui;
+	kbdui *ui = kt->h.app.ui;
 	const kbd *k = ui ? kbdui_kbd(ui) : &kt->k;
 	int n, i, run = 0, done = 0;
 
@@ -202,8 +202,8 @@ static int status_json(char *buf, int size) {
 				 "\"mode\":%d,\"page\":%d,\"predict\":%d,\"dictionary\":\"%s\",\"learned\":%d,\"learned_file\":\"%s\","
 				 "\"cursor\":%u,\"text\":\"", ui ? kbdhost_state_name(&kt->h) : "visible", k->board, k->shift, k->caps,
 				 k->mode, k->page,
-				 k->predict, kbdhost_dict_name(&kt->h, ui ? kbdui_dictionary(ui) : kt->h.lex.set.first),
-				 kt->h.user.learned.count, kt->h.user.learned_path, (unsigned) k->text.cursor);
+				 k->predict, kbdhost_dict_name(&kt->h, ui ? kbdui_dictionary(ui) : kt->h.app.lex.set.first),
+				 kt->h.app.user.learned.count, kt->h.app.user.learned_path, (unsigned) k->text.cursor);
 	if (n < size)
 		n += kbdhost_json_str(buf + n, size - n, k->text.buf);
 	if (n < size)
@@ -223,7 +223,7 @@ static int status_json(char *buf, int size) {
 					  ui ? "wii" : "widgets", ui ? kbdhost_type_name(&kt->h) : "normal", run, done,
 					  ui ? kbdui_modal(ui) : -1,
 					  // the aspect the layouts were opened at (kbdui_art_load reads the console's)
-					  (ui ? kt->h.art.aspect : lg_console_aspect()) == LG_ASPECT_16X9 ? "16:9" : "4:3");
+					  (ui ? kt->h.app.art.aspect : lg_console_aspect()) == LG_ASPECT_16X9 ? "16:9" : "4:3");
 	if (ui && n < size)
 		n += status_wii_json(buf + n, size - n);
 	if (ui && n < size) {
@@ -263,7 +263,7 @@ typedef enum { FIELD_DONE, FIELD_NEXT, FIELD_AGAIN } field_end;
 static field_end run_type(view *v) {
 	field_end end = FIELD_DONE;
 
-	while (kbdui_state(kt->h.ui) != KBDUI_HIDDEN_AFTER_DISAPPEAR) {
+	while (kbdui_state(kt->h.app.ui) != KBDUI_HIDDEN_AFTER_DISAPPEAR) {
 		kbdui_input in;
 		u32 bd, bh, bu;
 		u64 t0;
@@ -275,35 +275,35 @@ static field_end run_type(view *v) {
 			break;
 		}
 		if (bd & PADS_1)
-			kbdui_close(kt->h.ui, 0);
+			kbdui_close(kt->h.app.ui, 0);
 		if (kbdtest_asked()) {
 			end = FIELD_NEXT;
-			kbdui_close(kt->h.ui, 0);
+			kbdui_close(kt->h.app.ui, 0);
 		}
 		if (controls_asked()) {
 			end = FIELD_AGAIN;
-			kbdui_close(kt->h.ui, 0);
+			kbdui_close(kt->h.app.ui, 0);
 		}
 		// As an app does while it shows a dialog of its own over the keyboard.
 		if (suspend_asked()) {
-			if (kbdui_suspended(kt->h.ui))
-				kbdui_resume(kt->h.ui);
+			if (kbdui_suspended(kt->h.app.ui))
+				kbdui_resume(kt->h.app.ui);
 			else
-				kbdui_suspend(kt->h.ui, 1);
+				kbdui_suspend(kt->h.app.ui, 1);
 		}
 		kbdhost_input(&in, bd, bh);
 		t0 = gettime();
-		kbdui_update(kt->h.ui, &in, kbdhost_now_ms());
+		kbdui_update(kt->h.app.ui, &in, kbdui_app_ms());
 		kt->h.update_ticks += gettime() - t0;
 		++kt->h.updates;
 		kbdhost_feedback(&kt->h);   // the update's, and a close's above
 		status_take();
 	}
 	if (end == FIELD_AGAIN) {
-		snprintf(kt->again, sizeof(kt->again), "%s", kbdui_text(kt->h.ui));
+		snprintf(kt->again, sizeof(kt->again), "%s", kbdui_text(kt->h.app.ui));
 		kt->controls = kt->controls == KBDUI_CONTROLS_MENU ? KBDUI_CONTROLS_KBDUI : KBDUI_CONTROLS_MENU;
 	}
-	kbdui_stop(kt->h.ui);
+	kbdui_stop(kt->h.app.ui);
 	return end;
 }
 
@@ -313,10 +313,11 @@ static bool run_wii(void) {
 	field_end end = FIELD_NEXT;
 
 	while (end != FIELD_DONE) {
-		kbdui_setting s = { .controls = kt->controls, .initial = kt->again, .hint = fields[kt->field].hint,
-							.dicts = &kt->h.lex.set, .memo = &kt->h.user.memo, .learned = &kt->h.user.learned };
+		kbdui_setting s = kbdui_app_setting(&kt->h.app, fields[kt->field].preset);
 
-		kbdui_preset_set(&s, fields[kt->field].preset);
+		s.controls = kt->controls;
+		s.initial = kt->again;
+		s.hint = fields[kt->field].hint;
 		if (fields[kt->field].saved_board)
 			s.opt.first = KBDUI_FIRST_SAVED;
 		if (fields[kt->field].limit)
@@ -324,7 +325,7 @@ static bool run_wii(void) {
 		if (fields[kt->field].rows)
 			s.opt.rows = fields[kt->field].rows;
 		asks_clear();   // a k, s or c sent while no keyboard was open does not act on this one
-		if (kbdui_start(kt->h.ui, &s, kbdhost_now_ms()) != KBDUI_OK)
+		if (kbdui_app_start(&kt->h.app, &s) != KBDUI_OK)
 			break;
 		kt->h.update_ticks = kt->h.draw_ticks = kt->h.updates = kt->h.draws = 0;   // the status's cost is this field's
 		memset(&lg_count, 0, sizeof(lg_count));
@@ -335,7 +336,7 @@ static bool run_wii(void) {
 		}
 		status_take();
 		end = run_type(v);
-		kbdui_memo_get(kt->h.ui, &kt->h.user.memo);   // what the user left, for the next keyboard (saved when the test closes)
+		kbdui_memo_get(kt->h.app.ui, &kt->h.app.user.memo);   // what the user left, for the next keyboard (saved when the test closes)
 		if (end == FIELD_NEXT) {
 			kt->field = (kt->field + 1) % FIELDS;
 			kt->again[0] = 0;
@@ -360,13 +361,13 @@ void show_keyboard_test(void) {
 
 	view_show_logo(false);
 	view_show_avatar(false);
-	if (!kt->h.ui || !run_wii()) {
+	if (!kt->h.app.ui || !run_wii()) {
 		kbdhost_drop_ui(&kt->h);   // no art, or it did not start: HBC's own look
 		// The widgets have no dictionary dialog: the console's language's.
 		kbd_init(&kt->k, kt->text, sizeof(kt->text),
-				 &(kbd_field) { .lex = kt->h.lex.set.lex[kt->h.lex.set.first], .learned = &kt->h.user.learned });
+				 &(kbd_field) { .lex = kt->h.app.lex.set.lex[kt->h.app.lex.set.first], .learned = &kt->h.app.user.learned });
 		status_take();
-		kbdtest_widgets_run(&kt->k, kbdhost_dict_name(&kt->h, kt->h.lex.set.first), &kt->h.user.learned,
+		kbdtest_widgets_run(&kt->k, kbdhost_dict_name(&kt->h, kt->h.app.lex.set.first), &kt->h.app.user.learned,
 							status_take);
 	}
 	view_show_logo(true);

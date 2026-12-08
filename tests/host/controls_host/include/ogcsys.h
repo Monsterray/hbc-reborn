@@ -1,5 +1,5 @@
 // Host stand-in for what controls.c takes from ogcsys.h: the GameCube pad
-// API, with libogc's values (tests/host/controls_host).
+// API, with libogc's values (tests/host/controls_host; sdk/kbdui/ku_app.c too, tests/host/kbdui_app_host).
 #ifndef __OGCSYS_H__
 #define __OGCSYS_H__
 
@@ -30,5 +30,7 @@ u16 PAD_ButtonsHeld(int chan);
 u16 PAD_ButtonsUp(int chan);
 s8 PAD_StickY(int chan);
 void PAD_ControlMotor(s32 chan, u32 cmd);
+
+s32 CONF_GetPadMotorMode(void);
 
 #endif

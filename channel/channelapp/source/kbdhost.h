@@ -3,20 +3,19 @@
 
 // sdk/kbdui (the Wii Menu's software keyboard) hosted in HBC: what the
 // keyboard test (kbdtest.c) and the keyboard playground (kbdplay.c) share.
-// The art, the dictionaries and this Wii's own files from the SD card, the
-// keyboard drawn under HBC's view, the Wii Remote as kbdui's input, the
-// feedback as HBC's rumble pulse, and the status the network thread reads.
+// The files are sdk/kbdui's kbdui_app (with this Wii's own learned words and
+// memo); HBC adds the keyboard drawn under its view, its pads and pointer as
+// kbdui's input, the feedback as HBC's rumble pulse, and the status the
+// network thread reads.
 
 #include <gctypes.h>
 
-#include "../../../sdk/kbdui/kbdui.h"
+#include "../../../sdk/kbdui/kbdui_app.h"
 #include "gfx.h"
 
 typedef struct {
-	kbdui_lexicon lex;      // the dictionaries of the console's group (lex.set)
-	kbdui_user user;        // this Wii's learned words and memo (kbdui_memo_get after each keyboard)
-	kbdui_art art;
-	kbdui *ui;              // NULL: the art is not on the card, or a layout did not open
+	kbdui_app app;          // the art, the dictionaries (app.lex.set), this Wii's files (app.user); app.ui NULL
+	                        // when the art is not on the card or a layout did not open
 	unsigned fb_count[KBDUI_FB_KINDS];   // the feedback since the load, by kind
 	unsigned rumble_asks;   // the pulses that feedback asked for (the console's rumble setting on)
 	unsigned rumbles;       // those that went to a controller's motor (it starts the next frame)
@@ -29,7 +28,7 @@ typedef struct {
 } kbdhost;
 
 // This Wii's files (its learned words and memo, named by its console ID),
-// the dictionaries, and the art: h->ui is NULL when the art is not there.
+// the dictionaries, and the art: h->app.ui is NULL when the art is not there.
 // h is zeroed first; it is large (kbdui_user): allocate it.
 void kbdhost_load(kbdhost *h);
 // The keyboard and its art only (the rest stays): kbdtest's widgets look.
@@ -46,7 +45,6 @@ void kbdhost_input(kbdui_input *in, u32 down, u32 held);
 // The feedback since the last call (after kbdui_start, kbdui_update and
 // kbdui_close): counted, and HBC's pulse where the Wii Menu rumbles.
 void kbdhost_feedback(kbdhost *h);
-u32 kbdhost_now_ms(void);
 
 // Dictionary d's name ("ENAM") when it has a word list on the card, else "".
 const char *kbdhost_dict_name(const kbdhost *h, int d);

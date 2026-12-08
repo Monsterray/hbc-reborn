@@ -15,7 +15,7 @@ AR = $(PREFIX)ar
 
 CFLAGS = -DGEKKO -mrvl -mcpu=750 -meabi -mhard-float -O2 -std=c99 -Wall -Wextra $(EXTRA_CFLAGS)
 
-SOURCES = wf_unpack.c wf_u8.c wf_tex.c wf_font.c wf_lyt.c wf_brres.c
+SOURCES = wf_unpack.c wf_u8.c wf_tex.c wf_font.c wf_lyt.c wf_brres.c wf_anim.c
 OBJECTS = $(SOURCES:%.c=build/%.o)
 
 libwiifmt.a: $(OBJECTS)

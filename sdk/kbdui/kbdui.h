@@ -26,6 +26,9 @@
  *                                         queries for a status report
  *   kbdui_stop                            back to HIDDEN, for the next start
  *
+ * kbdui_app.h does it all in a few calls (ku_app.c, libogc): the files from
+ * one folder, the Wii Remotes and GameCube controllers, the rumble, the draw.
+ *
  * kbdui_debug.h adds what tests read (kbd's state, the strip, the text box,
  * the draw as a list). Everything except kbdui_draw and the file loaders is
  * plain C on lytgx's tree (lg_tree.c, lg_anim.c) and sdk/kbd, so it runs on
@@ -45,7 +48,7 @@
 extern "C" {
 #endif
 
-#define KBDUI_VERSION "0.27.0"
+#define KBDUI_VERSION "0.28.0"
 
 /* The layouts' plane (fs_VK_*.brlyt's lyt1 size): 608 x 456 units, origin in
  * the middle, y down. The Wii Menu stretches it over the whole picture, 4:3

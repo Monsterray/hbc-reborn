@@ -14,53 +14,34 @@
 #include "title.h"
 #include "kbdhost.h"
 
-#define ASH_PATH "sd:/wiimenu/keyboard/sofkeybd.ash"
-#define FONT_PATH "sd:/wiimenu/font/wbf1.brfna"
-#define FONT2_PATH "sd:/wiimenu/font/wbf2.brfna"
-#define DICT_DIR "sd:/wiimenu/keyboard/dict"
-// This Wii's files (%08lx: its console ID), and the learned words of HBCs
-// before them, shared by every Wii that used the card.
+// This Wii's learned words and memo (%08lx: its console ID; kbdui_user: each
+// written back only when it changed). Without a learned file of its own, the
+// one older HBCs shared between every Wii that used the card: its words go
+// to this Wii's file at the save (once; the shared file stays for the others).
 #define LEARNED_FMT "sd:/wiimenu/keyboard/learned-%08lx.txt"
 #define MEMO_FMT "sd:/wiimenu/keyboard/memo-%08lx.bin"
 #define LEARNED_SHARED "sd:/wiimenu/keyboard/learned.txt"
 
-// This Wii's learned words and memo (kbdui_user: each written back only when
-// it changed). Without a learned file of its own, the shared one older HBCs
-// wrote: its words go to this Wii's file at the save (once; the shared file
-// stays for the other Wiis).
-static void files_load(kbdhost *h) {
+void kbdhost_load(kbdhost *h) {
 	unsigned long id = title_get_device_id();
 	char learned[64], memo[64];
 
+	memset(h, 0, sizeof(*h));
 	snprintf(learned, sizeof(learned), LEARNED_FMT, id);
 	snprintf(memo, sizeof(memo), MEMO_FMT, id);
-	kbdui_user_load(&h->user, learned, memo, LEARNED_SHARED);
-}
-
-void kbdhost_load(kbdhost *h) {
-	memset(h, 0, sizeof(*h));
-	files_load(h);
-	kbdui_lexicon_load(&h->lex, DICT_DIR, &h->user.learned);
-	if (kbdui_art_load(&h->art, ASH_PATH, FONT_PATH) != KBDUI_OK)
-		return;
-	// The letter boxes' font; without it (a card an older HBC saved the art to) they write in the system font.
-	kbdui_art_load_font2(&h->art, FONT2_PATH);
-	if (!(h->ui = kbdui_new(&h->art)))
-		kbdui_art_free(&h->art);   // the art loaded, a layout did not open
+	kbdui_app_open(&h->app, "sd:/wiimenu", learned, memo, LEARNED_SHARED);
 }
 
 void kbdhost_drop_ui(kbdhost *h) {
-	if (h->ui) {
-		kbdui_free(h->ui);
-		kbdui_art_free(&h->art);
-		h->ui = NULL;
+	if (h->app.ui) {
+		kbdui_free(h->app.ui);
+		kbdui_art_free(&h->app.art);
+		h->app.ui = NULL;
 	}
 }
 
 void kbdhost_free(kbdhost *h) {
-	kbdui_user_save(&h->user);   // what changed: a word learned, the memo a keyboard left
-	kbdhost_drop_ui(h);
-	kbdui_lexicon_free(&h->lex);
+	kbdui_app_close(&h->app);
 }
 
 // The keyboard, drawn in HBC's frame in the rectangle of the entity: the
@@ -70,7 +51,7 @@ static void draw(void *ctx, const gfx_rect *r) {
 	lg_view v;
 	u64 t0 = gettime();
 
-	if (!h || !h->ui)
+	if (!h || !h->app.ui)
 		return;
 	v.x = r->x;
 	v.y = r->y;
@@ -79,7 +60,7 @@ static void draw(void *ctx, const gfx_rect *r) {
 	v.z = r->z_far;
 	v.win_w = KBDUI_W;
 	v.win_h = KBDUI_H;
-	kbdui_draw(h->ui, &v);
+	kbdui_draw(h->app.ui, &v);
 	h->draw_ticks += gettime() - t0;
 	++h->draws;
 	gfx_depth_fill(r);
@@ -99,35 +80,17 @@ void kbdhost_under(kbdhost *h, bool on) {
 	view_set_under(&h->qe);
 }
 
-// The pads as kbdui's buttons.
-static u32 buttons(u32 pads) {
-	static const struct {
-		u32 pad, in;
-	} map[] = { { PADS_A, KBDUI_IN_A }, { PADS_B, KBDUI_IN_B }, { PADS_PLUS, KBDUI_IN_PLUS },
-				{ PADS_MINUS, KBDUI_IN_MINUS }, { PADS_2, KBDUI_IN_TWO }, { PADS_UP, KBDUI_IN_UP },
-				{ PADS_DOWN, KBDUI_IN_DOWN }, { PADS_LEFT, KBDUI_IN_LEFT }, { PADS_RIGHT, KBDUI_IN_RIGHT } };
-	u32 in = 0;
-	size_t i;
-
-	for (i = 0; i < sizeof(map) / sizeof(map[0]); ++i)
-		if (pads & map[i].pad)
-			in |= map[i].in;
-	return in;
-}
-
+// The pads (PADS_*: a remote's buttons, accessories folded in, over a
+// GameCube controller's) and the pointer: the plane fills the picture.
 void kbdhost_input(kbdui_input *in, u32 down, u32 held) {
 	s32 px, py;
 	f32 roll;
 
 	memset(in, 0, sizeof(*in));
-	in->down = buttons(down);
-	in->held = buttons(held);   // A held on a strip arrow scrolls on, on Backspace or Space repeats
-	// The pointer in the layouts' units: the plane fills the picture.
-	if (controls_ir(&px, &py, &roll)) {
-		in->pointer = 1;
-		in->x = (px - view_width / 2.0f) * (KBDUI_W / view_width);
-		in->y = (py - view_height / 2.0f) * (KBDUI_H / 480.0f);
-	}
+	in->down = kbdui_app_buttons(down >> 16, WPAD_EXP_NONE, down & 0xffff);
+	in->held = kbdui_app_buttons(held >> 16, WPAD_EXP_NONE, held & 0xffff);   // A held on a strip arrow scrolls on
+	if (controls_ir(&px, &py, &roll))
+		kbdui_app_pointer(in, px, py, view_width, view_height);
 }
 
 // HBC's own pulse where kbdui says to rumble (kbdui_feedback_rumbles: the
@@ -141,7 +104,7 @@ void kbdhost_input(kbdui_input *in, u32 down, u32 held) {
 void kbdhost_feedback(kbdhost *h) {
 	kbdui_feedback fb;
 
-	while (kbdui_feedback_next(h->ui, &fb)) {
+	while (kbdui_feedback_next(h->app.ui, &fb)) {
 		if ((unsigned) fb.kind < KBDUI_FB_KINDS)
 			h->fb_count[fb.kind]++;
 		if (!kbdui_feedback_rumbles(&fb) || !view_rumble_enabled())
@@ -152,26 +115,22 @@ void kbdhost_feedback(kbdhost *h) {
 	}
 }
 
-u32 kbdhost_now_ms(void) {
-	return (u32) ticks_to_millisecs(gettime());
-}
-
 // ---- Status ----
 
 const char *kbdhost_dict_name(const kbdhost *h, int d) {
-	return d >= 0 && d < KBDUI_DICTS && h->lex.set.lex[d] && h->lex.set.lex[d]->dict ? kbdui_dict_name(d) : "";
+	return d >= 0 && d < KBDUI_DICTS && h->app.lex.set.lex[d] && h->app.lex.set.lex[d]->dict ? kbdui_dict_name(d) : "";
 }
 
 const char *kbdhost_type_name(const kbdhost *h) {
 	kbdui_options o;
 
-	kbdui_options_get(h->ui, &o);
+	kbdui_options_get(h->app.ui, &o);
 	return o.base != KBDUI_BASE_NUMBER ? "normal" : o.secret ? "pin" : "numeric";
 }
 
 const char *kbdhost_state_name(const kbdhost *h) {
 	static const char *const names[] = { "hidden", "appearing", "visible", "disappearing", "hidden_after" };
-	unsigned s = h->ui ? (unsigned) kbdui_state(h->ui) : 0;
+	unsigned s = h->app.ui ? (unsigned) kbdui_state(h->app.ui) : 0;
 
 	return s < sizeof(names) / sizeof(names[0]) ? names[s] : "hidden";
 }
@@ -180,7 +139,7 @@ int kbdhost_focus_json(const kbdhost *h, char *buf, int size, bool ch) {
 	kbdui_focus_info f;
 	int n;
 
-	if (size <= 0 || !h->ui || kbdui_focus(h->ui, &f)) {
+	if (size <= 0 || !h->app.ui || kbdui_focus(h->app.ui, &f)) {
 		if (size > 0)
 			buf[0] = 0;
 		return 0;

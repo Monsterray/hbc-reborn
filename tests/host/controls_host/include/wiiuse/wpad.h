@@ -1,5 +1,5 @@
 // Host stand-in for what controls.c takes from libogc's wpad.h: WPADData's
-// fields it reads, the buttons it maps, and the calls (tests/host/controls_host).
+// fields it reads, the buttons it maps, and the calls (tests/host/controls_host; sdk/kbdui/ku_app.c too, tests/host/kbdui_app_host).
 #ifndef __WPAD_H__
 #define __WPAD_H__
 
@@ -78,6 +78,7 @@ typedef struct {
 	struct {
 		int valid;
 		float x, y, angle;
+		unsigned int vres[2];
 	} ir;
 	u32 btns_d, btns_h, btns_u;
 } WPADData;
