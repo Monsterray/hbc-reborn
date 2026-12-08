@@ -160,9 +160,9 @@ int main(int argc, char **argv)
 	attended = argc > 1 && !strcmp(argv[1], "stuck");
 	o.on_wait = on_wait;
 	ios = IOS_GetVersion();
-	say("usbguard %s test (%s): IOS %d, AHBPROT %08x, can_free %d\n", USBGUARD_VERSION,
+	say("usbguard %s test (%s): IOS %d, AHBPROT %08x, ahbprot_open %d\n", USBGUARD_VERSION,
 	    attended ? "stuck" : "check", ios, (unsigned) *(volatile u32 *) 0xCD800064,
-	    usbguard_can_free());
+	    usbguard_ahbprot_open());
 	state("start");
 	if (attended)
 		printf("Stuck run: on the warning, pull the drive (then plug it back in),\n"

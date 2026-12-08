@@ -52,6 +52,8 @@ class UsbguardTest(unittest.TestCase):
                              timeout=30)
         lines = out.stdout.split("\n")[:-1]
         self.assertEqual(out.returncode, 0, "\n".join(lines))
+        # Without AHBPROT no register but HW_AHBPROT is read or written.
+        self.assertEqual(self.get(lines, "closed"), [], "\n".join(lines))
         return lines
 
     @staticmethod

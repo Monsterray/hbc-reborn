@@ -103,7 +103,7 @@ bool usbstart_unplug(u32 ms) {
 	u32 start;
 	int i, n;
 
-	if (!usbguard_can_free()) {
+	if (!usbguard_ahbprot_open()) {
 		hlog("Start-up: no AHBPROT: no USB unplug\n");
 		return false;
 	}

@@ -63,7 +63,7 @@ int main(void) {
 	VIDEO_WaitVSync();
 
 	printf("\n\nusbguard %s: AHBPROT %s\n\n", USBGUARD_VERSION,
-	       usbguard_can_free() ? "open, so a stuck drive can be cut off" : "closed");
+	       usbguard_ahbprot_open() ? "open, so a stuck drive can be cut off" : "closed");
 	o.on_wait = usbguard_default_ui;   // the warning and the GameCube controller's A and B
 	mount("sd", &__io_wiisd, &o);
 	mount("usb", &__io_usbstorage, &o);

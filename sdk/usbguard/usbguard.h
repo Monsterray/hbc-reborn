@@ -9,6 +9,12 @@
  * on_wait makes no IOS call: no files, network, WPAD or reload. It may draw,
  * print to a console and read the GameCube controller (PAD_*).
  *
+ * AHBPROT (meta.xml <ahb_access/>, usbguard_ahbprot_open()) lets usbguard
+ * read the EHCI ports: it then sees a pull and a replug, and usbguard_free,
+ * usbguard_check and usbguard_drive_present work. Without it the guarded
+ * calls still run and warn, the replug is waited for by time (replug_ms),
+ * and no register but HW_AHBPROT is touched (README: What needs AHBPROT).
+ *
  * README.md beside this file: the quick start, what a call does step by
  * step, the results, the workers and the limits. Make the guarded calls from
  * one thread at a time. Public domain: see the end of usbguard.c.
@@ -25,7 +31,7 @@
 extern "C" {
 #endif
 
-#define USBGUARD_VERSION "1.0.1"
+#define USBGUARD_VERSION "2.0.0"
 
 /* ---- Options ------------------------------------------------------------ */
 
@@ -131,7 +137,7 @@ bool usbguard_blocked(void);
  * USBGUARD_MSG_STUCK, that Wii Remotes do not work now and which
  * GameCube controller buttons do; it reads the controller directly over SI
  * (PAD_ScanPads; it calls PAD_Init once). A: continue without USB
- * (usbguard_free), offered only when usbguard_can_free(). In REPLUG,
+ * (usbguard_free), offered only when usbguard_ahbprot_open(). In REPLUG,
  * B: go on without the drive. ctx is unused. It starts afresh for each
  * attempt of each call. */
 bool usbguard_default_ui(uint32_t ms, usbguard_phase phase, void *ctx);
@@ -139,8 +145,9 @@ bool usbguard_default_ui(uint32_t ms, usbguard_phase phase, void *ctx);
 
 /* ---- The software unplug ------------------------------------------------ */
 
-/* true: AHBPROT is open, so usbguard_free and the port checks work. */
-bool usbguard_can_free(void);
+/* true: AHBPROT is open (HW_AHBPROT reads ffffffff), so usbguard_free and
+ * the port checks work. */
+bool usbguard_ahbprot_open(void);
 
 /* Disables (clears PE on) every EHCI port with a connected drive. The
  * write-1-to-clear bits are masked, except the connect change, which is

@@ -214,7 +214,9 @@ static bool ehci_has_drive(uint32_t v)
 	return (v & PORTSC_CCS) && !(v & PORTSC_OWNER);
 }
 
-bool usbguard_can_free(void)
+/* The one check: every EHCI read or write below comes after it, so a closed
+ * AHBPROT touches no register but HW_AHBPROT. */
+bool usbguard_ahbprot_open(void)
 {
 	return ug_read32(HW_AHBPROT) == 0xffffffff;
 }
@@ -226,7 +228,7 @@ static uint32_t ehci_drive_mask(void)
 	uint32_t m = 0;
 	int i, n;
 
-	if (!usbguard_can_free())
+	if (!usbguard_ahbprot_open())
 		return 0;
 	n = ehci_ports();
 	for (i = 0; i < n; i++)
@@ -243,7 +245,7 @@ static int masked_present(uint32_t mask)
 {
 	int i, n;
 
-	if (!usbguard_can_free())
+	if (!usbguard_ahbprot_open())
 		return -1;
 	if (!mask)
 		return 0;
@@ -261,7 +263,7 @@ static bool replugged(uint32_t mask)
 {
 	int i, n, missing = 0, extra = 0;
 
-	if (!usbguard_can_free() || !mask)
+	if (!usbguard_ahbprot_open() || !mask)
 		return false;
 	n = ehci_ports();
 	for (i = 0; i < n; i++) {
@@ -277,7 +279,7 @@ static bool replugged(uint32_t mask)
 
 int usbguard_drive_present(void)
 {
-	if (!usbguard_can_free())
+	if (!usbguard_ahbprot_open())
 		return -1;
 	return ehci_drive_mask() != 0;
 }
@@ -286,7 +288,7 @@ usbguard_state usbguard_check(void)
 {
 	int i, n;
 
-	if (!usbguard_can_free())
+	if (!usbguard_ahbprot_open())
 		return USBGUARD_NO_ACCESS;
 	n = ehci_ports();
 	for (i = 0; i < n; i++) {
@@ -308,7 +310,7 @@ bool usbguard_free(void)
 	bool any = false;
 	int i, n;
 
-	if (!usbguard_can_free())
+	if (!usbguard_ahbprot_open())
 		return false;
 	change_count = 0;	/* usbguard_freed_ports describes this free only */
 	n = ehci_ports();
@@ -348,7 +350,7 @@ bool usbguard_pulled(void)
 {
 	int i;
 
-	if (!freed_mask || !usbguard_can_free())
+	if (!freed_mask || !usbguard_ahbprot_open())
 		return pulled_mask != 0;
 	for (i = 0; i < EHCI_PORTS_MAX; i++) {
 		uint32_t bit = 1u << i, v;
@@ -533,7 +535,7 @@ static int wait_pull(const usbguard_opts *o, uint32_t took, unsigned frees, uint
  * drive that does not come back. false: on_wait gave up, or that. */
 static bool wait_replug(const usbguard_opts *o, uint32_t took, uint32_t mask)
 {
-	bool see = usbguard_can_free(), is_back = false;
+	bool see = usbguard_ahbprot_open(), is_back = false;
 	uint32_t t0 = ug_now(), back_at = 0, now;
 
 	for (;;) {
@@ -603,10 +605,10 @@ static int32_t call(usbguard_fn fn, void *arg, const usbguard_opts *opts, bool k
 
 			/* A quicker answer than d2x's give-up, or no drive: as it is. */
 			if (took < USBGUARD_D2X_GIVEUP_MS ||
-			    (usbguard_can_free() && masked_present(mask) != 1))
+			    (usbguard_ahbprot_open() && masked_present(mask) != 1))
 				return r;
 			/* The drive is in but d2x gave up on it: as stuck. */
-			if (!usbguard_can_free())
+			if (!usbguard_ahbprot_open())
 				return USBGUARD_STUCK;
 			w = wait_pull(&o, took, frees, mask);
 
@@ -619,7 +621,7 @@ static int32_t call(usbguard_fn fn, void *arg, const usbguard_opts *opts, bool k
 			 * is a pull only if a port it met lost its device; else it was
 			 * just slow (a disk spinning up) and the error is the answer.
 			 * Without AHBPROT a pull cannot be seen: wait and retry. */
-			if (usbguard_can_free() && !pulled)
+			if (usbguard_ahbprot_open() && !pulled)
 				return r;
 		} else {
 			/* A stuck request can answer successfully as the drive is
@@ -727,19 +729,20 @@ bool usbguard_default_ui(uint32_t ms, usbguard_phase phase, void *ctx)
 		if (phase == USBGUARD_PHASE_STUCK) {
 			printf("\n%s\n", USBGUARD_MSG_STUCK);
 			printf("Wii Remotes do not work until it is unplugged.\n");
-			if (usbguard_can_free())
+			if (usbguard_ahbprot_open())
 				printf("On a GameCube controller: A = continue without USB.\n");
 			else
 				printf("No button works until it is unplugged.\n");
 		} else {
 			/* Without AHBPROT a pull cannot be seen: REPLUG may follow a
 			 * slow error with the drive still in. */
-			printf(usbguard_can_free() ? "\nThe USB drive is out. Plug it back in to try again.\n" :
+			printf(usbguard_ahbprot_open() ? "\nThe USB drive is out. Plug it back in to try again.\n" :
 			       "\nIf you unplugged the USB drive, plug it back in to try again.\n");
 			printf("On a GameCube controller: B = go on without it.\n");
 		}
 	}
-	if (phase == USBGUARD_PHASE_STUCK && !cut && (down & PAD_BUTTON_A) && usbguard_can_free()) {
+	if (phase == USBGUARD_PHASE_STUCK && !cut && (down & PAD_BUTTON_A) &&
+	    usbguard_ahbprot_open()) {
 		cut = true;
 		printf(usbguard_free() ? "USB is cut off: going on without it.\n" :
 		       "No USB drive to cut off.\n");

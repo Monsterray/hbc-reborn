@@ -15,10 +15,11 @@ unplug (`usbguard_free`), and never uses it on its own. A healthy drive
 behaves as before.
 
 Public domain (the Unlicense; the notice is at the end of `usbguard.c`).
-Version 1.0.1 (`USBGUARD_VERSION`): 1.0.0 came with HBC 1.15.20; 1.0.1
+Version 2.0.0 (`USBGUARD_VERSION`): 1.0.0 came with HBC 1.15.20; 1.0.1
 (HBC 1.16.5) returns a slow error with the drive still in instead of
 taking it for a pull, lets d2x's give-up time decide a mount, retries a
-startup that fails on a pull, and brought this README and `examples/minimal`.
+startup that fails on a pull, and brought this README and `examples/minimal`;
+2.0.0 (HBC 1.16.5) renames `usbguard_can_free()` to `usbguard_ahbprot_open()`.
 Changes nothing on the Wii except `usbguard_free`, which
 disables the drive's USB port until it is replugged ([below](#the-software-unplug)).
 
@@ -67,6 +68,21 @@ s32 rc = usbguard_call(my_init, NULL, &o);
 drive that way on a text console and lists them
 (`make -C sdk/usbguard/examples/minimal`, then send `usbguard_minimal.dol`
 with Wiiload). A stuck drive holds SD access too, so it guards both.
+
+### What needs AHBPROT
+
+The EHCI port registers can be read only with AHBPROT open: put
+`<ahb_access/>` in the app's `meta.xml` (and reload only to an IOS that keeps
+it). `usbguard_ahbprot_open()` says whether it is; without it usbguard
+touches no register but `HW_AHBPROT`.
+
+| Feature | With AHBPROT | Without |
+| --- | --- | --- |
+| Guarded calls, mounts, IOS reloads, the STUCK warning | Work | Work |
+| A pull and a replug | Seen on the ports; the retry waits 1.5 s after the replug | Not seen: REPLUG lasts `replug_ms`, then the retry |
+| d2x's slower -101 with the drive in | Waits for the pull, then REPLUG | `USBGUARD_STUCK` |
+| `usbguard_free`, "continue without USB" | Cuts the drive off | `false`; `usbguard_default_ui` does not offer it |
+| `usbguard_check`, `usbguard_drive_present` | The ports' state | `USBGUARD_NO_ACCESS`, -1 |
 
 ## Reference
 
@@ -157,14 +173,14 @@ was meant to save it.
 - **Wii Remotes do not work** while USB is stuck: Bluetooth is a USB device
   in IOS. Read the GameCube controller, or say that the drive has to be
   unplugged (Wii models without GameCube ports have only the pull).
-- **Offer "continue without USB" only when `usbguard_can_free()`.** It calls
+- **Offer "continue without USB" only when `usbguard_ahbprot_open()`.** It calls
   `usbguard_free()`, and the call then returns `USBGUARD_FREED`.
 
 ### The software unplug
 
 | Call | What it does |
 |---|---|
-| `usbguard_can_free()` | true when AHBPROT is open (`HW_AHBPROT` reads `ffffffff`), so `usbguard_free` and the port reads work |
+| `usbguard_ahbprot_open()` | true when AHBPROT is open (`HW_AHBPROT` reads `ffffffff`), so `usbguard_free` and the port reads work |
 | `usbguard_free()` | disables (clears PE on) every EHCI port with a connected drive; the stuck transfer then fails as if the drive had been pulled. **Only when you call it.** true: at least one port is now disabled |
 | `usbguard_pulled()` | true once a port `usbguard_free` disabled shows the device taken out (a connect change, or no device). False if `usbguard_free` never ran |
 | `usbguard_freed_ports(out, max)` | for logs: what the latest `usbguard_free` wrote, each port with PORTSC before and after. Each free starts the list again |

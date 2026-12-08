@@ -31,7 +31,7 @@ the drive is still in. So USB Loader GX can start in two states:
   public domain and need only libogc and libfat, which USB Loader GX already
   links. The header has `extern "C"`.
 - USB Loader GX starts with `<ahb_access/>`, and `ReloadIosKeepingRights`
-  keeps it after a reload, so `usbguard_can_free()` is normally true. Offer
+  keeps it after a reload, so `usbguard_ahbprot_open()` is normally true. Offer
   "continue without USB" then.
 
 ## The GUI while it waits
@@ -77,8 +77,8 @@ static bool startup_wait(u32 ms, usbguard_phase phase, void *ctx)
 	} else if (phase == USBGUARD_PHASE_STUCK) {
 		p->SetTextf("%s\nWii Remotes do not work until it is unplugged.\n%s",
 			USBGUARD_MSG_STUCK,
-			usbguard_can_free() ? "GameCube controller: A = continue without USB\n" : "");
-		if ((down & PAD_BUTTON_A) && usbguard_can_free())
+			usbguard_ahbprot_open() ? "GameCube controller: A = continue without USB\n" : "");
+		if ((down & PAD_BUTTON_A) && usbguard_ahbprot_open())
 			usbguard_free();          // the call then returns USBGUARD_FREED
 	} else {                              // REPLUG
 		p->SetTextf("Plug the USB drive back in.\nGameCube controller: B = go on without it\n");

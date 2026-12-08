@@ -91,6 +91,8 @@ uint32_t usbguard_host_read32(uint32_t addr)
 {
 	if (addr == 0x0d800064)
 		return ahbprot ? 0xffffffff : 0;
+	if (!ahbprot)	// the library touches no other register then
+		say("closed read %08x\n", (unsigned) addr);
 	if (addr == EHCI)
 		return 0x01000010;	// caplength 0x10
 	if (addr == EHCI + 4)
@@ -105,6 +107,8 @@ void usbguard_host_write32(uint32_t addr, uint32_t value)
 {
 	unsigned i, old;
 
+	if (!ahbprot)
+		say("closed write %08x\n", (unsigned) addr);
 	if (addr < PORTSC0 || addr >= PORTSC0 + 16)
 		return;
 	i = (addr - PORTSC0) / 4;
