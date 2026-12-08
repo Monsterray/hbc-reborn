@@ -197,8 +197,9 @@ static void draw_pic(lg_layout *l, lg_pane *p) {
 	use_material(l, p, mat);
 	four(p, p->vtx, l->opaque, col);
 	rect_of(p, &x0, &y0, &x1, &y1);
+	lg_count.materials += mat >= 0;
 	/* The material's texture SRT for the first map: rotated about the middle of the texture. */
-	if (mat >= 0 && ++lg_count.materials && wf_lyt_material(&l->lyt, mat, &m) == WF_OK && m.textures && m.srt_n && m.srt[0][2] != 0) {
+	if (mat >= 0 && wf_lyt_material(&l->lyt, mat, &m) == WF_OK && m.textures && m.srt_n && m.srt[0][2] != 0) {
 		float rad = m.srt[0][2] * 3.14159265f / 180.0f, c = cosf(rad), s = sinf(rad);
 
 		for (i = 0; i < 4; ++i) {

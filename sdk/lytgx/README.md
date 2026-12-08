@@ -168,6 +168,16 @@ nothing (lytgx 0.3.0).
   its subtree `count` times, each copy moved by a step in its parent's frame
   (y up), as the Menu draws a letter's ruled body once per row
   (`memo::InputForm::drawBody`); `lg_pane_rect` and `lg_hit` see the first.
+- Textures looked up once: `lg_tex` (lytgx 0.8.0) finds a texture of the
+  layout's list in the archive the first time it is asked for and keeps it
+  until `lg_close`; the drawing and `lg_window_pieces` take theirs from it.
+  A lookup walks the whole archive (about 0.6 ms on a Wii): window frames
+  that looked theirs up every frame were 9.3 of the keyboard's 9.7 ms.
+- Counting: `lg_count` counts `lg_find`, `lg_relayout` and `lg_text`'s
+  allocations (host tests), and the drawing's work (panes, quads, glyphs,
+  material reads, texture lookups and loads, glyph sheets, time base ticks
+  in pictures, windows and texts), which HBC's keyboard test reports per
+  draw in its status (`cost.lg`).
 - Not done: texture animations, the window's 6 and 8 frame modes, masks,
   palette textures, kerning, wrapping. NW4R's TextBox does not wrap
   either; the Wii Menu's keyboard lays its text box out itself

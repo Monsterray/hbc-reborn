@@ -1132,6 +1132,11 @@ checked on a Wii with `tests/wii/wii_kbdtest.py`.
       `caret_ctx2` (P-B2); the big box fits backward by the art's advance
       (P-B3); the 70-byte tail of the text box is gone (Q35). Host tests
       only.
+- [x] Phase 2 of the clean-up (lytgx 0.8.0): measured first, on lrwii
+      (kbdtest's status `cost.lg`): `kbdui_draw` was 10.1 ms a frame, 9.5 of
+      it window frames looking their textures up in the archive every frame.
+      `lg_tex` looks each up once (L-P3): 0.82 ms a frame on the QWERTY walk,
+      0.2 to 0.5 ms on the other fields; `kbdui_update` 0.08 to 0.13 ms.
 - [ ] Record the Menu with the remote turned away while A is held on
       Backspace (Dolphin's emulated IR, or the bench capture card): whether
       KPAD keeps the last point there, and so whether the repeat runs on.
