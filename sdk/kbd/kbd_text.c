@@ -156,6 +156,25 @@ static size_t forward(const kbd_text *t, size_t at) {
 	return at + (size_t) (k > 0 ? k : at < t->len);
 }
 
+/* Byte `at`, at most the length, back to a character's start. */
+static size_t char_start(const kbd_text *t, size_t at) {
+	return at >= t->len ? t->len : back(t, at + 1);
+}
+
+void kbd_text_set_cursor(kbd_text *t, size_t at) {
+	t->cursor = char_start(t, at);
+}
+
+int kbd_text_truncate(kbd_text *t, size_t len) {
+	if ((len = char_start(t, len)) == t->len)
+		return KBD_E_NOTFOUND;
+	t->len = len;
+	t->buf[len] = 0;
+	if (t->cursor > len)
+		t->cursor = len;
+	return KBD_OK;
+}
+
 int kbd_text_backspace(kbd_text *t) {
 	return t->cursor ? kbd_text_replace(t, back(t, t->cursor), "") : KBD_E_NOTFOUND;
 }

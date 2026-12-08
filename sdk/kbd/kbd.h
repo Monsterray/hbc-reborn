@@ -228,6 +228,11 @@ void kbd_text_up(kbd_text *t);
 void kbd_text_down(kbd_text *t);
 /* Where the word that ends at the cursor starts (== cursor if none). */
 size_t kbd_text_word_start(const kbd_text *t);
+/* The cursor to byte `at` (the end when past it, back to a character's start). */
+void kbd_text_set_cursor(kbd_text *t, size_t at);
+/* The text cut at byte `len` (back to a character's start), the cursor no
+ * further than its new end: KBD_OK, or KBD_E_NOTFOUND when it is no longer. */
+int kbd_text_truncate(kbd_text *t, size_t len);
 
 /* ---- The keyboard ---------------------------------------------------------- */
 
@@ -315,11 +320,13 @@ typedef struct {
 
 	kbd_board board;
 	int page;                 /* symbols page; kept while other boards show */
-	int shift;                /* KBD_CASE_*: lower; the next letter upper (QWERTY's Shift, the
-	                           * phone pad's Abc); all upper (the phone pad's ABC) */
+	int shift;                /* QWERTY: Shift (KBD_SHIFT), the next key from the Shift layer: a key
+	                           * or a typed letter uses it up */
 	int caps;                 /* QWERTY: Caps lock (KBD_CAPS) */
 	int shift_held;           /* QWERTY: a button held as Shift (kbd_hold_shift) */
 	int mode;                 /* phone pad: KBD_MODE_* (set with kbd_set_phone_mode) */
+	int capital;              /* phone pad, Abc: the next letter a capital (a new tab, after a
+	                           * space or a mark); a letter uses it up */
 	int predict;              /* phone pad: T9 instead of multi-tap */
 
 	/* A provisional span [compose, text.cursor): a multi-tap letter or a T9 word. */

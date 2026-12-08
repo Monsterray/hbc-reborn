@@ -157,15 +157,17 @@ int kbd_board_keys(kbd_board b, int layer, int page, const kbd_key **keys) {
 }
 
 int kbd_layer(const kbd *k) {
-	return (k->caps ? KBD_LAYER_CAPS : 0) | (k->shift != KBD_CASE_LOWER || k->shift_held ? KBD_LAYER_SHIFT : 0);
+	return (k->caps ? KBD_LAYER_CAPS : 0) | (k->shift || k->shift_held ? KBD_LAYER_SHIFT : 0);
 }
 
 static void refresh(kbd *k);
 static void settle(kbd *k);
 
-/* The case a phone mode types in (KBD_CASE_*). */
-static int mode_shift(int mode) {
-	return mode == KBD_MODE_INITIAL ? KBD_CASE_INITIAL : mode == KBD_MODE_UPPER ? KBD_CASE_UPPER : KBD_CASE_LOWER;
+/* The case the phone pad types in now (KBD_CASE_*): its tab's, Abc's capital first. */
+static int phone_case(const kbd *k) {
+	if (k->mode == KBD_MODE_UPPER)
+		return KBD_CASE_UPPER;
+	return k->mode == KBD_MODE_INITIAL && k->capital ? KBD_CASE_INITIAL : KBD_CASE_LOWER;
 }
 
 int kbd_set_phone_mode(kbd *k, int mode) {
@@ -173,7 +175,7 @@ int kbd_set_phone_mode(kbd *k, int mode) {
 		return KBD_EV_NONE;
 	settle(k);
 	k->mode = mode;
-	k->shift = mode_shift(mode);
+	k->capital = 1;
 	refresh(k);
 	return KBD_EV_CHANGED;
 }
@@ -285,14 +287,17 @@ static int show(kbd *k, const char *s) {
 	return kbd_text_replace(&k->text, k->compose, s) == KBD_OK;
 }
 
-/* The span becomes ordinary text. */
-static void settle(kbd *k) {
-	if (k->composing == KBD_PHONE_TAP && k->tap_upper && k->shift == KBD_CASE_INITIAL)
-		k->shift = KBD_CASE_LOWER;
-	if (k->composing == KBD_PHONE_T9 && k->shift == KBD_CASE_INITIAL)
-		k->shift = KBD_CASE_LOWER;
+/* No span any more: what it shows stays as it is. */
+static void drop_span(kbd *k) {
 	k->composing = 0;
 	memset(&k->typed, 0, sizeof(k->typed));
+}
+
+/* The span becomes ordinary text: a letter or a word, which uses up Abc's capital. */
+static void settle(kbd *k) {
+	if (k->composing)
+		k->capital = 0;
+	drop_span(k);
 }
 
 /* The first n characters of UTF-8 s. */
@@ -324,8 +329,8 @@ static void show_t9(kbd *k) {
 
 		for (i = 0; i < k->typed.len; ++i) {
 			uint16_t t[64];
-			int n = kbd_taps(k->lex, k->typed.keys[i], k->shift == KBD_CASE_UPPER ||
-			                 (k->shift == KBD_CASE_INITIAL && i == 0), t, 64);
+			int n = kbd_taps(k->lex, k->typed.keys[i], phone_case(k) == KBD_CASE_UPPER ||
+			                 (phone_case(k) == KBD_CASE_INITIAL && i == 0), t, 64);
 
 			if (n > 0 && at + 3 < sizeof(s))
 				at += (size_t) kbd_utf8_put(t[0], s + at);
@@ -350,7 +355,7 @@ static int press_t9(kbd *k, int digit) {
 	if (k->typed.len == KBD_WORD_MAX)
 		return KBD_EV_NONE;
 	k->typed.keys[k->typed.len++] = (uint8_t) digit;
-	k->typed.letter_case = k->shift;
+	k->typed.letter_case = phone_case(k);
 	k->choice = 0;
 	refresh(k);
 	show_t9(k);
@@ -373,7 +378,7 @@ static int press_tap(kbd *k, int digit, int step, uint32_t now) {
 		k->composing = KBD_PHONE_TAP;
 		k->compose = k->text.cursor;
 		k->tap_key = digit;
-		k->tap_upper = k->shift != KBD_CASE_LOWER;
+		k->tap_upper = phone_case(k) != KBD_CASE_LOWER;
 		n = kbd_taps(k->lex, digit, k->tap_upper, t, 64);
 		k->tap_index = step < 0 && n > 0 ? n - 1 : 0;
 	}
@@ -398,21 +403,21 @@ void kbd_init(kbd *k, char *buf, size_t cap, const char *initial, const kbd_lexi
 }
 
 int kbd_type(kbd *k, uint32_t cp, uint32_t now_ms) {
+	int phone = k->board == KBD_PHONE, cased;
+
 	(void) now_ms;
 	settle(k);
-	if (k->shift != KBD_CASE_LOWER && kbd_upper(cp) != cp)
+	if (phone ? phone_case(k) != KBD_CASE_LOWER : k->shift)
 		cp = kbd_upper(cp);
+	cased = kbd_lower(cp) != cp;
 	if (!kbd_is_word_char(cp))
 		learn_word(k);
 	if (kbd_text_insert(&k->text, cp) != KBD_OK)
 		return KBD_EV_NONE;
-	if (k->board == KBD_PHONE && k->mode == KBD_MODE_INITIAL && !kbd_is_word_char(cp)) {
-		k->shift = KBD_CASE_INITIAL;     /* Abc: a capital again for the next word */
-		refresh(k);
-		return KBD_EV_CHANGED;
-	}
-	if (k->shift == KBD_CASE_INITIAL && kbd_lower(cp) != cp)
-		k->shift = KBD_CASE_LOWER;
+	if (phone)   /* Abc: a capital again for the next word, a letter uses it up */
+		k->capital = !kbd_is_word_char(cp) || (k->capital && !cased);
+	else if (cased)
+		k->shift = 0;   /* a letter uses up Shift */
 	refresh(k);
 	return KBD_EV_CHANGED;
 }
@@ -424,26 +429,14 @@ static int press_key(kbd *k, int i, int step, uint32_t now_ms) {
 
 	if (i < 0 || i >= n)
 		return KBD_EV_NONE;
-	if (keys[i].phone >= 0 && k->board == KBD_PHONE && k->mode == KBD_MODE_123) {
-		int shift = k->shift;                 /* the 123 tab: digits only */
-
-		k->shift = KBD_CASE_LOWER;
-		settle(k);
-		i = kbd_type(k, (uint32_t) ('0' + keys[i].phone), now_ms);
-		k->shift = shift;
-		return i;
-	}
+	if (keys[i].phone >= 0 && k->board == KBD_PHONE && k->mode == KBD_MODE_123)
+		return kbd_type(k, (uint32_t) ('0' + keys[i].phone), now_ms);   /* the 123 tab: digits only */
 	if (keys[i].phone >= 0)   /* T9 takes a key the same either way */
 		return k->predict && k->lex ? press_t9(k, keys[i].phone) : press_tap(k, keys[i].phone, step, now_ms);
 	if (keys[i].ch) {
-		/* The layer's table already holds the case: its character goes in as it is.
-		 * A key uses up Shift (the next letter); a lock (the phone pad's ABC) stays. */
-		int r, shift = k->shift;
-
-		k->shift = KBD_CASE_LOWER;
-		r = kbd_type(k, keys[i].ch, now_ms);
-		k->shift = shift == KBD_CASE_UPPER ? shift : KBD_CASE_LOWER;
-		return r;
+		/* The layer's table already holds the case: its character goes in as it is, and uses up Shift. */
+		k->shift = 0;
+		return kbd_type(k, keys[i].ch, now_ms);
 	}
 	return kbd_do(k, keys[i].act, now_ms);
 }
@@ -462,7 +455,7 @@ int kbd_hold_shift(kbd *k, int held) {
 		return KBD_EV_NONE;
 	k->shift_held = held;
 	if (!held && k->board == KBD_QWERTY)
-		k->shift = KBD_CASE_LOWER;   /* the Wii Menu's release: Shift off */
+		k->shift = 0;   /* the Wii Menu's release: Shift off */
 	return KBD_EV_CHANGED;
 }
 
@@ -476,8 +469,7 @@ static int backspace_span(kbd *k) {
 		return KBD_EV_CHANGED;
 	}
 	show(k, "");                       /* the last key, or the multi-tap letter */
-	k->composing = 0;
-	memset(&k->typed, 0, sizeof(k->typed));
+	drop_span(k);
 	refresh(k);
 	return KBD_EV_CHANGED;
 }
@@ -523,10 +515,10 @@ int kbd_do(kbd *k, kbd_action a, uint32_t now_ms) {
 	 * is the one way to both: kbd_hold_shift). */
 	case KBD_SHIFT:
 		k->caps = 0;
-		k->shift = k->shift ? KBD_CASE_LOWER : KBD_CASE_INITIAL;
+		k->shift = !k->shift;
 		break;
 	case KBD_CAPS:
-		k->shift = KBD_CASE_LOWER;
+		k->shift = 0;
 		k->caps = !k->caps;
 		break;
 	case KBD_LANGUAGE:                 /* the UI's dictionary dialog */
@@ -545,10 +537,10 @@ int kbd_do(kbd *k, kbd_action a, uint32_t now_ms) {
 		/* The symbols page stays across boards: the window opens again on the
 		 * page it was left on, as the Wii Menu keeps it (MemoSetting's
 		 * uSignPage). */
-		/* QWERTY starts without Shift: the phone pad's case (ABC) is no Shift of its own, from the symbols too. */
-		case KBD_TO_QWERTY: k->board = KBD_QWERTY; k->shift = KBD_CASE_LOWER; break;
+		/* QWERTY starts without Shift, the phone pad with Abc's capital. */
+		case KBD_TO_QWERTY: k->board = KBD_QWERTY; k->shift = 0; break;
 		case KBD_TO_SYMBOLS: k->board = KBD_SYMBOLS; break;
-		case KBD_TO_PHONE: k->board = KBD_PHONE; k->shift = mode_shift(k->mode); break;
+		case KBD_TO_PHONE: k->board = KBD_PHONE; k->shift = 0; k->capital = 1; break;
 		case KBD_TO_DIGITS: k->board = KBD_DIGITS; break;
 		case KBD_NEXT_PAGE: k->page = (k->page + 1) % KBD_SYMBOL_PAGES; break;
 		case KBD_PREV_PAGE: k->page = (k->page + KBD_SYMBOL_PAGES - 1) % KBD_SYMBOL_PAGES; break;
@@ -586,35 +578,24 @@ int kbd_pick(kbd *k, int i) {
 	return KBD_EV_CHANGED;
 }
 
-/* Byte `at` of the text, at most its length, back to a character's start. */
-static size_t char_start(const kbd_text *t, size_t at) {
-	if (at > t->len)
-		at = t->len;
-	while (at && at < t->len && ((uint8_t) t->buf[at] & 0xC0) == 0x80)
-		--at;
-	return at;
-}
-
 int kbd_set_cursor(kbd *k, size_t at) {
-	at = char_start(&k->text, at);
-	if (at == k->text.cursor && !k->composing)
+	size_t was = k->text.cursor;
+
+	kbd_text_set_cursor(&k->text, at);
+	if (k->text.cursor == was && !k->composing)
 		return KBD_EV_NONE;   /* the caret stays (Up on the first row at the start): nothing changes */
 	settle(k);
-	k->text.cursor = at;
 	refresh(k);
 	return KBD_EV_CHANGED;
 }
 
 int kbd_cut(kbd *k, size_t len) {
-	len = char_start(&k->text, len);
-	if (len >= k->text.len)
+	size_t was = k->text.cursor;
+
+	if (kbd_text_truncate(&k->text, len) != KBD_OK)
 		return KBD_EV_NONE;
-	if (k->composing && k->text.cursor > len)
+	if (k->composing && was > k->text.len)
 		settle(k);   // the span loses its end: what is left of it is ordinary text
-	k->text.len = len;
-	k->text.buf[len] = 0;
-	if (k->text.cursor > len)
-		k->text.cursor = len;
 	refresh(k);
 	return KBD_EV_CHANGED;
 }

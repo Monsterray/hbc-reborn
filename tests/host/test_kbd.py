@@ -549,6 +549,13 @@ class KbdTest(unittest.TestCase):
         """The phone pad's ABC is its case, no Shift: QWERTY reached through the symbols types small letters."""
         self.assertEqual(self.script("do phone", "mode 2", "do symbols", "do qwerty", "press 11")[-1][1], "q|")
 
+    def test_phone_case_is_no_qwerty_shift(self):
+        """QWERTY's Shift and the phone pad's case are apart: Abc and ABC leave the QWERTY layer plain, and Shift
+        does not take Abc's capital (before kbd 0.4.0 one field held both)."""
+        out = self.host("script", "--dict", self.zsd, stdin="do phone\nlayer\nmode 2\nlayer\n")
+        self.assertEqual([x for x in out.split("\n") if x.startswith("layer")], ["layer 0", "layer 0"])
+        self.assertEqual(self.script("do phone", "do shift", "press 1")[-1][1], "[A|")
+
     def test_symbol_pages(self):
         pages = [self.chars(1, 0, p) for p in range(10)]
         self.assertEqual(pages, self.US_SIGNS)
