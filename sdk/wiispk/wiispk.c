@@ -94,7 +94,7 @@ static struct wiimote_t **locate_remotes(void) {
 struct wiimote_t *wiispk_wiimote(int chan) {
 	if (!remotes)        // none before WPAD_Init: look again next time
 		remotes = locate_remotes();
-	if (!remotes || chan < 0 || chan > 3 || !remotes[chan])
+	if (!remotes || (unsigned) chan > 3 || !remotes[chan])
 		return NULL;
 	return (remotes[chan]->state & ST_CONNECTED) ? remotes[chan] : NULL;
 }
@@ -153,8 +153,7 @@ static struct {
 	u8 want_volume;
 	const s16 *next;         // to play once ready
 	u32 next_count;
-	u8 next_format;
-	const s16 *pcm;          // playing, read by the timer
+	const s16 *pcm;         // playing, read by the timer
 	u32 count, pos;
 	bool playing;
 	coder co;
@@ -162,8 +161,8 @@ static struct {
 	u8 report[22] ATTRIBUTE_ALIGN(32);
 } spk[4];
 
-static syswd_t timer;
-static bool timer_made, timer_on;
+static syswd_t timer;   // 0 until made
+static bool timer_on;
 static u64 last_tick;
 
 int wiispk_init(void) {
@@ -173,6 +172,8 @@ int wiispk_init(void) {
 		spk[chan].want_volume = WIISPK_VOLUME_DEFAULT;
 		spk[chan].stats.free_min = 0xffff;
 	}
+	if (!timer)
+		SYS_CreateAlarm(&timer);
 	wiispk_wiimote(0);
 	return remotes ? 0 : -1;
 }
@@ -276,18 +277,10 @@ static void stream(int chan) {
 	spk[chan].playing = true;
 	spk[chan].next = NULL;
 	_CPU_ISR_Restore(level);
-	if (!timer_made) {
-		SYS_CreateAlarm(&timer);
-		timer_made = true;
-	}
 	if (!timer_on) {
 		timer_on = true;
 		SYS_SetPeriodicAlarm(timer, &period, &period, tick, NULL);
 	}
-}
-
-static void halt(int chan) {
-	spk[chan].playing = false;
 }
 
 // The set-up commercial software sends: power the speaker, mute it, enable
@@ -303,7 +296,7 @@ static void power_up(int chan, u8 format, u8 volume) {
 
 	if (!wm)
 		return;
-	halt(chan);
+	spk[chan].playing = false;
 	_CPU_ISR_Disable(level);
 	// A 5 ms sniff interval (8 slots) lets the link carry 200 reports a
 	// second. lwbt allows sniff mode on every link but never asks for it.
@@ -330,12 +323,11 @@ static void power_up(int chan, u8 format, u8 volume) {
 int wiispk_play(int chan, const s16 *samples, u32 count, int format) {
 	u8 fmt = format == WIISPK_PCM ? WIISPK_PCM : WIISPK_ADPCM;
 
-	if (chan < 0 || chan > 3 || !samples || !count || !wiispk_wiimote(chan))
+	if (!samples || !count || !wiispk_wiimote(chan))   // also a chan outside 0 to 3
 		return -1;
-	halt(chan);
+	spk[chan].playing = false;
 	spk[chan].next = samples;
 	spk[chan].next_count = count;
-	spk[chan].next_format = fmt;
 	if (spk[chan].phase == OFF) {
 		spk[chan].libogc_had_it = WPAD_IsSpeakerEnabled(chan) == WPAD_ERR_NONE;
 		power_up(chan, fmt, spk[chan].want_volume);
@@ -358,7 +350,7 @@ void wiispk_update(void) {
 			continue;
 		wm = wiispk_wiimote(chan);
 		if (!wm || WPAD_Probe(chan, &type) != WPAD_ERR_NONE) {
-			halt(chan);
+			spk[chan].playing = false;
 			spk[chan].phase = OFF;
 			spk[chan].next = NULL;
 			continue;
@@ -384,20 +376,20 @@ void wiispk_update(void) {
 }
 
 void wiispk_stop(int chan) {
-	if (chan < 0 || chan > 3)
+	if ((unsigned) chan > 3)
 		return;
-	halt(chan);
+	spk[chan].playing = false;
 	spk[chan].next = NULL;
 }
 
 bool wiispk_busy(int chan) {
-	if (chan < 0 || chan > 3)
+	if ((unsigned) chan > 3)
 		return false;
 	return spk[chan].playing || spk[chan].next != NULL;
 }
 
 void wiispk_set_volume(int chan, int volume) {
-	if (chan < 0 || chan > 3)
+	if ((unsigned) chan > 3)
 		return;
 	spk[chan].want_volume = volume < 0 ? 0 : volume > 127 ? 127 : volume;
 }
@@ -407,7 +399,7 @@ void wiispk_off(int chan) {
 	u32 level;
 	u8 b;
 
-	if (chan < 0 || chan > 3)
+	if ((unsigned) chan > 3)
 		return;
 	wiispk_stop(chan);
 	if (spk[chan].phase == OFF)
@@ -451,7 +443,7 @@ void wiispk_shutdown(void) {
 }
 
 void wiispk_get_stats(int chan, wiispk_stats *out) {
-	if (chan >= 0 && chan < 4)
+	if ((unsigned) chan <= 3)
 		*out = spk[chan].stats;
 	else
 		memset(out, 0, sizeof(*out));

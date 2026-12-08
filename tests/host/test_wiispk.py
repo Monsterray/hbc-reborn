@@ -121,6 +121,7 @@ class WiiSpkTest(unittest.TestCase):
         self.assertEqual(v["fail_sent"], 4)
         self.assertEqual(v["fail_skipped"], 1)
         self.assertEqual(v["fail_in_step"], 1)
+        self.assertEqual(v["bad_chan"], 1)          # remotes are 0 to 3
 
 
 if __name__ == "__main__":

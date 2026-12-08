@@ -218,6 +218,8 @@ int main(int argc, char **argv) {
 	if (argc > 1 && !strcmp(argv[1], "tick")) {
 		tick_run("odd", 101, 77, -1);     // odd counts: a padding nibble ends each sound
 		tick_run("fail", 120, 80, 1);     // the second report's write fails
+		printf("bad_chan=%d\n", wiispk_play(-1, (s16 *) sent, 2, 0) == -1 && wiispk_play(4, (s16 *) sent, 2, 0) == -1 &&
+								 !wiispk_busy(-1) && !wiispk_busy(4) && wiispk_wiimote(4) == NULL);
 		return 0;
 	}
 	return 2;
