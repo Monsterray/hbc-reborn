@@ -173,8 +173,12 @@ nothing (lytgx 0.3.0).
   until `lg_close`; the drawing and `lg_window_pieces` take theirs from it.
   A lookup walks the whole archive (about 0.6 ms on a Wii): window frames
   that looked theirs up every frame were 9.3 of the keyboard's 9.7 ms.
-- Counting: `lg_count` counts `lg_find`, `lg_relayout` and `lg_text`'s
-  allocations (host tests), and the drawing's work (panes, quads, glyphs,
+  Animation files too (lytgx 0.9.0): `lg_anim_bind` looks each file up
+  once per layout (and archive), so binding it again, as kbdui does on
+  every focus move, makes no walk.
+- Counting: `lg_count` counts `lg_find`, `lg_relayout`, `lg_text`'s
+  allocations and `lg_anim_bind`'s archive lookups (`anim_finds`) (host
+  tests), and the drawing's work (panes, quads, glyphs,
   material reads, texture lookups and loads, glyph sheets, time base ticks
   in pictures, windows and texts), which HBC's keyboard test reports per
   draw in its status (`cost.lg`).

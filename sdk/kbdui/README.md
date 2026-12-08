@@ -1137,6 +1137,17 @@ checked on a Wii with `tests/wii/wii_kbdtest.py`.
       it window frames looking their textures up in the archive every frame.
       `lg_tex` looks each up once (L-P3): 0.82 ms a frame on the QWERTY walk,
       0.2 to 0.5 ms on the other fields; `kbdui_update` 0.08 to 0.13 ms.
+- [x] Phase 3 of the clean-up, part a (kbdui 0.24.0, lytgx 0.9.0):
+      `lg_anim_bind` looks each animation file up in the archive once per
+      layout (issue 35: every focus move's two binds walked the archive);
+      the pointer's state is one enum (`KU_PT_ON`, `AWAY`, `OUT`) with one
+      helper that clears the pointed pane (C-S1); one repeat rule,
+      `repeat_due` on a `ku_repeat` clock, for the D-pad's, the keys' and
+      the text box arrows' repeats (C-S2); one `ku_tween` for the text box's
+      and the strip's scrolls (P-S4); the transition table lists only real
+      transitions, read through `ku_next()`, with a host test that every
+      cell is as before (C-S4), and the dead KU_KEEP fallback gone (C-S5).
+      Behaviour unchanged; host tests only.
 - [ ] Record the Menu with the remote turned away while A is held on
       Backspace (Dolphin's emulated IR, or the bench capture card): whether
       KPAD keeps the last point there, and so whether the repeat runs on.
