@@ -1184,6 +1184,14 @@ checked on a Wii with `tests/wii/wii_kbdtest.py`.
       out 1.3 times, not 63.6; host tests pin what a key refused under
       `refuse_past_limit` still does (it uses up Shift, settles a letter or
       word being formed). Host tests only.
+- [x] Phase 4 of the clean-up, API and docs (kbdui 0.27.0, kbd 0.5.0, lytgx
+      0.11.0): the tests' queries in `kbdui_debug.h`; one name length,
+      `KBDUI_NAME`; `KBDUI_EV_*` apart from kbd's `KBD_EV_*` (bits 4-7);
+      `kbd_type` and `kbd_do` without the unused clock; `kbd_cut` counts
+      `limit_hits`; one UTF-8 rule (kbd strict, any Unicode character, 4-byte
+      ones typed too; lytgx draws bad bytes as U+FFFD, its codec private); a
+      letter typed through `kbd_type` that is refused uses up Shift as a key
+      does (issue 37). Host tests only.
 - [ ] Record the Menu with the remote turned away while A is held on
       Backspace (Dolphin's emulated IR, or the bench capture card): whether
       KPAD keeps the last point there, and so whether the repeat runs on.

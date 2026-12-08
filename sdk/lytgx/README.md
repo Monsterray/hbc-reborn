@@ -185,6 +185,9 @@ nothing (lytgx 0.3.0).
   measures). `lg_place_box`, `lg_scale` and `lg_shift` lay out again only
   the pane's subtree, at once, not the whole tree at the next draw; and
   `lg_anim_skip` is gone.
+- UTF-8 (lytgx 0.11.0): a text's bad bytes draw as U+FFFD; valid UTF-8
+  decodes as sdk/kbd's strict `kbd_utf8_get` does. The codec is lytgx's own
+  now: `lg_utf8_get` and `lg_utf8_put` are gone (kbd's encodes).
 - Counting: `lg_count` counts `lg_find`, `lg_relayout`, `lg_text`'s
   allocations and `lg_anim_bind`'s archive lookups (`anim_finds`) (host
   tests), and the drawing's work (panes, quads, glyphs,

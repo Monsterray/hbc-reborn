@@ -2,7 +2,7 @@
 
 Text entry for Wii homebrew: the US boards, the phone pad (multi-tap and T9)
 and word prediction from the Wii's own dictionaries. Public domain.
-Version 0.4.0.
+Version 0.5.0.
 
 This is the core: plain C99 with no libogc, tested on a PC
 (`tests/host/test_kbd.py`). The on-screen keyboard that draws it with the Wii

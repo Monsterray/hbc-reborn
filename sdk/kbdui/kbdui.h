@@ -45,7 +45,7 @@
 extern "C" {
 #endif
 
-#define KBDUI_VERSION "0.26.1"
+#define KBDUI_VERSION "0.27.0"
 
 /* The layouts' plane (fs_VK_*.brlyt's lyt1 size): 608 x 456 units, origin in
  * the middle, y down. The Wii Menu stretches it over the whole picture, 4:3
