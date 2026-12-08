@@ -6,6 +6,7 @@
  *   u8 IN                      "<size> <path>" per file, "<dir>/" per folder
  *   u8get IN PATH OUT          one file
  *   tpl IN INDEX OUT.rgba      "<w> <h> <fmt>"; RGBA bytes to OUT
+ *   rgba IN W H FMT OUT.rgba   IN is GX texture data, W x H in FMT
  *   font IN CODE...            "<code> <glyph> <found> <left> <w> <adv> <sheet> <x> <y>"
  *   fontsheet IN I OUT         sheet I, as GX data
  *   lyt IN                     the panes, materials and textures
@@ -239,7 +240,7 @@ int main(int argc, char **argv) {
 	int r = 0;
 
 	if (argc < 3) {
-		fprintf(stderr, "usage: wiifmt_host unpack|u8|u8get|tpl|font|fontsheet|lyt|anim|brres|tex0|mdl0 ...\n");
+		fprintf(stderr, "usage: wiifmt_host unpack|u8|u8get|tpl|rgba|font|fontsheet|lyt|anim|brres|tex0|mdl0 ...\n");
 		return 2;
 	}
 	raw = load(argv[2], &n);
@@ -286,6 +287,17 @@ int main(int argc, char **argv) {
 		if ((r = wf_tpl_get(d, n, atoi(argv[3]), &t)))
 			return fail("tpl", r);
 		return rgba_out(&t, argv[4]);
+	}
+	if (!strcmp(cmd, "rgba") && argc == 7) {
+		wf_tex t;
+
+		memset(&t, 0, sizeof(t));
+		t.w = (uint16_t) atoi(argv[3]);
+		t.h = (uint16_t) atoi(argv[4]);
+		t.fmt = (uint32_t) atoi(argv[5]);
+		t.data = d;
+		t.size = (uint32_t) n;
+		return rgba_out(&t, argv[6]);
 	}
 	if (!strcmp(cmd, "font") || !strcmp(cmd, "fontsheet")) {
 		wf_font f;

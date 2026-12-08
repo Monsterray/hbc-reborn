@@ -236,43 +236,67 @@ def u8(files):
 
 
 def tile(w, h, fmt, texel):
-    """GX blocks of fmt from texel(x, y) -> bytes for one texel (16/32-bit) or
-    an int (4/8-bit)."""
-    bw, bh, bpp = {0: (8, 8, 4), 1: (8, 4, 8), 5: (4, 4, 16), 6: (4, 4, 32)}[fmt]
+    """GX blocks of fmt from texel(x, y) -> an int (4/8-bit), bytes (16-bit) or (r, g, b, a) (RGBA8)."""
+    bw, bh = {0: (8, 8), 8: (8, 8), 1: (8, 4), 2: (8, 4), 9: (8, 4), 6: (4, 4)}.get(fmt, (4, 4))
     out = bytearray()
     for by in range(0, h, bh):
         for bx in range(0, w, bw):
-            if fmt == 0:
+            if fmt in (0, 8):
                 for y in range(8):
                     for x in range(0, 8, 2):
                         out.append(texel(bx + x, by + y) << 4 | texel(bx + x + 1, by + y))
-            elif fmt == 1:
+            elif fmt in (1, 2, 9):
                 out += bytes(texel(bx + x, by + y) for y in range(4) for x in range(8))
-            elif fmt == 5:
-                out += b"".join(texel(bx + x, by + y) for y in range(4) for x in range(4))
-            else:
+            elif fmt == 6:
                 px = [texel(bx + k % 4, by + k // 4) for k in range(16)]   # (r, g, b, a)
                 out += bytes(v for p in px for v in (p[3], p[0]))
                 out += bytes(v for p in px for v in (p[1], p[2]))
+            else:
+                out += b"".join(texel(bx + x, by + y) for y in range(4) for x in range(4))
     return bytes(out)
 
 
 def tpl(images):
-    """images: [(w, h, fmt, data)]."""
+    """images: [(w, h, fmt, data)] or [(w, h, fmt, data, (palette format, palette bytes))]."""
     head = 12 + 8 * len(images)
     out = bytearray(struct.pack(">III", 0x0020AF30, len(images), 12))
     hdrs, datas = bytearray(), bytearray()
-    at_h = head
-    at_d = head + 0x24 * len(images)
-    at_d = (at_d + 31) & ~31
-    for i, (w, h, fmt, data) in enumerate(images):
-        out += struct.pack(">II", at_h + 0x24 * i, 0)
-    for i, (w, h, fmt, data) in enumerate(images):
+    at_d = (head + 0x30 * len(images) + 31) & ~31
+    for i in range(len(images)):
+        out += struct.pack(">II", head + 0x30 * i, head + 0x30 * i + 0x24)
+    for w, h, fmt, data, *pal in images:
         hdrs += struct.pack(">HHIIIIIIfBBBB", h, w, fmt, at_d + len(datas), 1, 1, 1, 1, 0.0, 0, 0, 0, 0)
         datas += data + bytes(-len(data) % 32)
+        pal_fmt, pal_data = pal[0] if pal else (0, b"")
+        hdrs += struct.pack(">HBxII", len(pal_data) // 2, 0, pal_fmt, at_d + len(datas))
+        datas += pal_data + bytes(-len(pal_data) % 32)
     out += hdrs
     out += bytes(at_d - len(out))
     return bytes(out + datas)
+
+
+def c5(v):
+    return v << 3 | v >> 2
+
+
+def c6(v):
+    return v << 2 | v >> 4
+
+
+def rgb565(c):
+    return c5(c >> 11), c6(c >> 5 & 63), c5(c & 31), 255
+
+
+def cmpr_colours(c0, c1):
+    """A CMPR block's four colours as GX makes them (Dolphin's DecodeDXTBlock, TextureDecoder_Generic.cpp):
+    with c0 > c1 the two between are 5/8 + 3/8 blends (DXTBlend), not DXT1's thirds; otherwise colour 3 is the
+    average with alpha 0, not DXT1's transparent black."""
+    a, b = rgb565(c0)[:3], rgb565(c1)[:3]
+    if c0 > c1:
+        return [a + (255,), b + (255,), tuple((3 * y + 5 * x) >> 3 for x, y in zip(a, b)) + (255,),
+                tuple((3 * x + 5 * y) >> 3 for x, y in zip(a, b)) + (255,)]
+    avg = tuple((x + y) // 2 for x, y in zip(a, b))
+    return [a + (255,), b + (255,), avg + (255,), avg + (0,)]
 
 
 def untile_i4(data, w, h):
@@ -576,8 +600,8 @@ class WiifmtTest(unittest.TestCase):
         packed = self.put("a.lz", lz11(arc.read_bytes()))
         self.assertEqual(self.run_host("u8", packed).splitlines(), listing)
 
-    def check_tex(self, name, w, h, fmt, data, want):
-        path = self.put(name, tpl([(w, h, fmt, data)]))
+    def check_tex(self, name, w, h, fmt, data, want, palette=None):
+        path = self.put(name, tpl([(w, h, fmt, data) + ((palette,) if palette else ())]))
         out = self.dir / (name + ".rgba")
         self.assertEqual(self.run_host("tpl", path, 0, out).split(), [str(w), str(h), str(fmt)])
         got = out.read_bytes()
@@ -600,6 +624,40 @@ class WiifmtTest(unittest.TestCase):
             return (x * 17, y * 17, 255, 3 << 5 | 3 << 2 | 3 >> 1)
         self.check_tex("rgb5a3", w, h, 5, tile(w, h, 5, c5a3), w5a3)
         self.check_tex("rgba8", w, h, 6, tile(w, h, 6, lambda x, y: (x, y, x + y, 200)), lambda x, y: (x, y, x + y, 200))
+        # IA4: alpha high nibble, intensity low; IA8: alpha first byte, intensity second
+        self.check_tex("ia4", w, h, 2, tile(w, h, 2, lambda x, y: x << 4 | y), lambda x, y: (y * 17,) * 3 + (x * 17,))
+        self.check_tex("ia8", w, h, 3, tile(w, h, 3, lambda x, y: bytes([200 - x, x * 10 + y])),
+                       lambda x, y: (x * 10 + y,) * 3 + (200 - x,))
+        self.check_tex("rgb565", w, h, 4, tile(w, h, 4, lambda x, y: struct.pack(">H", x << 11 | y * 4 << 5 | x + y)),
+                       lambda x, y: rgb565(x << 11 | y * 4 << 5 | x + y))
+        # C4 with an RGB565 palette, C8 with IA8, C14X2 (top two bits not part of the index) with RGB5A3
+        pal565 = [0xF800 >> k | k for k in range(16)]
+        self.check_tex("c4", w, h, 8, tile(w, h, 8, lambda x, y: (x + y) & 15), lambda x, y: rgb565(pal565[(x + y) & 15]),
+                       (1, b"".join(struct.pack(">H", c) for c in pal565)))
+        self.check_tex("c8", w, h, 9, tile(w, h, 9, lambda x, y: x * 12 + y), lambda x, y: (x * 12 + y,) * 3 + (255 - x * 12 - y,),
+                       (0, b"".join(bytes([255 - k, k]) for k in range(192))))
+        self.check_tex("c14x2", w, h, 10, tile(w, h, 10, lambda x, y: struct.pack(">H", 0xC000 | x * 12 + y)),
+                       lambda x, y: (0, c5((x * 12 + y) >> 5), c5((x * 12 + y) & 31), 255),
+                       (2, b"".join(struct.pack(">H", 0x8000 | k) for k in range(192))))
+
+    def test_cmpr_matches_gx(self):
+        """CMPR is not DXT1: the colours between c0 and c1 are 5/8 + 3/8 blends, and with c0 <= c1 colour 3 is the
+        average, transparent (Dolphin's DXTBlend). wiifmt 0.1.0 decoded DXT1's thirds and transparent black, which
+        GX_LINEAR then smeared into dark fringes. Four sub-blocks, each using all four colours."""
+        blocks = [(0xF800, 0x001F), (0x07E0, 0xFFFF), (0x1234, 0x1234), (0xFFDF, 0x0841)]
+        rows = (0x1B, 0xE4, 0x1B, 0xE4)        # 0 1 2 3 / 3 2 1 0 / ...
+        data = b"".join(struct.pack(">HH4B", c0, c1, *rows) for c0, c1 in blocks)
+
+        def want(x, y):
+            cols = cmpr_colours(*blocks[(y // 4) * 2 + x // 4])
+            return cols[rows[y % 4] >> (6 - 2 * (x % 4)) & 3]
+        self.check_tex("cmpr", 8, 8, 14, data, want)
+
+    def test_texture_too_wide(self):
+        """A texture over 1024 texels a side has no GX size: wf_tex_rgba says WF_E_FORMAT. wiifmt 0.1.0 took its size,
+        0, as small enough and decoded 2048 texels from 64 bytes."""
+        path = self.put("wide.raw", bytes(64))
+        self.assertIn(f"error rgba {E_FORMAT}", self.run_host("rgba", path, 2048, 1, 1, self.dir / "wide.rgba", ok=False))
 
     def test_font(self):
         for packed in (False, True):

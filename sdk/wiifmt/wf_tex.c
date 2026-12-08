@@ -3,8 +3,8 @@
  *
  * GX stores a texture as blocks (tiles) left to right, top to bottom: 8x8
  * texels for 4-bit formats, 8x4 for 8-bit, 4x4 for 16-bit; RGBA8 keeps a
- * block's AR pairs, then its GB pairs; CMPR is DXT1 in 2x2 groups of 4x4,
- * big-endian. TPL: 0x0020AF30, the image count, the table's offset; each
+ * block's AR pairs, then its GB pairs; CMPR is DXT1-like 4x4 blocks in 2x2
+ * groups, big-endian, with GX's own blends. TPL: 0x0020AF30, the image count, the table's offset; each
  * table entry points at an image header and a palette header.
  */
 
@@ -103,11 +103,13 @@ int wf_tex_rgba(const wf_tex *t, uint8_t *out, size_t out_size) {
 	const uint8_t *p = t->data;
 	uint8_t c[4];
 
-	if (!block(t->fmt, &bw, &bh, &bpp))
+	uint32_t need = wf_tex_size(w, h, t->fmt);
+
+	if (!need || !block(t->fmt, &bw, &bh, &bpp))   /* an unknown format, or a side outside 1-1024 */
 		return WF_E_FORMAT;
 	if ((size_t) w * h * 4 > out_size)
 		return WF_E_SPACE;
-	if (t->size < wf_tex_size(w, h, t->fmt))
+	if (t->size < need)
 		return WF_E_SHORT;
 	if ((t->fmt == WF_C4 || t->fmt == WF_C8 || t->fmt == WF_C14X2) && !t->palette)
 		return WF_E_FORMAT;
@@ -186,15 +188,17 @@ int wf_tex_rgba(const wf_tex *t, uint8_t *out, size_t out_size) {
 					uint16_t c0 = be16(p), c1 = be16(p + 2);
 					uint8_t cols[4][4];
 
+					/* Not DXT1: GX blends 5/8 + 3/8, and with c0 <= c1 its
+					 * colour 3 is the average, transparent (Dolphin's
+					 * DecodeDXTBlock and DXTBlend). */
 					rgb565(c0, cols[0]);
 					rgb565(c1, cols[1]);
 					for (j = 0; j < 3; ++j) {
 						if (c0 > c1) {
-							cols[2][j] = (uint8_t) ((2 * cols[0][j] + cols[1][j]) / 3);
-							cols[3][j] = (uint8_t) ((cols[0][j] + 2 * cols[1][j]) / 3);
+							cols[2][j] = (uint8_t) ((5 * cols[0][j] + 3 * cols[1][j]) >> 3);
+							cols[3][j] = (uint8_t) ((3 * cols[0][j] + 5 * cols[1][j]) >> 3);
 						} else {
-							cols[2][j] = (uint8_t) ((cols[0][j] + cols[1][j]) / 2);
-							cols[3][j] = 0;
+							cols[2][j] = cols[3][j] = (uint8_t) ((cols[0][j] + cols[1][j]) / 2);
 						}
 					}
 					cols[2][3] = 255;
