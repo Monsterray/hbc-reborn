@@ -47,18 +47,52 @@ static int material_pane(const lg_layout *l, const char *name) {
 	return same;
 }
 
-static lg_anim *bind(lg_layout *l, const wf_u8 *arc, const char *name, const char *only, int as) {
+typedef struct {
+	const wf_u8 *arc;
+	const uint8_t *d;        /* NULL: not in the archive */
+	uint32_t n;
+	char name[112];
+} anim_file;
+
+/* arc/anim/NAME.brlan, looked up in the archive once per layout (l->anims,
+ * freed by lg_close): wf_u8_find walks the whole archive, about 0.57 ms on a
+ * Wii, and kbdui binds on every focus move. */
+static const uint8_t *anim_find(lg_layout *l, const wf_u8 *arc, const char *name, uint32_t *n) {
+	anim_file *f = l->anims;
 	char path[128];
+	const uint8_t *d;
+	int i;
+
+	for (i = 0; i < l->anims_n; ++i)
+		if (f[i].arc == arc && !strcmp(f[i].name, name)) {
+			*n = f[i].n;
+			return f[i].d;
+		}
+	++lg_count.anim_finds;
+	snprintf(path, sizeof(path), "arc/anim/%s.brlan", name);
+	if (wf_u8_find(arc, path, &d, n) != WF_OK) {
+		d = NULL;
+		*n = 0;
+	}
+	if (strlen(name) < sizeof(f->name) && (f = realloc(l->anims, (i + 1) * sizeof(*f)))) {
+		l->anims = f;
+		f[i].arc = arc;
+		f[i].d = d;
+		f[i].n = *n;
+		strcpy(f[i].name, name);
+		++l->anims_n;
+	}
+	return d;
+}
+
+static lg_anim *bind(lg_layout *l, const wf_u8 *arc, const char *name, const char *only, int as) {
 	const uint8_t *d;
 	uint32_t n;
 	lg_anim *a;
 	wf_anim_ent e;
 	int i;
 
-	if (!l->count)
-		return NULL;
-	snprintf(path, sizeof(path), "arc/anim/%s.brlan", name);
-	if (wf_u8_find(arc, path, &d, &n) != WF_OK || !(a = calloc(1, sizeof(*a))))
+	if (!l->count || !(d = anim_find(l, arc, name, &n)) || !(a = calloc(1, sizeof(*a))))
 		return NULL;
 	if (wf_anim_open(&a->a, d, n) != WF_OK || !a->a.entries ||
 			!(a->entry = calloc(a->a.entries, sizeof(int))) || !(a->pane = calloc(a->a.entries, sizeof(int)))) {

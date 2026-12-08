@@ -110,6 +110,8 @@ typedef struct {
 	int last[LG_DRAW_LAST];  /* lg_draw_last: pane indices, the oldest first */
 	int lasts;
 	void *tex;               /* lg_tex's cache */
+	void *anims;             /* lg_anim_bind's archive lookups */
+	int anims_n;
 } lg_layout;
 
 /* ---- The tree (lg_tree.c) ----------------------------------------------- */
@@ -171,9 +173,10 @@ lg_pane *lg_find(const lg_layout *l, const char *name);
  * (lg_gx.c, so the Wii's: kbdtest's status `cost`): panes lg_visit handed to
  * it, those drawn, quads, glyphs, material reads, texture lookups in the
  * archive, GX texture loads, glyph sheets unpacked, and the time base's ticks
- * in pictures, windows and texts. */
+ * in pictures, windows and texts. anim_finds: animation files lg_anim_bind
+ * looked up in the archive (once per layout and file). */
 typedef struct {
-	unsigned long find, relayout, text_alloc;
+	unsigned long find, relayout, text_alloc, anim_finds;
 	unsigned long layouts, visits, panes, quads, glyphs, materials, tex_finds, tex_loads, sheet_loads;
 	unsigned long long ticks_pic, ticks_wnd, ticks_text;
 } lg_counts;

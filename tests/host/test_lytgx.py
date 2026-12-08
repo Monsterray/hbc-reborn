@@ -198,6 +198,9 @@ class LytgxTest(unittest.TestCase):
         def at(frame, only="-"):
             out = self.run_host("anim", self.arc, "t", "a", only, frame, "P_pic", "T_text").splitlines()
             self.assertEqual(out[0], "frames 10")
+            # the file is looked up in the archive once per layout (a walk of the whole archive, about 0.57 ms on
+            # a Wii; kbdui binds on every focus move): a second bind makes no lookup (issue 35)
+            self.assertEqual(out[-1], "anim_finds 1 1")
             return out[1].split(), out[2].split()
 
         pic, text = at(0)

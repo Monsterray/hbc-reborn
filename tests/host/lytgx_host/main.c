@@ -219,6 +219,12 @@ int main(int argc, char **argv) {
 		}
 		lg_anim_free(a);
 		lg_anim_clear(&l);
+		// the archive lookups the bind made, and after a second bind of the same file (kbdui binds per focus move)
+		i = (int) lg_count.anim_finds;
+		lg_anim_free(eq ? lg_anim_bind_as(&l, &arc, argv[4], argv[5], eq + 1)
+		                : lg_anim_bind(&l, &arc, argv[4], strcmp(argv[5], "-") ? argv[5] : NULL));
+		lg_anim_clear(&l);
+		printf("anim_finds %d %d\n", i, (int) lg_count.anim_finds);
 	} else if (!strcmp(argv[1], "shade") && argc >= 9) {
 		// shade ARC LAYOUT PANE ANIM|- FRAME TX TY: the pane's material colours (with the animation's
 		// entries of that pane at FRAME) and its first texture's texel (TX, TY) through stage 0

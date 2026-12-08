@@ -450,6 +450,7 @@ void lg_close(lg_layout *l) {
 	for (i = 0; i < l->count; ++i)
 		free(l->pane[i].an);
 	free(l->tex);
+	free(l->anims);
 	free(l->pane);
 	memset(l, 0, sizeof(*l));
 }
