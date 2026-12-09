@@ -36,6 +36,8 @@
 #include "mii.h"
 #include "miidraw.h"
 
+#include "channel_anims.h"
+
 static int write_tex(const char *dir, const char *name, int n, const mii_tex *t) {
 	char path[512];
 	FILE *f;
@@ -204,29 +206,13 @@ static void print_cues(const mii_body *body, const char *name, int to) {
  * file): the fade, speeds and rates, the cues, the face modes and a long
  * run of the blinking and talking face from a fixed seed. */
 static int anim_timing(void) {
-	static const struct {
-		const char *name;
-		int frames, loop;
-	} anims[] = {
-		{ "bodyWait", 120, 1 }, { "bodyWalk", 40, 1 }, { "bodyRun", 40, 1 }, { "bodyGreeting", 96, 0 },
-		{ "bodyTalk", 100, 1 }, { "bodyTalk_01", 150, 1 }, { "bodyCatnap_00", 120, 1 },
-		{ "bodyCatnap_01", 90, 0 }, { "bodySlap_00", 150, 0 }, { "bodySlap_03", 180, 0 },
-		{ "bodyGetDown", 60, 0 }, { "bodySlip_00", 60, 0 }, { "bodysnart_00", 40, 0 },
-		{ "bodysnart_01", 40, 0 }, { "bodyWallow", 80, 1 },
-	};
 	static mii_body body;
 	const mii_cue *cs[2];
 	mii_face face, again;
 	int i, f, walk, run, wait, n, shut, open, runs, len, gap, last, pauses;
 	float sum_len, sum_gap, from, to;
 
-	memset(&body, 0, sizeof(body));
-	body.nanims = (int) (sizeof(anims) / sizeof(anims[0]));
-	for (i = 0; i < body.nanims; ++i) {
-		strcpy(body.anim[i].name, anims[i].name);
-		body.anim[i].frames = anims[i].frames;
-		body.anim[i].loop = anims[i].loop;
-	}
+	channel_anims(&body);   /* channel_anims.h */
 	walk = 1 + mii_body_anim(&body, "bodyWalk");
 	run = 1 + mii_body_anim(&body, "bodyRun");
 	wait = 1 + mii_body_anim(&body, "bodyWait");

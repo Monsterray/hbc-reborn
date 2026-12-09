@@ -3,7 +3,7 @@
  * stand-ins for the Wii (a fake clock, the loader thread run at once, GX
  * calls that do nothing) and for the Mii's files: one or two Miis in the
  * database, a body built by hand (the Mii Channel's animation names,
- * lengths and loop flags, as tests/host/miidraw_host's --anim) and effects
+ * lengths and loop flags: tests/host/miidraw_host/channel_anims.h) and effects
  * that only print their names. The timing itself is sdk/mii's own
  * (miibody.c: mii_anim_rate, mii_anim_cues, mii_anim_cues_from,
  * mii_anim_face, mii_face_step), linked in.
@@ -100,6 +100,7 @@ static void gfx_qe_entity(gfx_queue_entry *e, gfx_entity *entity, f32 x, f32 y, 
 #define mii_fx_draw host_fx_draw
 #include "mii.h"
 #include "miidraw.h"
+#include "../miidraw_host/channel_anims.h"
 /* The Wii's half of sdk/mii, which -DMII_NO_OGC leaves out. */
 int mii_db_load(mii_db *db);
 void mii_draw(const mii_model *model, const mii_pose *pose, Mtx view, Mtx place);
@@ -214,29 +215,11 @@ void mii_model_free(mii_model *m) {
 	(void) m;
 }
 
-/* The Mii Channel's animations as miidraw_host's --anim has them: names,
- * lengths and loop flags; sdk/mii's cue table goes by the names. */
+/* The Mii Channel's animations, miidraw_host's table (channel_anims.h):
+ * names, lengths and loop flags; sdk/mii's cue table goes by the names. */
 int mii_body_load(mii_body *b, const char *path) {
-	static const struct {
-		const char *name;
-		int frames, loop;
-	} anims[] = {
-		{ "bodyWait", 120, 1 }, { "bodyWalk", 40, 1 }, { "bodyRun", 40, 1 }, { "bodyGreeting", 96, 0 },
-		{ "bodyTalk", 100, 1 }, { "bodyTalk_01", 150, 1 }, { "bodyCatnap_00", 120, 1 },
-		{ "bodyCatnap_01", 90, 0 }, { "bodySlap_00", 150, 0 }, { "bodySlap_03", 180, 0 },
-		{ "bodyGetDown", 60, 0 }, { "bodySlip_00", 60, 0 }, { "bodySlip_01", 60, 0 },
-		{ "bodysnart_00", 40, 0 }, { "bodysnart_01", 40, 0 }, { "bodyWallow", 80, 1 },
-	};
-	int i;
-
 	(void) path;
-	memset(b, 0, sizeof(*b));
-	b->nanims = (int) (sizeof(anims) / sizeof(anims[0]));
-	for (i = 0; i < b->nanims; ++i) {
-		strcpy(b->anim[i].name, anims[i].name);
-		b->anim[i].frames = anims[i].frames;
-		b->anim[i].loop = anims[i].loop;
-	}
+	channel_anims(b);
 	return 0;
 }
 

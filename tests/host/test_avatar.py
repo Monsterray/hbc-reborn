@@ -27,19 +27,16 @@ import unittest
 root = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(root / "tests" / "lib"))
 import testenv  # noqa: E402,F401  tools/ and every test layer on sys.path
+import mii_cues  # noqa: E402
 import test_cdblog  # noqa: E402
 
 CC = test_cdblog.CC
 MII = root / "sdk/mii"
 HOST = root / "tests/host/avatar_host"
 
-# sdk/mii's cue table (tests/host/test_miidraw.py's test_anim_cues): the
-# frames each animation starts an effect at. Run's steps are HBC's run smoke.
-CUES = {"bodyRun": [(15 + 20 * k, "Nc_run_smoke01") for k in range(10)],
-        "bodySlap_00": [(29, "Nc_slapsmoke01"), (58, "Nc_slapsmoke01"), (79, "Nc_slapsmoke02")],
-        "bodyGetDown": [(5, "Nc_slapsmoke01")],
-        "bodySlip_00": [(27, "Nc_bodyslip01")],
-        "bodysnart_01": [(13, "Nc_sneeze01")]}
+# sdk/mii's cue table (tests/lib/mii_cues.py): the frames each animation
+# starts an effect at in its first 200 frames. Run's steps are HBC's run smoke.
+CUES = {name: fx for name, fx in ((n, mii_cues.hbc_effects(n, 200)) for n in mii_cues.CUES) if fx}
 EXPR_NORMAL, EXPR_SMILE, EXPR_BLINK, EXPR_OPEN_MOUTH = 0, 1, 5, 6
 FACE_BLINKING, FACE_TALKING, FACE_EYES_SHUT = 2, 3, 4
 

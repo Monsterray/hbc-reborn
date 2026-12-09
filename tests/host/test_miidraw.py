@@ -6,6 +6,8 @@
   a damaged resource is refused, and mii_view and mii_pixels_tall agree
   with a projection worked out by hand;
 - a synthetic body: attached, freed, and fuzzed;
+- the Wii drawing against a GX that records what it sends
+  (tests/host/miigx_host): the registers libogc thinks set are the GPU's;
 - with MII_REAL_RES (your own RFL_Res.dat, from HOME > HBC > Save Wii Menu art)
   and MII_REAL_DB (your RFL_DB.dat): every Mii in the database builds.
 """
@@ -24,6 +26,7 @@ root = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(root / "tests" / "lib"))
 import testenv  # noqa: E402,F401  tools/ and every test layer on sys.path
 import hbc  # noqa: E402
+import mii_cues  # noqa: E402
 import test_cdblog  # noqa: E402
 import test_sdk_quickstarts  # noqa: E402
 
@@ -546,20 +549,14 @@ class MiiDrawTest(unittest.TestCase):
         # Run 40 frames here), a one-shot's once; each slap smoke a frame
         # before its thud. A cue fires when from <= frame < to, once, even
         # in uneven steps (Walk at its rate for a Mii of height 64).
+        # The table is tests/lib/mii_cues.py's (test_avatar.py plays it too).
         out = self.anim_lines()
-        for line in ("cues bodyWalk: 13 step, 33 step, 53 step, 73 step",
-                     "cues bodyRun: 15 step, 35 step, 55 step, 75 step",
-                     "cues bodySlap_00: 29 effect Nc_slapsmoke01, 30 ground, 58 effect Nc_slapsmoke01, 59 ground, "
-                     "79 effect Nc_slapsmoke02, 80 ground, 120 ground",
-                     "cues bodySlap_03: 69 effect Nc_slapsmoke01, 70 ground, 97 effect Nc_slapsmoke01, 98 ground, "
-                     "118 effect Nc_slapsmoke02, 119 ground, 159 ground",
-                     "cues bodyGetDown: 1 ground, 5 effect Nc_slapsmoke01",
-                     "cues bodySlip_00: 27 effect Nc_bodyslip01",
-                     "cues bodysnart_01: 13 effect Nc_sneeze01",
-                     "cues bodyGreeting: 23 mark",
-                     "cues bodyTalk: 0 mark",
-                     "cue edges: at 13 1, before 13 0, to 13 1, out of 2 2 (13 33), stepped 20 of 20"):
-            self.assertIn(line + "\n", out)
+        for name, to in (("bodyWalk", 80), ("bodyRun", 80), ("bodySlap_00", 200), ("bodySlap_03", 200),
+                         ("bodyGetDown", 60), ("bodySlip_00", 60), ("bodysnart_01", 60), ("bodyGreeting", 200),
+                         ("bodyTalk", 1)):
+            met = ", ".join(f"{f} {kind}" for f, kind in mii_cues.met(name, to))
+            self.assertIn(f"cues {name}: {met}\n", out)
+        self.assertIn("cue edges: at 13 1, before 13 0, to 13 1, out of 2 2 (13 33), stepped 20 of 20\n", out)
 
     def test_anim_cues_from_a_restart(self):
         # mii_anim_cues_from (drawing 2.1.1), the start of each frame's cue
@@ -585,7 +582,7 @@ class MiiDrawTest(unittest.TestCase):
         # Empty body Normal (1) in place of blinking; KEEP (0) without one.
         out = self.anim_lines()
         self.assertIn("face modes: Wait 2 Walk 2 Run 2 Greeting 2 Talk 3 Talk_01 3 Catnap_00 4 Catnap_01 2 "
-                      "Slap_00 2 Slap_03 2 GetDown 2 Slip_00 2 snart_00 4 snart_01 4 Wallow 2, none 0, "
+                      "Slap_00 2 Slap_03 2 GetDown 2 Slip_00 2 Slip_01 2 snart_00 4 snart_01 4 Wallow 2, none 0, "
                       "empty Wait 1 Talk 3", out)
 
     def test_anim_blink_and_talk_cadence(self):
@@ -838,14 +835,6 @@ class MiiDrawTest(unittest.TestCase):
         print(f"{built} Miis built")
 
 
-def c_function(src, name):
-    """The body of a top-level C function in src, comments removed."""
-    src = re.sub(r"/\*.*?\*/|//[^\n]*", "", src, flags=re.S)
-    start = re.search(rf"(?m)^static [^\n]*\b{name}\(", src).end()
-    end = re.search(r"(?m)^}", src[start:]).start()
-    return src[start:start + end]
-
-
 @unittest.skipUnless(test_sdk_quickstarts.GCC and test_sdk_quickstarts.libogc_include(),
                      "no devkitPPC with libogc")
 class WiiCameraTest(unittest.TestCase):
@@ -870,11 +859,35 @@ class WiiCameraTest(unittest.TestCase):
         self.assertIn("guLookAt", relocs)
 
 
-class GXSourceTest(unittest.TestCase):
-    """GX calls that no PC build runs, checked in the source. A behaviour
-    test would need a GX stub that records calls, and miidraw.c's drawing
-    calls 67 GX and 14 GU functions, so this stays a text check (2026-12-08
-    audit, finding 5; docs/review.md says when to build the stub)."""
+@unittest.skipUnless(CC, "no C compiler")
+class MiiGXTest(unittest.TestCase):
+    """sdk/mii's Wii drawing (miidraw.c, miibody.c, miifx.c built without
+    -DMII_NO_OGC) against tests/host/miigx_host's recording GX: it keeps
+    libogc's copy of the registers the drawing sets and what the GPU has,
+    records display lists and replays them (gxrec.c says what it models)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.dir = pathlib.Path(cls.tmp.name)
+        cls.exe = cls.dir / ("miigx_host.exe" if os.name == "nt" else "miigx_host")
+        host = root / "tests/host/miigx_host"
+        flags = [CC, "-std=gnu99", "-O2", "-Wall", "-Wextra", "-Werror", "-D_CRT_SECURE_NO_WARNINGS",
+                 "-D_USE_MATH_DEFINES"]
+        env = dict(os.environ, TMP=cls.tmp.name, TEMP=cls.tmp.name)
+        # mii.c's Wii half (NAND, the MAC, the Remote) is not drawing: PC only.
+        subprocess.run(flags + ["-DMII_NO_OGC", "-I", str(root / "sdk/mii"), "-c", str(root / "sdk/mii/mii.c"),
+                                "-o", str(cls.dir / "mii.o")], check=True, env=env)
+        subprocess.run(flags + ["-I", str(host / "include"), "-I", str(host), "-I", str(root / "sdk/mii")]
+                       + [str(root / "sdk/mii" / f) for f in ("miidraw.c", "miibody.c", "miifx.c")]
+                       + [str(host / "gxrec.c"), str(host / "main.c"), str(cls.dir / "mii.o"), "-o", str(cls.exe)]
+                       + ([] if os.name == "nt" else ["-lm"]), check=True, env=env)
+        (cls.dir / "RFL_Res.dat").write_bytes(resource())
+        (cls.dir / "body.brres").write_bytes(body())
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
 
     def test_head_lists_send_tev_order_back(self):
         # 2026-12-08 audit B4: libogc's GX_SetTevOrder keeps stages 0 and 1
@@ -882,11 +895,26 @@ class GXSourceTest(unittest.TestCase):
         # the head's display lists, which set stage 0's order, also replay
         # stage 1's as it was when they were recorded. After the last list
         # draw_head sets stage 0's order through libogc, which sends the
-        # app's stage 1 back.
-        body = c_function((root / "sdk/mii/miidraw.c").read_text(), "draw_head")
-        after = body[body.rindex("GX_CallDispList"):]
-        after = after[:after.index("return;")]
-        self.assertRegex(after, r"GX_SetTevOrder\(GX_TEVSTAGE0,")
+        # app's stage 1 back. Here the app changes stage 1 between two
+        # draws: without that call TREF0 on the GPU keeps the recorded stage
+        # 1 (TREF0 hw 0x4a040 shadow 0x5d040). Each case: the head's two
+        # lists recorded at the first draw at the level asked for, called
+        # once a draw, and every register the drawing sets as libogc thinks.
+        r = subprocess.run([str(self.exe), str(self.dir / "RFL_Res.dat"), str(self.dir / "body.brres")],
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        lines = r.stdout.splitlines()
+        cases = (("whole lod 0", 0), ("head lod 0", 0), ("whole lod 1", 1), ("head lod 2", 2),
+                 ("body lod 0", 0), ("body lod 1", 1))
+        self.assertEqual(len(lines), 2 * len(cases), r.stdout)
+        for (name, level), first, second in zip(cases, lines[::2], lines[1::2]):
+            for n, line, called in ((1, first, 2), (2, second, 4)):
+                m = re.fullmatch(rf"{name} draw {n}: level (\d+), recorded (\d+), called (\d+), "
+                                 r"primitives (\d+), mismatches: (.*)", line)
+                self.assertTrue(m, line)
+                self.assertEqual((int(m[1]), int(m[2]), int(m[3])), (level, 2, called), line)
+                self.assertGreater(int(m[4]), 0, line)
+                self.assertEqual(m[5], "none", line)
 
 
 if __name__ == "__main__":

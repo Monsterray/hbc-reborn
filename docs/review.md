@@ -202,14 +202,21 @@ P2, each with the measurement before and after; then give
   animations (CHR0) or materials; test_body_fuzz_real covers them only with
   `MII_REAL_BODIES`. Trigger: a change to miibody.c's animation or material
   parsing: add them to the test's `body()` first, or run the real fuzz.
-- **The TEV-order check reads the source.** test_miidraw.py's GXSourceTest
-  checks that `draw_head` sets stage 0's TEV order through libogc after its
-  last display list (so libogc sends the app's stage 1 back), by reading
-  miidraw.c. A behaviour test needs a GX stub that records calls, and the
-  drawing code calls 67 GX and 14 GU functions: too big for this round.
-  Trigger: a second GX bug in miidraw.c that a text check cannot catch, or a
-  GX recording stub built for another SDK; then build miidraw.c against it and
-  check the BP writes in order.
+- **The recording GX models only the registers the drawing leaves set.**
+  Since 1.16.7 test_miidraw.py's MiiGXTest builds miidraw.c, miibody.c and
+  miifx.c's Wii code against `tests/host/miigx_host`'s GX (`gxrec.c`): each
+  setter keeps libogc's copy and sends from it, display lists record what is
+  sent and `GX_EndDispList` puts libogc's copy back, `GX_SetTevOrder` sends
+  stages 2n and 2n+1 together, and a list called replays its writes. Drawn
+  twice with the app's TEV stage 1 changed between (the whole Mii, the head
+  alone, head levels 0 to 2, on a body), every register it keeps (TEV,
+  blending, Z, culling, the current matrix, vertex descriptors, channels)
+  ends as libogc thinks; without `draw_head`'s stage-0 order after its last list, TREF0
+  differs. It does not model textures, vertex arrays and formats, the XF
+  matrices' contents, TEV colours and konstants, libogc's dirty flags (state
+  sent at the next primitive rather than at once), or the paths it does not
+  draw (`mii_icon`, captures, `gpu_faces`). Trigger: a GX bug in one of
+  those; then model that state in `gxrec.c`.
 - **mboard's Wii half on the PC covers only AHBPROT closed.**
   `tests/host/mboard_host/ahbprot.c` builds mboard.c's libogc half against a
   stub (`ogc_stub/gccore.h`) and checks `mboard_log_play` with AHBPROT
