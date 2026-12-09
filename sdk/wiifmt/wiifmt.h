@@ -95,7 +95,8 @@ int wf_u8_open(wf_u8 *a, const void *d, size_t n);
 int wf_u8_find(const wf_u8 *a, const char *path, const uint8_t **data, uint32_t *size);
 
 /* Every entry in order: start with *node = 1 and call until it returns
- * WF_E_NOTFOUND. Folders come before their contents. */
+ * WF_E_NOTFOUND. Folders come before their contents. WF_E_SPACE: the path
+ * is over 255 characters or 31 folders deep (wf_u8_find skips those). */
 int wf_u8_next(const wf_u8 *a, uint32_t *node, wf_u8_entry *e);
 
 /* ---- Textures ----------------------------------------------------------- */

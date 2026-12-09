@@ -88,7 +88,9 @@ int wf_u8_next(const wf_u8 *a, uint32_t *at, wf_u8_entry *e) {
 		if (n[0] == 1) {
 			uint32_t end = be32(n + 8);
 
-			if (end > *at && depth < 31) {
+			if (end > *at) {
+				if (depth == 31)
+					return WF_E_SPACE;   /* a path this deep is not kept */
 				++depth;
 				ends[depth] = end;
 				dirs[depth] = i;
@@ -165,6 +167,8 @@ int wf_u8_find(const wf_u8 *a, const char *path, const uint8_t **data, uint32_t 
 			if (depth < 31) {
 				ends[++depth] = be32(n + 8);
 				dirs[depth] = i;
+			} else if (be32(n + 8) > i + 1) {
+				i = be32(n + 8) - 1;   /* too deep for a path: skip what it holds */
 			}
 			continue;
 		}

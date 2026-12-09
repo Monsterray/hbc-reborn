@@ -10,6 +10,7 @@
  *   font IN CODE...            "<code> <glyph> <found> <left> <w> <adv> <sheet> <x> <y>"
  *   fontsheet IN I OUT         sheet I, as GX data
  *   lyt IN                     the panes, materials and textures
+ *   lytfind IN NAME            one pane: "<name> kind <k> parent <i> depth <d>"
  *   brres IN FOLDER            "<size> <name>" per entry
  *   tex0 IN NAME OUT.rgba      a BRRES texture: "<w> <h> <fmt>"
  *   mdl0 IN NAME               a model's arrays, shapes, materials and draws
@@ -240,7 +241,7 @@ int main(int argc, char **argv) {
 	int r = 0;
 
 	if (argc < 3) {
-		fprintf(stderr, "usage: wiifmt_host unpack|u8|u8get|tpl|rgba|font|fontsheet|lyt|anim|brres|tex0|mdl0 ...\n");
+		fprintf(stderr, "usage: wiifmt_host unpack|u8|u8get|tpl|rgba|font|fontsheet|lyt|lytfind|anim|brres|tex0|mdl0 ...\n");
 		return 2;
 	}
 	raw = load(argv[2], &n);
@@ -332,6 +333,15 @@ int main(int argc, char **argv) {
 	}
 	if (!strcmp(cmd, "lyt"))
 		return lyt(d, n);
+	if (!strcmp(cmd, "lytfind") && argc == 4) {
+		wf_lyt l;
+		wf_pane p;
+
+		if ((r = wf_lyt_open(&l, d, n)) || (r = wf_lyt_find(&l, argv[3], &p)))
+			return fail("lytfind", r);
+		printf("%s kind %d parent %d depth %d\n", p.name, p.kind, p.parent, p.depth);
+		return 0;
+	}
 	if (!strcmp(cmd, "anim"))
 		return anim(d, n, argc, argv);
 	if (!strcmp(cmd, "brres") && argc == 4) {

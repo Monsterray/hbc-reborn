@@ -611,6 +611,16 @@ class WiifmtTest(unittest.TestCase):
         for path in ("z/b.tpl", "y/b.tpl/", "x", "y/z", "x/y/b.tpl"):
             self.assertIn(f"error u8get {E_NOTFOUND}", self.run_host("u8get", arc, path, out, ok=False), path)
 
+    def test_u8_too_deep(self):
+        """Paths keep 31 folders. A file in a 32nd is never taken for the file of the same name one folder up, and
+        listing it is WF_E_SPACE: wiifmt 0.1.0 dropped the 32nd folder from the path, so the deeper "deep" (listed
+        first) answered for the shallower one."""
+        arc = self.put("deep.arc", u8({"d/" * 32 + "deep": b"1", "d/" * 31 + "deep": b"22"}))
+        out = self.dir / "got"
+        self.assertEqual(self.run_host("u8get", arc, "d/" * 31 + "deep", out).strip(), "2")
+        listing = self.run_host("u8", arc, ok=False).splitlines()
+        self.assertEqual(listing[-2:], ["d/" * 32, f"error u8 {E_SPACE}"])
+
     def check_tex(self, name, w, h, fmt, data, want, palette=None):
         path = self.put(name, tpl([(w, h, fmt, data) + ((palette,) if palette else ())]))
         out = self.dir / (name + ".rgba")
@@ -758,6 +768,9 @@ class WiifmtTest(unittest.TestCase):
         self.assertIn("at 5 -6", out[5])
         self.assertTrue(out[7].endswith('font 0 size 18 text "Hi\\u00E9"'), out[7])
         self.assertIn("vis 0", out[8])
+        lyt = self.dir / "l.brlyt"
+        self.assertEqual(self.run_host("lytfind", lyt, "T_text").strip(), "T_text kind 2 parent 2 depth 2")
+        self.assertIn(f"error lytfind {E_NOTFOUND}", self.run_host("lytfind", lyt, "T_tex", ok=False))
 
     def test_layout_material_offset_wraps(self):
         """A material offset that wraps past 2^32 (mat1 + offset = 0xFFFFFFE0) is damage, not a read 32 bytes
