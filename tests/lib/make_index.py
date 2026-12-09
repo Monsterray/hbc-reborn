@@ -22,8 +22,11 @@ OUT = TESTS / "README.md"
 LAYERS = [
     ("host", "This PC, no Wii",
      "`python -m unittest discover -s tests/host -p 'test_*.py'` runs every `test_*.py`; "
-     "CI runs the same. `python tests/host/run_parallel.py` runs them all at once (about 20 s "
-     "instead of 2 minutes). Each also runs alone: `python tests/host/test_mii.py`."),
+     "CI runs the same. `python tests/host/run_parallel.py` runs them all at once (about 35 s "
+     "instead of 2 minutes). Each also runs alone: `python tests/host/test_mii.py`. The C programs "
+     "they run are built by `tests/lib/hostcc.py` ($CC, else clang, gcc or cc) and kept in "
+     "`tests/host/.build` until a file they were built from changes (`HBC_TEST_NO_CACHE=1` builds "
+     "afresh); the parsers' harnesses run under AddressSanitizer, or the output says why not."),
     ("dolphin", "Dolphin, in a throwaway profile",
      "`python tests/dolphin/<test>.py`. One Dolphin at a time: a second cannot bind port 4299. "
      "`python tests/dolphin/run_all.py [--special]` runs every one in a row, builds what is "
