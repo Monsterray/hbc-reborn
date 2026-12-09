@@ -572,7 +572,8 @@ class WiifmtTest(unittest.TestCase):
 
     def test_compressions(self):
         for name, enc, kind in (("lz10", lz10, 1), ("lz11", lz11, 2), ("yaz0", yaz0, 3), ("huff8", huff8, 4),
-                                ("ash0", ash0, 5), ("lz77magic", lambda d: b"LZ77" + lz10(d), 1)):
+                                ("ash0", ash0, 5), ("lz77magic", lambda d: b"LZ77" + lz10(d), 1),
+                                ("lz77magic11", lambda d: b"LZ77" + lz11(d), 2)):   # 0.1.0 took this for raw
             with self.subTest(name):
                 packed = self.put(name, enc(SAMPLE))
                 out = self.dir / (name + ".out")
@@ -676,6 +677,15 @@ class WiifmtTest(unittest.TestCase):
                     self.run_host("fontsheet", path, i, out)
                     self.assertEqual(out.read_bytes(), sheets[i])
                 self.assertIn("error sheet -4", self.run_host("fontsheet", path, 2, out, ok=False))
+
+    def test_font_sheet_too_small(self):
+        """A font whose sheet_size is less than its sheets' GX size is refused (WF_E_FORMAT): GX would read past
+        each sheet. wiifmt 0.1.0 opened it."""
+        data = bytearray(font()[0])
+        tglp = data.index(b"TGLP") + 8
+        size = struct.unpack_from(">I", data, tglp + 4)[0]
+        struct.pack_into(">I", data, tglp + 4, size - 1)
+        self.assertIn(f"error font {E_FORMAT}", self.run_host("font", self.put("small.brfnt", bytes(data)), "41", ok=False))
 
     def glyph_cells(self, path, codes):
         """wf_font_cell for each code, on the font's sheets: {glyph: (texels of its cell, of the one-texel ring

@@ -80,7 +80,9 @@ int wf_font_open(wf_font *f, const void *dv, size_t n) {
 	f->rows = be16(d + p + 14);
 	f->sheet_w = be16(d + p + 16);
 	f->sheet_h = be16(d + p + 18);
-	if (!f->cols || !f->rows || !f->sheets)
+	/* GX reads a whole sheet: sheet_size must hold one. */
+	if (!f->cols || !f->rows || !f->sheets || !wf_tex_size(f->sheet_w, f->sheet_h, f->sheet_fmt) ||
+			f->sheet_size < wf_tex_size(f->sheet_w, f->sheet_h, f->sheet_fmt))
 		return WF_E_FORMAT;
 	return WF_OK;
 }

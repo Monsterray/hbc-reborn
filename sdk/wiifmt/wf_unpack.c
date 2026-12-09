@@ -55,9 +55,9 @@ wf_packing wf_packed(const void *dv, size_t n, uint32_t *size) {
 		*size = be32(d + 4) & 0x00FFFFFF;
 		return WF_ASH0;
 	}
-	if (n >= 8 && !memcmp(d, "LZ77", 4) && d[4] == 0x10) {
+	if (n >= 8 && !memcmp(d, "LZ77", 4) && (d[4] == 0x10 || d[4] == 0x11)) {
 		*size = gba_size(d + 4, n - 4, &at);
-		return WF_LZ10;
+		return d[4] == 0x10 ? WF_LZ10 : WF_LZ11;
 	}
 	if (n < 8)
 		return WF_RAW;
@@ -375,10 +375,11 @@ long wf_unpack_as(wf_packing how, const void *dv, size_t n, void *out, size_t ou
 
 	switch (how) {
 	case WF_LZ10:
-		if (n >= 8 && !memcmp(d, "LZ77", 4))
-			return lz(d + 4, n - 4, out, out_size);
-		/* fall through */
 	case WF_LZ11:
+		if (n >= 8 && !memcmp(d, "LZ77", 4)) {
+			d += 4;
+			n -= 4;
+		}
 		return n < 4 ? WF_E_SHORT : lz(d, n, out, out_size);
 	case WF_YAZ0:
 		return n < 16 || memcmp(d, "Yaz0", 4) ? WF_E_FORMAT : yaz0(d, n, out, out_size);
