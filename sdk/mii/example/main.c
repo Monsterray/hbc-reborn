@@ -57,7 +57,7 @@ static void list_remote(void) {
 	}
 	printf("Wii Remote 1: %s\n", rm.copy < 0 ? "no Miis yet" : "");
 	for (i = 0; i < MII_REMOTE_SLOTS; ++i)
-		if (mii_remote_get(&rm, i, &m) == MII_OK) {
+		if (mii_remote_get(&rm, i, &m, 0) == MII_OK) {
 			mii_get_name(m.name, name, sizeof(name));
 			printf("  %2d %s\n", i, name);
 		}

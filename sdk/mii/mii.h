@@ -332,7 +332,10 @@ typedef struct {
 int mii_remote_parse(const uint8_t *mem, size_t size, mii_remote *r);
 /* One copy for writing. */
 void mii_remote_build(const mii_remote *r, uint8_t block[MII_REMOTE_BLOCK]);
-int mii_remote_get(const mii_remote *r, int slot, mii *m);  /* MII_E_EMPTY for none */
+/* MII_E_EMPTY for none. A secret slot (one that came from the hidden
+ * database) reads as empty too unless include_secret, as RFL's own reader
+ * (RFLiGetControllerData) skips it unless asked. */
+int mii_remote_get(const mii_remote *r, int slot, mii *m, int include_secret);
 /* The first empty slot, or MII_E_FULL. */
 int mii_remote_free_slot(const mii_remote *r);
 /* A copy of the Mii into the slot you name, used or not: find an empty one

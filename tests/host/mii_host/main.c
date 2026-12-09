@@ -12,7 +12,8 @@
 //   mii_host db FILE OP...       RFL_DB.dat ops, written back if all attach:
 //     get S | put S MII | add MII | rm S | find ID | count | iso | free | home WORD
 //     hput MII | hrm I | hget I | hlist | hfind ID
-//   mii_host remote IN OUT OP... a Remote's two copies: get S | put S MII |
+//   mii_host remote IN OUT OP... a Remote's two copies: get S | getall S (secret
+//     slots too) | put S MII |
 //     rm S | secret HEX | free; OUT gets both copies of the built block
 //   mii_host names               mii_strerror(-17..1), mii_color_name(-1..12)
 //   mii_host ishome ID HOME      1 if the ID is this Wii's own (HOME: its second word)
@@ -211,9 +212,9 @@ static int cmd_remote(int argc, char **argv) {
 		const char *op = argv[i];
 		mii m;
 
-		if (!strcmp(op, "get")) {
+		if (!strcmp(op, "get") || !strcmp(op, "getall")) {
 			int n = atoi(argv[++i]);
-			r = mii_remote_get(&rm, n, &m);
+			r = mii_remote_get(&rm, n, &m, op[3] == 'a');
 			printf("get %d ", r);
 			if (r >= 0)
 				print_mii(&m);

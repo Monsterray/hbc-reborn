@@ -970,10 +970,11 @@ void mii_remote_build(const mii_remote *r, uint8_t block[MII_REMOTE_BLOCK]) {
 	put16(block + RC_CRC, mii_crc16(block, RC_CRC));
 }
 
-int mii_remote_get(const mii_remote *r, int slot, mii *m) {
+/* RFLiGetControllerData: a secret slot only when asked for. */
+int mii_remote_get(const mii_remote *r, int slot, mii *m, int include_secret) {
 	if (!r || !m || slot < 0 || slot >= MII_REMOTE_SLOTS)
 		return MII_E_ARG;
-	if (mii_id_empty(r->raw[slot] + 0x18))
+	if (mii_id_empty(r->raw[slot] + 0x18) || (!include_secret && (r->secret >> slot & 1)))
 		return MII_E_EMPTY;
 	mii_unpack(r->raw[slot], m);
 	return MII_OK;

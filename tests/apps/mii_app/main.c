@@ -220,7 +220,7 @@ static void check(void) {
 	if (r >= 0) {
 		say("read in %llu ms: copy %d, secret %03x\n", ticks_to_millisecs(gettime() - t0), rm.copy, rm.secret);
 		for (i = 0; i < MII_REMOTE_SLOTS; ++i)
-			if (mii_remote_get(&rm, i, &m) == MII_OK)
+			if (mii_remote_get(&rm, i, &m, 1) == MII_OK)
 				describe("remote", i, &m);
 	}
 }
@@ -382,7 +382,7 @@ static void remote_change(const char *text, int adding) {
 	say("read: copy %d\n", rm.copy);
 	for (i = 0; i < MII_REMOTE_SLOTS; ++i) {
 		mii x;
-		if (mii_remote_get(&rm, i, &x) == MII_OK) {
+		if (mii_remote_get(&rm, i, &x, 1) == MII_OK) {
 			if (mii_same_id(x.id, id))
 				slot = i;
 		} else if (adding && slot < 0) {
@@ -397,7 +397,7 @@ static void remote_change(const char *text, int adding) {
 	if (adding) {
 		r = mii_remote_put(&rm, slot, &m);
 	} else {
-		r = mii_remote_get(&rm, slot, &m);
+		r = mii_remote_get(&rm, slot, &m, 1);
 		r = r < 0 ? r : !ours(&m) ? MII_E_ARG : mii_remote_remove(&rm, slot);
 	}
 	result(adding ? "mii_remote_put" : "mii_remote_remove", r);

@@ -410,7 +410,7 @@ class MiiLibrary(unittest.TestCase):
     def test_remote_copies(self):
         a, b = mii_with(1), mii_with(2)
         first, second = self.built({0: a}, secret=0x001), self.built({1: b})
-        lines, _ = self.remote(first + second, "get", 0, "get", 1)
+        lines, _ = self.remote(first + second, "getall", 0, "get", 1)
         self.assertEqual(lines, ["parse 0 copy 0 secret 001", f"get 0 {a.hex()}", f"get {E_EMPTY} "])
         broken = self.built({0: a}, good_crc=False)
         lines, _ = self.remote(broken + second, "get", 0, "get", 1)
@@ -421,7 +421,7 @@ class MiiLibrary(unittest.TestCase):
     def test_remote_drops_what_rfl_drops(self):
         a, b, c = mii_with(1), mii_with(2), encode(mii_with(3), brow_y=0)
         lines, out = self.remote(self.built({0: a, 1: b, 2: c}, secret=0x007, deleted=0x002) + bytes(BLOCK),
-                                 "get", 0, "get", 1, "get", 2, "rm", 0)
+                                 "getall", 0, "get", 1, "get", 2, "rm", 0)
         self.assertEqual(lines, ["parse 0 copy 0 secret 001", f"get 0 {a.hex()}", f"get {E_EMPTY} ",
                                  f"get {E_EMPTY} ", "rm 0"])
         self.assertEqual(out[:BLOCK], self.built({}))
@@ -575,6 +575,14 @@ class MiiLibrary(unittest.TestCase):
         self.assertEqual(lines[1:3], ["hput 0", "hput 0"])
         self.assertEqual(node(f, 0)[1], 1)
         self.assertEqual(decode(f[HDATA:])["sex"], 0, "the data is the new Mii's")
+
+    def test_secret_remote_slots_only_when_asked(self):
+        # RFLiGetControllerData skips a slot with the secret bit set unless
+        # the caller asks for hidden ones.
+        a, b = mii_with(1), mii_with(2)
+        lines, _ = self.remote(self.built({0: a, 1: b}, secret=0x002) + bytes(BLOCK),
+                               "get", 0, "get", 1, "getall", 1, "free")
+        self.assertEqual(lines[1:], [f"get 0 {a.hex()}", f"get {E_EMPTY} ", f"get 0 {b.hex()}", "free 2"])
 
     def test_a_remote_read_too_short(self):
         lines, _ = self.remote(self.built({0: mii_with(1)}) + bytes(BLOCK - 1))

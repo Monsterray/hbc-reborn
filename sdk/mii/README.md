@@ -227,7 +227,7 @@ Remote holds two copies, from `MII_REMOTE_ADDR` (`0x0FCA`), each
 | `int mii_remote_write(int chan, const mii_remote *r)` | Writes `r` to both copies, each read back (about 8 s). It reads the Remote first and writes first the copy a reader does not take, so the other survives an interruption. `MII_E_FORMAT`, nothing written, if the Remote holds a damaged set. |
 | `int mii_remote_parse(const uint8_t *mem, size_t size, mii_remote *r)` | Parses both copies (2 x `MII_REMOTE_BLOCK` bytes). Like RFL it drops slots marked deleted and Miis the Wii would refuse, so writing the set back removes those. `MII_E_FORMAT` if a copy is there but neither copy's CRC is right: do not write over that Remote. |
 | `void mii_remote_build(const mii_remote *r, uint8_t block[MII_REMOTE_BLOCK])` | One copy, for writing. |
-| `int mii_remote_get(r, slot, m)` | A copy of the slot's Mii; `MII_E_EMPTY` for none. |
+| `int mii_remote_get(r, slot, m, int include_secret)` | A copy of the slot's Mii; `MII_E_EMPTY` for none. A secret slot (one that came from the hidden database) reads as empty too unless `include_secret`, as RFL's own reader (RFLiGetControllerData) skips it unless asked. |
 | `int mii_remote_free_slot(r)` | The first empty slot, or `MII_E_FULL`. |
 | `int mii_remote_put(r, slot, m)` | A copy of the Mii into the slot you name, used or not: find an empty one with `mii_remote_free_slot`. Stored not favourite (RFL clears it), and as one of the Wii's own (its secret bit cleared). `MII_E_INVALID` unless it passes `mii_check`. When `mii_db_isolated`, set `local_only` first. |
 | `int mii_remote_remove(r, slot)` | Empties the slot. |
