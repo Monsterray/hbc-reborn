@@ -16,6 +16,10 @@ enum {
 
 extern u32 gxr_shadow[GXR_COUNT], gxr_hw[GXR_COUNT];
 extern int gxr_lists_recorded, gxr_lists_called, gxr_prims_called;
+/* Called where the GPU draws, with gxr_hw as it draws with: each GX_Begin
+ * outside a list, each primitive of a recorded list as it is replayed, and
+ * once for a call of a list of primitives. NULL: none. */
+extern void (*gxr_draw_hook)(void);
 
 void gxr_reset(void);
 const char *gxr_name(int reg);

@@ -7,7 +7,8 @@
   with a projection worked out by hand;
 - a synthetic body: attached, freed, and fuzzed;
 - the Wii drawing against a GX that records what it sends
-  (tests/host/miigx_host): the registers libogc thinks set are the GPU's;
+  (tests/host/miigx_host): the registers libogc thinks set are the GPU's,
+  and each primitive's TEV set-up, the GPU's faces and effects included;
 - with MII_REAL_RES (your own RFL_Res.dat, from HOME > HBC > Save Wii Menu art)
   and MII_REAL_DB (your RFL_DB.dat): every Mii in the database builds.
 """
@@ -28,6 +29,7 @@ import testenv  # noqa: E402,F401  tools/ and every test layer on sys.path
 import hbc  # noqa: E402
 import mii_cues  # noqa: E402
 import test_cdblog  # noqa: E402
+import test_miifx  # noqa: E402
 import test_sdk_quickstarts  # noqa: E402
 
 CC = test_cdblog.CC
@@ -864,7 +866,10 @@ class MiiGXTest(unittest.TestCase):
     """sdk/mii's Wii drawing (miidraw.c, miibody.c, miifx.c built without
     -DMII_NO_OGC) against tests/host/miigx_host's recording GX: it keeps
     libogc's copy of the registers the drawing sets and what the GPU has,
-    records display lists and replays them (gxrec.c says what it models)."""
+    records display lists and replays them, and notes the TEV set-up each
+    primitive is drawn with (gxrec.c says what it models). The head and
+    body drawing, the faces the GPU draws (mii_model_make_faces) and an
+    effect's particles (mii_fx_draw, synthetic files from test_miifx)."""
 
     @classmethod
     def setUpClass(cls):
@@ -882,12 +887,24 @@ class MiiGXTest(unittest.TestCase):
                        + [str(root / "sdk/mii" / f) for f in ("miidraw.c", "miibody.c", "miifx.c")]
                        + [str(host / "gxrec.c"), str(host / "main.c"), str(cls.dir / "mii.o"), "-o", str(cls.exe)]
                        + ([] if os.name == "nt" else ["-lm"]), check=True, env=env)
-        (cls.dir / "RFL_Res.dat").write_bytes(resource())
-        (cls.dir / "body.brres").write_bytes(body())
+        files = {"RFL_Res.dat": resource(), "body.brres": body(),
+                 "t.breff": test_miifx.breff([("a", test_miifx.emitter())]), "t.breft": test_miifx.breft()}
+        for name, data in files.items():
+            (cls.dir / name).write_bytes(data)
+        r = subprocess.run([str(cls.exe)] + [str(cls.dir / name) for name in files],
+                           capture_output=True, text=True, timeout=60)
+        cls.out = r.stdout + r.stderr
+        cls.code = r.returncode
+        cls.lines = r.stdout.splitlines()
 
     @classmethod
     def tearDownClass(cls):
         cls.tmp.cleanup()
+
+    def line(self, prefix):
+        found = [line for line in self.lines if line.startswith(prefix)]
+        self.assertEqual(len(found), 1, f"{prefix!r}:\n{self.out}")
+        return found[0]
 
     def test_head_lists_send_tev_order_back(self):
         # 2026-12-08 audit B4: libogc's GX_SetTevOrder keeps stages 0 and 1
@@ -899,22 +916,50 @@ class MiiGXTest(unittest.TestCase):
         # draws: without that call TREF0 on the GPU keeps the recorded stage
         # 1 (TREF0 hw 0x4a040 shadow 0x5d040). Each case: the head's two
         # lists recorded at the first draw at the level asked for, called
-        # once a draw, and every register the drawing sets as libogc thinks.
-        r = subprocess.run([str(self.exe), str(self.dir / "RFL_Res.dat"), str(self.dir / "body.brres")],
-                           capture_output=True, text=True, timeout=60)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        lines = r.stdout.splitlines()
-        cases = (("whole lod 0", 0), ("head lod 0", 0), ("whole lod 1", 1), ("head lod 2", 2),
+        # once a draw, and every register the drawing sets as libogc thinks;
+        # "faces" is a model whose faces the GPU draws (gpu_faces). Every
+        # primitive of a draw uses one TEV stage, swap tables 0, no konstant.
+        self.assertEqual(self.code, 0, self.out)
+        cases = (("whole lod 0", 0), ("head lod 0", 0), ("whole lod 1", 1), ("head lod 2", 2), ("faces", 0),
                  ("body lod 0", 0), ("body lod 1", 1))
-        self.assertEqual(len(lines), 2 * len(cases), r.stdout)
-        for (name, level), first, second in zip(cases, lines[::2], lines[1::2]):
-            for n, line, called in ((1, first, 2), (2, second, 4)):
+        self.assertEqual(len([line for line in self.lines if " draw " in line]), 4 * len(cases), self.out)
+        for name, level in cases:
+            for n, called in ((1, 2), (2, 4)):
+                line = self.line(f"{name} draw {n}: ")
                 m = re.fullmatch(rf"{name} draw {n}: level (\d+), recorded (\d+), called (\d+), "
                                  r"primitives (\d+), mismatches: (.*)", line)
                 self.assertTrue(m, line)
                 self.assertEqual((int(m[1]), int(m[2]), int(m[3])), (level, 2, called), line)
                 self.assertGreater(int(m[4]), 0, line)
                 self.assertEqual(m[5], "none", line)
+                self.assertEqual(self.line(f"{name} draw {n} setups:"), f"{name} draw {n} setups: 1: 0/0")
+
+    def test_gpu_faces_tev_setups(self):
+        # mii_model_make_faces (miidraw.c's tev() and gpu_face) draws each face
+        # part into its texture with TEV stages whose konstant selects sit
+        # two stages to a KSEL register, next to the swap tables' entries;
+        # the mouth and eye read their texture's red, green and blue through
+        # tables 1 to 3. Per primitive: the stages' count, each stage's
+        # raster/texture swap table and its konstant select (k12 = K0,
+        # k13 = K1), for the mouth, a flat brow and the eye. Then it leaves
+        # stages 0 to 3 on swap table 0, as the drawing after it expects, and
+        # the tables as GX_Init set them.
+        self.assertEqual(self.code, 0, self.out)
+        self.assertEqual(self.line("faces made setups:"),
+                         "faces made setups: 4: 0/1 k12, 0/2 k13, 0/3, 0/0 | 1: 0/0 k12 | "
+                         "4: 0/1 k12, 0/3 k13, 0/2, 0/0")
+        self.assertEqual(self.line("faces left:"), "faces left: swaps 0/0 0/0 0/0 0/0, tables RGBA RRRA GGGA BBBA")
+
+    def test_fx_draw_tev_setup(self):
+        # mii_fx_draw (miifx.c) draws particles with one stage reading
+        # konstant K1, after the app set stage 0's select to K0: the select
+        # must reach the GPU (KSEL0 holds stages 0 and 1).
+        self.assertEqual(self.code, 0, self.out)
+        m = re.fullmatch(r"fx: (\d+) particles, mismatches: (.*)", self.line("fx: "))
+        self.assertTrue(m, self.out)
+        self.assertGreater(int(m[1]), 0, self.out)
+        self.assertEqual(m[2], "none", self.out)
+        self.assertEqual(self.line("fx setups:"), "fx setups: 1: 0/0 k13")
 
 
 if __name__ == "__main__":

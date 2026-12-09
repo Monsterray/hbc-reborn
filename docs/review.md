@@ -207,17 +207,22 @@ P2, each with the measurement before and after; then give
   miifx.c's Wii code against `tests/host/miigx_host`'s GX (`gxrec.c`): each
   setter keeps libogc's copy and sends from it, display lists record what is
   sent and `GX_EndDispList` puts libogc's copy back, the TEV order and
-  konstant selects send stages 2n and 2n+1 together, and a list called
-  replays its writes. Drawn twice with the app's TEV stage 1 changed between
-  (the whole Mii, the head alone, head levels 0 to 2, on a body), every
+  konstant selects send stages 2n and 2n+1 together (with the swap tables'
+  entries in the same registers), and a list called replays its writes.
+  Drawn twice with the app's TEV stage 1 changed between (the whole Mii, the
+  head alone, head levels 0 to 2, on a body, with faces the GPU draws), every
   register it keeps (TEV, blending, Z, culling, the current matrix, vertex
   descriptors, channels) ends as libogc thinks; without `draw_head`'s
-  stage-0 order after its last list, TREF0 differs. It does not model
-  textures, vertex arrays and formats, the XF matrices' contents, TEV
-  colours and konstants, libogc's dirty flags (state sent at the next
-  primitive rather than at once), or the paths it does not draw (`mii_icon`,
-  captures, `gpu_faces`, `mii_fx_draw`). Trigger: a GX bug in one of those;
-  then model that state in `gxrec.c` and draw that path in `main.c`.
+  stage-0 order after its last list, TREF0 differs. It also checks the TEV
+  set-up (stages, swap tables, konstant selects) each primitive is drawn
+  with: `mii_model_make_faces`'s parts, what it leaves for the drawing after
+  it, and `mii_fx_draw`'s particles from a synthetic effect after the app
+  set stage 0's select. It does not model textures, vertex arrays and
+  formats, the XF matrices' contents, TEV colours and konstants, libogc's
+  dirty flags (state sent at the next primitive rather than at once), or
+  the paths it does not draw (`mii_icon`, captures). Trigger: a GX bug in
+  one of those; then model that state in `gxrec.c` and draw that path in
+  `main.c`.
 - **mboard's Wii half on the PC covers only AHBPROT closed.**
   `tests/host/mboard_host/ahbprot.c` builds mboard.c's libogc half against a
   stub (`ogc_stub/gccore.h`) and checks `mboard_log_play` with AHBPROT

@@ -12,11 +12,13 @@
  * - GX_EndDispList puts libogc's copy back as it was at GX_BeginDispList
  *   (saveDLctx), so state set in a list is in the list, not in the copy;
  * - GX_CallDispList of a recorded list sends its registers to hw; a list
- *   of primitives made by the CPU (no GXRL mark) sends none.
+ *   of primitives made by the CPU (no GXRL mark) sends none;
+ * - gxr_draw_hook sees hw at each primitive, those in a list too.
  *
  * So after a draw, a register whose hw value differs from the shadow is
- * one the app's next GX call would not expect: libogc thinks it set. The
- * rest (vertices, textures, matrices' contents, copies) do nothing. Matrix
+ * one the app's next GX call would not expect: libogc thinks it set; and
+ * the hook sees the state each primitive is drawn with. The rest
+ * (vertices, textures, matrices' contents, copies) do nothing. Matrix
  * calls are libogc's C versions. */
 
 #include <math.h>
@@ -89,6 +91,15 @@ static void set(int reg, u32 v) {
 	send(reg, v);
 }
 
+#define DRAW 0xFF   /* in a recorded list: a primitive here */
+
+void (*gxr_draw_hook)(void);
+
+static void drawn(void) {
+	if (gxr_draw_hook)
+		gxr_draw_hook();
+}
+
 /* ---- Display lists ------------------------------------------------------------ */
 
 void GX_BeginDispList(void *list, u32 size) {
@@ -117,6 +128,7 @@ void GX_CallDispList(void *list, u32 nbytes) {
 
 	if (nbytes < 4 || memcmp(p, "GXRL", 4)) {
 		++gxr_prims_called;   /* the CPU's primitives: no state */
+		drawn();
 		return;
 	}
 	++gxr_lists_called;
@@ -126,6 +138,8 @@ void GX_CallDispList(void *list, u32 nbytes) {
 		memcpy(&v, p + at + 1, 4);
 		if (p[at] < GXR_COUNT)
 			gxr_hw[p[at]] = v;
+		else if (p[at] == DRAW)
+			drawn();
 	}
 }
 
@@ -376,10 +390,14 @@ void GX_LoadLightObj(const GXLightObj *l, u8 id) {
 	(void) l, (void) id;
 }
 
-/* ---- Primitives: nothing to keep --------------------------------------------------- */
+/* ---- Primitives: where the GPU draws (gxr_draw_hook) ------------------------------- */
 
 void GX_Begin(u8 prim, u8 fmt, u16 n) {
 	(void) prim, (void) fmt, (void) n;
+	if (dl)
+		send(DRAW, 0);
+	else
+		drawn();
 }
 
 void GX_End(void) {}
@@ -481,7 +499,7 @@ void DCZeroRange(void *p, u32 n) {
 #ifdef _WIN32
 void *memalign(size_t align, size_t size) {
 	(void) align;
-	return malloc(size);
+	return calloc(1, size);   /* zeroed: GX_CopyTex writes nothing into a face */
 }
 #endif
 

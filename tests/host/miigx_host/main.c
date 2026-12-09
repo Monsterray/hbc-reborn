@@ -1,19 +1,36 @@
 /* sdk/mii's drawing (miidraw.c, miibody.c, miifx.c) on a PC against a GX
  * that records what it sends (gxrec.c), for tests/host/test_miidraw.py:
  *
- *   miigx_host RES [BODY]
+ *   miigx_host RES [BODY [BREFF BREFT]]
  *
  * For each case, a default Mii's model built fresh (its head's display
  * lists recorded at its first draw), drawn twice as an app would: the app
  * sets TEV stage 1's order through libogc before each draw (another one the
  * second time). After each draw it prints the lists recorded and called and
- * every register whose GPU value differs from libogc's copy:
+ * every register whose GPU value differs from libogc's copy, then each TEV
+ * set-up a primitive was drawn with (below):
  *
  *   CASE draw N: level L, recorded R, called C, primitives P, mismatches: none
  *   CASE draw N: level L, recorded R, called C, primitives P, mismatches: REG hw H shadow S ...
+ *   CASE draw N setups: SETUP | SETUP ...
  *
  * Cases: the whole Mii and the head alone at head levels 0, 1 and 2; with
- * BODY (a body file, as test_miidraw.body() writes), the whole Mii on it. */
+ * BODY (a body file, as test_miidraw.body() writes), the whole Mii on it;
+ * "faces", a model whose faces the GPU draws (mii_model_make_faces) first:
+ *
+ *   faces made setups: SETUP | ...
+ *   faces left: swaps R/T R/T R/T R/T, tables T0 T1 T2 T3
+ *
+ * (stages 0 to 3's swap tables, and the four tables as channel letters);
+ * with BREFF and BREFT (effect files, as test_miifx.py writes), emitter "a"
+ * played two frames and drawn by mii_fx_draw:
+ *
+ *   fx: N particles, mismatches: ...
+ *   fx setups: SETUP | ...
+ *
+ * A set-up is the TEV stages' count, then per stage the swap tables its
+ * raster colour and texture read through (R/T) and, when the stage reads a
+ * konstant, its select ("kSEL"): "4: 0/1 k12, 0/3 k13, 0/2, 0/0". */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,14 +44,61 @@ static mii_res res;
 static mii_body body;
 static int have_body;
 
-static void report(const char *name, int n, const mii_model *md) {
-	int r, any = 0, level = -1;
+/* ---- The TEV set-ups primitives are drawn with ---------------------------------- */
 
-	for (r = 0; r <= MII_HEAD_LODS; ++r)   /* the level whose lists were made */
-		if (md->head_dl[r][0])
-			level = r;
-	printf("%s draw %d: level %d, recorded %d, called %d, primitives %d, mismatches:", name, n, level,
-		   gxr_lists_recorded, gxr_lists_called, gxr_prims_called);
+#define SETUPS 16
+
+static char setups[SETUPS][256];   /* 16 stages: "16:" and 16 ", 3/3 k31" fit */
+static int nsetups;
+
+static void setup_seen(void) {
+	char s[sizeof(setups[0])];
+	int n = (int) gxr_hw[GXR_NUMTEV], st, i, len;
+
+	len = snprintf(s, sizeof(s), "%d:", n);
+	for (st = 0; st < n && st < 16; ++st) {
+		u32 c = gxr_hw[GXR_TEVC0 + st], a = gxr_hw[GXR_TEVA0 + st];
+		u32 k = gxr_hw[GXR_KSEL0 + st / 2] >> (st & 1 ? 14 : 4) & 31;
+		int konst = 0;
+
+		for (i = 0; i < 4; ++i)
+			konst |= (c >> 4 * i & 15) == GX_CC_KONST || (a >> (4 + 3 * i) & 7) == 6;   /* GX_CA_KONST */
+		len += snprintf(s + len, sizeof(s) - (size_t) len, "%s %u/%u", st ? "," : "", (unsigned) (a & 3),
+						(unsigned) (a >> 2 & 3));
+		if (konst)
+			len += snprintf(s + len, sizeof(s) - (size_t) len, " k%u", (unsigned) k);
+	}
+	for (i = 0; i < nsetups; ++i)
+		if (!strcmp(setups[i], s))
+			return;
+	if (nsetups < SETUPS)
+		strcpy(setups[nsetups++], s);
+}
+
+static void print_setups(const char *name, const char *what) {
+	int i;
+
+	printf("%s%s setups:", name, what);
+	for (i = 0; i < nsetups; ++i)
+		printf("%s %s", i ? " |" : "", setups[i]);
+	printf("\n");
+	nsetups = 0;
+}
+
+/* The app's GX as GX_Init leaves the swap tables: RGBA, RRRA, GGGA, BBBA. */
+static void app_init(void) {
+	gxr_reset();
+	GX_SetTevSwapModeTable(GX_TEV_SWAP0, GX_CH_RED, GX_CH_GREEN, GX_CH_BLUE, GX_CH_ALPHA);
+	GX_SetTevSwapModeTable(GX_TEV_SWAP1, GX_CH_RED, GX_CH_RED, GX_CH_RED, GX_CH_ALPHA);
+	GX_SetTevSwapModeTable(GX_TEV_SWAP2, GX_CH_GREEN, GX_CH_GREEN, GX_CH_GREEN, GX_CH_ALPHA);
+	GX_SetTevSwapModeTable(GX_TEV_SWAP3, GX_CH_BLUE, GX_CH_BLUE, GX_CH_BLUE, GX_CH_ALPHA);
+	nsetups = 0;
+	gxr_draw_hook = setup_seen;
+}
+
+static void mismatches(void) {
+	int r, any = 0;
+
 	for (r = 0; r < GXR_COUNT; ++r)
 		if (gxr_hw[r] != gxr_shadow[r]) {
 			printf(" %s hw %#x shadow %#x", gxr_name(r), (unsigned) gxr_hw[r], (unsigned) gxr_shadow[r]);
@@ -43,10 +107,44 @@ static void report(const char *name, int n, const mii_model *md) {
 	printf("%s\n", any ? "" : " none");
 }
 
-static int run(const char *name, int head_only, int lod, int on_body) {
+static void report(const char *name, int n, const mii_model *md) {
+	char what[16];
+	int r, level = -1;
+
+	for (r = 0; r <= MII_HEAD_LODS; ++r)   /* the level whose lists were made */
+		if (md->head_dl[r][0])
+			level = r;
+	printf("%s draw %d: level %d, recorded %d, called %d, primitives %d, mismatches:", name, n, level,
+		   gxr_lists_recorded, gxr_lists_called, gxr_prims_called);
+	mismatches();
+	snprintf(what, sizeof(what), " draw %d", n);
+	print_setups(name, what);
+}
+
+/* What mii_model_make_faces leaves: stages 0 to 3's swap tables and the
+ * tables themselves. */
+static void faces_left(const char *name) {
+	int st, t, c;
+
+	printf("%s left: swaps", name);
+	for (st = 0; st < 4; ++st)
+		printf(" %u/%u", (unsigned) (gxr_hw[GXR_TEVA0 + st] & 3), (unsigned) (gxr_hw[GXR_TEVA0 + st] >> 2 & 3));
+	printf(", tables");
+	for (t = 0; t < 4; ++t) {
+		u32 lo = gxr_hw[GXR_KSEL0 + 2 * t], hi = gxr_hw[GXR_KSEL0 + 2 * t + 1];
+		u32 ch[4] = { lo & 3, lo >> 2 & 3, hi & 3, hi >> 2 & 3 };
+
+		printf(" ");
+		for (c = 0; c < 4; ++c)
+			printf("%c", "RGBA"[ch[c]]);
+	}
+	printf("\n");
+}
+
+static int run(const char *name, int head_only, int lod, int on_body, int faces) {
 	mii m;
 	mii_model md;
-	mii_model_opts o = { 64, 0, NULL, MII_HEAD_LODS, 0 };
+	mii_model_opts o = { 64, 0, NULL, MII_HEAD_LODS, faces };
 	mii_pose pose;
 	Mtx44 proj;
 	Mtx view;
@@ -66,7 +164,16 @@ static int run(const char *name, int head_only, int lod, int on_body) {
 	memset(&pose, 0, sizeof(pose));
 	pose.head_only = head_only;
 	pose.lod = lod;
-	gxr_reset();
+	app_init();
+	if (faces) {
+		if ((r = mii_model_make_faces(&md, &res, (GXColor) { 0, 0, 0, 255 })) < 0) {
+			printf("%s: make_faces: %s\n", name, mii_strerror(r));
+			mii_model_free(&md);
+			return 1;
+		}
+		print_setups(name, " made");
+		faces_left(name);
+	}
 	GX_SetTevOrder(GX_TEVSTAGE1, GX_TEXCOORD1, GX_TEXMAP2, GX_COLOR0A0);   /* the app's stage 1 */
 	mii_view(&md, &pose, 4.0f / 3, 0.05f, proj, view);
 	mii_draw(&md, &pose, view, NULL);
@@ -75,36 +182,73 @@ static int run(const char *name, int head_only, int lod, int on_body) {
 	mii_draw(&md, &pose, view, NULL);
 	report(name, 2, &md);
 	mii_model_free(&md);
+	gxr_draw_hook = NULL;
+	return 0;
+}
+
+/* Emitter "a" of the files, played two frames at the origin, drawn from
+ * 100 in front, after the app has set stage 0's konstant select its own way. */
+static int run_fx(const char *breff, const char *breft) {
+	static mii_fx fx;
+	static mii_fx_state s;
+	static const float at[3][4] = { { 1, 0, 0, 0 }, { 0, 1, 0, 0 }, { 0, 0, 1, 0 } };
+	Mtx view;
+	int r, e;
+
+	if ((r = mii_fx_load(&fx, breff, breft)) < 0) {
+		printf("fx: %s\n", mii_strerror(r));
+		return 1;
+	}
+	mii_fx_init(&s, &fx, 1);
+	if ((e = mii_fx_find(&fx, "a")) < 0 || mii_fx_play(&s, e, at) <= 0) {
+		printf("fx: no emitter a\n");
+		mii_fx_free(&fx);
+		return 1;
+	}
+	mii_fx_step(&s, 2);
+	app_init();
+	GX_SetTevKColorSel(GX_TEVSTAGE0, GX_TEV_KCSEL_K0);   /* the app's */
+	guMtxIdentity(view);
+	view[2][3] = -100;
+	mii_fx_draw(&s, view);
+	printf("fx: %d particles, mismatches:", mii_fx_particles(&s, NULL, 0));
+	mismatches();
+	print_setups("fx", "");
+	gxr_draw_hook = NULL;
+	mii_fx_free(&fx);
 	return 0;
 }
 
 int main(int argc, char **argv) {
 	int r, bad = 0;
 
-	if (argc != 2 && argc != 3) {
-		fprintf(stderr, "usage: miigx_host RES [BODY]\n");
+	if (argc != 2 && argc != 3 && argc != 5) {
+		fprintf(stderr, "usage: miigx_host RES [BODY [BREFF BREFT]]\n");
 		return 2;
 	}
 	if ((r = mii_res_load(&res, argv[1])) < 0) {
 		printf("res: %s\n", mii_strerror(r));
 		return 1;
 	}
-	if (argc == 3) {
+	if (argc >= 3) {
 		if ((r = mii_body_load(&body, argv[2])) < 0) {
 			printf("body: %s\n", mii_strerror(r));
 			return 1;
 		}
 		have_body = 1;
 	}
-	bad |= run("whole lod 0", 0, 0, 0);
-	bad |= run("head lod 0", 1, 0, 0);
-	bad |= run("whole lod 1", 0, 1, 0);
-	bad |= run("head lod 2", 1, 2, 0);
+	bad |= run("whole lod 0", 0, 0, 0, 0);
+	bad |= run("head lod 0", 1, 0, 0, 0);
+	bad |= run("whole lod 1", 0, 1, 0, 0);
+	bad |= run("head lod 2", 1, 2, 0, 0);
+	bad |= run("faces", 0, 0, 0, 1);
 	if (have_body) {
-		bad |= run("body lod 0", 0, 0, 1);
-		bad |= run("body lod 1", 0, 1, 1);
+		bad |= run("body lod 0", 0, 0, 1, 0);
+		bad |= run("body lod 1", 0, 1, 1, 0);
 		mii_body_free(&body);
 	}
+	if (argc == 5)
+		bad |= run_fx(argv[3], argv[4]);
 	mii_res_free(&res);
 	return bad;
 }
