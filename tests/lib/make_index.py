@@ -60,8 +60,7 @@ def py_summary(path):
 
 
 def c_summary(folder):
-    for name in ("main.c", "test.c", "preview.py"):
-        p = folder / name
+    for p in [folder / name for name in ("main.c", "test.c", "preview.py")] + sorted(folder.glob("*.h")):
         if not p.exists():
             continue
         if p.suffix == ".py":

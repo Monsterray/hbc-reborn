@@ -21,6 +21,22 @@ variable wins over the file.
 | WIICAP      | the capture card's wiicap.py           | none: capture is skipped when unset                          |
 | PYTHON      | the Python for a project's scripts     | the Python running this file                                 |
 
+Test data: files the host tests read when this workstation has them, found
+the same way (the variable, then ~/.wii-paths.json) with no default. A test
+that needs one skips with the reason when it is not set or not there
+(tests/lib/testenv.py's data() and needs()). Nintendo's files stay outside
+every repository.
+
+| Variable       | What it names                                          | Tests                         |
+| -------------- | ------------------------------------------------------ | ----------------------------- |
+| LIBOGC_SRC     | a libogc 3.1.0 source tree (devkitPro's tag v3.1.0)    | test_miidraw: TEV words line  |
+|                |                                                        | by line against its gx.c      |
+| LYTGX_MENU_U8  | the Wii Menu's layout/common/sofkeybd.ash, unpacked    | test_kbdui, test_lytgx,       |
+|                | (ASH0 undone: a U8 archive)                            | test_wiifmt                   |
+| WIIFMT_FONT    | the Wii's system font wbf1.brfna (shared1 00000003)    | test_kbdui, test_wiifmt       |
+| WIIFMT_FONT2   | wbf2.brfna (default: beside WIIFMT_FONT)               | test_kbdui                    |
+| WIIFMT_SHARED1 | a /shared1 dump (its .app files)                       | test_wiifmt                   |
+
 PYTHON is for shell scripts that need a Python with packages (Pillow, say)
 where `python` is not on PATH, as in devkitPro's MSYS2 shell. Any Python can
 ask: `PYTHON=$(py tools/wii_paths.py python)` on Windows (`py` is the Python
@@ -29,6 +45,7 @@ launcher, on PATH even there), `python3 tools/wii_paths.py python` elsewhere.
 Usage from Python:
     import wii_paths
     subprocess.run([sys.executable, str(wii_paths.hbc_py()), "status"])
+    src = wii_paths.get("LIBOGC_SRC")     # a str or None: the environment, then the file
 
 From a shell or a Makefile:
     python tools/wii_paths.py hbc_py      # prints the path, or exits 1 with the reason
@@ -91,8 +108,17 @@ def user_settings():
     return data if isinstance(data, dict) else {}
 
 
+def get(name, default=None):
+    """A setting by name: the environment, then ~/.wii-paths.json, else `default`. A str or None.
+
+    For the tools below and for any other name (the test data). The kit's newer
+    template has the same get(), so callers keep working when this file is
+    brought up to it."""
+    return os.environ.get(name, "").strip() or str(user_settings().get(name, "")).strip() or default
+
+
 def _env_path(name):
-    v = os.environ.get(name, "").strip() or str(user_settings().get(name, "")).strip()
+    v = get(name)
     return pathlib.Path(v).expanduser() if v else None
 
 
@@ -184,6 +210,7 @@ def python():
 
 NAMES = {"hbc_reborn": hbc_reborn, "hbc_py": hbc_py, "bench_home": bench_home,
          "wii_bench": wii_bench, "dolphin": dolphin, "wiicap": wiicap, "python": python}
+TEST_DATA = ("LIBOGC_SRC", "LYTGX_MENU_U8", "WIIFMT_FONT", "WIIFMT_FONT2", "WIIFMT_SHARED1")
 
 
 def main(argv=None):
@@ -199,6 +226,8 @@ def main(argv=None):
                 print(f"{n:11} {NAMES[n]()}")
             except NotFound as e:
                 print(f"{n:11} missing: {e}")
+        for n in TEST_DATA:
+            print(f"{n:14} {get(n) or 'not set'}")
         return 0
     if not a.name:
         ap.error("give a name or --all")

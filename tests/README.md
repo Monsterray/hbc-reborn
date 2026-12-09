@@ -33,6 +33,7 @@ test's own docstring: edit the docstring, then run the script.
 | [`netinit_host/`](host/netinit_host/) | channel/channelapp/source/netinit.c's network wait on a PC, against a busy or failed IOS, with a fake clock that usleep advances (tests/host/test_netinit.py). |
 | [`netlog_host/`](host/netlog_host/) | sdk/hbc_netlog/hbc_netlog.h on a PC (tests/host/test_netlog.py): the header built against stub libogc headers (include/) and a scripted fake network. |
 | [`netrecovery_host/`](host/netrecovery_host/) | channel/channelapp/source/netrecovery.c's cleanup supervision on a PC, independent of the wedged worker mutex, with a clock the harness sets (tests/host/test_netrecovery.py). |
+| [`ogc_common/`](host/ogc_common/) | Host stand-in for libogc's gctypes.h, shared by the host harnesses (tests/host/NAME_host). |
 | [`overlay_preview/`](host/overlay_preview/) | Build and run the overlay preview, then write PNG files and a contact sheet. |
 | [`panic_host/`](host/panic_host/) | Host test of the crash screen's logic: channel/channelapp/source/panic_core.h and the stub's channel/channelapp/stub/ipc_wait.h. |
 | [`release_version.py`](host/release_version.py) | Check that the channel and retail WAD use the same release SemVer. |

@@ -1,5 +1,5 @@
 /* Host stand-in for libogc's gctypes.h, shared by the host harnesses
- * (tests/host/<name>_host): put "-I tests/host/ogc_common" after a harness's own
+ * (tests/host/NAME_host). Put "-I tests/host/ogc_common" after a harness's own
  * include folder. */
 #ifndef __GCTYPES_H__
 #define __GCTYPES_H__

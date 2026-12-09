@@ -9,7 +9,8 @@ then cut short and has bytes flipped at random: the readers must return an
 error or a result, never read outside the buffer (built with AddressSanitizer
 where the compiler has it).
 
-Set WIIFMT_SHARED1 to a dump of a Wii's /shared1 to also read its archives,
+Set WIIFMT_SHARED1 (the environment or ~/.wii-paths.json, tools/wii_paths.py)
+to a dump of a Wii's /shared1 to also read its archives,
 fonts, layouts and the globe (the reference check against our Python readers
 lives with those files, outside the repository), or WIIFMT_FONT to the Wii's
 wbf1.brfna alone to check its glyph cells: each starts one texel into its
@@ -736,12 +737,13 @@ class WiifmtTest(unittest.TestCase):
         """The same on the Wii's own font: WIIFMT_FONT names wbf1.brfna (or WIIFMT_SHARED1 a /shared1 dump, whose
         00000003.app holds it). In wbf1 't' (glyph 7535) sits right under 'p' (7531), whose descender reaches the
         last row of p's cell."""
-        wbf1 = os.environ.get("WIIFMT_FONT")
-        if not wbf1 and os.environ.get("WIIFMT_SHARED1"):
+        wbf1, shared1 = testenv.data("WIIFMT_FONT"), testenv.data("WIIFMT_SHARED1")
+        if not wbf1 and shared1:
             wbf1 = self.dir / "wbf1_cells.brfna"
-            self.run_host("u8get", pathlib.Path(os.environ["WIIFMT_SHARED1"]) / "00000003.app", "wbf1.brfna", wbf1)
+            self.run_host("u8get", pathlib.Path(shared1) / "00000003.app", "wbf1.brfna", wbf1)
         if not wbf1 or not pathlib.Path(wbf1).is_file():
-            self.skipTest("set WIIFMT_FONT to the Wii's wbf1.brfna (or WIIFMT_SHARED1)")
+            self.skipTest("WIIFMT_FONT (or WIIFMT_SHARED1) not set or not there "
+                          "(environment or ~/.wii-paths.json, tools/wii_paths.py)")
         cells = self.glyph_cells(wbf1, [f"{c:X}" for c in range(0x21, 0x7F)])
         for g, (inside, ring) in cells.items():
             self.assertTrue(any(inside), g)
@@ -859,10 +861,9 @@ class WiifmtTest(unittest.TestCase):
         for name, rc in zip(names, rcs):
             self.assertIn(rc, ("0", "1"), (seed, name))
 
-    @unittest.skipUnless(os.environ.get("LYTGX_MENU_U8") and os.path.exists(os.environ.get("LYTGX_MENU_U8", "")),
-                         "set LYTGX_MENU_U8 to the unpacked sofkeybd archive")
+    @testenv.needs("LYTGX_MENU_U8")
     def test_real_animations(self):
-        arc = os.environ["LYTGX_MENU_U8"]
+        arc = testenv.data("LYTGX_MENU_U8")
         names = [ln.split(" ", 1)[1] for ln in self.run_host("u8", arc).splitlines() if ln.endswith(".brlan")]
         self.assertGreater(len(names), 100)
         for n in names[::10]:   # a sample: every one is read by the Wii checks
@@ -877,9 +878,9 @@ class WiifmtTest(unittest.TestCase):
         self.assertEqual(out[i + 2].split()[8:], ["1.000", "1.500"])        # scale X: 1.0 -> 1.5 over 5 frames
         self.assertTrue(any(ln.startswith("entry") and "P_key_00 material 1" in ln for ln in out))
 
-    @unittest.skipUnless(os.environ.get("WIIFMT_SHARED1"), "set WIIFMT_SHARED1 to a /shared1 dump")
+    @testenv.needs("WIIFMT_SHARED1")
     def test_real_files(self):
-        s1 = pathlib.Path(os.environ["WIIFMT_SHARED1"])
+        s1 = pathlib.Path(testenv.data("WIIFMT_SHARED1"))
         self.assertIn("HomeButton3/LZ77_homeBtn.arc", self.run_host("u8", s1 / "00000006.app"))
         wbf1 = self.dir / "wbf1.brfna"
         self.run_host("u8get", s1 / "00000003.app", "wbf1.brfna", wbf1)

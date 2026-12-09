@@ -56,8 +56,9 @@ the logic, and a full keyboard with a pane of each name kbdui looks for, at
 the Wii's places, so the tests of "the full keyboards" (the letters' paper,
 the symbols window, the phone pad's tabs, the strip as drawn, 16:9, the
 drawing order, the D-pad on every board, held A, the feedback) run on it
-every time. Set LYTGX_MENU_U8 to the unpacked sofkeybd archive (the Wii
-Menu's layout/common/sofkeybd.ash after ASH0, a U8 file) to run them on the
+every time. Set LYTGX_MENU_U8 (the environment or ~/.wii-paths.json,
+tools/wii_paths.py) to the unpacked sofkeybd archive (the Wii Menu's
+layout/common/sofkeybd.ash after ASH0, a U8 file) to run them on the
 real keyboard too, with the tests only the real one answers: the looks the
 Wii's own animations give (the lit Shift and Caps, the dictionary dialog's
 colours, the box arrows' fades), the number entry's hidden panes, and
@@ -85,8 +86,10 @@ from kbdui_host.keyboards import (BOX_DOWN_XY, BOX_UP_XY, DIGIT_XY, DOT_XY, ENG_
                                   SMALL_SWITCH, small_keyboard, stand_in_keyboard)
 
 SDK = root / "sdk"
-MENU_U8 = os.environ.get("LYTGX_MENU_U8")
-REAL = unittest.skipUnless(MENU_U8 and os.path.exists(MENU_U8), "LYTGX_MENU_U8 not set")
+MENU_U8 = testenv.data("LYTGX_MENU_U8")
+FONT = testenv.data("WIIFMT_FONT")
+REAL = testenv.needs("LYTGX_MENU_U8")
+WII_FONT = testenv.needs("WIIFMT_FONT")
 
 # The library's pure files: everything but ku_gx.c and ku_files.c (libogc).
 PURE = ["ku_core", "ku_controls", "ku_config", "ku_memo", "ku_anim", "ku_focus", "ku_place", "ku_bg", "ku_textbox", "ku_wrap",
@@ -189,7 +192,7 @@ class KbduiTest(unittest.TestCase):
 
     def keyboards(self):
         """The keyboards an each_keyboard test runs on: the stand-in, and the Wii's file when it is here."""
-        return [("stand-in", self.full)] + ([("Wii", MENU_U8)] if MENU_U8 and os.path.exists(MENU_U8) else [])
+        return [("stand-in", self.full)] + ([("Wii", MENU_U8)] if MENU_U8 else [])
 
     def host(self, *args):
         return hostcc.run(self, [self.exe, *args], text=True, encoding="utf-8", errors="replace").stdout
@@ -697,22 +700,22 @@ class KbduiTest(unittest.TestCase):
             self.assertIn("shown T_TouchLetter 0", out)
 
     @REAL
-    @unittest.skipUnless(os.environ.get("WIIFMT_FONT"), "set WIIFMT_FONT to the Wii's wbf1.brfna")
+    @WII_FONT
     def test_real_letter_measures_in_the_letter_font(self):
         """The letters lay their rows out in the letter font (kbdui_art.font2, wbf2: Utrillo; the one field
         ku_gx draws with and ku_font_ctx measures with) at T_2l_TextBox's 29.24 across: the rows ku_wrap_rows
         gives in that font. The Wii's file only: the letter's text pane as the file has it."""
-        wbf2 = os.environ.get("WIIFMT_FONT2") or str(pathlib.Path(os.environ["WIIFMT_FONT"]).with_name("wbf2.brfna"))
+        wbf2 = testenv.data("WIIFMT_FONT2") or str(pathlib.Path(FONT).with_name("wbf2.brfna"))
         if not os.path.exists(wbf2):
             self.skipTest("no wbf2.brfna next to WIIFMT_FONT (or set WIIFMT_FONT2)")
         text = "The quick brown fox jumps over the lazy dog, and then some more words to fill the rows up " * 2
         want = self.host("wrap", 413, 1, 0, text.replace(" ", "%20"), wbf2, 29.24, -1).splitlines()[0]
-        out = self.host("run", MENU_U8, f"advance:{os.environ['WIIFMT_FONT']}", f"advance2:{wbf2}", "controls:1",
+        out = self.host("run", MENU_U8, f"advance:{FONT}", f"advance2:{wbf2}", "controls:1",
                         f"preset:{PRESETS['letter']}:{text.replace(' ', '%20')}", "box")
         rows = int(re.search(r"^box rows (\d+)", out, re.M).group(1))
         self.assertEqual(f"rows {rows}", want)
         # Utrillo is narrower than the system font's Rodin: the text takes fewer rows in it (5 against 7)
-        wbf1 = self.host("wrap", 413, 1, 0, text.replace(" ", "%20"), os.environ["WIIFMT_FONT"], 29.24, -1)
+        wbf1 = self.host("wrap", 413, 1, 0, text.replace(" ", "%20"), FONT, 29.24, -1)
         self.assertLess(rows, int(wbf1.split()[1]))
 
     @each_keyboard
@@ -964,13 +967,13 @@ class KbduiTest(unittest.TestCase):
                              "scene")[-1]["scene"]
         self.assertEqual(len([it for it in scene if it["pane"] == "(caret)"]), 1, "the caret at the end, shown")
 
-    @unittest.skipUnless(os.environ.get("WIIFMT_FONT"), "set WIIFMT_FONT to the Wii's wbf1.brfna")
+    @WII_FONT
     def test_real_font_fits_the_menus_limits(self):
         """In the Wii's own font at the big box's 47-unit size, the longest texts the Menu's big-box fields take fit
         the 472-unit line, as in its frames (16 digits 469.3 units, an IP address 396, ten W 412): kbdui needs no
         shrinking for any preset at its Menu limit."""
         texts = {"8" * 16: 469.3, "192.168.100.200": 396.0, "W" * 10: 412.0}
-        out = self.host("width", os.environ["WIIFMT_FONT"], 47, *texts).splitlines()
+        out = self.host("width", FONT, 47, *texts).splitlines()
         for line, (text, menu) in zip(out, texts.items()):
             got = float(line.split()[-1])
             self.assertLessEqual(got, 472, text)
@@ -1291,12 +1294,12 @@ class KbduiTest(unittest.TestCase):
         self.assertEqual(s[-1]["text"], b47[:48])
 
     @each_keyboard
-    @unittest.skipUnless(os.environ.get("WIIFMT_FONT"), "set WIIFMT_FONT to the Wii's wbf1.brfna")
+    @WII_FONT
     def test_box_scrolls_by_its_rows(self, arc):
         """In the full keyboards' T_2l_TextBox (488 x 76, 37 a row) and the Wii's font: a text of more than two rows
         opens on the first two; Left brings the window to the last two, 37 units a row; Up lands on the row above; the
         text pane is cut by its own rectangle."""
-        font = os.environ["WIIFMT_FONT"]
+        font = FONT
         text = ("The quick brown fox jumps over the lazy dog " * 4).strip()
         start = [f"advance:{font}", "controls:1", f"start:{PRESETS['default']}:0:{text}", "wait:20"]
         b = self.box(*start, "box", "l", "wait:300", "box", "u", "box", arc=arc)
@@ -1309,14 +1312,14 @@ class KbduiTest(unittest.TestCase):
         self.assertEqual(pane["clip"], pane["rect"])
 
     @REAL
-    @unittest.skipUnless(os.environ.get("WIIFMT_FONT"), "set WIIFMT_FONT to the Wii's wbf1.brfna")
+    @WII_FONT
     def test_real_box_arrows_fade_and_scroll(self):
         """In the Wii's text box (fs_VK_textBox_a) and font: a text of more than two rows fades the down arrow in
         (Fade_IN, 11 frames, then normal), the up arrow Off; the down arrow plays the up arrow's entries (the files
         have no others), so its picture's alpha goes 0 to 255 too. Pointed it goes Focus-IN; A scrolls a row (37
         units) and plays Pushed; at the bottom the up arrow has faded in and the down arrow out (Fade_OUT, 10
         frames, then Off at alpha 0). The Wii's file only: the frames and alphas are its fades'."""
-        font = os.environ["WIIFMT_FONT"]
+        font = FONT
         text = ("The quick brown fox jumps over the lazy dog " * 4).strip()
         start = [f"advance:{font}", "controls:1", f"start:{PRESETS['default']}:0:{text}"]
         got = self.appear_log(MENU_U8, *start, self.UP, self.DOWN, "wait:300", self.UP, self.DOWN)
@@ -1346,13 +1349,13 @@ class KbduiTest(unittest.TestCase):
         self.assertEqual((alpha(items, "P_txtScrll_UP"), alpha(items, "P_txtScrll_DOWN")), (249, 0))
 
     @REAL
-    @unittest.skipUnless(os.environ.get("WIIFMT_FONT"), "set WIIFMT_FONT to the Wii's wbf1.brfna")
+    @WII_FONT
     def test_real_wrap_in_the_wiis_font(self):
         """In the Wii's T_2l_TextBox (488 units, the font at 32 with a spacing of -1) and font: each row ends
         where the Menu's rule ends it. Every row fits (its pen, from 1, stays short of 488), and the word after a
         wrapped row would have crossed the edge; a long word breaks at the character. The keyboard shows the
         same rows. The Wii's file only: its text pane's size and spacing with the font."""
-        font = os.environ["WIIFMT_FONT"]
+        font = FONT
         text = "The quick brown fox jumps over the lazy dog and keeps running far away from here"
         rows = self.rows(488, text, font=(font, 32, -1))
 

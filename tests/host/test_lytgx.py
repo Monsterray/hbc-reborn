@@ -6,14 +6,14 @@ overrides; damaged copies must give an error or a result, never read outside
 the buffer (AddressSanitizer where the compiler has it). The drawing half
 (lg_gx.c) needs libogc and is checked on a Wii: tests/wii/wii_kbdtest.py.
 
-Set LYTGX_MENU_U8 to the unpacked sofkeybd archive (the Wii Menu's
+Set LYTGX_MENU_U8 (the environment or ~/.wii-paths.json, tools/wii_paths.py)
+to the unpacked sofkeybd archive (the Wii Menu's
 layout/common/sofkeybd.ash after ASH0, a U8 file) to also check the real
 keyboard layouts: the 50 keys in rows of 11, 10, 10, 10 and 9, every hit
 rectangle on the 608x456 screen, the toolbar's buttons, and every texture
 the layouts name found and 32-byte aligned for GX. The file belongs to
 Nintendo and stays outside the repository."""
 
-import os
 import pathlib
 import random
 import struct
@@ -29,7 +29,8 @@ import test_wiifmt  # noqa: E402
 
 SDK = root / "sdk" / "lytgx"
 WIIFMT = root / "sdk" / "wiifmt"
-MENU_U8 = os.environ.get("LYTGX_MENU_U8")
+MENU_U8 = testenv.data("LYTGX_MENU_U8")
+REAL = testenv.needs("LYTGX_MENU_U8")
 
 
 def order_brlyt():
@@ -148,7 +149,7 @@ class LytgxTest(unittest.TestCase):
             self.assertEqual(self.run_host("--16x9", "hit", arc, "adjust", "P_adj", x, 0).split(), [adj], x)
             self.assertEqual(self.run_host("--16x9", "hit", arc, "adjust", "N_plain", x, 0).split(), [plain], x)
 
-    @unittest.skipUnless(MENU_U8 and os.path.exists(MENU_U8), "LYTGX_MENU_U8 not set")
+    @REAL
     def test_real_widescreen_panes(self):
         """The Wii's files at 16:9, on the screen (832 wide): the panes the files flag keep the file's width (the
         number box's frame 504, the toolbar's plates 172 and hit panes, a key's letter's box 40); the key plates
@@ -408,7 +409,7 @@ class LytgxTest(unittest.TestCase):
     def test_null_name_and_text_are_refused(self):
         self.assertIn("null find 0 text -1", self.visit("null:N_area"))
 
-    @unittest.skipUnless(MENU_U8 and os.path.exists(MENU_U8), "LYTGX_MENU_U8 not set")
+    @REAL
     def test_real_keyboard(self):
         out = self.run_host("rect", MENU_U8, "fs_VK_ascii_keytop_a", *[f"B_key_{i:02d}" for i in range(50)])
         keys = []
@@ -427,7 +428,7 @@ class LytgxTest(unittest.TestCase):
             rows[-1][1] += 1
         self.assertEqual([c for _, c in rows], [11, 10, 10, 10, 9])
 
-    @unittest.skipUnless(MENU_U8 and os.path.exists(MENU_U8), "LYTGX_MENU_U8 not set")
+    @REAL
     def test_real_animations(self):
         def key(frame):
             out = self.run_host("anim", MENU_U8, "fs_VK_ascii_keytop_a", "fs_VK_ascii_keytop_a_Focus-IN", "P_key_00",
@@ -460,7 +461,7 @@ class LytgxTest(unittest.TestCase):
             self.assertEqual(float(out[1].split()[6]), alpha)
             self.assertEqual(float(out[2].split()[3]), w)
 
-    @unittest.skipUnless(MENU_U8 and os.path.exists(MENU_U8), "LYTGX_MENU_U8 not set")
+    @REAL
     def test_real_rects_on_screen(self):
         for lay in ("fs_VK_ascii_keytop_a", "fs_VK_cellPhone_a", "fs_signWindow_a", "fs_VK_toolbar_a",
                     "fs_VK_textBox_a", "fs_VK_bg_a"):
@@ -491,7 +492,7 @@ class LytgxTest(unittest.TestCase):
     def centre(r):
         return r[0] + r[2] / 2, r[1] + r[3] / 2
 
-    @unittest.skipUnless(MENU_U8 and os.path.exists(MENU_U8), "LYTGX_MENU_U8 not set")
+    @REAL
     def test_phone_tabs_align_with_the_key_rows(self):
         names = ([f"W_CPkey_{i:02d}" for i in (0, 3, 6, 9)] + [f"W_ChngTag_{i:02d}" for i in range(4)] +
                  [f"T_ChngTag_{i:02d}" for i in range(4)])
@@ -509,7 +510,7 @@ class LytgxTest(unittest.TestCase):
             self.assertAlmostEqual(self.centre(label)[1], self.centre(tab)[1], delta=1)
         self.assertLessEqual(max(self.centre(t)[0] for t in labels) - min(self.centre(t)[0] for t in labels), 1)
 
-    @unittest.skipUnless(MENU_U8 and os.path.exists(MENU_U8), "LYTGX_MENU_U8 not set")
+    @REAL
     def test_phone_key_text_is_centred_in_its_key(self):
         n = [i for i in range(12) if i not in (9, 11)]
         r = self.krect("fs_VK_cellPhone_a", *[f"W_CPkey_{i:02d}" for i in n], *[f"T_CPkey_{i:02d}" for i in n])
@@ -522,7 +523,7 @@ class LytgxTest(unittest.TestCase):
             self.assertEqual(len(dys), 1, (row, dys))
             self.assertLessEqual(abs(dys.pop()), 1.5)
 
-    @unittest.skipUnless(MENU_U8 and os.path.exists(MENU_U8), "LYTGX_MENU_U8 not set")
+    @REAL
     def test_prediction_button_parts_lie_inside_the_key(self):
         parts = ["P_prdc_EU_bar", "N_prdc_EU_lang", "P_prdc_EU_OFF", "P_prdc_EU_ON"]
         r = self.krect("fs_VK_cellPhone_a", "W_prdcModeBT_EU", *parts)
@@ -534,7 +535,7 @@ class LytgxTest(unittest.TestCase):
             self.assertLessEqual(x + w, key[0] + key[2] + 1, name)
             self.assertLessEqual(y + h, key[1] + key[3] + 1, name)
 
-    @unittest.skipUnless(MENU_U8 and os.path.exists(MENU_U8), "LYTGX_MENU_U8 not set")
+    @REAL
     def test_text_box_text_is_inside_the_box(self):
         r = self.krect("fs_VK_textBox_a", "W_TextBox_01", "T_2l_TextBox")
         box, text = r["W_TextBox_01"], r["T_2l_TextBox"]
@@ -543,7 +544,7 @@ class LytgxTest(unittest.TestCase):
         self.assertLessEqual(text[0] + text[2], box[0] + box[2])
         self.assertLessEqual(text[1] + text[3], box[1] + box[3])
 
-    @unittest.skipUnless(MENU_U8 and os.path.exists(MENU_U8), "LYTGX_MENU_U8 not set")
+    @REAL
     def test_toolbar_cancel_rests_at_scale_one(self):
         # lg_scale puts back what toolbar_normal holds (the file stores the focus pose, 1.12)
         r = self.krect("fs_VK_toolbar_a", "P_BT_cancel")
@@ -564,7 +565,7 @@ class LytgxTest(unittest.TestCase):
         shaded = tuple(int(t[3][i:i + 2], 16) for i in range(0, 8, 2))
         return out[1].split()[1], c0, c1, texel, shaded
 
-    @unittest.skipUnless(MENU_U8 and os.path.exists(MENU_U8), "LYTGX_MENU_U8 not set")
+    @REAL
     def test_key_plate_material_is_opaque(self):
         """P_key_00 (a Wii Menu key): black (138, 148, 153, alpha 0), white 255; its glass plate texture
         fs_glassPlate_d is IA8 with alpha 255 inside the rim. The plate's colour is the grey-blue lerp and
@@ -583,7 +584,7 @@ class LytgxTest(unittest.TestCase):
             for a, b in zip(out, self.lerp_shade(c0, c1, got)):   # and the offline renderer's rounding
                 self.assertLessEqual(abs(a - b), 1)
 
-    @unittest.skipUnless(MENU_U8 and os.path.exists(MENU_U8), "LYTGX_MENU_U8 not set")
+    @REAL
     def test_key_focus_colour_is_lavender(self):
         # Focus-IN takes the key's white from 255 to (224, 224, 255) over 5 frames: the Wii's lavender
         # focused key (reference frames: about (190, 185, 215)), still opaque.
@@ -596,7 +597,7 @@ class LytgxTest(unittest.TestCase):
         self.assertEqual(self.shade("fs_VK_ascii_keytop_a", "P_key_00", "fs_VK_ascii_keytop_a_Focus-IN", 0, 21, 17)[2],
                          (255, 255, 255, 255))
 
-    @unittest.skipUnless(MENU_U8 and os.path.exists(MENU_U8), "LYTGX_MENU_U8 not set")
+    @REAL
     def test_toolbar_back_material(self):
         # P_toolbar_bac_00: black (255, 255, 255, alpha 0), white (0, 182, 255, 255) and an I4 square whose
         # intensity is 255 (alpha too): the blue glow, opaque before the vertex colour and pane alpha.
@@ -604,7 +605,7 @@ class LytgxTest(unittest.TestCase):
         self.assertEqual(tex, "P_common_square_8x8_00.tpl")
         self.assertEqual((c0, c1, got, out), ((255, 255, 255, 0), (0, 182, 255, 255), (255,) * 4, (0, 182, 255, 255)))
 
-    @unittest.skipUnless(MENU_U8 and os.path.exists(MENU_U8), "LYTGX_MENU_U8 not set")
+    @REAL
     def test_toolbar_back_is_under_the_keys(self):
         """The toolbar's back panes (alpha 180 and 216, blue) are 612x342 and 612x78 and reach up behind the
         key block, so sdk/kbdui draws the toolbar before the board (test_kbdui.py, test_drawing_order);
@@ -622,7 +623,7 @@ class LytgxTest(unittest.TestCase):
                 covered += 1
         self.assertGreaterEqual(covered, 1)
 
-    @unittest.skipUnless(MENU_U8 and os.path.exists(MENU_U8), "LYTGX_MENU_U8 not set")
+    @REAL
     def test_real_toolbar_and_textures(self):
         out = self.run_host("rect", MENU_U8, "fs_VK_toolbar_a", "B_BT_cancel", "B_BT_confirm", "B_kyChng_QWERTY",
                             "B_kyChng_CP")
@@ -634,7 +635,7 @@ class LytgxTest(unittest.TestCase):
 
     # ---- the rest and press colours of the phone pad (recording: hifi_phone_abc_rest.png, seq_236-288.png) ----
 
-    @unittest.skipUnless(MENU_U8 and os.path.exists(MENU_U8), "LYTGX_MENU_U8 not set")
+    @REAL
     def test_lit_phone_tab_is_white(self):
         """The lit tab is white and slid out to x -8 (the recording: about (232, 230, 231) at its middle). That is
         fs_VK_cellPhone_a_toggle-ON's last frame: white (251, 254, 254). Its neighbour fs_..._normal_toggle-ON
@@ -647,7 +648,7 @@ class LytgxTest(unittest.TestCase):
         for unlit in ("fs_VK_cellPhone_a_normal", "fs_VK_cellPhone_a_normal_toggle-ON"):
             self.assertEqual(self.shade("fs_VK_cellPhone_a", "W_ChngTag_00", unlit, 1, 20, 20)[2], (144, 220, 232, 255))
 
-    @unittest.skipUnless(MENU_U8 and os.path.exists(MENU_U8), "LYTGX_MENU_U8 not set")
+    @REAL
     def test_phone_tab_hit_panes_cover_their_tabs(self):
         """sdk/kbdui (ku_place_phone) brings the tabs inside the picture; each hit pane B_ChngTag_NN is the tab's
         child and is laid over it, so the pointer hits the tab it sees."""
@@ -656,7 +657,7 @@ class LytgxTest(unittest.TestCase):
         for i in range(4):
             self.assertEqual(rects[f"B_ChngTag_{i:02d}"], rects[f"W_ChngTag_{i:02d}"], i)
 
-    @unittest.skipUnless(MENU_U8 and os.path.exists(MENU_U8), "LYTGX_MENU_U8 not set")
+    @REAL
     def test_pressed_key_turns_lime(self):
         """A pressed phone key takes its white's blue from 255 down to 128 at frame 7 and back by frame 20
         (the pad's number keys are lime in the recording); the QWERTY keys' Pushed goes to 38 at frame 3 and
@@ -807,7 +808,7 @@ class LytgxTest(unittest.TestCase):
         _, frame = self.window_pieces(self.synthetic_window((0, 1, 6, 4)), "w", "W_win")   # no such flip
         self.assertEqual(frame, [])
 
-    @unittest.skipUnless(MENU_U8 and os.path.exists(MENU_U8), "LYTGX_MENU_U8 not set")
+    @REAL
     def test_real_windows_join_without_seams(self):
         for lay, pane in (("fs_VK_predictInput_a", "W_predictWindow"), ("fs_VK_predictInput_a", "W_OnOff_Area"),
                           ("fs_VK_textBox_a", "W_TextBox_00"), ("fs_VK_textBox_a", "W_TextBox_01"),
@@ -817,7 +818,7 @@ class LytgxTest(unittest.TestCase):
                 self.assertEqual(len(frame), 8)
                 self.assert_frame_joins(content, frame)
 
-    @unittest.skipUnless(MENU_U8 and os.path.exists(MENU_U8), "LYTGX_MENU_U8 not set")
+    @REAL
     def test_real_prediction_strip_corners(self):
         """W_predictWindow: LT and LB are one texture (fs_windowParts_g, top-left art; LB is it turned 270),
         RT and RB another (fs_windowParts_h, top-right art; RB is it mirrored top to bottom). Each corner

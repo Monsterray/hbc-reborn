@@ -1010,32 +1010,43 @@ class MiiGXTest(unittest.TestCase):
         self.assertEqual(m[2], "none", self.out)
         self.assertEqual(self.line("fx setups:"), "fx setups: 1: 0/0 k13")
 
+    PACK = root / "tests/host/miigx_host"
+    PACK_FLAGS = ["-std=gnu99", "-O2", "-Wall", "-Wextra", "-Werror", "-D_CRT_SECURE_NO_WARNINGS"]
+
+    def pack_words(self):
+        """pack.c's listing through gxrec.c's setters: 6000 lines, one a call."""
+        host = self.PACK
+        exe = hostcc.build("miigx_pack", self.PACK_FLAGS + [
+            "-I", host / "include", "-I", root / "tests/host/ogc_common", "-I", host, host / "gxrec.c", host / "pack.c",
+            *([] if os.name == "nt" else ["-lm"])], asan=True)
+        got = hostcc.run(self, [exe], text=True).stdout
+        self.assertEqual(got.count("\n"), 6000)
+        return got
+
     def test_tev_words_are_libogcs(self):
         """gxrec.c's TEV setters send the words libogc's own send, to the same
         BP registers: 6000 seeded calls of GX_SetTevOrder, ColorIn, AlphaIn,
         ColorOp, AlphaOp, KColorSel, SwapMode and SwapModeTable (pack.c),
         arguments past each field's width too. LIBOGC_TEV is the listing's
         sha256 from libogc 3.1.0's own setters, built on the PC from its gx.c
-        (devkitPro's libogc tag v3.1.0, the libogc HBC builds with). With
-        LIBOGC_SRC set to a libogc source tree the test builds that tree's
-        setters too and compares line by line."""
-        host = root / "tests/host/miigx_host"
-        flags = ["-std=gnu99", "-O2", "-Wall", "-Wextra", "-Werror", "-D_CRT_SECURE_NO_WARNINGS"]
-        exe = hostcc.build("miigx_pack", flags + ["-I", host / "include", "-I", root / "tests/host/ogc_common",
-                                                  "-I", host, host / "gxrec.c", host / "pack.c"]
-                           + ([] if os.name == "nt" else ["-lm"]), asan=True)
-        got = hostcc.run(self, [exe], text=True).stdout
-        self.assertEqual(got.count("\n"), 6000)
-        if os.environ.get("LIBOGC_SRC"):
-            gen = hostcc.sources("miigx_pack_libogc", {"libogc_tev.c": libogc_tev(pathlib.Path(os.environ["LIBOGC_SRC"]))})
-            ogc = hostcc.build("miigx_pack_libogc", flags + ["-DPACK_LIBOGC", gen / "libogc_tev.c", host / "pack.c"],
-                               asan=True)
-            want = hostcc.run(self, [ogc], text=True).stdout
-            first = next((pair for pair in zip(got.splitlines(), want.splitlines()) if pair[0] != pair[1]), None)
-            self.assertIsNone(first, "gxrec.c's words, then libogc's")
-            self.assertEqual(got, want)
-        self.assertEqual(hashlib.sha256(got.encode()).hexdigest(), LIBOGC_TEV,
+        (devkitPro's libogc tag v3.1.0, the libogc HBC builds with)."""
+        self.assertEqual(hashlib.sha256(self.pack_words().encode()).hexdigest(), LIBOGC_TEV,
                          "not libogc 3.1.0's words: set LIBOGC_SRC to its source to see where")
+
+    @testenv.needs("LIBOGC_SRC")
+    def test_tev_words_line_by_line(self):
+        """The same listing from LIBOGC_SRC's own setters (a libogc 3.1.0
+        source tree, tools/wii_paths.py), built here and compared line by
+        line: the first line that differs names the call."""
+        got = self.pack_words()
+        tev = libogc_tev(pathlib.Path(testenv.data("LIBOGC_SRC")))
+        gen = hostcc.sources("miigx_pack_libogc", {"libogc_tev.c": tev})
+        ogc = hostcc.build("miigx_pack_libogc", self.PACK_FLAGS + ["-DPACK_LIBOGC", gen / "libogc_tev.c",
+                                                                   self.PACK / "pack.c"], asan=True)
+        want = hostcc.run(self, [ogc], text=True).stdout
+        first = next((pair for pair in zip(got.splitlines(), want.splitlines()) if pair[0] != pair[1]), None)
+        self.assertIsNone(first, "gxrec.c's words, then libogc's")
+        self.assertEqual(got, want)
 
 
 if __name__ == "__main__":
