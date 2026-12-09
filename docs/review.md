@@ -47,10 +47,11 @@ using libogc's libwiikeyboard, which failed on the bench Wii:
 
 `channel/channelapp/source/keyboard.c` works around all four: it reads every
 boot keyboard interface with async interrupt requests and cancels them at
-shutdown. Either turn that into a full keyboard SDK in `sdk/` (like
-`sdk/mboard`: key events with modifiers, repeat and layouts, a host-tested
-core), or send libogc a fix PR that makes libwiikeyboard as robust. Then HBC
-and other apps can use it.
+shutdown. Either turn that into a USB keyboard SDK in `sdk/` (key events
+with modifiers, repeat and layouts, and a core tested on the PC as the other
+SDKs have; `sdk/kbd`, the software keyboard's core, names a USB keyboard as
+a backend it could take), or send libogc a fix PR that makes libwiikeyboard
+as robust. Then HBC and other apps can use it.
 
 ### The SD card is not found again after both devices were out
 
