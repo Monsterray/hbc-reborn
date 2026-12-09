@@ -66,6 +66,7 @@ jobs:
           make -C sdk/hbc_netlog/examples/minimal EXTRA_CFLAGS="$EXTRA_CFLAGS"
           make -C sdk/hbc_agent/examples/minimal EXTRA_CFLAGS="$EXTRA_CFLAGS"
           make -C sdk/mboard/examples/minimal EXTRA_CFLAGS="$EXTRA_CFLAGS"
+          make -C sdk/wiifmt/examples/minimal EXTRA_CFLAGS="$EXTRA_CFLAGS"
 
       - name: Build the banner
         run: make -C channel/banner PYTHON="$PWD/.venv/bin/python" EXTRA_CFLAGS="$EXTRA_CFLAGS"

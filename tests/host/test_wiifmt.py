@@ -1,11 +1,13 @@
-"""The format library (sdk/wiifmt) on files built here, and on damaged ones.
+"""The format library (sdk/wiifmt) on files built here, and on damaged ones;
+its version and link line agree across wiifmt.h, the READMEs and examples/minimal.
 
 Every reader gets a small file made by this test (no Nintendo files in the
-repository): the compressions with encoders written here, a U8 archive, TPLs
-in four formats, a font with all three character-map kinds, a layout with
-nested panes, an animation, and a BRRES with a TEX0. Each is then cut short and has bytes
-flipped at random: the readers must return an error or a result, never read
-outside the buffer (built with AddressSanitizer where the compiler has it).
+repository): the compressions with encoders written here, U8 archives, TPLs
+in every GX format, a font with all three character-map kinds, a layout with
+nested panes, an animation, and BRRES files with a TEX0 and an MDL0. Each is
+then cut short and has bytes flipped at random: the readers must return an
+error or a result, never read outside the buffer (built with AddressSanitizer
+where the compiler has it).
 
 Set WIIFMT_SHARED1 to a dump of a Wii's /shared1 to also read its archives,
 fonts, layouts and the globe (the reference check against our Python readers
@@ -16,6 +18,7 @@ block, with a blank ring around it."""
 import os
 import pathlib
 import random
+import re
 import struct
 import subprocess
 import sys
@@ -850,7 +853,6 @@ class WiifmtTest(unittest.TestCase):
                 self.assertNotIn("AddressSanitizer", r.stderr, (cmd, k))
                 self.assertIn(r.returncode, (0, 1), (cmd, k, r.stderr[-500:]))
 
-
     @unittest.skipUnless(os.environ.get("LYTGX_MENU_U8") and os.path.exists(os.environ.get("LYTGX_MENU_U8", "")),
                          "set LYTGX_MENU_U8 to the unpacked sofkeybd archive")
     def test_real_animations(self):
@@ -881,6 +883,25 @@ class WiifmtTest(unittest.TestCase):
         model = self.run_host("mdl0", earth, "earth")
         self.assertEqual(model.count("\nshape "), 29)
         self.assertIn("material 0 earth_mat_a1 xlu 0 cull 2 textures earth_a1", model)
+
+
+class WiifmtDocsTest(unittest.TestCase):
+    def test_version_and_link_line(self):
+        """WIIFMT_VERSION is README.md's Version line and sdk/README.md's table entry, and examples/minimal links
+        with the README's quick-start line (its -I, -L and libraries, in that order)."""
+        version = re.search(r'#define WIIFMT_VERSION "([0-9.]+)"', (SDK / "wiifmt.h").read_text()).group(1)
+        readme = (SDK / "README.md").read_text(encoding="utf-8")
+        self.assertIn(f"Version {version} (`WIIFMT_VERSION`)", readme)
+        self.assertIn(f"| [wiifmt](wiifmt/README.md) | {version} |", (root / "sdk/README.md").read_text(encoding="utf-8"))
+        make = (SDK / "examples/minimal/Makefile").read_text()
+        quick = re.search(r"```make\n(.*?)```", readme, re.S).group(1)
+        self.assertIn("-I<hbc-reborn>/sdk/wiifmt", quick)
+        self.assertIn("-L<hbc-reborn>/sdk/wiifmt", quick)
+        self.assertIn("-I$(WIIFMT)", make)
+        self.assertIn("-L$(WIIFMT)", make)
+        want = re.search(r"LIBS\s*=\s*(.*)", quick).group(1).split()
+        libs = re.search(r"LIBS\s*=\s*(.*)", make).group(1).split()
+        self.assertEqual([x for x in libs if x in want], want, "the example links the README's libraries in order")
 
 
 if __name__ == "__main__":

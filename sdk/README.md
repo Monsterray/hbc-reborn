@@ -17,6 +17,7 @@ API, and exactly what the library changes on the Wii.
 | [mboard](mboard/README.md) | 1.0.0 | Message Board posts, mail to other Wiis, the address book, the play history | Public domain | Writes the WiiConnect24 mail boxes and address book on the NAND; the play history needs AHBPROT |
 | [mii](mii/README.md) | 1.1.1 | Miis: read, make, edit and draw them, the Mii database, a Remote's Miis | Public domain | Writes the Mii database or a Remote's Miis only when the app saves |
 | [usbguard](usbguard/README.md) | 2.0.0 | An app that survives a stuck USB drive: guarded calls, mounts and IOS reloads, a warning, the software unplug | Public domain | Nothing, except `usbguard_free`, which disables every USB port with a drive on it until the drive is replugged |
+| [wiifmt](wiifmt/README.md) | 0.2.0 | The Wii's own file formats, read in place: packed files, U8 archives, textures, fonts, layouts and their animations, models | Public domain | Nothing |
 | [lytgx](lytgx/README.md) | 0.11.0 | The Wii's own layouts (BRLYT) drawn with GX: pane tree, pictures, windows, text in the system font | Public domain | Nothing |
 | [kbdui](kbdui/README.md) | 0.29.1 | The Wii Menu's software keyboard from the user's own copy of its art: QWERTY, phone pad, symbols, word prediction; start, poll, read the text | Public domain | Nothing; the app saves the learned words if it wants |
 
@@ -36,7 +37,7 @@ details.
 | hbc_agent | The way out's last reset (`HW_RESETS`) for a wedged IOS; naming a Wii U in DEV > Info | STM's reset or the reload stub; a vWii shows as a Wii |
 | mboard | The play history (`mboard_log_play`) | `MBOARD_E_NO_AHBPROT` |
 | usbguard | Seeing pulls and replugs on the EHCI ports, `usbguard_free`, `usbguard_check` | The replug is waited for by time; no software unplug |
-| slotled, hbc_netlog, wiispk, mii, lytgx, kbdui | Nothing | |
+| slotled, hbc_netlog, wiispk, mii, wiifmt, lytgx, kbdui | Nothing | |
 
 ## Using one
 
@@ -46,7 +47,7 @@ Copy the SDK's files into your project, or point your compiler at its folder:
 CFLAGS += -I<hbc-reborn>/sdk/mboard -I<hbc-reborn>/sdk/hbc_netlog
 ```
 
-`hbc_agent`, `wiispk`, `slotled` and `usbguard` can also be built as a library with
+`hbc_agent`, `wiispk`, `slotled`, `usbguard` and `wiifmt` can also be built as a library with
 `make -C sdk/<name>`; their READMEs give the link flags.
 
 `hbc_agent.h` and `hbc_netlog.h` used to sit directly in `sdk/`. They moved into
@@ -58,7 +59,7 @@ their folders in November 2026, and HBC 1.16.0 removed the old paths: use
 HBC itself is GPL v2 or later ([COPYING](../COPYING)). The SDKs are licensed
 so that apps of any licence can use them, apart from the agent:
 
-- **Public domain** (`hbc_netlog`, `mboard`, `mii`, `usbguard`): no conditions. Copy,
+- **Public domain** (`hbc_netlog`, `mboard`, `mii`, `usbguard`, `wiifmt`): no conditions. Copy,
   change and ship them in anything, open or closed, with no credit needed.
 - **zlib** (`wiispk`, `slotled`): use them in anything, including closed apps,
   on three conditions:
