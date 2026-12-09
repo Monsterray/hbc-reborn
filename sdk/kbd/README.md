@@ -3,8 +3,9 @@
 Text entry for Wii homebrew without the drawing: the US QWERTY board and
 symbols, the phone pad (multi-tap and T9), a UTF-8 text with a cursor and
 limits, and word prediction from the Wii's own dictionaries. Plain C99, no
-libogc, tested on a PC (`tests/host/test_kbd.py`). Public domain. Version
-0.5.0.
+libogc, tested on a PC (`tests/host/test_kbd.py`). Public domain.
+
+Version 0.5.0 (`KBD_VERSION`).
 
 [kbdui](../kbdui/README.md) draws it with the Wii Menu's own keyboard; an
 app that wants that look uses kbdui. kbd alone suits an app with its own

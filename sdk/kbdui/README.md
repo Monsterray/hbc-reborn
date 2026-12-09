@@ -11,6 +11,8 @@ Public domain. The art, the fonts and the dictionaries belong to Nintendo:
 kbdui reads the user's own copies from the SD card. Never ship them; no free
 asset set exists yet.
 
+Version 0.29.2 (`KBDUI_VERSION`).
+
 ## Quick start
 
 Build the four libraries (`make -C sdk/wiifmt && make -C sdk/lytgx && make -C

@@ -10,6 +10,8 @@ keyboard with it. Public domain.
 The art and the font belong to Nintendo: read the user's own copies (HBC's
 "Save Wii Menu art" puts them in `sd:/wiimenu`), never ship them.
 
+Version 0.11.0 (`LYTGX_VERSION`).
+
 ## Quick start
 
 `make -C sdk/wiifmt && make -C sdk/lytgx`, then link `-llytgx -lwiifmt`

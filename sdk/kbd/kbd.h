@@ -1,7 +1,7 @@
 /*
  * kbd.h - the keyboard SDK's core: text editing, the US boards, the phone pad
  * (multi-tap and T9) and word prediction from the Wii's own dictionaries.
- * Public domain. Version 0.5.0.
+ * Public domain. KBD_VERSION below.
  *
  * Plain C99 with no libogc: the on-screen renderer and the USB keyboard feed
  * this core, and tests/host/test_kbd.py runs it on a PC.
@@ -25,6 +25,8 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+#define KBD_VERSION "0.5.0"
 
 enum {
 	KBD_OK = 0,
