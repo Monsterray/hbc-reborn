@@ -104,6 +104,7 @@
 #define GX_CA_ZERO 7
 
 #define GX_TEV_ADD 0
+#define GX_TEV_SUB 1
 #define GX_TB_ZERO 0
 #define GX_CS_SCALE_1 0
 #define GX_TEVPREV 0

@@ -6,7 +6,9 @@
  *   from it: to the GPU (hw) or, between GX_BeginDispList and
  *   GX_EndDispList, into the list's bytes;
  * - GX_SetTevOrder keeps stages 2n and 2n+1 in one register (RAS1_TREF n)
- *   and sends both from its copy, as libogc's does;
+ *   and sends both from its copy, as libogc's does; so do
+ *   GX_SetTevKColorSel and GX_SetTevSwapModeTable (TEV_KSEL n), and the
+ *   TEV combiners are packed as libogc packs them;
  * - GX_EndDispList puts libogc's copy back as it was at GX_BeginDispList
  *   (saveDLctx), so state set in a list is in the list, not in the copy;
  * - GX_CallDispList of a recorded list sends its registers to hw; a list
@@ -27,10 +29,7 @@
 
 #include "gxrec.h"
 
-static const char *const names[GXR_COUNT] = {
-	"TREF0", "TREF1", "TREF2", "TREF3", "TREF4", "TREF5", "TREF6", "TREF7",
-	"TEVC0", "TEVC1", "TEVC2", "TEVC3", "TEVA0", "TEVA1", "TEVA2", "TEVA3",
-	"KSEL0", "KSEL1", "KSEL2", "KSEL3", "SWAP0", "SWAP1", "SWAP2", "SWAP3",
+static const char *const names[GXR_COUNT - GXR_CULL] = {
 	"CULL", "ZMODE", "ZCOMPLOC", "ACMP", "BLEND", "CUPDATE", "AUPDATE", "DSTALPHA",
 	"CURMTX", "VCD", "NUMTEV", "NUMTEXGEN", "NUMCHANS",
 	"CHAN0", "CHAN1", "CHAN2", "CHAN3", "MAT0", "MAT1", "AMB0", "AMB1",
@@ -46,7 +45,21 @@ static u32 dl_len, dl_cap;
 static int dl_over;
 
 const char *gxr_name(int reg) {
-	return reg >= 0 && reg < GXR_COUNT ? names[reg] : "?";
+	static char buf[8];
+
+	if (reg < 0 || reg >= GXR_COUNT)
+		return "?";
+	if (reg >= GXR_CULL)
+		return names[reg - GXR_CULL];
+	if (reg >= GXR_KSEL0)
+		snprintf(buf, sizeof(buf), "KSEL%d", reg - GXR_KSEL0);
+	else if (reg >= GXR_TEVA0)
+		snprintf(buf, sizeof(buf), "TEVA%d", reg - GXR_TEVA0);
+	else if (reg >= GXR_TEVC0)
+		snprintf(buf, sizeof(buf), "TEVC%d", reg - GXR_TEVC0);
+	else
+		snprintf(buf, sizeof(buf), "TREF%d", reg);
+	return buf;
 }
 
 void gxr_reset(void) {
@@ -132,30 +145,39 @@ void GX_SetTevOrder(u8 stage, u8 texcoord, u32 texmap, u8 color) {
 	set(GXR_TREF0 + pair, order[2 * pair] | order[2 * pair + 1] << 12);
 }
 
+/* The combiners' bits as libogc packs them (gx.c). */
 void GX_SetTevColorIn(u8 stage, u8 a, u8 b, u8 c, u8 d) {
-	int r = GXR_TEVC0 + (stage & 3);
+	int r = GXR_TEVC0 + (stage & 15);
 
-	set(r, (gxr_shadow[r] & ~0xFFFFu) | (u32) a << 12 | (u32) b << 8 | (u32) c << 4 | d);
+	set(r, (gxr_shadow[r] & ~0xFFFFu) | (u32) (a & 15) << 12 | (u32) (b & 15) << 8 | (u32) (c & 15) << 4 | (d & 15u));
 }
 
 void GX_SetTevAlphaIn(u8 stage, u8 a, u8 b, u8 c, u8 d) {
-	int r = GXR_TEVA0 + (stage & 3);
+	int r = GXR_TEVA0 + (stage & 15);
 
-	set(r, (gxr_shadow[r] & ~0xFFFFu) | (u32) a << 12 | (u32) b << 8 | (u32) c << 4 | d);
+	set(r, (gxr_shadow[r] & ~0xFFF0u) | (u32) (a & 7) << 13 | (u32) (b & 7) << 10 | (u32) (c & 7) << 7 |
+			   (u32) (d & 7) << 4);
+}
+
+static u32 tev_op(u32 v, u8 op, u8 bias, u8 scale, u8 clamp, u8 reg) {
+	v = (v & ~0x40000u) | (u32) (op & 1) << 18;
+	if (op <= GX_TEV_SUB)
+		v = (v & ~0x330000u) | (u32) (scale & 3) << 20 | (u32) (bias & 3) << 16;
+	else
+		v = (v & ~0x330000u) | (((u32) op << 19) & 0x300000u) | 0x30000u;
+	return (v & ~0xC80000u) | (u32) (clamp & 1) << 19 | (u32) (reg & 3) << 22;
 }
 
 void GX_SetTevColorOp(u8 stage, u8 op, u8 bias, u8 scale, u8 clamp, u8 reg) {
-	int r = GXR_TEVC0 + (stage & 3);
+	int r = GXR_TEVC0 + (stage & 15);
 
-	set(r, (gxr_shadow[r] & 0xFFFFu) | (u32) op << 16 | (u32) bias << 18 | (u32) scale << 20 | (u32) clamp << 22 |
-		   (u32) reg << 23);
+	set(r, tev_op(gxr_shadow[r], op, bias, scale, clamp, reg));
 }
 
 void GX_SetTevAlphaOp(u8 stage, u8 op, u8 bias, u8 scale, u8 clamp, u8 reg) {
-	int r = GXR_TEVA0 + (stage & 3);
+	int r = GXR_TEVA0 + (stage & 15);
 
-	set(r, (gxr_shadow[r] & 0xFFFFu) | (u32) op << 16 | (u32) bias << 18 | (u32) scale << 20 | (u32) clamp << 22 |
-		   (u32) reg << 23);
+	set(r, tev_op(gxr_shadow[r], op, bias, scale, clamp, reg));
 }
 
 /* libogc's: In for the mode, then Op. */
@@ -188,16 +210,30 @@ void GX_SetTevOp(u8 stage, u8 mode) {
 	GX_SetTevAlphaOp(stage, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
 }
 
+/* KSEL n: stage 2n's konstant colour select in bits 4-8, 2n+1's in 14-18,
+ * and half of swap table n / 2 in bits 0-3; sent whole from libogc's copy,
+ * as TREF. */
 void GX_SetTevKColorSel(u8 stage, u8 sel) {
-	set(GXR_KSEL0 + (stage & 3), sel);
+	int r = GXR_KSEL0 + ((stage & 15) >> 1);
+
+	if (stage & 1)
+		set(r, (gxr_shadow[r] & ~0x7C000u) | (u32) (sel & 31) << 14);
+	else
+		set(r, (gxr_shadow[r] & ~0x1F0u) | (u32) (sel & 31) << 4);
 }
 
+/* The swap tables a stage uses: in its TEVA's bits 0-3. */
 void GX_SetTevSwapMode(u8 stage, u8 ras, u8 tex) {
-	set(GXR_KSEL0 + (stage & 3), (gxr_shadow[GXR_KSEL0 + (stage & 3)] & 0xFF) | (u32) ras << 8 | (u32) tex << 10);
+	int r = GXR_TEVA0 + (stage & 15);
+
+	set(r, (gxr_shadow[r] & ~0xFu) | (ras & 3u) | (u32) (tex & 3) << 2);
 }
 
 void GX_SetTevSwapModeTable(u8 id, u8 r, u8 g, u8 b, u8 a) {
-	set(GXR_SWAP0 + (id & 3), (u32) r | (u32) g << 2 | (u32) b << 4 | (u32) a << 6);
+	int ra = GXR_KSEL0 + ((id & 3) << 1);
+
+	set(ra, (gxr_shadow[ra] & ~0xFu) | (r & 3u) | (u32) (g & 3) << 2);
+	set(ra + 1, (gxr_shadow[ra + 1] & ~0xFu) | (b & 3u) | (u32) (a & 3) << 2);
 }
 
 void GX_SetNumTevStages(u8 num) {
