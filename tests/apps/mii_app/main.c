@@ -1518,6 +1518,7 @@ typedef struct {
 	int role, anim, lod, fxs;
 	float start, last_f, yaw;
 	int zzz, talk, up;
+	mii_face face;         /* ROLE_ANIM: the Mii Channel's face for its animation */
 	Mtx place;
 } party_mii;
 
@@ -2028,8 +2029,12 @@ static void party_test(int seconds, int max, GXRModeObj *rmode) {
 							pm->zzz = 0;
 						}
 					}
-					if (ro->kind == ROLE_ANIM)
-						pose.expression = mii_anim_expression(pm->body, pm->anim, pose.frame, MII_EXPR_NORMAL);
+					if (ro->kind == ROLE_ANIM) {
+						if (!pm->face.seed)
+							pm->face.seed = 0x9e3779b9u * (unsigned) (i + 1);   /* each Mii blinks on its own */
+						mii_face_mode(&pm->face, mii_anim_face(pm->body, pm->anim));
+						pose.expression = mii_face_step(&pm->face, 1);
+					}
 				}
 				if (ro->kind == ROLE_LOOK) {
 					pose.head_yaw = 0.8f * sinf(now * 1.3f + i);

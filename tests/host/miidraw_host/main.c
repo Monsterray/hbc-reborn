@@ -671,16 +671,15 @@ int main(int argc, char **argv) {
 				mii_fx_free(&fx);
 			}
 		}
-		/* Faces for the animations (mii_anim_expression); 99 where none. */
-		printf("faces: Catnap_00 %d, Greeting %d, Talk %d %d, Slip_00 %d %d, Wait %d, none %d\n",
-			   mii_anim_expression(&body, 1 + mii_body_anim(&body, "bodyCatnap_00"), 100, 99),
-			   mii_anim_expression(&body, 1 + mii_body_anim(&body, "bodyGreeting"), 10, 99),
-			   mii_anim_expression(&body, 1 + mii_body_anim(&body, "bodyTalk"), 3, 99),
-			   mii_anim_expression(&body, 1 + mii_body_anim(&body, "bodyTalk"), 10, 99),
-			   mii_anim_expression(&body, 1 + mii_body_anim(&body, "bodySlip_00"), 5, 99),
-			   mii_anim_expression(&body, 1 + mii_body_anim(&body, "bodySlip_00"), 50, 99),
-			   mii_anim_expression(&body, 1 + mii_body_anim(&body, "bodyWait"), 10, 99),
-			   mii_anim_expression(&body, 0, 10, 99));
+		/* The Mii Channel's face modes for the animations (mii_anim_face). */
+		printf("faces: Catnap_00 %d, Catnap_01 %d, Greeting %d, Talk %d, snart_00 %d, Slip_00 %d, none %d\n",
+			   mii_anim_face(&body, 1 + mii_body_anim(&body, "bodyCatnap_00")),
+			   mii_anim_face(&body, 1 + mii_body_anim(&body, "bodyCatnap_01")),
+			   mii_anim_face(&body, 1 + mii_body_anim(&body, "bodyGreeting")),
+			   mii_anim_face(&body, 1 + mii_body_anim(&body, "bodyTalk")),
+			   mii_anim_face(&body, 1 + mii_body_anim(&body, "bodysnart_00")),
+			   mii_anim_face(&body, 1 + mii_body_anim(&body, "bodySlip_00")),
+			   mii_anim_face(&body, 0));
 		{   /* The body's pose memo: a frame posed again is found, and is the same. */
 			static float r1[MII_BODY_BONES][3][3], p1[MII_BODY_BONES][3];
 			int walk = 1 + mii_body_anim(&body, "bodyWalk"), f;
@@ -869,7 +868,7 @@ int main(int argc, char **argv) {
 						whole = fabsf(md.skin_pos[i] - ref[i]);
 				/* The fade itself, in 60 steps of the weight. */
 				for (s = 0; s <= 60; ++s) {
-					pose.from_weight = mii_fade_weight(s / 240.0f, 0.25f);
+					pose.from_weight = mii_fade_smooth(s / 240.0f, 0.25f);
 					mii_body_skin(&md, &pose);
 					for (i = 0; s && i < n; ++i)
 						if (fabsf(md.skin_pos[i] - prev[i]) > step)
@@ -880,8 +879,9 @@ int main(int argc, char **argv) {
 			printf("fade: self %.5f, whole %.5f, largest step %.3f\n", self, whole, step);
 			{
 				/* HBC's way out of the wave, at 60 frames a second: Wait
-				 * fading in over 0.4 s from Greeting's last frame, held or
-				 * played on (and wrapping), against Wait's own motion. */
+				 * fading in over the Mii Channel's 10 frames from
+				 * Greeting's last frame, held or played on (and wrapping),
+				 * against Wait's own motion. */
 				int last = body.anim[greet - 1].frames - 1, mode, w0;
 				float most[3] = { 0, 0, 0 };
 
@@ -894,7 +894,7 @@ int main(int argc, char **argv) {
 							if (mode) {
 								pose.from_anim = greet;
 								pose.from_frame = mode == 1 ? (float) last : (float) (last + s);
-								pose.from_weight = mii_fade_weight(s / 60.0f, 0.4f);
+								pose.from_weight = mii_fade_weight(s / 60.0f);
 							}
 							mii_body_skin(&md, &pose);
 							for (i = 0; s && i < n; ++i)

@@ -897,8 +897,10 @@ int mii_body_load(mii_body *body, const char *path) {
 	r = mii_body_attach(body, data, size);
 	if (r < 0)
 		free(data);
-	else
+	else {
 		body->owned = 1;
+		body->empty = strstr(path ? path : MII_BODY_MALE_PATH, "Empty") != NULL;
+	}
 	return r;
 }
 
@@ -1048,7 +1050,22 @@ float mii_anim_frame(const mii_body *body, int anim, float seconds, int *done) {
 	return f;
 }
 
-float mii_fade_weight(float seconds, float length) {
+/* ---- The Mii Channel's timing ---------------------------------------------- */
+
+/* All of it read from the Mii Channel's own program (v6, 2026-12-08; the
+ * addresses are in the README's Design notes): no file says it. */
+
+float mii_fade_weight(float seconds) {
+	float f = seconds * 60;
+
+	if (fabsf(f - roundf(f)) < 1e-3f)
+		f = roundf(f);   /* n / 60.0f seconds is frame n exactly */
+	if (!(f < MII_FADE_FRAMES))
+		return 0;
+	return f > 0 ? 1 - f / MII_FADE_FRAMES : 1;   /* the new animation's weight up 0.1 a frame */
+}
+
+float mii_fade_smooth(float seconds, float length) {
 	float x;
 
 	if (!(length > 0) || !(seconds < length))
@@ -1057,51 +1074,136 @@ float mii_fade_weight(float seconds, float length) {
 	return x * x * (3 - 2 * x);   /* eased in and out */
 }
 
-/* Faces for the animations: nothing in the body's file says which (no
- * SRT0, PAT0 or CLR0; the Mii Channel's own program changes them), so
- * these are this library's, by eye: parts of an animation (as fractions of
- * its length) and the face they get. An animation named by its start. */
-static const struct {
-	const char *anim;
-	float from, to;
-	int expr;
-} face_cues[] = {
-	{ "bodyCatnap_00", 0, 1, MII_EXPR_BLINK },        /* asleep */
-	{ "bodyCatnap_01", 0, 0.5f, MII_EXPR_BLINK },     /* waking */
-	{ "bodyCatnap_01", 0.5f, 0.7f, MII_EXPR_SURPRISE },
-	{ "bodyGreeting", 0, 1, MII_EXPR_SMILE },
-	{ "bodySlap_00", 0.45f, 1, MII_EXPR_ANGER },      /* flung, and cross about it */
-	{ "bodySlap_01", 0.45f, 1, MII_EXPR_SMILE },      /* flung, and liked it */
-	{ "bodySlap_02", 0.45f, 1, MII_EXPR_SMILE },
-	{ "bodySlap_03", 0.45f, 1, MII_EXPR_ANGER },
-	{ "bodySlap_04", 0.45f, 1, MII_EXPR_SMILE },
-	{ "bodySlap_05", 0.45f, 1, MII_EXPR_SORROW },
-	{ "bodySlap_", 0, 0.45f, MII_EXPR_SURPRISE },     /* flung (Slap_06: only that) */
-	{ "bodySlip_", 0, 0.55f, MII_EXPR_SURPRISE },     /* falling */
-	{ "bodySlip_", 0.55f, 1, MII_EXPR_SORROW },
-	{ "bodysnart_", 0.2f, 0.45f, MII_EXPR_OPEN_MOUTH },  /* the sneeze coming */
-	{ "bodysnart_", 0.45f, 0.65f, MII_EXPR_BLINK },
-	{ "bodyWallow", 0, 1, MII_EXPR_SURPRISE },        /* held up */
+static const mii_anim *named(const mii_body *body, int anim) {
+	return body && anim > 0 && anim <= body->nanims ? &body->anim[anim - 1] : NULL;
+}
+
+float mii_anim_speed(int height) {
+	return 0.6f / (0.5f + 0.77f * (float) height / 128);
+}
+
+float mii_anim_rate(const mii_body *body, int anim, float speed, int slow_run) {
+	const mii_anim *a = named(body, anim);
+
+	if (!a)
+		return 1;
+	if (!strcmp(a->name, "bodyWalk"))
+		return 1.45f * speed;
+	if (!strcmp(a->name, "bodyRun"))
+		return (slow_run ? 2.2f : 4.0f) * speed;
+	if (!strcmp(a->name, "bodyWait") && body->empty)
+		return 0;
+	return 1;
+}
+
+/* The channel's cues, by animation. Steps and the ground's thuds are its
+ * sounds; the effects are the ones it starts on that frame (the slaps'
+ * smoke where the Mii lands, a frame before each thud). */
+static const mii_cue cues[] = {
+	{ "bodyWalk", 13, MII_CUE_STEP, NULL },
+	{ "bodyWalk", 33, MII_CUE_STEP, NULL },
+	{ "bodyRun", 15, MII_CUE_STEP, NULL },
+	{ "bodyRun", 35, MII_CUE_STEP, NULL },
+	{ "bodySlap_00", 29, MII_CUE_EFFECT, "Nc_slapsmoke01" },
+	{ "bodySlap_00", 30, MII_CUE_GROUND, NULL },
+	{ "bodySlap_00", 58, MII_CUE_EFFECT, "Nc_slapsmoke01" },
+	{ "bodySlap_00", 59, MII_CUE_GROUND, NULL },
+	{ "bodySlap_00", 79, MII_CUE_EFFECT, "Nc_slapsmoke02" },
+	{ "bodySlap_00", 80, MII_CUE_GROUND, NULL },
+	{ "bodySlap_00", 120, MII_CUE_GROUND, NULL },
+	{ "bodySlap_03", 69, MII_CUE_EFFECT, "Nc_slapsmoke01" },
+	{ "bodySlap_03", 70, MII_CUE_GROUND, NULL },
+	{ "bodySlap_03", 97, MII_CUE_EFFECT, "Nc_slapsmoke01" },
+	{ "bodySlap_03", 98, MII_CUE_GROUND, NULL },
+	{ "bodySlap_03", 118, MII_CUE_EFFECT, "Nc_slapsmoke02" },
+	{ "bodySlap_03", 119, MII_CUE_GROUND, NULL },
+	{ "bodySlap_03", 159, MII_CUE_GROUND, NULL },
+	{ "bodyGetDown", 1, MII_CUE_GROUND, NULL },
+	{ "bodyGetDown", 5, MII_CUE_EFFECT, "Nc_slapsmoke01" },
+	{ "bodyTalk", 0, MII_CUE_MARK, NULL },
+	{ "bodySlip_00", 27, MII_CUE_EFFECT, "Nc_bodyslip01" },
+	{ "bodysnart_01", 13, MII_CUE_EFFECT, "Nc_sneeze01" },
+	{ "bodyGreeting", 23, MII_CUE_MARK, NULL },
 };
 
-int mii_anim_expression(const mii_body *body, int anim, float frame, int other) {
-	const mii_anim *a;
-	float x;
+int mii_anim_cues(const mii_body *body, int anim, float from, float to, const mii_cue **out, int max) {
+	const mii_anim *a = named(body, anim);
+	float len, k, k_end;
+	int n = 0;
 	size_t i;
 
-	if (!body || anim < 1 || anim > body->nanims)
-		return other;
-	a = &body->anim[anim - 1];
-	if (!strncmp(a->name, "bodyTalk", 8))   /* the mouth opening and closing, about four times a second */
-		return (int) (frame / 7) % 2 ? MII_EXPR_OPEN_MOUTH : other;
-	x = fmodf(frame, (float) a->frames) / a->frames;
-	if (x < 0)
-		x += 1;
-	for (i = 0; i < sizeof(face_cues) / sizeof(face_cues[0]); ++i)
-		if (!strncmp(a->name, face_cues[i].anim, strlen(face_cues[i].anim)) && x >= face_cues[i].from &&
-				x < face_cues[i].to)
-			return face_cues[i].expr;
-	return other;
+	if (!a || !(from < to))
+		return 0;
+	/* A looping animation counts on past its end and wraps when drawn: each
+	 * time round has the cues again. A one-shot has them once. */
+	len = (float) a->frames;
+	k = a->loop ? floorf(from / len) : 0;
+	k_end = a->loop ? floorf(to / len) : 0;
+	for (; k <= k_end; ++k)
+		for (i = 0; i < sizeof(cues) / sizeof(cues[0]); ++i) {
+			float q = cues[i].frame + k * len;
+
+			if (!strcmp(a->name, cues[i].anim) && from <= q && q < to) {
+				if (out && n < max)
+					out[n] = &cues[i];
+				++n;
+			}
+		}
+	return out && n > max ? max : n;
+}
+
+/* The face's random steps: a seeded LCG, so a seed gives the same face. */
+static float face_rand(mii_face *face, float max) {
+	face->seed = face->seed * 1664525u + 1013904223u;
+	return (float) (face->seed >> 8) / 16777216.0f * max;   /* 0 up to max */
+}
+
+void mii_face_mode(mii_face *face, int mode) {
+	if (!face || mode == face->mode || mode <= MII_FACE_KEEP || mode > MII_FACE_EYES_SHUT)
+		return;   /* KEEP: the mode it has goes on */
+	face->mode = mode;
+	if (mode == MII_FACE_TALKING)
+		face->phase = 60 + face_rand(face, 5);
+	else if (mode == MII_FACE_BLINKING)
+		face->phase = face_rand(face, 250);
+}
+
+int mii_face_step(mii_face *face, float frames) {
+	if (!face)
+		return MII_EXPR_NORMAL;
+	switch (face->mode) {
+	case MII_FACE_NORMAL:
+		face->expression = MII_EXPR_NORMAL;
+		break;
+	case MII_FACE_BLINKING:   /* eyes shut from 295 to 300, then round again */
+		face->phase += face_rand(face, 2) * frames;
+		if (face->phase > 300)
+			face->phase = 0;
+		face->expression = face->phase >= 295 ? MII_EXPR_BLINK : MII_EXPR_NORMAL;
+		break;
+	case MII_FACE_TALKING:    /* open from 68 to 75; then back to 60, or 1 in 5 to 0: a pause */
+		face->phase += face_rand(face, 2) * frames;
+		if (face->phase > 75)
+			face->phase = face_rand(face, 5) < 1 ? 0 : 60;
+		face->expression = face->phase >= 68 ? MII_EXPR_OPEN_MOUTH : MII_EXPR_NORMAL;
+		break;
+	case MII_FACE_EYES_SHUT:
+		face->expression = MII_EXPR_BLINK;
+		break;
+	}
+	return face->expression;
+}
+
+int mii_anim_face(const mii_body *body, int anim) {
+	const mii_anim *a = named(body, anim);
+
+	if (!a)
+		return MII_FACE_KEEP;
+	if (!strncmp(a->name, "bodyTalk", 8))
+		return MII_FACE_TALKING;
+	if (!strcmp(a->name, "bodyCatnap_00") || !strncmp(a->name, "bodysnart_", 10))
+		return MII_FACE_EYES_SHUT;   /* asleep; the sneeze, both halves */
+	return body->empty ? MII_FACE_NORMAL : MII_FACE_BLINKING;
 }
 
 /* Each bone's local rotation and translation for the pose (no Mii's scale

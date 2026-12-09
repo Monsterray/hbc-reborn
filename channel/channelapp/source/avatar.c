@@ -326,7 +326,7 @@ static u64 t0;
 static struct {
 	float t, last;
 	float look_yaw, look_pitch, want_yaw, want_pitch, next_look;
-	float blink_at, smile_until, next_smile;
+	float smile_until, next_smile;
 	float wave_from, next_wave;
 	float raise;
 	// An animation the PC asked for (avatar_play): 1 + its index, or 0, and
@@ -335,14 +335,16 @@ static struct {
 	int play;
 	float play_from;
 	// The animation last shown and its frame; on a change, a cross-fade
-	// from it (still playing) for FADE_S.
+	// from it (still playing), the Mii Channel's 10 frames.
 	int last_anim;
 	float last_frame;
 	int from_anim;
 	float from_frame, from_t;
 } a;
 
-#define FADE_S 0.4f   // how long a change of animation blends
+// The face as the Mii Channel moves it (sdk/mii's mii_face): blinking, the
+// mouth going while it talks, eyes shut asleep and sneezing.
+static mii_face face = { MII_FACE_BLINKING, 0, MII_EXPR_NORMAL, 0x4d494921 };
 
 // The playground (miiplay.c): the Mii's feet at (x, y) in view units on the
 // whole screen, on the floor or falling to it, or held by the pointer.
@@ -364,40 +366,13 @@ static struct {
 	const char *landed;       // the animation it landed with, for HBCS
 } pg;
 
-// The effects with the animations: which, at which of its frames. Nothing
-// in the files says (the Mii Channel's program does): HBC's choice, from
-// where the body is at those frames (the head lunging, a foot down, the
-// landing). On the head (zzz, talk, the sneeze: following it) or on the
-// ground (smoke), as sdk/mii's mii_fx_place puts them.
-static const struct {
-	const char *anim;
-	float frame;
-	const char *fx;
-	bool head;
-} fx_cues[] = {
-	{ "bodysnart_01", 14, "Nc_sneeze01", true },
-	{ "bodyTalk", 0, "Nc_talk01", true },
-	{ "bodyTalk_01", 0, "Nc_talk01", true },
-	{ "bodyTalk_01", 90, "Nc_talk01", true },
-	{ "bodyRun", 13, "Nc_run_smoke01", false },
-	{ "bodyRun", 33, "Nc_run_smoke01", false },
-	{ "bodySlip_00", 26, "Nc_bodyslip01", false },
-	{ "bodySlip_01", 31, "Nc_bodyslip01", false },
-};
-
-// A Mii coming down from the air (the slaps throw it; bodyGetDown drops it
-// in): dust where it lands, as it lands. Its lowest bone (not a root, not
-// the shadow's) above AIR_UP is in the air; back under AIR_DOWN, landed.
-#define AIR_UP 80
-#define AIR_DOWN 45
-
-// What effects() and landing() remember from frame to frame: handles into
-// fxs, so cleared with it (fx_reset).
+// What effects() remembers from frame to frame: handles into fxs, so
+// cleared with it (fx_reset).
 static struct {
 	int last_anim;   // the animation cued last frame, and its frame
 	float last_f;
 	int zzz, talk;   // Nc_zzz01 and Nc_talk01, playing: they follow the head
-	bool up;         // in the air
+	float talk_frames;   // since the last balloon
 } cue;
 
 // No effects playing, and none remembered: for the next Mii.
@@ -405,25 +380,6 @@ static void fx_reset(void) {
 	if (fx_ok)
 		mii_fx_init(&fxs, &fx, 1);
 	memset(&cue, 0, sizeof(cue));
-}
-
-static void landing(const mii_pose *p) {
-	static int puff;
-	float rot[MII_BODY_BONES][3][3], pos[MII_BODY_BONES][3], low = 1e9f, at[3][4];
-	int i, e;
-
-	mii_body_pose(&model, p, rot, pos);
-	for (i = 0; i < body.nbones; ++i)
-		if (!strstr(body.bone[i].name, "_root") && i != body.shadow && pos[i][1] < low)
-			low = pos[i][1];
-	if (low > AIR_UP) {
-		cue.up = true;
-	} else if (cue.up && low < AIR_DOWN) {
-		cue.up = false;
-		mii_fx_place(&model, p, 0, at);
-		if ((e = mii_fx_find(&fx, puff++ & 1 ? "Nc_slapsmoke02" : "Nc_slapsmoke01")) >= 0)
-			fx_played += mii_fx_play(&fxs, e, at) > 0;
-	}
 }
 
 // A Mii just chosen appears in a puff of the Mii Channel's dust: its smokes
@@ -443,13 +399,29 @@ static void poof(const mii_pose *p) {
 			fx_played += mii_fx_play(&fxs, e, at) > 0;
 }
 
-// The frames since the last: starts each effect whose frame was passed
-// (round the end, for a looping animation); zzz while napping. dt in
-// seconds.
+static void play_fx(const char *name, float at[3][4], bool on_head) {
+	int e = mii_fx_find(&fx, name), h;
+
+	if (e < 0)
+		return;
+	h = mii_fx_play(&fxs, e, at);
+	fx_played += h > 0;
+	if (on_head && h > 0 && !strcmp(name, "Nc_talk01"))
+		cue.talk = h;   // it follows the head
+}
+
+// The effects with the animations, as the Mii Channel starts them: at the
+// frames sdk/mii's mii_anim_cues gives (the slaps' and bodyGetDown's smoke,
+// the slip, the sneeze), zzz while napping, talk's balloon as bodyTalk
+// starts and every 100 to 200 frames while it talks. HBC's own: run smoke
+// at each step (the channel puffs now and then while running). On the head
+// (zzz, talk, the sneeze: following it) or on the ground (smoke), as
+// mii_fx_place puts them. dt in seconds.
 static void effects(const mii_pose *p, float dt) {
-	float at[3][4], head[3][4], f;
+	float at[3][4], head[3][4];
+	const mii_cue *cs[8];
 	const char *name;
-	int i, frames;
+	int i, n;
 
 	if (!fx_ok)
 		return;
@@ -468,11 +440,7 @@ static void effects(const mii_pose *p, float dt) {
 		cue.last_anim = 0;
 		return;
 	}
-	if (!p->head_only)
-		landing(p);
 	name = body.anim[p->anim - 1].name;
-	frames = body.anim[p->anim - 1].frames;
-	f = fmodf(p->frame, (float) frames);
 	if (p->anim != cue.last_anim) {
 		if (cue.zzz) {
 			mii_fx_stop(&fxs, cue.zzz);
@@ -483,25 +451,29 @@ static void effects(const mii_pose *p, float dt) {
 			cue.zzz = i;
 			++fx_played;
 		}
-		cue.last_f = -1;   // a cue at frame 0 starts at once
+		cue.talk_frames = !strcmp(name, "bodyTalk") ? 200 : 0;   // bodyTalk: a balloon at once
+		cue.last_f = p->frame - dt * 60;   // as a frame before: a cue at frame 0 starts now
 	}
-	if (f != cue.last_f || p->anim != cue.last_anim)
-		for (i = 0; i < (int) (sizeof(fx_cues) / sizeof(fx_cues[0])); ++i) {
-			float q = fx_cues[i].frame;
-			bool due = f >= cue.last_f ? q > cue.last_f && q <= f : q > cue.last_f || q <= f;
-			int e;
-
-			if (due && !strcmp(name, fx_cues[i].anim) && (e = mii_fx_find(&fx, fx_cues[i].fx)) >= 0 &&
-					(fx_cues[i].head || !p->head_only)) {   // no ground under an icon
-				int h = mii_fx_play(&fxs, e, fx_cues[i].head ? head : at);
-
-				fx_played += h > 0;
-				if (!strcmp(fx_cues[i].fx, "Nc_talk01") && h > 0)
-					cue.talk = h;
-			}
+	if (!strncmp(name, "bodyTalk", 8)) {
+		cue.talk_frames += dt * 60;
+		if (cue.talk_frames >= 200 || (cue.talk_frames > 100 && rnd() < 0.01f * dt * 60)) {
+			cue.talk_frames = 0;
+			play_fx("Nc_talk01", head, true);
 		}
+	}
+	n = mii_anim_cues(&body, p->anim, cue.last_f, p->frame, cs, 8);
+	for (i = 0; i < n; ++i) {
+		bool on_head = !strcmp(cs[i]->anim, "bodysnart_01");
+
+		if (!on_head && p->head_only)
+			continue;   // no ground under an icon
+		if (cs[i]->kind == MII_CUE_EFFECT)
+			play_fx(cs[i]->effect, on_head ? head : at, on_head);
+		else if (cs[i]->kind == MII_CUE_STEP && !strcmp(cs[i]->anim, "bodyRun"))
+			play_fx("Nc_run_smoke01", at, false);
+	}
 	cue.last_anim = p->anim;
-	cue.last_f = f;
+	cue.last_f = p->frame;
 }
 
 static void pose_for(mii_pose *p, bool pointer, s32 px, s32 py, float sx, float sy, float sw, float sh) {
@@ -621,7 +593,7 @@ static void pose_for(mii_pose *p, bool pointer, s32 px, s32 py, float sx, float 
 		}
 		a.last_anim = p->anim;
 		a.last_frame = p->frame;
-		p->from_weight = a.from_anim ? mii_fade_weight(t - a.from_t, FADE_S) : 0;
+		p->from_weight = a.from_anim ? mii_fade_weight(t - a.from_t) : 0;
 		if (p->from_weight > 0) {
 			p->from_anim = a.from_anim;
 			// Wait loops, so it plays on as it fades. The wave (or another
@@ -632,22 +604,22 @@ static void pose_for(mii_pose *p, bool pointer, s32 px, s32 py, float sx, float 
 		}
 	}
 
-	// The face: smiles now and then; blinks every few seconds.
+	// The face: the Mii Channel's for the animation (blinking; the mouth
+	// going for bodyTalk; eyes shut asleep and sneezing), and HBC's own
+	// smiles now and then and when pointed at, surprise when held up.
 	if (t >= a.next_smile) {
 		a.smile_until = t + 2 + rnd() * 2;
 		a.next_smile = t + 10 + rnd() * 14;
 	}
-	p->expression = t < a.smile_until ? MII_EXPR_SMILE : MII_EXPR_NORMAL;
-	if (anim_wait)   // the animation's own: asleep, flung, talking
-		p->expression = mii_anim_expression(&body, p->anim, p->frame, p->expression);
+	if (anim_wait && mii_anim_face(&body, p->anim) != MII_FACE_KEEP)
+		mii_face_mode(&face, mii_anim_face(&body, p->anim));
+	else
+		mii_face_mode(&face, MII_FACE_BLINKING);
+	p->expression = mii_face_step(&face, dt * 60);
+	if (t < a.smile_until && p->expression == MII_EXPR_NORMAL)
+		p->expression = MII_EXPR_SMILE;   // blinking and talking on
 	if (pg.on && pg.held)
 		p->expression = MII_EXPR_SURPRISE;   // up in the air
-	if (t >= a.blink_at) {
-		if (t < a.blink_at + 0.13f)
-			p->expression = MII_EXPR_BLINK;
-		else
-			a.blink_at = t + 2 + rnd() * 4;
-	}
 	if (pg.on && pg.expr >= 0)
 		p->expression = pg.expr;   // the one chosen, without blinking
 	effects(p, dt);
@@ -842,7 +814,6 @@ const gfx_queue_entry *avatar_frame(bool pointer, s32 px, s32 py, u32 down, u32 
 		t0 = gettime();
 		memset(&a, 0, sizeof(a));
 		a.next_look = 1;
-		a.blink_at = 2;
 		a.next_smile = 6;
 		a.next_wave = 4;
 		a.wave_from = -100;
@@ -857,7 +828,6 @@ const gfx_queue_entry *avatar_frame(bool pointer, s32 px, s32 py, u32 down, u32 
 		a.t -= 3600;
 		a.last -= 3600;
 		a.next_look -= 3600;
-		a.blink_at -= 3600;
 		a.smile_until -= 3600;
 		a.next_smile -= 3600;
 		a.wave_from -= 3600;

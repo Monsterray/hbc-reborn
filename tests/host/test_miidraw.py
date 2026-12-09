@@ -505,7 +505,7 @@ class MiiDrawTest(unittest.TestCase):
 
     def test_anim_frame_without_a_body(self):
         # 2026-12-08 audit N1: mii_anim_frame(NULL, ...) read through NULL;
-        # mii_body_anim and mii_anim_expression take NULL. No body: frames
+        # mii_body_anim and mii_anim_face take NULL. No body: frames
         # run on (60 a second), never done.
         path = self.dir / "tiny.brres"
         path.write_bytes(body())
@@ -610,10 +610,12 @@ class MiiDrawTest(unittest.TestCase):
                 self.assertTrue(fwd > 20 and -20 < up < 80, fx)
                 side, up, fwd = fx["Nc_zzz01"]
                 self.assertTrue(up > 60, fx)
-            # Faces for the animations (sdk/mii's own choice): eyes shut
-            # asleep (5), a smile (1), the mouth going (99 then 6),
-            # surprise then sorrow slipping (4, 3); none for Wait.
-            self.assertIn("faces: Catnap_00 5, Greeting 1, Talk 99 6, Slip_00 4 3, Wait 99, none 99", r.stdout)
+            # The Mii Channel's face modes for the animations
+            # (mii_anim_face): eyes shut asleep and sneezing (4), talking
+            # (3), blinking for the rest (2, waking and slipping too); KEEP
+            # (0) without an animation.
+            self.assertIn("faces: Catnap_00 4, Catnap_01 2, Greeting 2, Talk 3, snart_00 4, Slip_00 2, none 0",
+                          r.stdout)
             anims =[line for line in r.stdout.splitlines() if line.startswith("anim ")]
             # All 21, Wallow and Slip_00 too (their rotation keys are the
             # 4-byte kind, sdk/mii 1.3.0).
@@ -663,7 +665,9 @@ class MiiDrawTest(unittest.TestCase):
             self.assertLess(float(m.group(2)), 0.001, m.group(0))
             self.assertLess(float(m.group(3)), 5, m.group(0))
             # Out of the wave as HBC does it (Greeting held at its last
-            # frame, Wait fading in over 0.4 s): no frame jumps. Playing
+            # frame, Wait fading in over the Mii Channel's 10 frames; the
+            # bound of 2 was measured with the 0.4 s smoothstep before
+            # drawing 2.1.0 and not since): no frame jumps. Playing
             # the finished wave on wraps it to its start: about 10 units in
             # one frame, the jump the user saw.
             m = re.search(r"out of the wave: largest frame step: wait alone ([\d.]+), held ([\d.]+), "

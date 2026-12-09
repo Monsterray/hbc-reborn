@@ -90,7 +90,7 @@ typedef float Mtx44[4][4];
 extern "C" {
 #endif
 
-#define MIIDRAW_VERSION "2.0.1"   /* 2.0.1: the declarations in the order an app calls them (resource, build, faces, body, pose, camera, draw, icons, effects), mii_view and mii_pixels_tall build on a PC; 2.0.0 (HBC 1.16.5): mii_body_attach refers to the caller's copy, mii_art_read, the TEV stage-1 order sent back, mii_anim_frame(NULL); 1.6.0 (HBC 1.16.2): the files in sd:/wiimenu/mii, with sd:/mii as the fallback (mii_art_fopen); 1.1.0 (HBC 1.11.0): the Wii's body, mii_view; 1.1.1: its depth; 1.2.0 (HBC 1.12.0): crowds; 1.2.1: levels by eye, hair whole; 1.3.0: animations loop or play once (mii_anim_frame), 4-byte rotation keys (bodyWallow); 1.4.0: the Mii Channel's look (env shading, the shadow, faces for the animations); 1.4.1: the C matrix product, not libogc's paired-single one; 1.5.0: Z writes left on (the effects, GPU faces: a crowd in the clear colour), mii_fx_place_in, mii_fx_state.replaced, pose.reuse for mii_body_pose and mii_fx_place; 1.5.1: the shadow on the floor at every height and build, not lifted with the feet */
+#define MIIDRAW_VERSION "2.1.0"   /* 2.1.0 (HBC 1.16.6): the Mii Channel's timing: mii_fade_weight its 10-frame fade (the eased one is mii_fade_smooth), mii_anim_rate, mii_anim_speed, mii_anim_cues, mii_face (mii_anim_face in place of mii_anim_expression), mii_body.empty; 2.0.1: the declarations in the order an app calls them (resource, build, faces, body, pose, camera, draw, icons, effects), mii_view and mii_pixels_tall build on a PC; 2.0.0 (HBC 1.16.5): mii_body_attach refers to the caller's copy, mii_art_read, the TEV stage-1 order sent back, mii_anim_frame(NULL); 1.6.0 (HBC 1.16.2): the files in sd:/wiimenu/mii, with sd:/mii as the fallback (mii_art_fopen); 1.1.0 (HBC 1.11.0): the Wii's body, mii_view; 1.1.1: its depth; 1.2.0 (HBC 1.12.0): crowds; 1.2.1: levels by eye, hair whole; 1.3.0: animations loop or play once (mii_anim_frame), 4-byte rotation keys (bodyWallow); 1.4.0: the Mii Channel's look (env shading, the shadow, faces for the animations); 1.4.1: the C matrix product, not libogc's paired-single one; 1.5.0: Z writes left on (the effects, GPU faces: a crowd in the clear colour), mii_fx_place_in, mii_fx_state.replaced, pose.reuse for mii_body_pose and mii_fx_place; 1.5.1: the shadow on the floor at every height and build, not lifted with the feet */
 /* Where HBC's HOME > HBC > Save Wii Menu art puts the Wii's own Mii files
  * (HBC 1.16.2 on). Older HBCs used MII_OLD_DIR: mii_art_fopen falls back to
  * it, so a card saved before still works. */
@@ -465,6 +465,11 @@ struct mii_body {
 	int memo_next;
 	int wait_anim;         /* bodyWait's index (or -1): a pose's anim 0 */
 	uint32_t memo_hits, memo_misses;
+	/* 1: one of the Mii Channel's Empty bodies (maleBodyEmpty.brres,
+	 * femaleBodyEmpty.brres): Wait stands still on it and the face does not
+	 * blink (mii_anim_rate, mii_anim_face), as in the channel. mii_body_load
+	 * sets it from the file's name; after mii_body_attach, set it yourself. */
+	int empty;
 	/* The Mii Channel's look (sdk/mii 1.4.0), from the file's materials:
 	 * env, the light the shirt and trousers reflect (outer and pants: their
 	 * colour plus the texel squared, the texel picked by the normal as the
@@ -493,12 +498,71 @@ int mii_body_anim(const mii_body *body, const char *name);
  * a one-shot plays once and holds its last frame. *done (may be NULL) says
  * a one-shot has ended (never for a looping one). */
 float mii_anim_frame(const mii_body *body, int anim, float seconds, int *done);
-/* A face for animation anim (1 + its index) at this frame, or `other` where
- * it calls for none (Wait, Walk): eyes shut through Catnap_00, a smile for
- * Greeting, surprise as a Mii is flung or slips, the mouth going for Talk.
- * This library's choice, by eye: the Mii Channel's program picks its faces
- * and the file does not say (sdk/mii 1.4.0). */
-int mii_anim_expression(const mii_body *body, int anim, float frame, int other);
+
+/* The Mii Channel's timing (drawing 2.1.0), read from its own program: how
+ * fast it plays each animation, what it does at which frame, and how it
+ * moves the face. */
+
+/* How fast the channel plays animation anim (1 + its index): frames of the
+ * animation a frame, at 60 a second. bodyWalk 1.45 x speed; bodyRun 4.0 x
+ * speed, or 2.2 x speed with slow_run (the channel runs its crowds of Miis
+ * at 4.0, a Mii on its own at 2.2); bodyWait 1, or 0 on an Empty body (it
+ * stands still); any other 1, and 1 without a body. speed: mii_anim_speed.
+ * For mii_anim_frame, pass the seconds times the rate. */
+float mii_anim_rate(const mii_body *body, int anim, float speed, int slow_run);
+/* The channel's speed for a Mii of this height (0 to 127): 0.6 over the
+ * height's body scale (0.5 + 0.77 x height / 128), so a tall Mii steps more
+ * slowly: 1.2 at 0, about 0.68 at 64, 0.47 at 127. */
+float mii_anim_speed(int height);
+
+/* What the channel does at a frame of an animation. */
+enum {
+	MII_CUE_STEP,     /* a foot down (bodyWalk, bodyRun): its footstep sound */
+	MII_CUE_GROUND,   /* the body hits the ground (bodySlap_00 and _03 flung, bodyGetDown): its thud */
+	MII_CUE_EFFECT,   /* it starts `effect` (mii_fx_find) */
+	MII_CUE_MARK      /* a frame its program waits for (bodyGreeting 23, bodyTalk 0) */
+};
+typedef struct {
+	const char *anim;      /* "bodyWalk", ... */
+	float frame;
+	int kind;              /* MII_CUE_* */
+	const char *effect;    /* MII_CUE_EFFECT's: "Nc_slapsmoke01", ...; else NULL */
+} mii_cue;
+/* The cues animation anim passes from frame `from` up to `to`: each at a
+ * frame with from <= frame < to, as the channel tests them (from: the last
+ * frame's, to: this one's). Frames as pose.frame: a looping animation counts
+ * on past its end and has its cues again each time round. Up to max of
+ * them into out, in order (out NULL: only counted). Returns how many. */
+int mii_anim_cues(const mii_body *body, int anim, float from, float to, const mii_cue **out, int max);
+
+/* The face as the channel moves it: a mode, and a phase that random steps
+ * move on each frame. The channel shows only Normal, Blink and OpenMouth;
+ * the other four expressions are for the app to set (pose.expression). */
+enum {
+	MII_FACE_KEEP,         /* the face stays as it is */
+	MII_FACE_NORMAL,       /* Normal, still (the channel's Empty bodies) */
+	MII_FACE_BLINKING,     /* Normal, blinking for about 5 frames about every 300 (5 s) */
+	MII_FACE_TALKING,      /* the mouth opening and closing about every 15 frames, 1 in 5 times a pause of about a second */
+	MII_FACE_EYES_SHUT     /* Blink held: asleep, sneezing */
+};
+typedef struct {
+	int mode;              /* MII_FACE_*: change it with mii_face_mode */
+	float phase;           /* where in the blink or the talk */
+	int expression;        /* the face now (MII_EXPR_*), for pose.expression */
+	uint32_t seed;         /* the random state: any value; a seed gives the same face each time */
+} mii_face;
+/* A new mode: BLINKING starts up to 250 frames into its 300, TALKING with
+ * the mouth shut, 60 to 65 (open from 68). KEEP, or the mode it has: it
+ * goes on as it was. All zero (KEEP, Normal) is a face. */
+void mii_face_mode(mii_face *face, int mode);
+/* The face `frames` on (1 a frame at 60 a second), also in face->expression. */
+int mii_face_step(mii_face *face, float frames);
+/* The mode the channel gives animation anim: TALKING for bodyTalk and
+ * bodyTalk_01, EYES_SHUT for bodyCatnap_00 and the sneeze (bodysnart_00,
+ * _01), BLINKING for every other (bodyCatnap_01 wakes blinking; the slaps,
+ * slips and bodyWallow too), NORMAL for any on an Empty body; KEEP without
+ * a body or animation. */
+int mii_anim_face(const mii_body *body, int anim);
 
 /* Makes coarser levels of the body, as games draw a crowd's far Miis (Wii
  * Party's bodies go 2,092, 1,296, 776, 448, 240 triangles), up to
@@ -541,8 +605,8 @@ typedef struct {
 	float frame;
 	/* A cross-fade from the animation before, so a change of animation does
 	 * not snap: from_anim and from_frame as anim and frame were, and
-	 * from_weight its share, 1 at the change down to 0 (0.3 to 0.4 s is
-	 * usual; mii_fade_weight). Each bone's rotation is blended as a
+	 * from_weight its share, 1 at the change down to 0 (mii_fade_weight:
+	 * the Mii Channel's 10 frames). Each bone's rotation is blended as a
 	 * quaternion (the short way), its position linearly. 0: no fade.
 	 * Frames wrap: let a looping animation (bodyWait) play on as it fades,
 	 * but hold a finished one-shot (bodyGreeting) at its last frame, or the
@@ -568,9 +632,15 @@ typedef struct {
 	float shadow_drop;
 } mii_pose;
 
-/* The weight for a cross-fade `seconds` after a change of animation that
- * takes `length` seconds: 1 at the change, eased to 0 (a smoothstep). */
-float mii_fade_weight(float seconds, float length);
+/* pose.from_weight `seconds` after a change of animation, as the Mii Channel
+ * cross-fades: the animation before gives way in a straight line over
+ * MII_FADE_FRAMES frames at 60 a second (1/6 s): 1 at the change, 0.9 a
+ * frame later, ... 0 from the 10th frame. */
+#define MII_FADE_FRAMES 10
+float mii_fade_weight(float seconds);
+/* An eased fade instead, `length` seconds long: 1 at the change, a
+ * smoothstep down to 0 (sdk/mii's only fade before 2.1.0; HBC used 0.4 s). */
+float mii_fade_smooth(float seconds, float length);
 
 /* The pose's bones in the world, for a Wii body (portable: tests use it):
  * each bone's rotation and position, the body scale applied. With
