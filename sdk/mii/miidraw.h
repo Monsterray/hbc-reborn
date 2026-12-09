@@ -532,7 +532,8 @@ typedef struct {
  * frame with from <= frame < to, as the channel tests them (from: the last
  * frame's, to: this one's). Frames as pose.frame: a looping animation counts
  * on past its end and has its cues again each time round. Up to max of
- * them into out, in order (out NULL: only counted). Returns how many. */
+ * them into out, in order; returns how many it put there, so a loop over
+ * out stays inside it. out NULL: returns how many there are. */
 int mii_anim_cues(const mii_body *body, int anim, float from, float to, const mii_cue **out, int max);
 
 /* The face as the channel moves it: a mode, and a phase that random steps

@@ -453,6 +453,14 @@ static void effects(const mii_pose *p, float dt) {
 		}
 		cue.talk_frames = !strcmp(name, "bodyTalk") ? 200 : 0;   // bodyTalk: a balloon at once
 		cue.last_f = p->frame - dt * 60;   // as a frame before: a cue at frame 0 starts now
+	} else if (p->frame < cue.last_f) {
+		// mii_anim_cues counts a looping animation's frames on; the one
+		// played for the PC wraps (mii_anim_frame): its last frame a lap
+		// back. A one-shot back at its start began again.
+		if (body.anim[p->anim - 1].loop)
+			cue.last_f -= body.anim[p->anim - 1].frames;
+		else
+			cue.last_f = p->frame - dt * 60;
 	}
 	if (!strncmp(name, "bodyTalk", 8)) {
 		cue.talk_frames += dt * 60;
