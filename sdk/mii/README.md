@@ -840,7 +840,10 @@ The drawing code first shipped with HBC 1.10.21. Its history, from
   effects; `mii_body` and `mii_fx_state` are struct tags, declared before
   the model and the icons. `mii_view` and `mii_pixels_tall` build on a PC
   too (with `-DMII_NO_OGC`, `Mtx` and `Mtx44` are plain float arrays), and
-  the host tests check them against a projection worked out by hand.
+  the host tests check them against a projection worked out by hand. On a
+  PC `mii_view` writes the camera out; it agrees with libogc's
+  `guPerspective` and `guLookAt` to a few float steps, not bit for bit, so
+  the Wii build still calls libogc.
 
 ## Docs and tests
 

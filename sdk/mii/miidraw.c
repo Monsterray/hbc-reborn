@@ -2432,8 +2432,7 @@ static float frame(const mii_model *model, int head_only, float aspect, float ma
 
 int mii_view(const mii_model *model, const mii_pose *pose, float aspect, float margin, Mtx44 proj,
 			 Mtx view) {
-	float eye[3], target[3], r, n, f, cot = 1 / tanf(20 * (float) M_PI / 360);
-	int i;
+	float eye[3], target[3], r, n, f;
 
 	if (!model || !proj || !view || !(aspect > 0))
 		return MII_E_ARG;
@@ -2444,9 +2443,22 @@ int mii_view(const mii_model *model, const mii_pose *pose, float aspect, float m
 	r = frame(model, pose ? pose->head_only : 0, aspect, margin, eye, target);
 	n = eye[2] - r > 1 ? eye[2] - r : 1;
 	f = eye[2] + r;
-	/* libogc's guPerspective(proj, 20, aspect, n, f) and guLookAt(view, eye,
-	 * +Y, target), written out so a PC builds them too. Straight down -Z,
-	 * the view is only a move. */
+#ifndef MII_NO_OGC
+	{
+		guVector e = { eye[0], eye[1], eye[2] }, t = { target[0], target[1], target[2] }, up = { 0, 1, 0 };
+
+		guPerspective(proj, 20, aspect, n, f);
+		guLookAt(view, &e, &up, &t);
+	}
+#else
+	/* On a PC, the same camera written out: straight down -Z, the view is
+	 * only a move. It matches libogc's to a few float steps, not bit for bit
+	 * (libogc's DegToRad, its 1/(f-n) product and, on the Wii, the paired-
+	 * single normalize round differently), so the Wii keeps libogc's calls.
+	 * test_miidraw.py compares the two. */
+	float cot = 1 / tanf(20 * (float) M_PI / 360);
+	int i;
+
 	memset(proj, 0, sizeof(Mtx44));
 	proj[0][0] = cot / aspect;
 	proj[1][1] = cot;
@@ -2458,6 +2470,7 @@ int mii_view(const mii_model *model, const mii_pose *pose, float aspect, float m
 		view[i][i] = 1;
 		view[i][3] = -eye[i];
 	}
+#endif
 	return MII_OK;
 }
 

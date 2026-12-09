@@ -23,7 +23,9 @@ import unittest
 root = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(root / "tests" / "lib"))
 import testenv  # noqa: E402,F401  tools/ and every test layer on sys.path
+import hbc  # noqa: E402
 import test_cdblog  # noqa: E402
+import test_sdk_quickstarts  # noqa: E402
 
 CC = test_cdblog.CC
 
@@ -157,6 +159,39 @@ def body():
     blob[0x10:0x14] = b"root"
     blob[0x18:0x18 + 0xE0] = group([("3DModels(NW4R)", folder)], 0x18).ljust(0xE0, b"\0")
     return bytes(blob[:at])
+
+
+def f32(x):
+    """x rounded to a C float."""
+    return struct.unpack("<f", struct.pack("<f", x))[0]
+
+
+def gu_perspective(fovy, aspect, n, f):
+    """libogc's gu.c guPerspective, one float rounding per C operation."""
+    angle = f32(f32(fovy * 0.5) * f32(0.01745329252))    # DegToRad
+    cot = f32(1 / f32(math.tan(angle)))
+    tmp = f32(1 / f32(f - n))
+    return [[f32(cot / aspect), 0, 0, 0], [0, cot, 0, 0],
+            [0, 0, f32(-n * tmp), f32(-f32(f * n) * tmp)], [0, 0, -1, 0]]
+
+
+def gu_look_at(eye, up, target):
+    """libogc's gu.c guLookAt with its C c_guVecNormalize and c_guVecCross."""
+    def normalize(v):
+        m = f32(f32(f32(v[0] * v[0]) + f32(v[1] * v[1])) + f32(v[2] * v[2]))
+        m = f32(1 / f32(math.sqrt(m)))
+        return [f32(c * m) for c in v]
+
+    def cross(a, b):
+        return [f32(f32(a[1] * b[2]) - f32(a[2] * b[1])), f32(f32(a[2] * b[0]) - f32(a[0] * b[2])),
+                f32(f32(a[0] * b[1]) - f32(a[1] * b[0]))]
+
+    def row(v):
+        dot = f32(f32(f32(eye[0] * v[0]) + f32(eye[1] * v[1])) + f32(eye[2] * v[2]))
+        return [*v, -dot]
+    look = normalize([f32(e - t) for e, t in zip(eye, target)])
+    right = normalize(cross(up, look))
+    return [row(right), row(cross(look, right)), row(look)]
 
 
 def read_rgba(path):
@@ -342,6 +377,36 @@ class MiiDrawTest(unittest.TestCase):
                 # further and 30 to the side, ez + 500; in a 480-line viewport.
                 self.assertAlmostEqual(tall, full_top / t * 240 / ez, delta=1e-4 * tall)
                 self.assertAlmostEqual(placed, 2 * full_top / t * 240 / (ez + 500), delta=1e-4 * placed)
+
+    def test_view_matches_libogc(self):
+        """The PC's mii_view against libogc's own guPerspective and guLookAt
+        (gu.c, the C versions, transcribed step by step in float below) for
+        the same eye, near and far, over aspects, margins and the head only:
+        every entry within 4 float steps. Not bit for bit: libogc's DegToRad
+        constant, its -n * (1 / (f - n)) and its normalize (on the Wii a
+        paired-single frsqrte, 1.0 - 2^-24 for 2 in 5 distances) round
+        differently, so the Wii build calls libogc itself (WiiCameraTest)."""
+        res = self.dir / "RFL_Res.dat"
+        res.write_bytes(resource())
+        for aspect, margin, head_only in ((4 / 3, 0.05, 0), (16 / 9, 0, 1), (0.25, 0.1, 0), (1, 0.3, 1),
+                                          (2.5, 0.02, 0), (0.6, 0, 0)):
+            with self.subTest(aspect=aspect, margin=margin, head_only=head_only):
+                r = subprocess.run([str(self.exe), str(res), str(self.dir)], capture_output=True, text=True,
+                                   timeout=60, env=dict(os.environ, MII_VIEW=f"{aspect} {margin} {head_only}"))
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                rows = [line.split() for line in r.stdout.splitlines()]
+                head = next(row for row in rows if row[:1] == ["view"] and row[2:3] == ["bounds"])
+                top, half = float(head[3]), float(head[4])
+                proj = [list(map(float, row[1:])) for row in rows if row[0] == "proj"]
+                view = [list(map(float, row[1:])) for row in rows if row[0] == "view" and row[2] != "bounds"]
+                eye = (0.0, f32(top / 2), -view[2][3])     # the PC's view is only a move
+                radius = f32(top + half)
+                near, far = max(f32(eye[2] - radius), 1.0), f32(eye[2] + radius)
+                want_proj = gu_perspective(20, f32(aspect), near, far)
+                want_view = gu_look_at(eye, (0.0, 1.0, 0.0), (0.0, eye[1], 0.0))
+                for got, want in ((proj, want_proj), (view, want_view)):
+                    for g, w in zip(sum(got, []), sum(want, [])):
+                        self.assertLessEqual(abs(g - w), 4 * 2 ** -23 * max(abs(g), abs(w)), (got, want))
 
     def test_damaged_resource_refused(self):
         good = resource()
@@ -663,6 +728,30 @@ def c_function(src, name):
     start = re.search(rf"(?m)^static [^\n]*\b{name}\(", src).end()
     end = re.search(r"(?m)^}", src[start:]).start()
     return src[start:start + end]
+
+
+@unittest.skipUnless(test_sdk_quickstarts.GCC and test_sdk_quickstarts.libogc_include(),
+                     "no devkitPPC with libogc")
+class WiiCameraTest(unittest.TestCase):
+    def test_wii_build_uses_libogcs_camera(self):
+        """The Wii's mii_view is libogc's guPerspective and guLookAt, as
+        before 2.0.1 (built with devkitPPC, mii_view's own section calls
+        both): the PC's written-out camera is only near them
+        (test_view_matches_libogc)."""
+        gcc = test_sdk_quickstarts.GCC
+        objdump = hbc.devkit_tool("powerpc-eabi-objdump")
+        with tempfile.TemporaryDirectory() as tmp:
+            obj = pathlib.Path(tmp, "miidraw.o")
+            r = subprocess.run([gcc, "-c", "-O2", "-ffunction-sections", "-DGEKKO", "-mrvl", "-mcpu=750", "-meabi",
+                                "-mhard-float", "-I", str(root / "sdk/mii"),
+                                f"-I{test_sdk_quickstarts.libogc_include()}", str(root / "sdk/mii/miidraw.c"),
+                                "-o", str(obj)],
+                               capture_output=True, text=True, env=dict(os.environ, TMP=tmp, TEMP=tmp, TMPDIR=tmp))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            relocs = subprocess.run([objdump, "-r", "-j", ".text.mii_view", str(obj)],
+                                    capture_output=True, text=True, check=True).stdout.split()
+        self.assertIn("guPerspective", relocs)
+        self.assertIn("guLookAt", relocs)
 
 
 class GXSourceTest(unittest.TestCase):
