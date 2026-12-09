@@ -57,7 +57,7 @@
 extern "C" {
 #endif
 
-#define MII_VERSION "2.0.0"      /* sdk/mii's data API; 2.0.0 (HBC 1.16.5): mii_remote_get include_secret, the Wii Menu's RFL conventions (README, "Versions"); 1.1.1 (HBC 1.11.0): a failed MAC lookup is asked again */
+#define MII_VERSION "2.0.1"      /* sdk/mii's data API; 2.0.1: mii_remote_free_slot takes a secret slot; 2.0.0 (HBC 1.16.5): mii_remote_get include_secret, the Wii Menu's RFL conventions (README, "Versions"); 1.1.1 (HBC 1.11.0): a failed MAC lookup is asked again */
 
 enum {
 	MII_OK = 0,
@@ -262,8 +262,9 @@ int mii_import(const void *file, size_t size, mii *m);
 /* ---- The Mii database: /shared2/menu/FaceLib/RFL_DB.dat ------------------------
  * 100 slots in the Mii Channel's order (its plaza), and the hidden database:
  * up to 10,000 Miis this Wii has met (on letters, from Remotes, by
- * mingling), oldest first, that the Mii Channel never shows but games can
- * see. A program that only reads one Mii can use mii_get. */
+ * mingling), oldest first, that games can see; the Mii Channel shows them
+ * only as the Mii Parade's crowd, newest first. A program that only reads
+ * one Mii can use mii_get. */
 #define MII_DB_SLOTS 100
 #define MII_HIDDEN_SLOTS 10000
 #define MII_DB_FILE_SIZE 0xBE6C0u   /* 779,968 bytes, as the Wii Menu makes it */
@@ -383,7 +384,9 @@ void mii_remote_build(const mii_remote *r, uint8_t block[MII_REMOTE_BLOCK]);
  * database) reads as empty too unless include_secret, as RFL's own reader
  * (RFLiGetControllerData) skips it unless asked. */
 int mii_remote_get(const mii_remote *r, int slot, mii *m, int include_secret);
-/* The first empty slot, or MII_E_FULL. */
+/* The first empty slot, else the first secret slot (RFL hides those, and the
+ * Mii Channel refills them with random hidden Miis on every save), or
+ * MII_E_FULL. */
 int mii_remote_free_slot(const mii_remote *r);
 /* A copy of the Mii into the slot you name, used or not: find an empty one
  * with mii_remote_free_slot. Stored not favourite (RFL clears it), and as one

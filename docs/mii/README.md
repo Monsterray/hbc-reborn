@@ -70,8 +70,12 @@ The file is RFL's `RFLiDatabase` (`RFLi_Database.h`,
 ### The hidden database
 
 The hidden database holds Miis that reach this Wii from elsewhere: on
-letters, on a Wii Remote, by mingling. The Mii Channel never shows them, but
-games can.
+letters, on a Wii Remote, by mingling. Games can read them. The Mii Channel
+shows them only as the Mii Parade's crowd: it loads the whole hidden database
+newest first (`RFLInitMiddleDB`, type `HiddenNewer`, 10,000), counts it on
+its main screen, and lets the user delete a Parade Mii or bring it to the
+plaza, both of which remove it from the hidden database (ReVa on the Mii
+Channel, content 18: 0x8002e270, 0x80041024, 0x8005b3f8).
 
 - **A node** is 12 bytes (`RFLiFormatTable`, `RFLi_Format.h`):
   - the creation ID (8 bytes);

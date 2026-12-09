@@ -11,7 +11,7 @@
 | **Needs AHBPROT** | No ([below](#what-needs-ahbprot)) |
 | **Since** | HBC 1.10.11 (drawing: 1.10.21) |
 
-Version 2.0.0 (`MII_VERSION`, the data part), drawing 2.0.0
+Version 2.0.1 (`MII_VERSION`, the data part), drawing 2.0.0
 (`MIIDRAW_VERSION`), in HBC 1.16.5; [Versions](#versions) has the history.
 
 **Contents:** [What it does](#what-it-does) · [Quick start](#quick-start) ·
@@ -256,8 +256,9 @@ the library reads no Hollywood register.
 
 `/shared2/menu/FaceLib/RFL_DB.dat`: 100 slots in the Mii Channel's order (its
 plaza), and the hidden database of up to 10,000 Miis this Wii has met (on
-letters, from Remotes, by mingling), oldest first, that the Mii Channel never
-shows but games can see. Start from a zeroed `mii_db`, or one `mii_db_free`
+letters, from Remotes, by mingling), oldest first, that games can see; the
+Mii Channel shows them only as the Mii Parade's crowd (newest first), where
+the user can delete one or bring it to the plaza. Start from a zeroed `mii_db`, or one `mii_db_free`
 emptied; read its fields only through these calls.
 
 | Name | What it does |
@@ -296,7 +297,7 @@ Remote holds two copies, from `MII_REMOTE_ADDR` (`0x0FCA`), each
 | `int mii_remote_parse(const uint8_t *mem, size_t size, mii_remote *r)` | Parses both copies (2 x `MII_REMOTE_BLOCK` bytes). Like RFL it drops slots marked deleted and Miis the Wii would refuse, so writing the set back removes those. `MII_E_FORMAT` if a copy is there but neither copy's CRC is right: do not write over that Remote. |
 | `void mii_remote_build(const mii_remote *r, uint8_t block[MII_REMOTE_BLOCK])` | One copy, for writing. |
 | `int mii_remote_get(r, slot, m, int include_secret)` | A copy of the slot's Mii; `MII_E_EMPTY` for none. A secret slot (one that came from the hidden database) reads as empty too unless `include_secret`, as RFL's own reader (RFLiGetControllerData) skips it unless asked. |
-| `int mii_remote_free_slot(r)` | The first empty slot, or `MII_E_FULL`. |
+| `int mii_remote_free_slot(r)` | The first empty slot, else the first secret slot, or `MII_E_FULL`. A Remote the Mii Channel saved with mingling on holds a secret Mii in every slot the user left empty; RFL hides those, and the Mii Channel clears and refills them on every save, so they are free. |
 | `int mii_remote_put(r, slot, m)` | A copy of the Mii into the slot you name, used or not: find an empty one with `mii_remote_free_slot`. Stored not favourite (RFL clears it), and as one of the Wii's own (its secret bit cleared). `MII_E_INVALID` unless it passes `mii_check`. When `mii_db_isolated`, set `local_only` first. |
 | `int mii_remote_remove(r, slot)` | Empties the slot. |
 
@@ -739,7 +740,8 @@ a read of the Menu's own code (2026-12-08):
   database with isolation on. `mii_db_load` returns `MII_E_NO_FILE` instead
   and never creates one.
 - **The Menu's lists of hidden Miis.** RFL keeps in memory a list of hidden
-  Miis picked at random or by age, filtered by sex (its "middle database").
+  Miis picked at random or by age, newest or oldest first (its "middle
+  database"); only the random kind is filtered by sex.
   `mii_hidden_first` and `mii_hidden_next` walk them oldest
   first; any picking is the app's.
 - **A shorter database file.** The Menu reads the first `0x1F1E0` bytes and
@@ -785,7 +787,7 @@ outside those files.
 
 | Part | Version | History |
 | --- | --- | --- |
-| `mii.h`, `mii.c` (`MII_VERSION`) | 2.0.0 | First shipped with HBC 1.10.11 ([CHANGELOG.md](../../CHANGELOG.md)) and proven on a real Wii Remote in 1.10.12; `MII_VERSION` began at 1.1.0 with the 1.10.13 audit. See below. |
+| `mii.h`, `mii.c` (`MII_VERSION`) | 2.0.1 | First shipped with HBC 1.10.11 ([CHANGELOG.md](../../CHANGELOG.md)) and proven on a real Wii Remote in 1.10.12; `MII_VERSION` began at 1.1.0 with the 1.10.13 audit. See below. |
 | `miidraw.h` and the drawing files (`MIIDRAW_VERSION`) | 2.0.0 | See below. |
 
 The two parts have their own version numbers. "sdk/mii 2.0" in the
@@ -806,6 +808,8 @@ The data part:
   `mii_is_home` is false for a temporary ID, `mii_hidden_put` leaves this
   Wii's own hidden Miis alone (`MII_E_EXISTS`) and sets the sex bit only
   for a new entry; `mii_check(NULL, &why)` clears `why`.
+- **2.0.1** (HBC 1.16.5): `mii_remote_free_slot` gives a secret slot when no
+  slot is empty, as the Mii Channel treats them (issue #47).
 
 The drawing code first shipped with HBC 1.10.21. Its history, from
 `miidraw.h`:

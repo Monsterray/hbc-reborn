@@ -463,6 +463,19 @@ class MiiLibrary(unittest.TestCase):
         lines, _ = self.remote(full + bytes(BLOCK), "free")
         self.assertEqual(lines[1], f"free {E_FULL}")
 
+    def test_secret_remote_slots_are_free(self):
+        # Issue #47: the Mii Channel saved with mingling on fills every slot
+        # the user left empty with a secret Mii; RFL hides them and refills
+        # them on each save (fillHiddenData_). Before 2.0.1 such a Remote was
+        # MII_E_FULL. An empty slot still comes first; putting into a secret
+        # one clears its bit.
+        secret = self.built({i: mii_with(i) for i in range(10)}, secret=0x3fc)
+        lines, _ = self.remote(secret + bytes(BLOCK), "free", "put", 2, mii_with(20).hex(), "free")
+        self.assertEqual(lines[1:4], ["free 2", "put 0", "free 3"])
+        some_empty = self.built({i: mii_with(i) for i in range(9)}, secret=0x0f0)
+        lines, _ = self.remote(some_empty + bytes(BLOCK), "free")
+        self.assertEqual(lines[1], "free 9")
+
     def test_a_damaged_remote_is_not_an_empty_one(self):
         a = mii_with(1)
         both_bad = self.built({0: a}, good_crc=False) + self.built({0: a}, good_crc=False)

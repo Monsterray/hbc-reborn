@@ -951,6 +951,9 @@ int mii_remote_parse(const uint8_t *mem, size_t size, mii_remote *r) {
 	return MII_OK;               /* a new Remote */
 }
 
+/* The first empty slot, else the first secret one: RFL's reader hides a
+ * secret slot, and the Mii Channel clears and refills those with random
+ * hidden Miis on every save (fillHiddenData_), so they are free to it. */
 int mii_remote_free_slot(const mii_remote *r) {
 	int i;
 
@@ -958,6 +961,9 @@ int mii_remote_free_slot(const mii_remote *r) {
 		return MII_E_ARG;
 	for (i = 0; i < MII_REMOTE_SLOTS; ++i)
 		if (mii_id_empty(r->raw[i] + 0x18))
+			return i;
+	for (i = 0; i < MII_REMOTE_SLOTS; ++i)
+		if (r->secret >> i & 1)
 			return i;
 	return MII_E_FULL;
 }
