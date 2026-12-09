@@ -966,7 +966,11 @@ static void __attribute__((noinline)) fatal_record(u32 code, const char *fmt, va
 
 	vsnprintf(reason, sizeof(reason), fmt, ap);
 	printf("%s: fatal (%u): %s\n", cfg.name ? cfg.name : "app", (unsigned) code, reason);
+#ifdef AGENT_HOST
+	sp = 0;   // tests/host/hbc_agent_host: a PC has no r1, and no back chain to walk
+#else
 	__asm__ volatile ("mr %0,1" : "=r" (sp));
+#endif
 	agent_record_kind(HBC_CRASH_FATAL, code, reason, 0, pc, mfmsr(), pc, 0, 0, sp, 0, 0);
 	safety_on_death();
 	lastlog_write(HBC_LASTLOG_FATAL);

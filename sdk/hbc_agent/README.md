@@ -10,7 +10,7 @@
 | **Changes on the Wii** | Nothing lasting, but it opens TCP port 4299 (see [below](#what-it-changes-on-the-wii)) |
 | **Since** | HBC 1.5.0 |
 
-Version 1.1.5 (`HBC_AGENT_VERSION_MAJOR`, `_MINOR`, `_PATCH`; HBCS
+Version 1.1.6 (`HBC_AGENT_VERSION_MAJOR`, `_MINOR`, `_PATCH`; HBCS
 `agent_version`). 1.0.0, the first numbered agent (HBC 1.16.5), replaces
 `HBC_AGENT_HAS_STOP` and `HBC_AGENT_HAS_PUSH_KEYS`: test
 `#ifdef HBC_AGENT_VERSION_MAJOR` instead, as every numbered agent has both
@@ -43,7 +43,9 @@ helper (no change an app sees), and `mkfont.py` stops when a glyph's value
 does not fit its `ov_glyph` field; the cost table says the overlay keeps
 60 fps only while no remote points at the screen. 1.1.5 (HBC 1.16.6) names
 a vWii a Wii U in DEV > Info with AHBPROT closed too, by its Wii Menu
-version.
+version. 1.1.6 (HBC 1.16.7) builds on a PC with `-DAGENT_HOST` (no
+change on the Wii), so `agent.c` and `overlay.c` have behaviour tests
+against a libogc stub (`tests/host/hbc_agent_host/ogc_test.c`).
 
 **Contents:** [What it does](#what-it-does) · [Quick start](#quick-start) ·
 [Add it to your app](#add-it-to-your-app) · [API](#api) ·

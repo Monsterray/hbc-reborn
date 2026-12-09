@@ -6,9 +6,15 @@ README's link line is the one examples/minimal links with. And the agent's
 libogc-free code (portable.h, portable.c) built on the PC by
 tests/host/hbc_agent_host/test.c: the thread list's priorities match
 libogc2's own mapping, agent_jcat stops at its buffer's end, and HBCL's
-header line fits its 64 bytes with any app name. No reply in sdk/hbc_agent
-is built with an unbounded `n += snprintf(`, and the HOME overlay has no
-drawing call or ov_ext field that nothing uses."""
+header line fits its 64 bytes with any app name. And agent.c, overlay.c and
+sysmenu.c built on the PC against a libogc stub by
+tests/host/hbc_agent_host/ogc_test.c, with the Wii's memory mapped at its
+real addresses: no monitor before init; an Exit whose reset comes back
+leaves through the way out; a Find whose chime fails says so; closing ends
+a calibration; poll() sets every ov_ext field; and what a pointer costs the
+overlay (P1/P2, counted). No reply in sdk/hbc_agent is built with an
+unbounded `n += snprintf(`, and ov_draw.h has no drawing call nothing
+uses."""
 
 import json
 import os
@@ -164,6 +170,107 @@ class PortableTest(unittest.TestCase):
                       (AGENT / "info.c").read_text())
 
 
+def ext_fields():
+    """The fields of ov_ext (ov_ui.h), in order."""
+    ui_h = (AGENT / "ov_ui.h").read_text()
+    ext = ui_h[ui_h.index("typedef struct {\n\tchar app["):ui_h.index("} ov_ext;")]
+    ext = re.sub(r"/\*.*?\*/", "", ext, flags=re.S)
+    return [re.sub(r"[*\s]|\[.*", "", d)
+            for decl in re.findall(r"(?m)^\t(?:const |unsigned )*\w+ (.*);", ext)
+            for d in decl.split(",")]
+
+
+def build_ogc_host(out_dir):
+    """Build tests/host/hbc_agent_host/ogc_test.c with agent.c, overlay.c,
+    sysmenu.c, ov_ui.c, ov_draw.c and portable.c against the libogc stub;
+    return the program's path. No AddressSanitizer: the harness maps the
+    Wii's memory at 0x80000000-0xd3ffffff, where ASan keeps its shadow."""
+    host = root / "tests/host/hbc_agent_host"
+    out = pathlib.Path(out_dir)
+    (out / "ext_fields.h").write_text(
+        "#define EXT_FIELDS(F) " + " ".join(f"F({f})" for f in ext_fields()) + "\n")
+    exe = out / "ogc_test"
+    env = dict(os.environ, TMP=str(out), TEMP=str(out), TMPDIR=str(out))
+    cmd = [CC, "-std=gnu11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter",
+           "-Wno-unused-function", "-Wno-pointer-to-int-cast", "-Wno-int-to-pointer-cast",
+           "-Wno-missing-field-initializers",
+           "-D_CRT_SECURE_NO_WARNINGS", "-I", str(host / "ogc"), "-I", str(host), "-I", str(AGENT),
+           "-I", str(root / "channel/channelapp/source"), "-I", str(out),
+           *(str(host / f) for f in ("ogc_test.c", "ogc_stub.c", "wiimem.c", "agent_tu.c",
+                                     "overlay_tu.c", "draw_tu.c")),
+           *(str(AGENT / f) for f in ("ov_ui.c", "portable.c", "sysmenu.c")), "-o", str(exe)]
+    if sys.platform != "win32":
+        cmd.append("-lm")
+    r = subprocess.run(cmd, capture_output=True, text=True, env=env)
+    if r.returncode:
+        raise AssertionError(r.stdout + r.stderr)
+    return exe
+
+
+@unittest.skipUnless(CC, "no C compiler")
+@unittest.skipIf(sys.platform == "darwin", "macOS keeps the low 4 GiB unmapped: no Wii memory map")
+class OgcHostTest(unittest.TestCase):
+    """agent.c, overlay.c and sysmenu.c built on the PC against a small libogc
+    stub (tests/host/hbc_agent_host/ogc_test.c), with the Wii's MEM1 and MEM2
+    mapped at their real addresses: each scenario drives the real code."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.exe = build_ogc_host(cls.tmp.name)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def run_host(self, name):
+        r = subprocess.run([str(self.exe), name], capture_output=True, text=True, timeout=60)
+        if r.returncode == 3 and r.stdout.startswith("SKIP"):
+            self.skipTest(r.stdout.strip())
+        self.assertNotIn("FAIL:", r.stdout, r.stdout + r.stderr)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn(f"PASS {name}", r.stdout)
+        return r.stdout
+
+    def test_monitor(self):
+        """hbc_agent_alive() and hbc_agent_fatal() before hbc_agent_init()
+        start no monitor (as hbc_agent.h says): one started then would read
+        hang_s before init set it, once, for good. A fatal then still writes
+        the crash block and exits; after init, alive starts the monitor once."""
+        self.run_host("monitor")
+
+    def test_exit(self):
+        """An Exit to the System Menu, Restart or Power off whose hbc_leave()
+        comes back (libogc's reset returned) leaves for HBC through the way
+        out with Priiloader's word cleared: libogc has turned interrupts off
+        by then, so the overlay's next frame wait would never end."""
+        self.run_host("exit")
+
+    def test_find(self):
+        """A Find whose chime cannot start (wiispk_play fails) says so in a
+        toast and leaves no Find running; one that starts runs, no toast."""
+        self.run_host("find")
+
+    def test_calclose(self):
+        """Closing the HOME overlay ends a calibration left running, so it
+        does not go on at the next open."""
+        self.run_host("calclose")
+
+    def test_ext(self):
+        """overlay.c's poll() sets every field of ov_ext (ov_ui.h) that ov_ui.c
+        reads: an unset `searching` once kept a "Press 1+2..." label that
+        never showed. Every byte poisoned, one frame, no field left poison."""
+        self.run_host("ext")
+
+    def test_cost(self):
+        """The shape of P1 and P2 (docs/review.md, "HOME overlay speed with a
+        pointer on screen"), counted: a settled overlay with no pointer draws
+        nothing; with a remote pointing, IR jitter redraws every frame, each a
+        full dim copy of the frozen frame and ov_sprite_at's 135x135 square
+        around the hand. The time on a Wii is an attended step."""
+        self.run_host("cost")
+
+
 class MkfontTest(unittest.TestCase):
     """mkfont.py stops when a glyph's value does not fit its ov_glyph field
     (ov_draw.h: uint8_t w, h, adv; int8_t x, y; uint16_t off) instead of
@@ -218,43 +325,6 @@ class SourceTest(unittest.TestCase):
             self.assertIn("return agent_json_end(buf, n, size, mark);", body, name)
             self.assertNotRegex(body, r"agent_jcat\(buf, &n, size,", f"{name}: a part past the marker's room")
 
-    def test_no_monitor_before_init(self):
-        """hbc_agent_alive() and hbc_agent_fatal() before hbc_agent_init()
-        start no monitor (as hbc_agent.h says): one started then would read
-        hang_s before init set it, once, for good.
-
-        A text check: agent.c needs libogc and has no host build, and the
-        guard is a state check, not a decision portable.c could take.
-        docs/review.md ("Tests and checks the 1.16.5 hbc_agent clean-up
-        left") says when it becomes a behaviour test."""
-        text = (AGENT / "agent.c").read_text()
-        for fn in ("u32 agent_monitor_start(void) {", "void hbc_agent_alive(void) {"):
-            first = text[text.index(fn):].split("\n")[1]
-            self.assertIn("state != AGENT_RUNNING", first, f"{fn} starts {first.strip()!r}")
-
-    def test_overlay_exit_find_and_close(self):
-        """overlay.c (Wii only, so read as text): an Exit whose hbc_leave()
-        comes back leaves for HBC (libogc has turned interrupts off by then,
-        so the overlay's next frame wait would never end); a Find whose chime
-        cannot start says so; closing ends a calibration left running.
-
-        A text check, so it passes for any code with this text: each is a
-        call in libogc-bound code (hbc_leave, the speaker, WPAD) with no
-        decision portable.c could take. docs/review.md ("Tests and checks the
-        1.16.5 hbc_agent clean-up left") says when it becomes a behaviour
-        test."""
-        text = (AGENT / "overlay.c").read_text()
-        do_exit = text[text.index("static void do_exit("):]
-        do_exit = do_exit[:do_exit.index("\n}\n")]
-        after = do_exit[do_exit.index("hbc_leave("):]
-        self.assertIn("agent_leave();", after, "do_exit returns when hbc_leave does")
-        find = text[text.index("static void find_start("):]
-        find = find[:find.index("\n}\n")]
-        self.assertRegex(find, r"if \(!fx_sound\(chan, &chime\)\) \{\s*toast\(")
-        home = text[text.index("static s32 home("):]
-        home = home[home.index("// Give the app its picture back"):home.index("\n}\n")]
-        self.assertIn("cal_run.chan = -1;", home, "a calibration outlives the overlay")
-
     def test_preview_shot_toast(self):
         """overlay_preview shows the Shot toast the Wii shows: the saved
         file's path alone, as overlay.c's screenshot() names it."""
@@ -263,24 +333,14 @@ class SourceTest(unittest.TestCase):
         shown = re.search(r'case OVA_SHOT: snprintf\(ext\.toast, sizeof\(ext\.toast\), "([^"]+)"', preview).group(1)
         self.assertEqual(shown, fmt.replace("%s", "agent_app").replace("%03d", "001"))
 
-    def test_overlay_no_dead_code(self):
-        """Every drawing call ov_draw.h declares has a caller in the agent,
-        and overlay.c fills every field of ov_ext that ov_ui.c reads (an
-        unset `searching` once kept a "Press 1+2..." label that never
-        showed)."""
+    def test_ov_draw_no_dead_code(self):
+        """Every drawing call ov_draw.h declares has a caller in the agent.
+        A text check on purpose: "no caller" is a property of the source, not
+        of anything the code does (OgcHostTest.test_ext checks ov_ext's fields
+        by running poll())."""
         others = "".join(p.read_text() for p in AGENT.glob("*.c") if p.name != "ov_draw.c")
         for name in re.findall(r"(?m)^\w[\w\s\*]*?\b(ov_\w+)\(", (AGENT / "ov_draw.h").read_text()):
             self.assertTrue(re.search(rf"\b{name}\(", others), f"ov_draw.h: {name} has no caller")
-        ui_h = (AGENT / "ov_ui.h").read_text()
-        ext = ui_h[ui_h.index("typedef struct {\n\tchar app["):ui_h.index("} ov_ext;")]
-        ext = re.sub(r"/\*.*?\*/", "", ext, flags=re.S)
-        overlay = (AGENT / "overlay.c").read_text()
-        fields = [re.sub(r"[*\s]|\[.*", "", d)
-                  for decl in re.findall(r"(?m)^\t(?:const |unsigned )*\w+ (.*);", ext)
-                  for d in decl.split(",")]
-        self.assertIn("toast", fields)
-        for field in fields:
-            self.assertTrue(re.search(rf"(->|\.){field}\b", overlay), f"ov_ext.{field} is never set")
 
 
 if __name__ == "__main__":

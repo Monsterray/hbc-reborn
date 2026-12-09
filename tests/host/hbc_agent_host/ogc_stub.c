@@ -1,0 +1,251 @@
+/* The libogc stub's functions (ogc/ogc_stub.h), and the rest of the agent
+ * that agent.c and overlay.c call but these tests do not build: the safety
+ * tools, the way out, DEV > Info, the speaker library and HBC's network
+ * code. Each does nothing and returns 0 unless a comment says otherwise; the
+ * ones a scenario checks add their name to stub.calls. */
+
+#include "ogc_host.h"
+
+#include "devfile.h"
+#include "devstream.h"
+#include "discover.h"
+#include "tcp.h"
+#include "agent_int.h"
+#include "../../../sdk/wiispk/wiispk.h"
+
+stub_state stub;
+jmp_buf stub_out;
+
+void stub_call(const char *name) {
+	size_t n = strlen(stub.calls);
+
+	snprintf(stub.calls + n, sizeof(stub.calls) - n, "%s ", name);
+}
+
+void stub_reset(void) {
+	memset(&stub, 0, sizeof(stub));
+	stub.mode.fbWidth = 640;
+	stub.mode.efbHeight = stub.mode.xfbHeight = 480;
+	stub.arena2_hi = 0x93400000;
+	stub.vsync_limit = 2000;
+}
+
+#define US(us) ((u64) (us) * TB_TIMER_CLOCK / 1000)
+
+/* ---- the C library calls ogc_host.h takes over ---- */
+
+void stub_exit(int code) {
+	stub_call(code ? "exit(nonzero)" : "exit(0)");
+	longjmp(stub_out, STUB_OUT_EXIT);
+}
+
+int stub_atexit(void (*fn)(void)) { (void) fn; return 0; }
+int stub_usleep(unsigned us) { stub.now += US(us); return 0; }
+int stub_access(const char *path, int mode) { (void) path; (void) mode; return -1; }
+int stub_mkdir(const char *path, int mode) { (void) path; (void) mode; return -1; }
+int stub_statvfs(const char *path, struct statvfs *st) { (void) path; (void) st; return -1; }
+struct stub_mallinfo stub_mallinfo(void) { struct stub_mallinfo m = { 0, 0 }; return m; }
+
+/* ---- libogc ---- */
+
+void DCFlushRange(void *p, u32 len) { (void) p; (void) len; }
+void DCInvalidateRange(void *p, u32 len) { (void) p; (void) len; }
+u64 gettime(void) { return stub.now; }
+void settime(u64 t) { stub.now = t; }
+
+/* Recorded, never run. */
+s32 LWP_CreateThread(lwp_t *t, void *(*entry)(void *), void *arg, void *stack, u32 size, u8 prio) {
+	(void) arg; (void) stack; (void) size; (void) prio;
+	stub.last_entry = entry;
+	*t = ++stub.threads;
+	stub_call("LWP_CreateThread");
+	return 0;
+}
+s32 LWP_JoinThread(lwp_t t, void **value) { (void) t; (void) value; return 0; }
+lwp_t LWP_GetSelf(void) { return 0x1000; }
+s32 LWP_SetThreadPriority(lwp_t t, u32 prio) { (void) t; (void) prio; return 0; }
+void __lwp_queue_append(lwp_queue *q, lwp_node *n) { (void) q; (void) n; }
+PPCExcptPanicFn PPCExcptCurPanicFn;
+KThread *KThreadGetSelf(void) { static KThread self; return &self; }
+
+void SYS_ResetSystem(s32 reset, u32 type, s32 force) {
+	(void) type; (void) force;
+	stub_call(reset == SYS_RETURNTOMENU ? "SYS_ResetSystem(menu)" : reset == SYS_RESTART ?
+			  "SYS_ResetSystem(restart)" : "SYS_ResetSystem(off)");
+}
+u32 SYS_GetArena1Size(void) { return 0x100000; }
+u32 SYS_GetArena2Size(void) { return 0x1000000; }
+void *SYS_GetArena2Hi(void) { return (void *) (uintptr_t) stub.arena2_hi; }
+void *SYS_GetArena2Lo(void) { return (void *) (uintptr_t) 0x90100000u; }
+void SYS_SetArena2Hi(void *p) { stub.arena2_hi = (u32) (uintptr_t) p; }
+s32 IOS_GetVersion(void) { return 58; }
+s32 IOS_GetRevision(void) { return 6176; }
+s32 CONF_GetAspectRatio(void) { return 0; }
+s32 CONF_GetSensorBarPosition(void) { return 0; }
+s32 CONF_GetIRSensitivity(void) { return 3; }
+s32 CONF_GetCounterBias(u32 *bias) { *bias = 0; return 0; }
+u32 __SYS_GetRTC(u32 *t) { *t = 0; return 1; }
+void __exception_setreload(int t) { (void) t; }
+
+/* The frame the VI shows is stub.shown; each vertical sync moves the clock a
+ * sixtieth of a second, and too many end the scenario (an overlay that never
+ * closes). */
+void *VIDEO_GetCurrentFramebuffer(void) { return stub.shown; }
+GXRModeObj *VIDEO_GetPreferredMode(GXRModeObj *mode) { (void) mode; return &stub.mode; }
+void VIDEO_SetBlack(bool black) { stub_call(black ? "VIDEO_SetBlack(true)" : "VIDEO_SetBlack(false)"); }
+void VIDEO_Flush(void) {}
+void VIDEO_SetNextFramebuffer(void *fb) { (void) fb; }
+void VIDEO_WaitVSync(void) {
+	stub.now += US(16667);
+	if (++stub.vsyncs > stub.vsync_limit)
+		longjmp(stub_out, STUB_OUT_VSYNC);
+}
+
+s32 EXI_Lock(s32 chan, u32 dev, void *cb) { (void) chan; (void) dev; (void) cb; return 0; }
+s32 EXI_Unlock(s32 chan) { (void) chan; return 0; }
+s32 EXI_Select(s32 chan, u32 dev, u32 freq) { (void) chan; (void) dev; (void) freq; return 0; }
+s32 EXI_Deselect(s32 chan) { (void) chan; return 0; }
+s32 EXI_ImmEx(s32 chan, void *buf, u32 len, u32 mode) { (void) chan; (void) buf; (void) len; (void) mode; return 0; }
+
+u32 PAD_ScanPads(void) { return 0; }
+u16 PAD_ButtonsDown(int chan) { (void) chan; return 0; }
+s8 PAD_StickX(int chan) { (void) chan; return 0; }
+s8 PAD_StickY(int chan) { (void) chan; return 0; }
+
+/* Remotes: stub.wpad_up says which are on, stub.wpad[] what they report. */
+s32 WPAD_Probe(s32 chan, u32 *type) {
+	if (type)
+		*type = 0;
+	return chan >= 0 && chan < 4 && stub.wpad_up[chan] ? WPAD_ERR_NONE : WPAD_ERR_NO_CONTROLLER;
+}
+WPADData *WPAD_Data(int chan) { return chan >= 0 && chan < 4 ? &stub.wpad[chan] : NULL; }
+u32 WPAD_ButtonsDown(int chan) { return chan >= 0 && chan < 4 ? stub.down[chan] : 0; }
+u32 WPAD_ButtonsHeld(int chan) { (void) chan; return 0; }
+s32 WPAD_SetMotionPlus(s32 chan, u8 enable) { (void) chan; (void) enable; return 0; }
+s32 WPAD_SetDataFormat(s32 chan, s32 fmt) { (void) chan; (void) fmt; return 0; }
+s32 WPAD_SetVRes(s32 chan, u32 xres, u32 yres) { (void) chan; (void) xres; (void) yres; return 0; }
+s32 WPAD_Rumble(s32 chan, int status) { (void) chan; (void) status; return 0; }
+s32 WPAD_ScanPads(void) { return 0; }
+u8 WPAD_BatteryLevel(int chan) { (void) chan; return 200; }
+s32 WPAD_Disconnect(s32 chan) { (void) chan; return 0; }
+s32 WPAD_SetIdleTimeout(u32 seconds) { (void) seconds; return 0; }
+s32 WPAD_Search(void) { return 0; }
+s32 WPAD_StopSearch(void) { return 0; }
+s32 WPAD_StartPairing(void) { return 0; }
+void wiiuse_set_ir_sensitivity(wiimote *wm, int level) { (void) wm; (void) level; }
+void wiiuse_set_ir_position(wiimote *wm, int pos) { (void) wm; (void) pos; }
+void wiiuse_rumble(wiimote *wm, int status) { (void) wm; (void) status; }
+void wiiuse_set_leds(wiimote *wm, int leds, void *cb) { (void) wm; (void) leds; (void) cb; }
+void wiiuse_set_ir(wiimote *wm, int status) { (void) wm; (void) status; }
+void wiiuse_send_next_command(struct wiimote_t *wm) { (void) wm; }
+
+/* No network: nothing answers. */
+u32 net_gethostip(void) { return 0; }
+struct hostent *net_gethostbyname(const char *name) { (void) name; return NULL; }
+s32 net_socket(u32 domain, u32 type, u32 protocol) { (void) domain; (void) type; (void) protocol; return -1; }
+s32 net_connect(s32 s, struct sockaddr *addr, u32 len) { (void) s; (void) addr; (void) len; return -1; }
+s32 net_fcntl(s32 s, u32 cmd, u32 flags) { (void) s; (void) cmd; (void) flags; return 0; }
+s32 net_send(s32 s, const void *data, s32 len, u32 flags) { (void) s; (void) data; (void) len; (void) flags; return -1; }
+s32 net_recv(s32 s, void *mem, s32 len, u32 flags) { (void) s; (void) mem; (void) len; (void) flags; return -1; }
+s32 net_close(s32 s) { (void) s; return 0; }
+s32 net_get_status(void) { return -ENXIO; }
+s32 net_init_async(void *cb, void *user) { (void) cb; (void) user; return -ENXIO; }
+void net_deinit(void) {}
+s32 net_poll(struct pollsd *sds, s32 n, s32 timeout) { (void) sds; (void) n; (void) timeout; return 0; }
+s32 net_accept(s32 s, struct sockaddr *addr, u32 *len) { (void) s; (void) addr; (void) len; return -EAGAIN; }
+
+const devoptab_t *devoptab_list[STD_MAX];
+int FindDevice(const char *name) { (void) name; return -1; }
+
+/* ---- HBC's network code (channel/channelapp/source) ---- */
+
+devfile_transfer devfile_last;
+void devfile_handle(s32 s, const u8 *hdr, s32 prio, s32 restore_prio, devfile_change_fn changed) {
+	(void) s; (void) hdr; (void) prio; (void) restore_prio; (void) changed;
+}
+bool devfile_send_all(s32 s, const void *data, u32 len) { (void) s; (void) data; (void) len; return true; }
+bool devfile_reply(s32 s, s32 status, const void *data, u32 len) {
+	(void) s; (void) status; (void) data; (void) len;
+	return true;
+}
+void devfile_abort(void) {}
+void devstream_release(void) {}
+s32 tcp_listen(u16 port, s32 backlog) { (void) port; (void) backlog; return -1; }
+bool tcp_read(s32 s, u8 *buffer, u32 length, const mutex_t *mutex, u32 *progress) {
+	(void) s; (void) buffer; (void) length; (void) mutex; (void) progress;
+	return false;
+}
+bool tcp_read_timeout(s32 s, u8 *buffer, u32 length, const mutex_t *mutex, u32 *progress, s32 timeout_ms) {
+	(void) s; (void) buffer; (void) length; (void) mutex; (void) progress; (void) timeout_ms;
+	return false;
+}
+bool tcp_write(s32 s, const u8 *buffer, u32 length, const mutex_t *mutex, u32 *progress) {
+	(void) s; (void) buffer; (void) length; (void) mutex; (void) progress;
+	return false;
+}
+void tcp_close(s32 s) { (void) s; }
+const char *tcp_last_failure(void) { return ""; }
+s32 discover_open(void) { return -1; }
+s32 discover_poll(s32 fd, u32 netmask, const char *name, bool agent) {
+	(void) fd; (void) netmask; (void) name; (void) agent;
+	return -1;
+}
+
+/* ---- the agent's other files ---- */
+
+void safety_init(const hbc_agent_config *cfg) { (void) cfg; }
+void safety_stop(void) {}
+void safety_poll(bool from_monitor) { (void) from_monitor; }
+void safety_on_death(void) {}
+bool safety_stack_hit(u32 exid, u32 dsisr, u32 dar) { (void) exid; (void) dsisr; (void) dar; return false; }
+int safety_json(char *buf, int size) { (void) buf; (void) size; return 0; }
+bool agent_ahbprot_open(void) { return false; }
+bool agent_vwii(void) { return false; }
+/* Priiloader's word as sysmenu.h's hbc_leave() stores it, big-endian and
+ * unaligned. */
+static u32 prii_word(void) {
+	const u8 *p = (const u8 *) (uintptr_t) 0x8132fffbu;
+
+	return (u32) p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3];
+}
+
+void agent_reset_only(void) {
+	stub.prii_at_reset = prii_word();
+	stub_call("agent_reset_only");
+}
+void agent_leave(void) {
+	stub.prii_at_leave = prii_word();
+	stub_call("agent_leave");
+	longjmp(stub_out, STUB_OUT_LEAVE);
+}
+void __reload(void) {
+	stub_call("__reload");
+	longjmp(stub_out, STUB_OUT_RELOAD);
+}
+bool agent_info_gather(void *pages, const struct _gx_rmodeobj *rmode, u32 mask) {
+	(void) pages; (void) rmode; (void) mask;
+	return true;
+}
+s32 agent_info_json(char *buf, int size, u32 mask) { (void) buf; (void) size; (void) mask; return 0; }
+
+/* The speaker: no remote handles (so the overlay's LED and IR settings stay
+ * off), and wiispk_play answers stub.wiispk_play. */
+int wiispk_init(void) { return -1; }
+struct wiimote_t *wiispk_wiimote(int chan) { (void) chan; return NULL; }
+s16 *wiispk_load_wav(const char *path, int max_s, u32 *out_count) {
+	(void) path; (void) max_s; (void) out_count;
+	errno = ENOENT;
+	return NULL;
+}
+void wiispk_set_volume(int chan, int volume) { (void) chan; (void) volume; }
+int wiispk_play(int chan, const s16 *samples, u32 count, int format) {
+	(void) chan; (void) samples; (void) count; (void) format;
+	stub_call("wiispk_play");
+	return stub.wiispk_play;
+}
+void wiispk_update(void) {}
+bool wiispk_busy(int chan) { (void) chan; return stub.wiispk_play == 0; }
+void wiispk_stop(int chan) { (void) chan; stub_call("wiispk_stop"); }
+void wiispk_off(int chan) { (void) chan; }
+void wiispk_shutdown(void) {}
+void wiispk_get_stats(int chan, wiispk_stats *out) { (void) chan; memset(out, 0, sizeof(*out)); }

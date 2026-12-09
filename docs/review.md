@@ -154,10 +154,17 @@ measured on a Wii yet.
 - **No time budget.** `tests/wii/wii_overlay_speed.py` opens the overlay with
   HOME only (no pointer, since `hbc.py key` cannot point) and prints HBCS
   `"overlay"`; it asserts nothing (a budget would be `max_us` < 16,667).
+- **The shape, counted on the PC (HBC 1.16.7).** `tests/host/test_hbc_agent.py`
+  `OgcHostTest.test_cost` runs the real overlay against the libogc stub: 60
+  settled frames with no pointer draw nothing; 60 with a remote pointing (one
+  pixel of jitter) draw all 60, each a 614,400-byte dim copy and an
+  18,225-pixel sprite walk. It counts work, not time; a fix for P1 or P2
+  changes its expected numbers.
 
 Measurement to take: HBCS `"overlay"` `dim_us`, `draw_us` and `max_us` on a
 bench Wii with a Wii Remote held pointing at the screen for the whole opening,
-against the same opening without pointing (needs someone at the Wii). Trigger:
+against the same opening without pointing (needs someone at the Wii; written
+up as an attended step for Monty on 2026-12-08, not run yet). Trigger:
 an overlay report of dropped frames or stutter while pointing, or the next
 change to `ov_changed`, `ov_dim_copy` or `ov_sprite_at`. Fix P1 first, then
 P2, each with the measurement before and after; then give
@@ -174,16 +181,14 @@ P2, each with the measurement before and after; then give
   change; regenerate then, look at the overlay preview
   (`tests/host/overlay_preview/preview.py`) before and after, and add a check
   that `mkfont.py`'s output matches the committed file.
-- **Source-text tests kept.** `tests/host/test_hbc_agent.py`'s
-  `test_no_monitor_before_init` (agent.c) and `test_overlay_exit_find_and_close`
-  (overlay.c: the Exit fallback after `hbc_leave()`, the Find toast when the
-  chime does not start, a calibration ended at close) read the source, so they
-  pass for any code that has the text. Each is a guard or a call in
-  libogc-bound code (thread and agent state, `hbc_leave`, the speaker, WPAD)
-  with no decision a pure function in `portable.c` could take. Trigger: a host
-  harness that builds `agent.c` or `overlay.c` against a libogc stub, or a
-  Dolphin agent check that reaches these paths (`tests/dolphin/dolphin_smoke.py
-  --agent`); then replace the text checks with it.
+- **Source-text tests: done in HBC 1.16.7.** `tests/host/hbc_agent_host/ogc_test.c`
+  builds `agent.c`, `overlay.c` and `sysmenu.c` on the PC against a libogc stub
+  (`ogc/ogc_stub.h`), with MEM1 and MEM2 mapped at their Wii addresses (not on
+  macOS, which skips it). `test_hbc_agent.py`'s `OgcHostTest` replaced the text
+  checks with behaviour tests (no monitor before init, the Exit fallback, the
+  Find toast, a calibration ended at close, every `ov_ext` field set); each
+  fails on the code without its fix. Only `ov_draw.h`'s "every call has a
+  caller" stays a text check: it is a property of the source.
 
 ### Tests the 1.16.5 mii and mboard clean-up left
 
