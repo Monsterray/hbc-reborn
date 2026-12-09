@@ -34,6 +34,7 @@
 #include <stddef.h>
 #include <ogc/context.h>
 #include <ogc/libversion.h>
+#include <ogc/machine/asm.h>   // C sees only its frame offsets and SPR numbers
 // libogc2 r1 (September 2026, the first to define _LIBOGC2_REVISION_) names
 // frame_context's fields in lower case; the layout is unchanged.
 #endif
@@ -1202,11 +1203,22 @@ static void remove_crash_hook(void) {
 // entry, agent_exc_entry, builds libogc's frame and calls agent_exc(), which
 // records the crash and then shows libogc's own crash screen.
 _Static_assert(offsetof(frame_context, FC_SRR0) == AGENT_EXC_SRR0 - AGENT_EXC_NUMBER &&
+			   offsetof(frame_context, FC_SRR1) == AGENT_EXC_SRR1 - AGENT_EXC_NUMBER &&
 			   offsetof(frame_context, FC_GPR[1]) == AGENT_EXC_GPR(1) - AGENT_EXC_NUMBER &&
 			   offsetof(frame_context, FC_GQR[0]) == AGENT_EXC_GQR(0) - AGENT_EXC_NUMBER &&
 			   offsetof(frame_context, FC_CR) == AGENT_EXC_CR - AGENT_EXC_NUMBER &&
+			   offsetof(frame_context, FC_LR) == AGENT_EXC_LR - AGENT_EXC_NUMBER &&
+			   offsetof(frame_context, FC_CTR) == AGENT_EXC_CTR - AGENT_EXC_NUMBER &&
 			   offsetof(frame_context, FC_XER) == AGENT_EXC_XER - AGENT_EXC_NUMBER,
 			   "ogc_exc.S's frame offsets must match this libogc's frame_context");
+// And libogc's own assembly view of the frame (ogc_flavor.h keeps a copy:
+// asm.h's register names break ogc_exc.S's %r1).
+_Static_assert(AGENT_EXC_FRAME == EXCEPTION_FRAME_END && AGENT_EXC_NUMBER == EXCEPTION_NUMBER &&
+			   AGENT_EXC_SRR0 == SRR0_OFFSET && AGENT_EXC_SRR1 == SRR1_OFFSET &&
+			   AGENT_EXC_GPR(1) == GPR1_OFFSET && AGENT_EXC_GQR(0) == GQR0_OFFSET &&
+			   AGENT_EXC_CR == CR_OFFSET && AGENT_EXC_LR == LR_OFFSET &&
+			   AGENT_EXC_CTR == CTR_OFFSET && AGENT_EXC_XER == XER_OFFSET,
+			   "ogc_flavor.h's frame must match this libogc's ogc/machine/asm.h");
 
 typedef void (*agent_exc_fn)(frame_context *);
 extern agent_exc_fn _exceptionhandlertable[NUM_EXCEPTIONS];
