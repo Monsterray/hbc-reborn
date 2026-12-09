@@ -81,7 +81,7 @@ lists every one with what it covers.
 
 | Folder | Runs on | Run it with |
 | --- | --- | --- |
-| `tests/host/` | this PC, no Wii | `python3 -m unittest discover -s tests/host -p 'test_*.py'` (CI runs this), or `python3 tests/host/run_parallel.py`: the same, all at once, about 35 s (C harnesses cached in `tests/host/.build` by `tests/lib/hostcc.py`). Tests on Nintendo's files or a libogc source tree run when `tools/wii_paths.py`'s "Test data" names them (`LYTGX_MENU_U8`, `WIIFMT_FONT`, `LIBOGC_SRC`, ...; the environment or `~/.wii-paths.json`) and skip with the reason otherwise |
+| `tests/host/` | this PC, no Wii | `python3 -m unittest discover -s tests/host -p 'test_*.py'` (CI runs this), or `python3 tests/host/run_parallel.py`: the same, all at once, about 35 s (C harnesses cached in `tests/host/.build` by `tests/lib/hostcc.py`). Tests on Nintendo's files or a libogc source tree run when the environment or `~/.wii-tools.env` names them (`LYTGX_MENU_U8`, `WIIFMT_FONT`, `LIBOGC_SRC`, ...: the table in `tests/lib/testenv.py`; `python tests/lib/testenv.py` lists them) and skip with the reason otherwise |
 | `tests/dolphin/` | Dolphin | `python3 tests/dolphin/<test>.py`, or every one in a row (one Dolphin at a time, builds what is missing, reruns a failure once, prints a table with seconds): `python3 tests/dolphin/run_all.py [--special]` |
 | `tests/wii/` | a real Wii, through the bench queue | queue `python tests/wii/<test>.py`. A test that only needs this build's HBC running calls `wii_checks.ensure_hbc`, which skips the 36 s DOL send when HBC already reports the build tag (`fresh=True` where a test needs HBC just started). Tests that write NAND or SD refuse `lrwii` and `prod` before any send. `wii_netbench.py` and `netblock_run.py` are on-demand benches, not part of a routine run |
 | `tests/apps/` | the test DOLs the others send | `make -C tests/apps/<app>`; `OGC=libogc2` builds (agent_app) need devkitPPC r41-2 as `$DEVKITPRO/devkitPPC-r41-2` or `DEVKITPPC_R41=<folder>`, and the Makefile stops with that message when it is missing |
@@ -139,8 +139,13 @@ lists every one with what it covers.
 The Dolphin tests use a throwaway profile, pass every setting on the command
 line, and delete the profile when they pass. They find Dolphin with
 `tools/wii_paths.py`: on PATH or in the standard install, or name it once in
-`DOLPHIN` or `~/.wii-paths.json` (`{"DOLPHIN": "D:/emu/Dolphin/Dolphin.exe"}`).
-`python tools/wii_paths.py --all` shows what this workstation has. Dolphin uses
+`DOLPHIN` or in `~/.wii-tools.env` (a `DOLPHIN=D:/emu/Dolphin/Dolphin.exe` line;
+the old `~/.wii-paths.json` is still read). `python tools/wii_paths.py setup`
+looks for the tools and `setup --write` adds the lines the file lacks (moving
+the old file's too); `python tools/wii_paths.py check` shows what this
+workstation has. The file comes from the wii-bench kit unchanged: fix it there
+and bring it back with wii-bench's `tools/adopt.py --refresh`, which
+`adopt.py --check` confirms (wii-bench's `docs/maintaining.md`, Paths). Dolphin uses
 the PC's own sockets, so it cannot show the Wii's network quirks; measure speed
 and network reliability on hardware.
 

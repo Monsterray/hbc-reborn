@@ -23,7 +23,7 @@ except wii_paths.NotFound:
     target = here.parent.parent.parent / "wii-bench" / "bench" / "wiibench.py"
 if not target.is_file():
     sys.exit("the bench queue moved to wii-bench: clone it beside hbc-reborn and run "
-             "python wii-bench/bench/wiibench.py setup (wii-bench docs/paths.md)")
+             "python wii-bench/bench/wiibench.py setup (wii-bench bench/README.md)")
 print(f"note: tools/wii-bench moved to wii-bench; running {target}", file=sys.stderr)
 sys.argv[0] = str(target)
 runpy.run_path(str(target), run_name="__main__")

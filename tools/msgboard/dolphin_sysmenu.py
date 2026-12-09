@@ -60,7 +60,7 @@ listed; read the printed lines to see whether it exited early); 2 bad usage
     p.add_argument("seconds", metavar="SECONDS", type=int, help="how long to let Dolphin run")
     a = ap.parse_args(argv)
 
-    dolphin = str(wii_paths.dolphin())   # $DOLPHIN, ~/.wii-paths.json, PATH
+    dolphin = str(wii_paths.dolphin())   # $DOLPHIN, ~/.wii-tools.env, PATH
     # A scripted controller (dsu_pad.py) runs beside Dolphin when PAD is set: its steps.
     pad_steps = os.environ.get("PAD")
     mode, seconds = a.mode, a.seconds

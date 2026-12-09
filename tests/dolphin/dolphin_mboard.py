@@ -47,7 +47,7 @@ DOCS = pathlib.Path(os.path.expanduser("~")) / "Documents"
 BASE = DOCS / "hbc-dolphin-sysmenu" / "user"
 PROFILE = DOCS / "mboard-dolphin" / "user"
 def find_dolphin():
-    """Dolphin as tools/wii_paths.py finds it ($DOLPHIN, ~/.wii-paths.json, PATH)."""
+    """Dolphin as tools/wii_paths.py finds it ($DOLPHIN, ~/.wii-tools.env, PATH)."""
     import dolphin_smoke
     return dolphin_smoke.find_dolphin()
 APP = root / "tests" / "apps" / "mboard_app" / "mboard_app_dolphin.dol"

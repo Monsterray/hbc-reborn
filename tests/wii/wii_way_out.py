@@ -41,7 +41,7 @@ from wii_agent_safety import APP  # noqa: E402
 PRODUCTION = {"192.168.8.200", "192.168.8.243"}
 import wii_paths  # noqa: E402
 try:
-    WIICAP = wii_paths.wiicap()             # $WIICAP or ~/.wii-paths.json
+    WIICAP = wii_paths.wiicap()             # $WIICAP or ~/.wii-tools.env
 except wii_paths.NotFound:
     WIICAP = pathlib.Path("")               # no capture card here: no video
 CASES = {

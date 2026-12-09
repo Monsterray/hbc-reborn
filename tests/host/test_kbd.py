@@ -7,7 +7,7 @@ escaped letter index, suffixes, prefixes, a blocklist and multi-tap cycles.
 They are then cut short and have bytes flipped: the reader must return an
 error or candidates, never read outside the buffer (AddressSanitizer where
 the compiler has it) and never run long.
-With KBD_EZT (the environment or ~/.wii-paths.json, tools/wii_paths.py), a
+With KBD_EZT (the environment or ~/.wii-tools.env, tests/lib/testenv.py), a
 folder of the Wii's .zsd files with words/<NAME>.txt beside them (the word
 lists our Python reader made), every word of each is checked."""
 import concurrent.futures

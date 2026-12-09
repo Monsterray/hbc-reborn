@@ -9,9 +9,28 @@ Each test starts with
 where root is the repository. The layers are tests/lib (shared helpers),
 tests/host, tests/dolphin and tests/wii; tests/apps holds the DOLs they send.
 
-data(NAME) and needs(NAME, ...) find the test data this workstation has
-(tools/wii_paths.py's "Test data": LIBOGC_SRC, LYTGX_MENU_U8, WIIFMT_FONT, ...)
-in the environment or ~/.wii-paths.json.
+data(NAME) and needs(NAME, ...) find the test data this workstation has: files
+the host tests read when they are here, named like the shared tools
+(tools/wii_paths.py: the environment, then ~/.wii-tools.env, then the old
+~/.wii-paths.json), with no default. A test that needs one skips with the
+reason when it is not set or not there. Nintendo's files stay outside every
+repository. `python tests/lib/testenv.py` lists them.
+
+| Name           | What it names                                          | Tests                         |
+| -------------- | ------------------------------------------------------ | ----------------------------- |
+| DEVKITPRO      | the devkitPro install (libogc/include/wiiuse/wpad.h)   | test_keymap: button values    |
+| KBD_EZT        | the Wii's eZiText .zsd files, words/<NAME>.txt beside  | test_kbd: every word of each  |
+|                | them (each dictionary's word list)                     | system dictionary             |
+| LIBOGC_SRC     | a libogc 3.1.0 source tree (devkitPro's tag v3.1.0)    | test_miidraw: TEV words line  |
+|                |                                                        | by line against its gx.c      |
+| LYTGX_MENU_U8  | the Wii Menu's layout/common/sofkeybd.ash, unpacked    | test_kbdui, test_lytgx,       |
+|                | (ASH0 undone: a U8 archive)                            | test_wiifmt                   |
+| WIIFMT_FONT    | the Wii's system font wbf1.brfna (shared1 00000003)    | test_kbdui, test_wiifmt       |
+| WIIFMT_FONT2   | wbf2.brfna (default: beside WIIFMT_FONT)               | test_kbdui                    |
+| WIIFMT_SHARED1 | a /shared1 dump (its .app files)                       | test_wiifmt                   |
+
+Set one in ~/.wii-tools.env (`LIBOGC_SRC=D:/src/libogc`), or with
+`python tools/wii_paths.py setup --write LIBOGC_SRC=D:/src/libogc`.
 """
 import os
 import pathlib
@@ -23,6 +42,9 @@ TESTS = ROOT / "tests"
 TOOLS = ROOT / "tools"
 APPS = TESTS / "apps"
 LAYERS = ("lib", "host", "dolphin", "wii")
+TEST_DATA = ("DEVKITPRO", "KBD_EZT", "LIBOGC_SRC", "LYTGX_MENU_U8", "WIIFMT_FONT", "WIIFMT_FONT2",
+             "WIIFMT_SHARED1")
+WHERE = "environment or ~/.wii-tools.env, tests/lib/testenv.py"
 
 # Ahead of site-packages, as the per-test inserts were; tools/ first.
 for _p in reversed([TOOLS] + [TESTS / d for d in LAYERS]):
@@ -35,8 +57,8 @@ import wii_paths  # noqa: E402  (tools/, just put on sys.path)
 def _lookup(name):
     """(the path, None) when NAME is set and there, else (None, why not).
 
-    The environment first, then ~/.wii-paths.json: an environment value that
-    is not a path here (devkitPro's installer sets DEVKITPRO=/opt/devkitpro,
+    The environment first, then the workstation's file: an environment value
+    that is not a path here (devkitPro's installer sets DEVKITPRO=/opt/devkitpro,
     an MSYS path, on Windows) gives way to the file's."""
     tried = []
     for v in (os.environ.get(name, "").strip(), str(wii_paths.user_settings().get(name, "")).strip()):
@@ -57,4 +79,10 @@ def data(name):
 def needs(*names):
     """Skip a test unless every NAME is set and there; the reason says which is missing and where to set it."""
     why = [w for _, w in map(_lookup, names) if w]
-    return unittest.skipIf(why, "; ".join(why) + " (environment or ~/.wii-paths.json, tools/wii_paths.py)")
+    return unittest.skipIf(why, "; ".join(why) + f" ({WHERE})")
+
+
+if __name__ == "__main__":
+    for n in TEST_DATA:
+        path, why = _lookup(n)
+        print(f"{n:14} {path or why}")

@@ -122,7 +122,7 @@ def wait_state(wii, want, label):
 
 def picture(out, name):
     """The TV through the capture card, when this PC has one ($WIICAP or
-    ~/.wii-paths.json)."""
+    ~/.wii-tools.env)."""
     try:
         capture = str(wii_paths.wiicap())
     except wii_paths.NotFound:

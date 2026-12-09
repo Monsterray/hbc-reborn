@@ -79,7 +79,7 @@ HBC = str(root / "tools" / "hbc.py")
 NANDGET = root / "tests" / "apps" / "nandget" / "nandget.dol"
 APP = root / "tests" / "apps" / "mboard_app" / "mboard_app.dol"
 def _wiicap():
-    """The capture card's wiicap.py ($WIICAP or ~/.wii-paths.json), or None."""
+    """The capture card's wiicap.py ($WIICAP or ~/.wii-tools.env), or None."""
     import wii_paths
     try:
         return str(wii_paths.wiicap())

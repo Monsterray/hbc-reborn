@@ -56,8 +56,8 @@ the logic, and a full keyboard with a pane of each name kbdui looks for, at
 the Wii's places, so the tests of "the full keyboards" (the letters' paper,
 the symbols window, the phone pad's tabs, the strip as drawn, 16:9, the
 drawing order, the D-pad on every board, held A, the feedback) run on it
-every time. Set LYTGX_MENU_U8 (the environment or ~/.wii-paths.json,
-tools/wii_paths.py) to the unpacked sofkeybd archive (the Wii Menu's
+every time. Set LYTGX_MENU_U8 (the environment or ~/.wii-tools.env,
+tests/lib/testenv.py) to the unpacked sofkeybd archive (the Wii Menu's
 layout/common/sofkeybd.ash after ASH0, a U8 file) to run them on the
 real keyboard too, with the tests only the real one answers: the looks the
 Wii's own animations give (the lit Shift and Caps, the dictionary dialog's

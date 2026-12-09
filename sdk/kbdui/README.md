@@ -410,7 +410,7 @@ the focus, the parts' placement, a scene of each board, the feedback, the
 user's files, the text box's rows, window and limits, and the letter boxes;
 with the real layouts when `LYTGX_MENU_U8` names the unpacked `sofkeybd.ash`
 and in the Wii's fonts with `WIIFMT_FONT` (and `WIIFMT_FONT2`), each named in
-the environment or `~/.wii-paths.json` (`tools/wii_paths.py`). The look is
+the environment or `~/.wii-tools.env` (`tools/wii_paths.py`). The look is
 checked on a Wii with `tests/wii/wii_kbdtest.py`.
 
 ## Design notes

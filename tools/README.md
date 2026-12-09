@@ -10,7 +10,7 @@ unless its row says so.
 | Tool | What it does |
 | --- | --- |
 | [`hbc.py`](hbc.py) | Develop for the Wii from a PC through HBC's network tools: status, files, send and run apps, their output. The reference is [docs/hbc-py.md](../docs/hbc-py.md). |
-| [`wii_paths.py`](wii_paths.py) | Where the shared Wii tools are on this workstation (hbc-reborn, the bench queue, Dolphin, the capture card), with no hard-coded paths. `--all` lists them. |
+| [`wii_paths.py`](wii_paths.py) | Where the shared Wii tools are on this workstation (hbc-reborn, the bench queue, Dolphin, the capture card), with no hard-coded paths. `check` lists them; `setup --write` fills in `~/.wii-tools.env`. The wii-bench kit's file, unchanged. |
 | [`dsu_pad.py`](dsu_pad.py) | A scripted Wii Remote for Dolphin over the DSU (cemuhook) protocol, so tests drive a menu without touching the desktop. |
 
 ## For contributors

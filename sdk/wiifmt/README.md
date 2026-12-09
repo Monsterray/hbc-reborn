@@ -260,8 +260,8 @@ and (in the candidate bar) `RLTS`, all Hermite.
   (GBATEK's compressions, Dolphin's texel expansion and CMPR, NW4R's
   Hermite), then feeds them damaged copies. Set `WIIFMT_SHARED1` to a dump
   of a Wii's `/shared1`, or `WIIFMT_FONT` to its `wbf1.brfna`, to also read
-  the Wii's own files (the environment or `~/.wii-paths.json`, see
-  `tools/wii_paths.py`).
+  the Wii's own files (the environment or `~/.wii-tools.env`, see
+  `tests/lib/testenv.py`).
 
 ### Sources
 

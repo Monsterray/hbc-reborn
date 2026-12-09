@@ -6,7 +6,7 @@ overrides; damaged copies must give an error or a result, never read outside
 the buffer (AddressSanitizer where the compiler has it). The drawing half
 (lg_gx.c) needs libogc and is checked on a Wii: tests/wii/wii_kbdtest.py.
 
-Set LYTGX_MENU_U8 (the environment or ~/.wii-paths.json, tools/wii_paths.py)
+Set LYTGX_MENU_U8 (the environment or ~/.wii-tools.env, tests/lib/testenv.py)
 to the unpacked sofkeybd archive (the Wii Menu's
 layout/common/sofkeybd.ash after ASH0, a U8 file) to also check the real
 keyboard layouts: the 50 keys in rows of 11, 10, 10, 10 and 9, every hit

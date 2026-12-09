@@ -22,7 +22,7 @@ installed channel to come back after netlog_app exits.
 
 usage: tests/dolphin/dolphin_smoke.py [--devnet] [--agent] [DOL-or-WAD] [seconds]
 Dolphin is found by tools/wii_paths.py: set DOLPHIN, or name it once in
-~/.wii-paths.json, if it is not on PATH or in the standard install.
+~/.wii-tools.env, if it is not on PATH or in the standard install.
 
 Each run's profile (a copy of the NAND, about 500 MB) is deleted when the
 script exits, whether the run passes or fails. HBC_KEEP_PROFILE=1 keeps it
@@ -109,7 +109,7 @@ SD_SETTINGS = [
 
 
 def find_dolphin():
-    """Dolphin as tools/wii_paths.py finds it: $DOLPHIN, ~/.wii-paths.json, PATH, the
+    """Dolphin as tools/wii_paths.py finds it: $DOLPHIN, ~/.wii-tools.env, PATH, the
     standard install. On macOS the app bundle is run through `open`."""
     import wii_paths
     if (platform.system() == "Darwin" and not wii_paths._env_path("DOLPHIN")

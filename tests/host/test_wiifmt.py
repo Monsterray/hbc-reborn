@@ -9,7 +9,7 @@ then cut short and has bytes flipped at random: the readers must return an
 error or a result, never read outside the buffer (built with AddressSanitizer
 where the compiler has it).
 
-Set WIIFMT_SHARED1 (the environment or ~/.wii-paths.json, tools/wii_paths.py)
+Set WIIFMT_SHARED1 (the environment or ~/.wii-tools.env, tests/lib/testenv.py)
 to a dump of a Wii's /shared1 to also read its archives,
 fonts, layouts and the globe (the reference check against our Python readers
 lives with those files, outside the repository), or WIIFMT_FONT to the Wii's
@@ -743,7 +743,7 @@ class WiifmtTest(unittest.TestCase):
             self.run_host("u8get", pathlib.Path(shared1) / "00000003.app", "wbf1.brfna", wbf1)
         if not wbf1 or not pathlib.Path(wbf1).is_file():
             self.skipTest("WIIFMT_FONT (or WIIFMT_SHARED1) not set or not there "
-                          "(environment or ~/.wii-paths.json, tools/wii_paths.py)")
+                          "(environment or ~/.wii-tools.env, tests/lib/testenv.py)")
         cells = self.glyph_cells(wbf1, [f"{c:X}" for c in range(0x21, 0x7F)])
         for g, (inside, ring) in cells.items():
             self.assertTrue(any(inside), g)
