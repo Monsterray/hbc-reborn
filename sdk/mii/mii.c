@@ -677,7 +677,7 @@ int mii_db_find(const mii_db *db, const uint8_t id[MII_ID_SIZE]) {
 }
 
 int mii_db_isolated(const mii_db *db) {
-	return db && db->file && (get32(db->file + DB_ISOLATION) & 0x80000000u) ? 1 : 0;
+	return !db || !db->file || (get32(db->file + DB_ISOLATION) & 0x80000000u) ? 1 : 0;
 }
 
 /* RFLiClearTableData: no ID, and next and prev -1 (0x7FFF), as RFL's format

@@ -22,6 +22,7 @@
 //   mii_host letter MII ISO      mii_letter_face: the result and the 74 bytes
 //   mii_host ishome ID HOME      1 if the ID is this Wii's own (HOME: its second word)
 //   mii_host checknull         mii_check(NULL, &why): the result and why
+//   mii_host isonull           mii_db_isolated of NULL, then of a zeroed mii_db
 //   mii_host first IN           the copy mii_remote_write writes first, or its refusal
 
 #include <stdio.h>
@@ -387,6 +388,13 @@ int main(int argc, char **argv) {
 		int r = mii_check(NULL, &why);
 
 		printf("%d %s\n", r, why ? why : "-");
+		return 0;
+	}
+	if (!strcmp(cmd, "isonull")) {
+		mii_db db;
+
+		memset(&db, 0, sizeof(db));
+		printf("isonull %d %d\n", mii_db_isolated(NULL), mii_db_isolated(&db));
 		return 0;
 	}
 	if (!strcmp(cmd, "format") && argc == 3) {

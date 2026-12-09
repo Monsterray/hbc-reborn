@@ -282,7 +282,7 @@ emptied; read its fields only through these calls.
 | `int mii_db_put(db, slot, m)` | Puts a copy of `m` in the slot, replacing what is there. Must pass `mii_check` and not have a temporary ID (`MII_E_INVALID`), and must not be in another slot (`MII_E_EXISTS`). As RFL does: a hidden-database entry with the same creation ID is removed (one Mii, one place), and a Mii made on another Wii (`db->home` known and not matching) is stored local only. |
 | `int mii_db_add(db, m)` | The same in the first free slot; returns the slot, or `MII_E_FULL`. |
 | `int mii_db_remove(db, slot)` | Empties the slot. |
-| `int mii_db_isolated(db)` | 1 if the Mii Channel's mingling is off for the whole Wii ("isolation"). RFL then stores Miis put on a Remote as local only; do the same. |
+| `int mii_db_isolated(db)` | 1 if the Mii Channel's mingling is off for the whole Wii ("isolation"). RFL then stores Miis put on a Remote as local only; do the same. Also 1 with no database (`NULL`, or none attached), as RFL answers when the database is missing or broken (RFLiGetIsolation). |
 | `int mii_hidden_count(db)` | How many hidden Miis. |
 | `int mii_hidden_first(db)`, `int mii_hidden_next(db, index)` | Walk the hidden database oldest first: `for (i = mii_hidden_first(db); i >= 0; i = mii_hidden_next(db, i))`. Both return -1 at the end. An index stays the Mii's until it is removed. |
 | `int mii_hidden_get(db, index, m)` | A hidden Mii. Hidden Miis keep no birthday, favourite or creator's name. `MII_E_FORMAT` if the data and its table name different Miis, or the Mii fails `mii_check` (RFL calls it broken). |
@@ -902,7 +902,9 @@ a read of the Menu's own code (2026-12-08):
 - **Making the database file.** When the file is missing, the Menu makes an
   empty database with isolation on. `mii_db_load` returns `MII_E_NO_FILE`
   instead and never creates the file; `mii_db_format` (2.1.0) makes one in
-  memory, isolated as the Menu's.
+  memory, isolated as the Menu's. Until a database is attached,
+  `mii_db_isolated` answers 1, as RFLiGetIsolation does for a missing or
+  broken one.
 - **A shorter database file.** The Menu reads the first `0x1F1E0` bytes and
   checks only the CRC; `mii_db_attach` also wants the whole
   `MII_DB_FILE_SIZE` and both magic words. No Wii's file has been seen
@@ -972,6 +974,7 @@ The data part:
   `mii_exchange_pick`, `mii_exchange_sent`, `mii_exchange_last`,
   `MII_E_ISOLATED`); `mii_hidden_pick`, hidden Miis at random (by sex) or by
   age, as RFL's middle database; `mii_db_format`, a new database, isolated;
+  `mii_db_isolated` answers 1 with no database, as RFL (it answered 0);
   `mii_letter_face`, a Mii as the Menu puts it on a letter (for issue #45).
 
 The drawing code first shipped with HBC 1.10.21. Its history, from

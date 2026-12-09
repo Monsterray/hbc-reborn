@@ -326,7 +326,9 @@ int mii_db_put(mii_db *db, int slot, const mii *m);
 int mii_db_add(mii_db *db, const mii *m);
 int mii_db_remove(mii_db *db, int slot);
 /* 1 if the Mii Channel's mingling is off for the whole Wii ("isolation").
- * RFL then stores Miis put on a Remote as local only; do the same. */
+ * RFL then stores Miis put on a Remote as local only; do the same. Also 1
+ * with no database (NULL, or none attached), as RFLiGetIsolation answers when
+ * the database is missing or broken. */
 int mii_db_isolated(const mii_db *db);
 
 /* The hidden database, oldest first:

@@ -688,6 +688,13 @@ class MiiLibrary(unittest.TestCase):
         lines, _ = self.db(f, "iso", "count", "xpick", 1)
         self.assertEqual(lines, ["attach 0", "iso 1", "count 0 0", "xpick -17 ", "dirty"])
 
+    def test_no_database_is_isolated(self):
+        # RFLiGetIsolation (0x814e6634) answers 1 when the database is missing
+        # or broken; 2026-12-08: mii_db_isolated answered 0.
+        self.assertEqual(self.host("isonull"), ["isonull 1 1"])
+        self.assertEqual(self.db(empty_db(), "iso")[0][:2], ["attach 0", "iso 0"])
+        self.assertEqual(self.db(empty_db(isolation=True), "iso")[0][:2], ["attach 0", "iso 1"])
+
     def test_exchange_date(self):
         # makeNWC24MsgforExchange_ compares OSCalendarTime's mon (0-11) with
         # byte 0x1CFD and mday with 0x1CFE, and writes them after a send.
