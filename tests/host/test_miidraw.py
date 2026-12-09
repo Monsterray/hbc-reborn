@@ -755,7 +755,10 @@ class WiiCameraTest(unittest.TestCase):
 
 
 class GXSourceTest(unittest.TestCase):
-    """GX calls that no PC build runs, checked in the source."""
+    """GX calls that no PC build runs, checked in the source. A behaviour
+    test would need a GX stub that records calls, and miidraw.c's drawing
+    calls 67 GX and 14 GU functions, so this stays a text check (2026-12-08
+    audit, finding 5; docs/review.md says when to build the stub)."""
 
     def test_head_lists_send_tev_order_back(self):
         # 2026-12-08 audit B4: libogc's GX_SetTevOrder keeps stages 0 and 1

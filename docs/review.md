@@ -206,6 +206,14 @@ P2, each with the measurement before and after; then give
   animations (CHR0) or materials; test_body_fuzz_real covers them only with
   `MII_REAL_BODIES`. Trigger: a change to miibody.c's animation or material
   parsing: add them to the test's `body()` first, or run the real fuzz.
+- **The TEV-order check reads the source.** test_miidraw.py's GXSourceTest
+  checks that `draw_head` sets stage 0's TEV order through libogc after its
+  last display list (so libogc sends the app's stage 1 back), by reading
+  miidraw.c. A behaviour test needs a GX stub that records calls, and the
+  drawing code calls 67 GX and 14 GU functions: too big for this round.
+  Trigger: a second GX bug in miidraw.c that a text check cannot catch, or a
+  GX recording stub built for another SDK; then build miidraw.c against it and
+  check the BP writes in order.
 
 ### More keyboard keys
 
