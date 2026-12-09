@@ -159,6 +159,7 @@ static int attach(const char *path) {
 		   body.ntris[0], body.ntris[1]);
 	mii_body_free(&body);
 	printf("after free: %s\n", memcmp(copy, data, size) ? "changed" : "intact");
+	printf("no body, 1 s: frame %g, done %d\n", mii_anim_frame(NULL, 1, 1.0f, &r), r);
 	return 0;
 }
 

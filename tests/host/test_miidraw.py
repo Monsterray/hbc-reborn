@@ -372,7 +372,18 @@ class MiiDrawTest(unittest.TestCase):
         path.write_bytes(body())
         r = subprocess.run([str(self.exe), "--attach", str(path)], capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(r.stdout.splitlines(), ["attach 0: 1 bones, 2 objects, 1 + 1 triangles", "after free: intact"])
+        self.assertEqual(r.stdout.splitlines()[:2], ["attach 0: 1 bones, 2 objects, 1 + 1 triangles",
+                                                     "after free: intact"])
+
+    def test_anim_frame_without_a_body(self):
+        # 2026-12-08 audit N1: mii_anim_frame(NULL, ...) read through NULL;
+        # mii_body_anim and mii_anim_expression take NULL. No body: frames
+        # run on (60 a second), never done.
+        path = self.dir / "tiny.brres"
+        path.write_bytes(body())
+        r = subprocess.run([str(self.exe), "--attach", str(path)], capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.stdout.splitlines()[2], "no body, 1 s: frame 60, done 0")
 
     def fuzz(self, body, n, seed):
         r = subprocess.run([str(self.exe), "--fuzz", str(body), str(n), str(seed)],

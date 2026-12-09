@@ -1049,7 +1049,7 @@ static void blend_rot(m33 a, m33 b, float w, m33 out) {
 }
 
 float mii_anim_frame(const mii_body *body, int anim, float seconds, int *done) {
-	const mii_anim *a = anim > 0 && anim <= body->nanims ? &body->anim[anim - 1] : NULL;
+	const mii_anim *a = body && anim > 0 && anim <= body->nanims ? &body->anim[anim - 1] : NULL;
 	float f = seconds > 0 ? seconds * 60 : 0;
 
 	if (done)
