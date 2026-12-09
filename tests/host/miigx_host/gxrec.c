@@ -72,7 +72,11 @@ void gxr_reset(void) {
 	gxr_lists_recorded = gxr_lists_called = gxr_prims_called = 0;
 }
 
+void (*gxr_send_hook)(int reg, u32 v);
+
 static void send(int reg, u32 v) {
+	if (gxr_send_hook)
+		gxr_send_hook(reg, v);
 	if (!dl) {
 		gxr_hw[reg] = v;
 		return;

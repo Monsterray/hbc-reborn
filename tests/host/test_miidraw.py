@@ -13,6 +13,7 @@
   and MII_REAL_DB (your RFL_DB.dat): every Mii in the database builds.
 """
 
+import hashlib
 import math
 import os
 import pathlib
@@ -109,10 +110,12 @@ def group(entries, base):
     return bytes(out) + names
 
 
-def body():
+def body(grid=0):
     """A tiny body in the Mii Channel's layout (no Nintendo data): one bone,
     "head", and two objects, the shirt and the trousers, one triangle each,
-    as miibody.c reads them (a v9 MDL0 in a BRRES)."""
+    as miibody.c reads them (a v9 MDL0 in a BRRES). grid: the shirt a curved
+    sheet of grid x grid squares instead (2 * grid ** 2 triangles), for the
+    levels of detail; at most 15 (its corners are u8 indices)."""
     m = 0x100                                      # the MDL0
     parts, at = {}, m + 0x40
 
@@ -121,15 +124,17 @@ def body():
         parts[name] = at
         blob[at:at + len(data)] = data
         at += (len(data) + 15) & ~15
-    blob = bytearray(0x1000)
+    blob = bytearray(0x1000 + 40 * (grid + 1) ** 2)
     bone = bytearray(0x60)
     struct.pack_into(">II", bone, 0x0C, 0, 0)      # index 0, matrix id 0
     struct.pack_into(">9f", bone, 0x20, 1, 1, 1, 0, 0, 0, 0, 0, 0)
     put("bone", bone)
-    tri = struct.pack(">9f", 0, 0, 0, 10, 0, 0, 0, 10, 0)
-    for name in ("shirt", "pants"):
-        arr = bytearray(0x20) + tri
-        struct.pack_into(">IIBBH", arr, 0x14, 1, 4, 0, 12, 3)   # positions, F32, stride 12, 3 of them
+    corners = [(0, 0, 0), (10, 0, 0), (0, 10, 0)]
+    sheet = [(x, y, (x * x + y * y) / 600) for y in range(0, 10 * grid + 1, 10)
+             for x in range(0, 10 * grid + 1, 10)] if grid else []
+    for name, points in (("shirt", sheet or corners), ("pants", corners)):
+        arr = bytearray(0x20) + b"".join(struct.pack(">3f", *v) for v in points)
+        struct.pack_into(">IIBBH", arr, 0x14, 1, 4, 0, 12, len(points))   # positions, F32, stride 12
         struct.pack_into(">I", arr, 8, 0x20)
         put(name, arr)
     nrm = bytearray(0x20) + struct.pack(">9f", 0, 0, 1, 0, 0, 1, 0, 0, 1)
@@ -138,8 +143,14 @@ def body():
     put("nrm", nrm)
     # A palette load (matrix 0 into slot 0), then one triangle: a matrix
     # index, a u8 position and a u8 normal per vertex.
-    dl = bytes([0x20, 0, 0, 0xB0, 0, 0x90, 0, 3, 0, 0, 0, 0, 1, 1, 0, 2, 2])
+    def tris(*corners):
+        return bytes([0x20, 0, 0, 0xB0, 0, 0x90, len(corners) >> 8, len(corners) & 255]) + bytes(
+            b for c in corners for b in (0, c, min(c, 2)))
+    n = grid + 1
+    squares = [(y * n + x, y * n + x + 1, (y + 1) * n + x) for y in range(grid) for x in range(grid)]
+    squares += [(y * n + x + 1, (y + 1) * n + x + 1, (y + 1) * n + x) for y in range(grid) for x in range(grid)]
     for i in range(2):
+        dl = tris(*sum(squares, ())) if grid and not i else tris(0, 1, 2)
         obj = bytearray(0x50) + dl
         struct.pack_into(">iII", obj, 8, -1, 1 | 2 << 9 | 2 << 11, 0)   # skinned; VCD: matrix, u8 pos, u8 nrm
         struct.pack_into(">II", obj, 0x28, len(dl), 0x50 - 0x24)
@@ -419,16 +430,25 @@ class MiiDrawTest(unittest.TestCase):
             self.assertEqual(r.returncode, 1, r.stdout)
             self.assertTrue(r.stdout.startswith("res: ") or r.stdout.count("model: "), r.stdout)
 
+    def bodies(self, *names):
+        """A synthetic body, a 15 x 15 sheet (body(15)), and with
+        MII_REAL_BODIES the user's own bodies NAMES: [(name, path)]."""
+        sheet = self.dir / "sheet.brres"
+        sheet.write_bytes(body(15))
+        real = os.environ.get("MII_REAL_BODIES")
+        return [("sheet", sheet)] + [(name, pathlib.Path(real) / name) for name in names if real]
+
     def test_body_lods(self):
-        # Levels of detail from the user's own bodies: four, each list the
-        # body's own vertices, fewer triangles each level (each may move the
-        # surface half a pixel where it is drawn), the last under 40%.
-        if not os.environ.get("MII_REAL_BODIES"):
-            self.skipTest("set MII_REAL_BODIES")
-        for name in ("maleBody.brres", "femaleBody.brres"):
-            r = self.run_body(pathlib.Path(os.environ["MII_REAL_BODIES"]) / name, MII_LOD="1")
+        # Levels of detail: four, each list the body's own vertices, fewer
+        # triangles each level (each may move the surface half a pixel where
+        # it is drawn), the last under 40%. The sheet's 450 + 1 triangles;
+        # the user's own bodies with MII_REAL_BODIES.
+        for name, path in self.bodies("maleBody.brres", "femaleBody.brres"):
+            r = self.run_body(path, MII_LOD="1")
             self.assertEqual(r.returncode, 0, r.stdout)
             full = int(re.search(r"lod 0: (\d+) triangles", r.stdout)[1])
+            if name == "sheet":
+                self.assertEqual(full, 2 * 15 * 15 + 1)
             levels = re.findall(r"lod (\d): (\d+) triangles, (\d+) vertices sent, moved at most ([\d.]+), "
                                 r"(\d+) bad", r.stdout)
             self.assertEqual(len(levels), 4, r.stdout)
@@ -440,15 +460,20 @@ class MiiDrawTest(unittest.TestCase):
                 self.assertLess(int(sent), 3 * tris * 0.7, r.stdout)   # strips, not separate triangles
                 last = tris
             self.assertLess(last, full * 0.4, r.stdout)
-            print(name, r.stdout.split("lod 0", 1)[1].strip().replace("\n", "; "))
+            if name != "sheet":
+                print(name, r.stdout.split("lod 0", 1)[1].strip().replace("\n", "; "))
 
     def test_pose_memo(self):
         # A Mii posed at a frame another Mii was posed at takes the body's
-        # remembered pose: the same bones, bit for bit.
-        if not os.environ.get("MII_REAL_BODIES"):
-            self.skipTest("set MII_REAL_BODIES")
-        r = self.run_body(pathlib.Path(os.environ["MII_REAL_BODIES"]) / "maleBody.brres")
-        self.assertIn("memo: hits 1, same 1", r.stdout)
+        # remembered pose: one hit, the same bones, bit for bit. The sheet
+        # has no animation (its pose is the bind pose, the same at every
+        # frame), so it shows the hit; only a real body's Walk can show a
+        # wrong pose taken.
+        for name, path in self.bodies("maleBody.brres"):
+            r = self.run_body(path)
+            self.assertEqual(r.returncode, 0, r.stdout)
+            self.assertEqual([line for line in r.stdout.splitlines() if line.startswith("memo:")],
+                             ["memo: hits 1, same 1"], name)
 
     def test_shadow_under_feet(self):
         # The shadow under the feet at every height and build (sdk/mii
@@ -515,9 +540,11 @@ class MiiDrawTest(unittest.TestCase):
         self.assertEqual(r.stdout.splitlines()[2], "no body, 1 s: frame 60, done 0")
 
     def anim_lines(self):
-        r = subprocess.run([str(self.exe), "--anim"], capture_output=True, text=True, timeout=60)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        return r.stdout
+        """miidraw_host --anim's output, run once for the class's seven tests."""
+        cls = type(self)
+        if not hasattr(cls, "anim_out"):
+            cls.anim_out = hostcc.run(self, [self.exe, "--anim"], text=True).stdout
+        return cls.anim_out
 
     def test_anim_fade_is_the_channels_ten_frames(self):
         # Drawing 2.1.0: the Mii Channel cross-fades in a straight line,
@@ -857,6 +884,33 @@ class WiiCameraTest(unittest.TestCase):
         self.assertIn("guLookAt", relocs)
 
 
+LIBOGC_TEV = "65d910a15192fde2dfa5105a11739a1ebf174cf8cb2ea43468720adbd7ebcccf"
+
+
+def libogc_tev(tree):
+    """libogc's TEV setters cut out of TREE's libogc/gx.c, with _gxtevcolid,
+    GX_Init's loops that give their registers' BP addresses, and the macros
+    and constants they use from its own headers: C for pack.c's
+    -DPACK_LIBOGC build, each word sent into pack_words."""
+    gx = (tree / "libogc/gx.c").read_text()
+    util, head = (tree / "gc/gcutil.h").read_text(), (tree / "gc/ogc/gx.h").read_text()
+    defines = [re.search(rf"(?m)^#define {name}\b(?:.*\\\n)*.*", text)[0] for name, text in
+               [("_SHIFTL", util), ("_SHIFTR", util)] + [(name, head) for name in (
+                   "GX_TEV_SUB", "GX_MAX_TEXMAP", "GX_MAXCOORD", "GX_TEXMAP_NULL", "GX_ALPHA_BUMP", "GX_COLORNULL")]]
+    setters = [re.search(rf"(?ms)^void GX_SetTev{name}\(.*?^\}}\n", gx)[0] for name in (
+        "Order", "ColorIn", "AlphaIn", "ColorOp", "AlphaOp", "KColorSel", "SwapMode", "SwapModeTable")]
+    inits = re.findall(r"(?ms)^\ti=0;\n\tre0 = 0x(?:c0|25|f6);\n.*?^\t\}\n", gx)
+    assert len(inits) == 3, inits
+    return "\n".join([
+        "#include <stdint.h>", "typedef uint8_t u8;", "typedef uint32_t u32;", *defines,
+        re.search(r"(?m)^static const u8 _gxtevcolid\[9\].*$", gx)[0],
+        "static struct { u32 tevTexMap[16], tevColorEnv[16], tevAlphaEnv[16], tevSwapModeTable[8],",
+        "\ttevRasOrder[11], tevTexCoordEnable, dirtyState; } gx_state, *__gx = &gx_state;",
+        "u32 pack_words[4];", "int pack_n;",
+        "#define GX_LOAD_BP_REG(x) (pack_words[pack_n++ & 3] = (x))",
+        "void pack_init(void) {", "\tu32 i, re0, re1;", *inits, "\t(void) re1;", "}", *setters])
+
+
 @hostcc.requires_cc
 class MiiGXTest(unittest.TestCase):
     """sdk/mii's Wii drawing (miidraw.c, miibody.c, miifx.c built without
@@ -954,6 +1008,32 @@ class MiiGXTest(unittest.TestCase):
         self.assertGreater(int(m[1]), 0, self.out)
         self.assertEqual(m[2], "none", self.out)
         self.assertEqual(self.line("fx setups:"), "fx setups: 1: 0/0 k13")
+
+    def test_tev_words_are_libogcs(self):
+        """gxrec.c's TEV setters send the words libogc's own send, to the same
+        BP registers: 6000 seeded calls of GX_SetTevOrder, ColorIn, AlphaIn,
+        ColorOp, AlphaOp, KColorSel, SwapMode and SwapModeTable (pack.c),
+        arguments past each field's width too. LIBOGC_TEV is the listing's
+        sha256 from libogc 3.1.0's own setters, built on the PC from its gx.c
+        (devkitPro's libogc tag v3.1.0, the libogc HBC builds with). With
+        LIBOGC_SRC set to a libogc source tree the test builds that tree's
+        setters too and compares line by line."""
+        host = root / "tests/host/miigx_host"
+        flags = ["-std=gnu99", "-O2", "-Wall", "-Wextra", "-Werror", "-D_CRT_SECURE_NO_WARNINGS"]
+        exe = hostcc.build("miigx_pack", flags + ["-I", host / "include", "-I", host, host / "gxrec.c", host / "pack.c"]
+                           + ([] if os.name == "nt" else ["-lm"]), asan=True)
+        got = hostcc.run(self, [exe], text=True).stdout
+        self.assertEqual(got.count("\n"), 6000)
+        if os.environ.get("LIBOGC_SRC"):
+            gen = hostcc.sources("miigx_pack_libogc", {"libogc_tev.c": libogc_tev(pathlib.Path(os.environ["LIBOGC_SRC"]))})
+            ogc = hostcc.build("miigx_pack_libogc", flags + ["-DPACK_LIBOGC", gen / "libogc_tev.c", host / "pack.c"],
+                               asan=True)
+            want = hostcc.run(self, [ogc], text=True).stdout
+            first = next((pair for pair in zip(got.splitlines(), want.splitlines()) if pair[0] != pair[1]), None)
+            self.assertIsNone(first, "gxrec.c's words, then libogc's")
+            self.assertEqual(got, want)
+        self.assertEqual(hashlib.sha256(got.encode()).hexdigest(), LIBOGC_TEV,
+                         "not libogc 3.1.0's words: set LIBOGC_SRC to its source to see where")
 
 
 if __name__ == "__main__":

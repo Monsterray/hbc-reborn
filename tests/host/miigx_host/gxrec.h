@@ -20,6 +20,9 @@ extern int gxr_lists_recorded, gxr_lists_called, gxr_prims_called;
  * outside a list, each primitive of a recorded list as it is replayed, and
  * once for a call of a list of primitives. NULL: none. */
 extern void (*gxr_draw_hook)(void);
+/* Called with each register word sent, to the GPU or into a list (pack.c
+ * compares them with libogc's). NULL: none. */
+extern void (*gxr_send_hook)(int reg, u32 v);
 
 void gxr_reset(void);
 const char *gxr_name(int reg);
