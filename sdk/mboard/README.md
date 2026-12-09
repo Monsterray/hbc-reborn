@@ -16,11 +16,13 @@ Only sending needs the internet; only the play history needs AHBPROT. It
 writes the WiiConnect24 mail boxes, the Address Book and the Wii Menu's
 `cdb.vff` on the NAND, and never deletes anything already on the board
 ([below](#what-it-changes-on-the-wii)).
-Version 1.0.0 (`MBOARD_VERSION`): first shipped with HBC 1.10.9 and numbered
+Version 1.0.1 (`MBOARD_VERSION`): first shipped with HBC 1.10.9 and numbered
 at the 2026-12 audit; in HBC 1.16.5 the play history keeps the Wii Menu's 10
 titles, its "other" line and its sent-letter log, a receive box's folder holds
 all 255 messages, a shorter rewrite frees the rest of its chain, a damaged
 file is refused, and nicknames stop at 10 units, as the Wii Menu has them.
+1.0.1 reads a folder to 1024 entries, so a message behind the entries of
+deleted ones is found, and its quick start compiles as written.
 
 ## Quick start
 
@@ -259,11 +261,13 @@ Checked against the Wii Menu 4.3U with Ghidra (2026-12):
   and `mboard_send_msg` send the Mii as stored. A 1.1.0 item.
 - **Play-history names:** the Wii Menu splits a long name into 2 lines of
   21 units; mboard writes it as one line.
-- **The receive box's folder:** mboard lets a folder grow to 512 entries
-  (32 clusters). The Wii Menu has no such cap; it bounds `/mb` by message
-  count (255 received, 127 to send). 512 is 255 messages of 2 entries (a
-  long-name entry and its 8.3 entry) plus `.` and `..`; that each name takes
-  exactly 2 is not yet checked on a real full `wc24recv.mbx`.
+- **The receive box's folder:** mboard reads and grows a folder to 1024
+  entries (64 clusters). The Wii Menu has no such cap; it bounds `/mb` by
+  message count (255 received, 127 to send). 255 messages of 2 entries (a
+  long-name entry and its 8.3 entry) plus `.` and `..` are 512; the rest is
+  room for the deleted entries (0xe5) the VF library leaves before a live
+  one. That each name takes exactly 2 is not yet checked on a real full
+  `wc24recv.mbx`.
 - **Not done:** the Wii Menu makes `cdbwiiid.dat` itself (SHA-1 of the
   wireless MAC and `"uyy"`); mboard reads it, and without it takes the ID
   from a message already in `cdb.vff`. And it checks a friend's Wii number

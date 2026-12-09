@@ -41,7 +41,7 @@
 #ifndef MBOARD_H
 #define MBOARD_H
 
-#define MBOARD_VERSION "1.0.0"
+#define MBOARD_VERSION "1.0.1"
 
 #include <stdint.h>
 

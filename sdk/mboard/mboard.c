@@ -97,8 +97,10 @@ static uint32_t crc32(const uint8_t *p, uint32_t n) {
 #define CL 0x200u
 #define ROOT_LEN 0x1000u
 #define FAT_MAX 0x14000u
-#define DIR_MAX 512  /* entries a folder may have, 32 clusters: a full receive box's /mb
-                        is 255 messages of 2 entries, and "." and ".." */
+#define DIR_MAX 1024 /* entries a folder may have, 64 clusters: a full receive box's /mb
+                        is 255 messages of 2 entries, and "." and "..", 512; the
+                        Wii's VF library leaves a deleted message's entries
+                        (0xe5) behind, so a live one can sit past 512 */
 
 typedef struct {
 	const mboard_io *io;

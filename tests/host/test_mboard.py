@@ -20,6 +20,7 @@ import email
 import email.policy
 import os
 import pathlib
+import re
 import shutil
 import struct
 import subprocess
@@ -572,6 +573,43 @@ class MboardTest(unittest.TestCase):
         self.check_box(c.read_bytes(), m.read_bytes(), [(1, "WiiStation", "second try")])
         self.assertEqual(Fat(m.read_bytes()).free(), free_once)
 
+    def test_a_file_past_512_entries_is_found(self):
+        """/mb grown to 40 clusters (640 entries) with 598 deleted entries
+        (0xe5) before a live message at entries 600 and 601, as the Wii's VF
+        library leaves a box after many deletions. A post that takes that
+        message's id reuses its file. Before 1.0.1 a folder stopped at 512
+        entries, so the file past them was not found and a second
+        R0000001MSG went into a deleted slot, its old clusters still taken."""
+        c, m = self.box()
+        self.assertEqual(self.post(c, m, body="first"), 0)
+        mbx = bytearray(m.read_bytes())
+        fat = Fat(mbx)
+        mb = DATA + (2 - 2) * CL
+        self.assertEqual(fat.chain(2), [2])
+        live = mbx[mb + 64:mb + 128]                      # the message's long and 8.3 entries
+        free = [c_ for c_ in range(3, NCLUSTERS - 1) if fat.next(c_) == 0][:39]
+        for a, b in zip([2] + free, free + [0xffff]):
+            for f in (FAT1, FAT2):
+                struct.pack_into("<H", mbx, f + 2 * a, b)
+        chain = [2] + free
+        self.assertEqual(Fat(mbx).chain(2), chain)
+
+        def entry(i):
+            c_ = chain[i // 16]
+            return DATA + (c_ - 2) * CL + 32 * (i % 16)
+        for i in range(2, 600):
+            mbx[entry(i):entry(i) + 32] = b"\xe5" + bytes(31)
+        mbx[entry(600):entry(600) + 32] = live[:32]
+        mbx[entry(601):entry(601) + 32] = live[32:]
+        m.write_bytes(mbx)
+        free_before = Fat(mbx).free()
+        c.write_bytes(empty_ctl())
+        self.assertEqual(self.post(c, m, body="second"), 0)
+        mbx = m.read_bytes()
+        self.assertEqual(sum(1 for e in Fat(mbx).entries(2) if e["short"] == b"R0000001MSG"), 1)
+        self.assertEqual(Fat(mbx).free(), free_before)
+        self.check_box(c.read_bytes(), mbx, [(1, "WiiStation", "second")])
+
     def test_a_reused_file_frees_its_old_clusters(self):
         """A failed post's file reused for a smaller message gives back every
         cluster past what it needs: the same free space as one text post.
@@ -595,6 +633,13 @@ class MboardTest(unittest.TestCase):
         c.write_bytes(empty_ctl())
         self.assertEqual(self.post(c, m, body="again"), 0)
         self.check_box(c.read_bytes(), m.read_bytes(), [(1, "WiiStation", "again")])
+
+    def test_one_version(self):
+        # MBOARD_VERSION, the README's Version line and sdk/README.md's table agree.
+        version = re.search(r'#define MBOARD_VERSION "([\d.]+)"',
+                            (root / "sdk/mboard/mboard.h").read_text()).group(1)
+        self.assertIn(f"Version {version} (`MBOARD_VERSION`)", (root / "sdk/mboard/README.md").read_text())
+        self.assertIn(f"| [mboard](mboard/README.md) | {version} |", (root / "sdk/README.md").read_text())
 
     def test_no_ahbprot_has_its_own_result(self):
         # mboard_log_play without AHBPROT: MBOARD_E_NO_AHBPROT (-11), named so
