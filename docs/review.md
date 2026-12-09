@@ -184,15 +184,6 @@ P2, each with the measurement before and after; then give
   harness that builds `agent.c` or `overlay.c` against a libogc stub, or a
   Dolphin agent check that reaches these paths (`tests/dolphin/dolphin_smoke.py
   --agent`); then replace the text checks with it.
-- **HBC's own HBCS is not marked when cut.** The agent's HBCS and HBCH end with
-  `"truncated":true` when they do not fit (hbc_agent 1.1.3), but HBC's own
-  `status_json` in `channel/channelapp/source/devnet.c` still cuts with
-  `grow()`: a reply past its buffer stops mid-member and is not JSON. The fix
-  is `agent_jcat` up to `size - AGENT_JSON_TAIL`, `agent_json_mark` after each
-  member and `agent_json_end` (libhbcagent.a, which HBC links, has them); about
-  50 lines, and devnet.c has no host harness to test it. Trigger: an `hbc.py
-  status` that fails to parse, or an HBCS member that can grow (the app list,
-  the call log) getting longer.
 
 ### Tests the 1.16.5 mii and mboard clean-up left
 

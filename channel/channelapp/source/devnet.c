@@ -43,6 +43,7 @@
 #define HBC_NETLOG_LAYOUT_ONLY
 #include "../../../sdk/hbc_netlog/hbc_netlog.h"
 #include "../../../sdk/hbc_agent/hbc_agent.h"
+#include "../../../sdk/hbc_agent/portable.h"
 
 static const char *device_names[DEVICE_COUNT] = { "sd", "usb", "carda", "cardb", "usb2" };
 static u32 log_ip;
@@ -143,11 +144,12 @@ static const char *lastlog_why(u32 why) {
 // ,"crash":{...} or ,"crash":null
 static s32 crash_json(char *buf, size_t size) {
 	char app[sizeof(crash.app) + 1];
-	s32 n;
+	int n;
 	u32 i;
 
+	n = 0;
 	if (!have_crash)
-		return snprintf(buf, size, ",\"crash\":null");
+		return agent_jcat(buf, &n, size, ",\"crash\":null");
 
 	// Keep the name printable and free of JSON quoting.
 	for (i = 0; i < sizeof(crash.app) && crash.app[i]; ++i)
@@ -159,21 +161,21 @@ static s32 crash_json(char *buf, size_t size) {
 		char reason[HBC_CRASH_REASON + 1];
 
 		json_text(reason, crash.reason, sizeof(reason));
-		n = snprintf(buf, size, ",\"crash\":{\"kind\":\"%s\",\"code\":%u,\"reason\":\"%s\",",
+		agent_jcat(buf, &n, size, ",\"crash\":{\"kind\":\"%s\",\"code\":%u,\"reason\":\"%s\",",
 				crash_kind(crash.kind), (unsigned) crash.code, reason);
 	}
-	n += snprintf(buf + n, size - n,
+	agent_jcat(buf, &n, size,
 			"\"app\":\"%s\",\"exception\":%u,\"name\":\"%s\","
 			"\"pc\":\"%08x\",\"lr\":\"%08x\",\"msr\":\"%08x\",\"cr\":\"%08x\","
 			"\"ctr\":\"%08x\",\"dar\":\"%08x\",\"dsisr\":\"%08x\",\"sp\":\"%08x\","
 			"\"uptime_ms\":%u,\"frames\":[",
-			app, crash.exception, exception_name(crash.exception), crash.pc,
-			crash.lr, crash.msr, crash.cr, crash.ctr, crash.dar, crash.dsisr,
-			crash.sp, crash.uptime_ms);
+			app, (unsigned) crash.exception, exception_name(crash.exception), (unsigned) crash.pc,
+			(unsigned) crash.lr, (unsigned) crash.msr, (unsigned) crash.cr, (unsigned) crash.ctr,
+			(unsigned) crash.dar, (unsigned) crash.dsisr, (unsigned) crash.sp,
+			(unsigned) crash.uptime_ms);
 	for (i = 0; i < HBC_CRASH_FRAMES && crash.frames[i]; ++i)
-		n += snprintf(buf + n, size - n, "%s\"%08x\"", i ? "," : "", crash.frames[i]);
-	n += snprintf(buf + n, size - n, "],\"way_out\":\"%s\"}", way_out_name(crash.way_out));
-	return n;
+		agent_jcat(buf, &n, size, "%s\"%08x\"", i ? "," : "", (unsigned) crash.frames[i]);
+	return agent_jcat(buf, &n, size, "],\"way_out\":\"%s\"}", way_out_name(crash.way_out));
 }
 
 // What the HOME overlay (home.c, via sdk/hbc_agent) cost the last time.
@@ -191,7 +193,18 @@ static s32 grow(s32 n, size_t size, int add) {
 	return n < (s32) size ? n : (s32) size - 1;
 }
 
-static s32 status_json(char *buf, size_t size) {
+// grow() for a piece that leaves the object whole but for its closing
+// brace: a reply cut later ends here (agent_json_mark, agent_json_end).
+static s32 whole(int *mark, s32 n, size_t size, int add) {
+	n = grow(n, size, add);
+	agent_json_mark(n, size + AGENT_JSON_TAIL, mark);
+	return n;
+}
+
+// The parts go in up to size - AGENT_JSON_TAIL; a reply that does not fit
+// ends at its last whole member with "truncated":true, as the agent's does.
+static s32 status_json(char *buf, size_t bufsize) {
+	size_t size = bufsize - AGENT_JSON_TAIL;
 	u32 level;
 	bool mounted[DEVICE_COUNT] = { false };
 	int active = app_entry_get_status(mounted);
@@ -199,9 +212,9 @@ static s32 status_json(char *buf, size_t size) {
 	// the gap between them; only the free figure is meaningful.
 	struct mallinfo heap = mallinfo();
 	u32 ip = net_gethostip();
-	int i, n;
+	int i, n, mark = 0;
 
-	n = snprintf(buf, size,
+	n = grow(0, size, snprintf(buf, size,
 			"{\"version\":\"%s\",\"proto\":%d,\"ios\":%d,\"ios_revision\":%d,"
 			"\"ahbprot\":%s,\"arena1_free\":%u,\"arena2_free\":%u,"
 			"\"heap_free\":%u,\"tcp_stack_used\":%u,"
@@ -213,11 +226,11 @@ static s32 status_json(char *buf, size_t size) {
 			heap.fordblks, loader_tcp_stack_used(),
 			LD_THREAD_STACKSIZE, init_ms, app_entry_scan_ms,
 			ip >> 24, (ip >> 16) & 0xff, (ip >> 8) & 0xff, ip & 0xff,
-			(unsigned) loader_net_starts(), entry_count);
+			(unsigned) loader_net_starts(), entry_count));
 	if (active >= 0 && active < DEVICE_COUNT)
-		n = grow(n, size, snprintf(buf + n, size - n, "\"%s\"", device_names[active]));
+		n = whole(&mark, n, size, snprintf(buf + n, size - n, "\"%s\"", device_names[active]));
 	else
-		n = grow(n, size, snprintf(buf + n, size - n, "null"));
+		n = whole(&mark, n, size, snprintf(buf + n, size - n, "null"));
 
 	// Only the active device is mounted; the others are last seen inserted.
 	n = grow(n, size, snprintf(buf + n, size - n, ",\"inserted\":["));
@@ -227,67 +240,67 @@ static s32 status_json(char *buf, size_t size) {
 					buf[n - 1] == '[' ? "" : ",", device_names[i]));
 
 	if (log_port)
-		n = grow(n, size, snprintf(buf + n, size - n, "],\"log\":\"%u.%u.%u.%u:%u\"",
+		n = whole(&mark, n, size, snprintf(buf + n, size - n, "],\"log\":\"%u.%u.%u.%u:%u\"",
 				log_ip >> 24, (log_ip >> 16) & 0xff, (log_ip >> 8) & 0xff,
 				log_ip & 0xff, log_port));
 	else
-		n = grow(n, size, snprintf(buf + n, size - n, "],\"log\":null"));
+		n = whole(&mark, n, size, snprintf(buf + n, size - n, "],\"log\":null"));
 
 	if (devfile_last.op)
-		n = grow(n, size, snprintf(buf + n, size - n, ",\"last\":{\"op\":\"%c\",\"bytes\":%u,"
+		n = whole(&mark, n, size, snprintf(buf + n, size - n, ",\"last\":{\"op\":\"%c\",\"bytes\":%u,"
 				"\"wire\":%u,\"ms\":%u,\"net_ms\":%u,\"disk_ms\":%u,\"cpu_ms\":%u}",
 				devfile_last.op, devfile_last.bytes, devfile_last.st.wire, MS(devfile_last.total),
 				MS(devfile_last.st.net), MS(devfile_last.st.disk), MS(devfile_last.st.cpu)));
 	// IOS's USB module did not answer at the start: HBC went on without USB.
 	// replug_needed: the drive is still in, so launches are guarded.
-	n = grow(n, size, snprintf(buf + n, size - n,
+	n = whole(&mark, n, size, snprintf(buf + n, size - n,
 			",\"usb_stuck\":%s,\"usb_unplugged\":%s,\"replug_needed\":%s,\"remotes_off\":%s",
 			usbstart_stuck() ? "true" : "false", usbstart_unplugged() ? "true" : "false",
 			usbstart_replug_needed() ? "true" : "false",
 			usbstart_remotes_off() ? "true" : "false"));
-	n = grow(n, size, snprintf(buf + n, size - n, ",\"zlib_mem\":\"%s\",\"zlib_peak\":%u,\"zlib_heap\":%u,"
+	n = whole(&mark, n, size, snprintf(buf + n, size - n, ",\"zlib_mem\":\"%s\",\"zlib_peak\":%u,\"zlib_heap\":%u,"
 			"\"tcp_last_failure\":\"%s\"", zmem_where(), zmem_peak(), zmem_heap_peak(),
 			tcp_last_failure()));
-	n = grow(n, size, tcp_longest_json(buf + n, size - n));
+	n = whole(&mark, n, size, tcp_longest_json(buf + n, size - n));
 	n = grow(n, size, snprintf(buf + n, size - n, ",\"startup\":{"));
 	for (i = 0; i < (int) boot_count; ++i)
 		n = grow(n, size, snprintf(buf + n, size - n, "%s\"%s\":%u", i ? "," : "",
 				boot_marks[i].name, boot_marks[i].ms));
-	n = grow(n, size, snprintf(buf + n, size - n, "}"));
-	n = grow(n, size, crash_json(buf + n, size - n));
-	n = grow(n, size, usbmsd_json(buf + n, size - n));
+	n = whole(&mark, n, size, snprintf(buf + n, size - n, "}"));
+	n = whole(&mark, n, size, crash_json(buf + n, size - n));
+	n = whole(&mark, n, size, usbmsd_json(buf + n, size - n));
 	n = grow(n, size, snprintf(buf + n, size - n, ",\"unmountable\":{"));
 	for (i = 0; i < DEVICE_COUNT; ++i)
 		if (app_entry_mount_why(i))
 			n = grow(n, size, snprintf(buf + n, size - n, "%s\"%s\":\"%s\"", buf[n - 1] == '{' ? "" : ",",
 						  device_names[i], app_entry_mount_why(i)));
-	n = grow(n, size, snprintf(buf + n, size - n, "}"));
+	n = whole(&mark, n, size, snprintf(buf + n, size - n, "}"));
 	if (upload.seq) {
 		char text[sizeof(upload.text)];
 
 		json_text(text, upload.text, sizeof(text));
-		n = grow(n, size, snprintf(buf + n, size - n, ",\"upload\":{\"seq\":%u,\"result\":\"%s\","
+		n = whole(&mark, n, size, snprintf(buf + n, size - n, ",\"upload\":{\"seq\":%u,\"result\":\"%s\","
 				"\"error\":%s%s%s,\"text\":\"%s\",\"ago_ms\":%u}", (unsigned) upload.seq,
 				upload.result, upload.error ? "\"" : "", upload.error ? upload.error : "null",
 				upload.error ? "\"" : "", text, MS(diff_ticks(upload.at, gettime()))));
 	} else {
-		n = grow(n, size, snprintf(buf + n, size - n, ",\"upload\":null"));
+		n = whole(&mark, n, size, snprintf(buf + n, size - n, ",\"upload\":null"));
 	}
 	if (have_lastlog)
-		n = grow(n, size, snprintf(buf + n, size - n, ",\"lastlog\":{\"why\":\"%s\",\"bytes\":%u}",
+		n = whole(&mark, n, size, snprintf(buf + n, size - n, ",\"lastlog\":{\"why\":\"%s\",\"bytes\":%u}",
 				lastlog_why(lastlog.why), (unsigned) lastlog.len));
 	else
-		n = grow(n, size, snprintf(buf + n, size - n, ",\"lastlog\":null"));
-	n = grow(n, size, agent_overlay_cost_json(buf + n, size - n));
-	n = grow(n, size, agent_overlay_state(buf + n, size - n));
-	n = grow(n, size, snprintf(buf + n, size - n, ",\"transfer_style\":\"%s\"", view_transfer_style()));
-	n = grow(n, size, snprintf(buf + n, size - n, ",\"net_hang\":\"%s\"",
+		n = whole(&mark, n, size, snprintf(buf + n, size - n, ",\"lastlog\":null"));
+	n = whole(&mark, n, size, agent_overlay_cost_json(buf + n, size - n));
+	n = whole(&mark, n, size, agent_overlay_state(buf + n, size - n));
+	n = whole(&mark, n, size, snprintf(buf + n, size - n, ",\"transfer_style\":\"%s\"", view_transfer_style()));
+	n = whole(&mark, n, size, snprintf(buf + n, size - n, ",\"net_hang\":\"%s\"",
 			settings.net_hang_reload ? "reload" : "wait"));
 	// The Wii's clock, the one file times (op L, S) come from.
-	n = grow(n, size, snprintf(buf + n, size - n, ",\"time\":%lld", (long long) time(NULL)));
+	n = whole(&mark, n, size, snprintf(buf + n, size - n, ",\"time\":%lld", (long long) time(NULL)));
 	// Since HBC started, as an agent's HBCS says: hbc.py send tells a new
 	// HBC (an app ran and came back, or HBC was sent) from the one it sent to.
-	n = grow(n, size, snprintf(buf + n, size - n, ",\"uptime_ms\":%u", (unsigned) devnet_boot_ms()));
+	n = whole(&mark, n, size, snprintf(buf + n, size - n, ",\"uptime_ms\":%u", (unsigned) devnet_boot_ms()));
 	{
 		// The Mii beside the app list (avatar.c).
 		avatar_info av;
@@ -301,26 +314,26 @@ static s32 status_json(char *buf, size_t size) {
 					  av.state, name, av.slot, (unsigned) av.frame_us, (unsigned) av.interval_us,
 					  (unsigned) av.frames, (unsigned) av.bad, av.bad_at));
 		n = grow(n, size, avatar_anims_json(buf + n, size - n));
-		n = grow(n, size, snprintf(buf + n, size - n, "}"));
+		n = whole(&mark, n, size, snprintf(buf + n, size - n, "}"));
 	}
-	n = grow(n, size, miipick_status_json(buf + n, size - n));
-	n = grow(n, size, miiplay_status_json(buf + n, size - n));
-	n = grow(n, size, kbdtest_status_json(buf + n, size - n));
-	n = grow(n, size, kbdplay_status_json(buf + n, size - n));
-	n = grow(n, size, dialogs_options_json(buf + n, size - n));
+	n = whole(&mark, n, size, miipick_status_json(buf + n, size - n));
+	n = whole(&mark, n, size, miiplay_status_json(buf + n, size - n));
+	n = whole(&mark, n, size, kbdtest_status_json(buf + n, size - n));
+	n = whole(&mark, n, size, kbdplay_status_json(buf + n, size - n));
+	n = whole(&mark, n, size, dialogs_options_json(buf + n, size - n));
 	_CPU_ISR_Disable(level);
-	n = grow(n, size, snprintf(buf + n, size - n, ",\"app_list\":{%s,\"slides\":%u,\"reloads\":%u}",
+	n = whole(&mark, n, size, snprintf(buf + n, size - n, ",\"app_list\":{%s,\"slides\":%u,\"reloads\":%u}",
 				  app_list[0] ? app_list : "\"sort\":null,\"order\":[]",
 				  app_list_slides, app_list_reloads));
 	_CPU_ISR_Restore(level);
 	n = grow(n, size, snprintf(buf + n, size - n, ",\"remotes\":"));
-	n = grow(n, size, agent_remote_diag(buf + n, size - n));
+	n = whole(&mark, n, size, agent_remote_diag(buf + n, size - n));
 	// Last: the longest, and a list cut short loses only its own end.
-	n = grow(n, size, usbstart_ehci_json(buf + n, size - n - 1));
-	n = grow(n, size, bootlog_json(buf + n, size - n - 1));
+	n = whole(&mark, n, size, usbstart_ehci_json(buf + n, size - n - 1));
+	n = whole(&mark, n, size, bootlog_json(buf + n, size - n - 1));
 	n = grow(n, size, snprintf(buf + n, size - n, "}"));
 
-	return n;
+	return agent_json_end(buf, n, bufsize, mark);
 }
 
 // Note the app folder a change under "<active device>:/apps/<name>" touched.

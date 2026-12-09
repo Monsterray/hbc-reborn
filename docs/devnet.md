@@ -69,7 +69,10 @@ Error numbers are newlib's, not the host's: for example `EBADMSG` is 77 and
 
 `proto` is 10 when the file op `H` (card hash) exists, 9 when the file op `E` (tree and pattern delete) exists, 8 when the file op `A` and every FAT attribute in a listing exist, 7 when the file op `R` (rename and move) exists, 6 when `HBCA` takes flags and `upload` exists, 5 when `HBCA` exists, and 4 when `HBCL` and the crash fields
 `kind`, `code` and `reason` exist. It is 2 when the framed ops below exist, and 3 when `HBCC`, the
-`crash` field, and the in-app agent's `HBCX` exist. `device` is the mounted device
+`crash` field, and the in-app agent's `HBCX` exist. A reply that would not fit
+its 24 KiB buffer ends at its last whole member with `"truncated":true`
+(HBC 1.16.6 on, as the agent's), so it still parses; `ehci` and `calls`, the
+last members, drop or cut their own lists first. `device` is the mounted device
 that file requests can use; `inserted` also lists devices that were present
 at the last device poll. `last` describes the most recent file transfer:
 bytes on the network, and time the Wii spent on Wi-Fi, SD, and zlib/CRC.
@@ -544,11 +547,11 @@ An app linked with [`sdk/hbc_agent`](../sdk/hbc_agent/README.md) answers on port
 | `HBCP` | reply header, then u32 width, u32 height, and the YUYV framebuffer the VI is showing |
 | `HBCL` | the app's output so far, with the kept log's header line: `HBCL 1 live <uptime_ms> <app>\n`, then up to 4 KiB of text (the newest; the header cuts the app's name, so the reply always fits) |
 | `HBCH` | as HBC's: DEV > Info's pages as JSON (8 KiB borrowed for the reply) |
+| `HAXX` | closes the connection without reading, then exits to HBC: the upload fails once, and the retry reaches HBC |
 
 An `HBCS` (4 KiB) or `HBCH` (8 KiB) reply that would not fit its buffer
 ends at its last whole member with `"truncated":true` (agent 1.1.3 on), so
 it still parses; before, it was cut mid-text.
-| `HAXX` | closes the connection without reading, then exits to HBC: the upload fails once, and the retry reaches HBC |
 
 The agent is HBC's own `devfile.c`, `devstream.c` and `tcp.c` built into a
 library, with two transfer slots instead of four and a 16 KiB transfer
