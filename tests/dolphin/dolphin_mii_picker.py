@@ -101,8 +101,13 @@ def main():
     if effects:   # your own Mii Channel effects, for the poof (deleted with Dolphin)
         for name in ("effect_nigaoe.breff", "effect_nigaoe.breft"):
             files[f"Load/WiiSDSync/mii/{name}"] = (pathlib.Path(effects) / name).read_bytes()
+    # EFBToTextureEnable=False: the picker lays each head's EFB copy
+    # (mii_icon) onto its coin with the CPU, and Dolphin's default keeps EFB
+    # copies on the GPU only, so with real faces the coins stayed plain
+    # (2026-12-08 Dolphin checks; a Wii shows the heads either way).
     dolphin = dolphin_smoke.Dolphin(root / "channel/title/channel_retail.wad", sd=True,
-                                    extra=PAD_SETTINGS, files=files)
+                                    extra=[*PAD_SETTINGS, "Graphics.Hacks.EFBToTextureEnable=False"],
+                                    files=files)
     wii = dolphin.address
     failed = []
     pad = Pad()
