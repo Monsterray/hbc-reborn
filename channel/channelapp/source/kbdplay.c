@@ -299,7 +299,7 @@ static void run(void) {
 	while (!kp->leaving) {
 		u32 bd, bh, bu;
 		kp_nav was;
-		s8 at;
+		s8 at, focus_was;
 
 		view_plot(v, 0, &bd, &bh, &bu);
 		loader_signal_threads();
@@ -308,6 +308,7 @@ static void run(void) {
 			break;
 		focus_from_view();
 		was = kp->nav;
+		focus_was = v->focus;
 		if (bd & PADS_UP)
 			kp_nav_step(&kp->nav, KP_UP);
 		if (bd & PADS_DOWN)
@@ -332,10 +333,15 @@ static void run(void) {
 				show();   // its text, as OK left it
 			}
 		}
-		if (kp->nav.tab != was.tab || kp->nav.page != was.page)
+		if (kp->nav.tab != was.tab || kp->nav.page != was.page) {
 			show();
-		else if (kp->nav.on_tabs != was.on_tabs || kp->nav.at != was.at)
+			focus_was = -1;   // another page: the same widget holds another field
+		} else if (kp->nav.on_tabs != was.on_tabs || kp->nav.at != was.at) {
 			view_set_focus(v, kp->nav.on_tabs ? W_TAB + kp->nav.at : W_BOX + kp->nav.at);
+		}
+		// The pulse of the controller whose D-pad moved the focus, as on HBC's other views.
+		if ((bd & PADS_DPAD) && !(bd & PADS_A))
+			view_dpad_focused(v, focus_was);
 		status_take();
 	}
 }

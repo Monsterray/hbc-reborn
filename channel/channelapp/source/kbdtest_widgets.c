@@ -196,9 +196,11 @@ static void show_all(view *v) {
 		widget_set_flag(&v->widgets[v->focus], WF_FOCUSED, true);
 }
 
-// The D-pad: the nearest visible button that way from the focused one.
+// The D-pad: the nearest visible button that way from the focused one, with
+// the pulse of the controller that moved it (view_dpad_focused).
 static void move_focus(view *v, int dx, int dy) {
 	const widget *from = v->focus >= 0 ? &v->widgets[v->focus] : NULL;
+	s8 was = v->focus;
 	f32 fx = from ? from->coords.x + from->width / 2 : view_width / 2;
 	f32 fy = from ? from->coords.y + from->height / 2 : KT_Y_KEYS;
 	f32 best = 1e9f;
@@ -223,6 +225,7 @@ static void move_focus(view *v, int dx, int dy) {
 	}
 	if (pick >= 0)
 		view_set_focus(v, pick);
+	view_dpad_focused(v, was);
 }
 
 // A on widget `at`.
