@@ -194,7 +194,8 @@ static int post(int argc, char **argv) {
 
 // The address book: mboard_host friends FILE list | add NUMBER NICK-HEX [MII-ID-HEX]
 // | set SLOT NICK-HEX|- [MII-ID-HEX] | remove SLOT. Prints the result, and for
-// list one line per contact: slot type confirmed number nick-utf16-hex mii-id-hex.
+// list one line per contact: slot type confirmed number nick-utf16-hex mii-id-hex,
+// and for an e-mail contact (type 2) its address as hex.
 static int friends(int argc, char **argv) {
 	static uint8_t fl[MBOARD_FRIENDS_SIZE];
 	static mboard_friend list[MBOARD_FRIENDS];
@@ -225,6 +226,11 @@ static int friends(int argc, char **argv) {
 			printf(" ");
 			for (k = 0; k < 8; ++k)
 				printf("%02x", list[i].mii_id[k]);
+			if (list[i].type == 2) {   // an e-mail address, as hex
+				printf(" ");
+				for (k = 0; list[i].email[k]; ++k)
+					printf("%02x", (unsigned char) list[i].email[k]);
+			}
 			printf("\n");
 		}
 		fclose(f);

@@ -22,7 +22,8 @@ titles, its "other" line and its sent-letter log, a receive box's folder holds
 all 255 messages, a shorter rewrite frees the rest of its chain, a damaged
 file is refused, and nicknames stop at 10 units, as the Wii Menu has them.
 1.0.1 reads a folder to 1024 entries, so a message behind the entries of
-deleted ones is found, and its quick start compiles as written.
+deleted ones is found, a byte 0xF5-0xFF in UTF-8 text is U+FFFD rather than
+the start of a character, and its quick start compiles as written.
 
 ## Quick start
 

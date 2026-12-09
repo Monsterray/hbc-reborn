@@ -169,8 +169,9 @@ int mboard_friend_remove(int slot);
  * Define MBOARD_NO_OGC to build mboard.c without libogc: then only these
  * exist (the Homebrew Channel builds it so, for its play log). */
 
-/* UTF-8 to UTF-16, at most max units; a bad sequence becomes U+FFFD.
- * Returns the units written. */
+/* UTF-8 to UTF-16, at most max units; a bad sequence becomes U+FFFD, and a
+ * character that needs a surrogate pair with one unit left ends the text
+ * there (never half a pair). Returns the units written. */
 int mboard_utf16(uint16_t *out, int max, const char *utf8);
 
 /* Ticks: 60,750,000 a second since 2000-01-01, local time (libogc's gettime()). */

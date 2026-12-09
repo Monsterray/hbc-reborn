@@ -1600,7 +1600,7 @@ int mboard_utf16(uint16_t *out, int max, const char *in) {
 			c &= 7;
 			need = 3;
 			min = 0x10000;
-		} else if (c >= 0xe0) {
+		} else if (c >= 0xe0 && c < 0xf0) {
 			c &= 15;
 			need = 2;
 			min = 0x800;

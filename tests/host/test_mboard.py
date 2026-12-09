@@ -96,7 +96,7 @@ class Fat12:
 
     def chain(self, c):
         out = []
-        while 2 <= c < 0xff8:
+        while 2 <= c < 0xff8 and len(out) < self.n:   # a damaged chain may loop
             out.append(c)
             c = self.next(c)
         return out
@@ -146,6 +146,21 @@ def put_friend(b, slot, number, nick, confirmed=False, mii_id=bytes(8)):
     if confirmed:
         w = 0x10 + 4 * (slot >> 5)
         struct.pack_into(">I", b, w, struct.unpack_from(">I", b, w)[0] | 1 << (slot & 31))
+
+
+def put_email_friend(b, slot, addr, nick):
+    """An e-mail contact as the Wii Menu's NWC24WriteFriendInfo (0x814ac74c)
+    writes one: type 2, pending, the address from 0x40 (up to 0x100 bytes);
+    the header's slot holds a key, 0x80 | the first 7 characters lowercased,
+    then the length, never a Wii number (top bit set)."""
+    e = 0x360 + 0x140 * slot
+    struct.pack_into(">II24s", b, e, 2, 1, nick.encode("utf-16-be").ljust(24, b"\0"))
+    b[e + 0x40:e + 0x140] = addr.encode().ljust(0x100, b"\0")
+    key = 0x80
+    for i in range(7):
+        key = (key | (ord(addr[i].lower()) if i < len(addr) else 0)) << 8
+    struct.pack_into(">Q", b, 0x40 + 8 * slot, (key | len(addr) & 0xff) & (1 << 64) - 1)
+    struct.pack_into(">I", b, 0x0C, struct.unpack_from(">I", b, 0x0C)[0] + 1)
 
 
 def lfn_entry(short, name):
@@ -485,8 +500,10 @@ class MboardTest(unittest.TestCase):
             args.append("date=%04d-%02d-%02d" % opts["date"])
         if opts.get("to"):
             args.append(f"to={opts['to']}")
+        def utf8(text):   # bytes go as they are: UTF-8 that may be malformed
+            return (text if isinstance(text, bytes) else text.encode()).hex()
         return self.host("post", c, m, wii, domain, f"{APP:08x}", f"{GROUP:04x}", utc, LOCAL,
-                         title.encode().hex(), body.encode().hex(), *args)
+                         utf8(title), utf8(body), *args)
 
     def check_box(self, ctl, mbx, posts):
         """posts: [(id, title, body)] in the order they were made."""
@@ -551,6 +568,26 @@ class MboardTest(unittest.TestCase):
         title = "A long sender name that is cut at 34 units"
         self.assertEqual(self.post(c, m, title, body + "and more"), 0)
         self.check_box(c.read_bytes(), m.read_bytes(), [(1, title[:34], body)])
+
+    def test_malformed_utf8_and_a_pair_at_the_cap(self):
+        """mboard_utf16 through a post: each malformed sequence is one U+FFFD
+        (a stray continuation byte, an overlong form, a cut sequence, an
+        encoded surrogate, past U+10FFFF, a byte that starts nothing), and a
+        character that needs a surrogate pair with one unit left at the
+        title's 34 or the body's 1000 ends the text there, not half a pair.
+        Before 1.0.1 the bytes F5-FF started a 3-byte sequence, so
+        F8 80 80 read as U+8000."""
+        bad = (b"a\x80b\xc0\xafc\xe2\x82Ad\xed\xa0\x80e\xf4\x90\x80\x80f\xf8\x80\x80g\xf5\x80\x80h"
+               b"\xff\xfei")
+        want = ("a�b��c�Ad�e�f���g���h"
+                "��i")
+        fox = "\U0001F98A"
+        c, m = self.box()
+        self.assertEqual(self.post(c, m, "Wii" + fox, bad), 0)
+        self.assertEqual(self.post(c, m, "T" * 33 + fox, "B" * 999 + fox), 0)
+        self.assertEqual(self.post(c, m, "T" * 32 + fox, "B" * 998 + fox + "C"), 0)
+        self.check_box(c.read_bytes(), m.read_bytes(),
+                       [(1, "Wii" + fox, want), (2, "T" * 33, "B" * 999), (3, "T" * 32 + fox, "B" * 998 + fox)])
 
     def test_box_folder_grows_past_8_clusters(self):
         """/mb holds two entries a message (its long name and 8.3 name) beside
@@ -642,10 +679,28 @@ class MboardTest(unittest.TestCase):
         self.assertIn(f"| [mboard](mboard/README.md) | {version} |", (root / "sdk/README.md").read_text())
 
     def test_no_ahbprot_has_its_own_result(self):
-        # mboard_log_play without AHBPROT: MBOARD_E_NO_AHBPROT (-11), named so
-        # that the app's author knows what to add, not IOS's "permission denied".
-        header = (root / "sdk/mboard/mboard.h").read_text()
-        self.assertIn("MBOARD_E_NO_AHBPROT = -11,", header)
+        """mboard_log_play with AHBPROT closed, mboard.c's Wii half built on
+        the PC against a libogc stub that counts calls
+        (tests/host/mboard_host/ahbprot.c): MBOARD_E_NO_AHBPROT (-11), named so
+        that the app's author knows what to add, not IOS's "permission
+        denied", after one read of the AHBPROT register and nothing else: no
+        MEM2_PROT read or write, no IOS or ISFS call. A bad argument is
+        E_ARG before AHBPROT is read."""
+        exe = self.dir / "ahbprot"
+        subprocess.run([CC, "-std=c99", "-O2", "-Wall", "-Wextra", "-Werror", "-Wno-pointer-to-int-cast",
+                        "-Wno-int-to-pointer-cast", "-D_CRT_SECURE_NO_WARNINGS",
+                        "-I", str(root / "sdk/mboard"), "-I", str(root / "tests/host/mboard_host/ogc_stub"),
+                        str(root / "sdk/mboard/mboard.c"), str(root / "tests/host/mboard_host/ahbprot.c"),
+                        "-o", str(exe)], check=True)
+
+        def log_play(name, id_):
+            return subprocess.run([str(exe), name, id_, "60"], check=True, capture_output=True,
+                                  text=True).stdout.split()
+        self.assertEqual(log_play("WiiStation", "SLES12"),
+                         ["-11", "read32", "1", "read16", "0", "write16", "0", "ios", "0", "isfs", "0"])
+        for name, id_ in (("", "SLES12"), ("WiiStation", "SL ES"), ("WiiStation", "SLES123")):
+            with self.subTest(name=name, id=id_):
+                self.assertEqual(log_play(name, id_)[:3], [str(E_ARG), "read32", "0"])
         text = subprocess.run([str(self.exe), "strerror", "-11"], check=True,
                               capture_output=True, text=True).stdout
         self.assertIn("<ahb_access/>", text)
@@ -919,6 +974,71 @@ class MboardTest(unittest.TestCase):
         self.assertEqual(self.fl(f, "add", 5555, "Late".encode().hex())[0], E_FULL)
         f.write_bytes(b"XXXX" + empty_fl()[4:])
         self.assertEqual(self.fl(f, "list")[0], E_FORMAT)
+
+    def test_address_book_email_contacts(self):
+        """E-mail contacts beside Wiis: listed as type 2 with the address (cut
+        at 63 bytes), skipped by add, renamed and removed by slot; the
+        header's key for them is never taken for a Wii number."""
+        f = self.dir / "nwc24fl.bin"
+        img = empty_fl()
+        short, long_ = "Friend@Example.org", "a.very.long.mailbox.name.for.testing@" + "x" * 30 + ".example.com"
+        put_email_friend(img, 0, short, "Mail")
+        put_friend(img, 1, LRWII, "Dev Wii")
+        put_email_friend(img, 2, long_, "Long")
+        f.write_bytes(img)
+        n, rows = self.fl(f, "list")
+        self.assertEqual(n, 3)
+        self.assertEqual(rows[0], ["0", "2", "0", "0" * 16, "Mail".encode("utf-16-be").hex(), "00" * 8,
+                                   short.encode().hex()])
+        self.assertEqual(rows[1][:4], ["1", "1", "0", f"{LRWII:016d}"])
+        self.assertEqual(len(rows[1]), 6)
+        self.assertEqual(rows[2][1], "2")
+        self.assertEqual(rows[2][6], long_.encode()[:63].hex())
+        # A Wii goes in the first empty slot, past the e-mail contacts.
+        self.assertEqual(self.fl(f, "add", OTHER, "Bench".encode().hex())[0], 3)
+        want = bytearray(img)
+        put_friend(want, 3, OTHER, "Bench")
+        struct.pack_into(">I", want, 0x3C, 1)
+        self.assertEqual(f.read_bytes(), bytes(want))
+        # Rename the e-mail contact: its type, address and key stay.
+        self.assertEqual(self.fl(f, "set", 0, "Mailbox".encode().hex())[0], 0)
+        struct.pack_into(">24s", want, 0x360 + 8, "Mailbox".encode("utf-16-be").ljust(24, b"\0"))
+        self.assertEqual(f.read_bytes(), bytes(want))
+        # Remove it: the slot and its key cleared, the count one less.
+        self.assertEqual(self.fl(f, "remove", 0)[0], 0)
+        want[0x360:0x360 + 0x140] = bytes(0x140)
+        struct.pack_into(">Q", want, 0x40, 0)
+        struct.pack_into(">I", want, 0x0C, 3)
+        self.assertEqual(f.read_bytes(), bytes(want))
+
+    def test_send_fat12_entry_across_a_sector(self):
+        """FAT12 packs cluster 341's entry into bytes 511 and 512 of the FAT,
+        across its first two sectors. A message whose chain ends at cluster
+        341 changes only that entry's second byte in sector 1 (its end mark,
+        0xFFF): both sectors must reach both FAT copies, or the chain reads
+        0x00F there and the message runs into free clusters."""
+        ctl0, mbx0 = empty_send()
+
+        def clusters(size):
+            want = expected_full(1, "WiiStation", "big", jpeg=JPEG + bytes(size - len(JPEG)), to=OTHER)[0]
+            return -(-(len(want) + (-len(want) % 32)) // CL)
+        lo, hi = len(JPEG), 0x20000           # the smallest photo that takes clusters 3 to 341
+        while lo < hi:
+            mid = (lo + hi) // 2
+            lo, hi = (mid + 1, hi) if clusters(mid) < 339 else (lo, mid)
+        jpeg = JPEG + bytes(lo - len(JPEG))
+        self.assertEqual(clusters(lo), 339)
+        c, m = self.box(ctl0, mbx0, name="send12")
+        self.assertEqual(self.post(c, m, "WiiStation", "big", to=OTHER, jpeg=jpeg), 0)
+        mbx = m.read_bytes()
+        self.assertEqual(mbx[0x20:0x2020], mbx[0x2020:0x4020], "FAT copies differ")
+        fat = Fat12(mbx)
+        mb = next(e for e in fat.entries(0) if e["short"] == b"MB         ")
+        ent = next(e for e in fat.entries(mb["cluster"]) if e["long"] == "s0000001.msg")
+        self.assertEqual(fat.chain(ent["cluster"]), list(range(3, 342)))
+        self.assertEqual(fat.next(341), 0xfff)
+        want = expected_full(1, "WiiStation", "big", jpeg=jpeg, to=OTHER)[0]
+        self.assertEqual(fat.read(ent), want + bytes(-len(want) % 32))
 
     @unittest.skipUnless(os.environ.get("MBOARD_REAL_BOX"), "MBOARD_REAL_BOX not set")
     def test_post_into_a_real_box(self):

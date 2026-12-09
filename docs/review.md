@@ -194,7 +194,7 @@ P2, each with the measurement before and after; then give
   status` that fails to parse, or an HBCS member that can grow (the app list,
   the call log) getting longer.
 
-### Tests the 1.16.5 mii clean-up left
+### Tests the 1.16.5 mii and mboard clean-up left
 
 - **examples/draw has never run.** CI builds it, but nothing has drawn a Mii
   with it. It needs a Dolphin frame-dump smoke test with the user's own
@@ -214,6 +214,16 @@ P2, each with the measurement before and after; then give
   Trigger: a second GX bug in miidraw.c that a text check cannot catch, or a
   GX recording stub built for another SDK; then build miidraw.c against it and
   check the BP writes in order.
+- **mboard's Wii half on the PC covers only AHBPROT closed.**
+  `tests/host/mboard_host/ahbprot.c` builds mboard.c's libogc half against a
+  stub (`ogc_stub/gccore.h`) and checks `mboard_log_play` with AHBPROT
+  closed. With it open the call patches IOS's FS module through MEM2 and
+  reads `cdb.vff` through IOS, which the stub does not model; `mboard_post`,
+  `mboard_send_msg` and the `mboard_friend_*` calls (ISFS paths, KD's
+  suspend, the 32-byte bounce buffer) run only in
+  `tests/dolphin/dolphin_mboard.py` and on the bench Wii. Trigger: a bug in
+  that glue (a path, an IOS call's order or size): then give the stub a
+  NAND of files and test the call there.
 
 ### More keyboard keys
 
