@@ -45,4 +45,20 @@ static inline int agent_menu_count(int count) {
 	return count < 0 ? 0 : count > AGENT_MENU_ITEMS ? AGENT_MENU_ITEMS : count;
 }
 
+/* hbc_agent_home_fb()'s check of the framebuffers an app lends, by address
+ * (cached or uncached alias alike): fb0 is needed, each must be in MEM1 or
+ * MEM2 (the Wii's video interface scans either; Wii64 shows its game from
+ * MEM2), and neither may be the one on screen, shown, whose picture the
+ * overlay reads while it draws. */
+static inline int agent_vi_ram(unsigned a) {
+	a &= 0x1fffffff;
+	return a < 0x01800000 || (a >= 0x10000000 && a < 0x14000000);
+}
+
+static inline int agent_fb_lendable(unsigned fb0, unsigned fb1, unsigned shown) {
+	shown &= 0x1fffffff;
+	return fb0 && agent_vi_ram(fb0) && (fb0 & 0x1fffffff) != shown &&
+		(!fb1 || (agent_vi_ram(fb1) && (fb1 & 0x1fffffff) != shown));
+}
+
 #endif

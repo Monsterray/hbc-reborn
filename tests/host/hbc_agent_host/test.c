@@ -156,11 +156,30 @@ static void buttons(void) {
 	CHECK(b == 1, "a press after one was taken gave %u", b);
 }
 
+/* hbc_agent_home_fb()'s lent framebuffers: the one on screen is refused
+ * whichever of the two it is and whichever alias names it, so the overlay
+ * never draws over the frame it reads (and never leaves its menu in the
+ * app's frame). */
+static void lend(void) {
+	const unsigned a = 0x80a00000, b = 0x80a96000, shown = 0xc0b2c000;
+
+	CHECK(agent_fb_lendable(a, b, shown), "two spare MEM1 buffers refused");
+	CHECK(agent_fb_lendable(a, 0, shown), "one spare buffer refused");
+	CHECK(agent_fb_lendable(0x90100000, 0xd0200000, shown), "MEM2 buffers refused");
+	CHECK(!agent_fb_lendable(0, b, shown), "no fb0 taken");
+	CHECK(!agent_fb_lendable(0x80b2c000, b, shown), "fb0 on screen (cached alias) taken");
+	CHECK(!agent_fb_lendable(a, 0x80b2c000, shown), "fb1 on screen taken");
+	CHECK(!agent_fb_lendable(a, 0xc0b2c000, shown), "fb1 on screen (same alias) taken");
+	CHECK(!agent_fb_lendable(0x81800000, 0, shown), "past MEM1 taken");
+	CHECK(!agent_fb_lendable(a, 0x94000000, shown), "past MEM2 taken");
+}
+
 static const struct {
 	const char *name;
 	void (*run)(void);
 } tests[] = {
 	{ "buttons", buttons },
+	{ "lend", lend },
 	{ "prio", prio },
 	{ "jcat", jcat },
 	{ "hbcl", hbcl },

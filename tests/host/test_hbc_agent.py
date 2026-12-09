@@ -112,6 +112,12 @@ class PortableTest(unittest.TestCase):
         Reset leaves Power: the first press wins, as in the Wii Menu."""
         self.run_host("buttons")
 
+    def test_lend(self):
+        """hbc_agent_home_fb() refuses a lent framebuffer that is the one on
+        screen, fb0 or fb1, cached or uncached: the overlay would draw over
+        the frame it reads and leave its menu in the app's picture."""
+        self.run_host("lend")
+
     def test_menu(self):
         """A slot menu's count is kept to 0-12; a negative one is none."""
         self.run_host("menu")

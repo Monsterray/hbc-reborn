@@ -10,7 +10,7 @@
 | **Changes on the Wii** | Nothing lasting, but it opens TCP port 4299 (see [below](#what-it-changes-on-the-wii)) |
 | **Since** | HBC 1.5.0 |
 
-Version 1.0.7 (`HBC_AGENT_VERSION_MAJOR`, `_MINOR`, `_PATCH`; HBCS
+Version 1.0.8 (`HBC_AGENT_VERSION_MAJOR`, `_MINOR`, `_PATCH`; HBCS
 `agent_version`). 1.0.0, the first numbered agent (HBC 1.16.5), replaces
 `HBC_AGENT_HAS_STOP` and `HBC_AGENT_HAS_PUSH_KEYS`: test
 `#ifdef HBC_AGENT_VERSION_MAJOR` instead, as every numbered agent has both
@@ -24,7 +24,9 @@ STM, then HW_RESETS, when the reset libogc tried in `hbc_leave()` returns
 (the HOME overlay's System Menu, Restart and Power off). 1.0.5 (HBC 1.16.5)
 keeps the first of Reset and Power when both are pressed. 1.0.6 (HBC 1.16.5) shows a
 HOME overlay toast of up to 63 characters whole. 1.0.7 (HBC 1.16.5) drops
-overlay code nothing called (no change an app sees).
+overlay code nothing called (no change an app sees). 1.0.8 (HBC 1.16.5)
+returns `-EINVAL` from `hbc_agent_home_fb()` when a lent framebuffer is the
+one on screen, which the overlay would have drawn its menu into.
 
 **Contents:** [What it does](#what-it-does) · [Quick start](#quick-start) ·
 [Add it to your app](#add-it-to-your-app) · [API](#api) ·
@@ -154,7 +156,7 @@ include to get only the crash block and kept-log layouts, as HBC itself does.
 | `void hbc_agent_alive(void)` | Arms the hang watchdog on the first call; after that, a gap of more than `hang_s` seconds between two calls is a hang. Call it wherever the app makes progress; once a frame is fine. Does nothing before `hbc_agent_init()`. |
 | `void hbc_agent_hold(bool hold)` | Pauses the watchdog for a long wait the app expects (a load, a network listing). Holds nest. |
 | `s32 hbc_agent_home(const struct _gx_rmodeobj *rmode)` | Opens the HOME overlay, runs its own loop until the user closes it, and returns 0, or a negative error when there is no memory. `rmode` may be NULL for the preferred video mode. Needs `WPAD_Init()`. |
-| `s32 hbc_agent_home_fb(rmode, void *fb0, void *fb1)` | The same, drawing into framebuffers the app lends it: each at least `fbWidth * xfbHeight * 2` bytes, 32-byte aligned, in MEM1 or MEM2, and not the one on screen. `fb1` may be NULL (one buffer; the menus may tear while they slide). The overlay reads the app's frame in place and needs no memory of its own. |
+| `s32 hbc_agent_home_fb(rmode, void *fb0, void *fb1)` | The same, drawing into framebuffers the app lends it: each at least `fbWidth * xfbHeight * 2` bytes, 32-byte aligned, in MEM1 or MEM2, and not the one on screen (`-EINVAL`, and nothing opens, if one is). `fb1` may be NULL (one buffer; the menus may tear while they slide). The overlay reads the app's frame in place and needs no memory of its own. |
 | `bool hbc_agent_home_pending(void)` | True once when `hbc.py key h` asked for the overlay. |
 | `void hbc_agent_push_keys(const char *keys)` | Presses overlay keys as `hbc.py key` does: each of `udlrabh12w` is up, down, left, right, A, B, HOME, 1, 2 and WAV, one every 12 frames; other characters are skipped. For another input device, such as a USB keyboard read from `on_frame`. |
 | `void hbc_agent_toast(const char *msg)` | Shows a short message at the top of the overlay for a few seconds. From `on_save` or a slot item it replaces the overlay's own "Saved" or "Couldn't save". |
