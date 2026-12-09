@@ -66,9 +66,6 @@ class SlotledTest(unittest.TestCase):
         return subprocess.run([str(self.exe), *map(str, args)], check=True,
                               capture_output=True, text=True).stdout.split("\n")[:-1]
 
-    def duty(self, level):
-        return int(self.run_host("duty", level)[0])
-
     def steps(self, *args):
         out = [l for l in self.run_host("steps", *args) if not l.startswith("chars")]
         if out and out[0].startswith("error"):
@@ -90,19 +87,21 @@ class SlotledTest(unittest.TestCase):
 
     # ---- Brightness -------------------------------------------------------
 
-    def test_duty_is_level_squared(self):
-        self.assertEqual(self.duty(0), 0)
-        self.assertEqual(self.duty(255), 4000)
-        # Half the level is a quarter of the on-time.
-        self.assertAlmostEqual(self.duty(128), 4000 * 128 * 128 / 65025, delta=1)
+    def test_duty_is_level_squared_never_too_short_to_see_or_to_time(self):
+        def want(level):
+            if level == 0:
+                return 0
+            us = max(-(-level * level * 4000 // 65025), 20)  # level squared of 4000 us, rounded up
+            # Within 100 us of the period's end the off-edge alarm would race
+            # the next period: full on instead.
+            return 4000 if us > 4000 - 100 else us
 
-    def test_duty_never_too_short_to_see_or_to_time(self):
-        self.assertEqual(self.duty(1), 20)
-        # Within 100 us of the period's end the off-edge alarm would race
-        # the next period: full on instead.
-        self.assertEqual(self.duty(254), 4000)
-        duties = [self.duty(level) for level in range(256)]
-        self.assertEqual(duties, sorted(duties))
+        duties = [int(l) for l in self.run_host("duty")]
+        self.assertEqual(duties, [want(level) for level in range(256)])
+        # The same at a glance: off, the shortest seen, half the level a
+        # quarter of the time, full near the end and at the end.
+        self.assertEqual([duties[l] for l in (0, 1, 2, 128, 251, 252, 254, 255)],
+                         [0, 20, 20, 1008, 3876, 4000, 4000, 4000])
 
     # ---- Builders ---------------------------------------------------------
 

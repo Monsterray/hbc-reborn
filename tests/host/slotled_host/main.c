@@ -1,6 +1,7 @@
 /* sdk/slotled's pure parts on a PC, for tests/host/test_slotled.py.
  *
- *   slotled_host duty LEVEL
+ *   slotled_host duty                        the on-time in us of levels 0..255,
+ *                                            one a line
  *   slotled_host steps KIND ARGS...          one "level fade ms" line a step
  *   slotled_host at KIND ARGS... -- REPEAT START MS...
  *                                            one "level done" line a time
@@ -70,8 +71,9 @@ int main(int argc, char **argv)
 {
 	int n, used, i;
 
-	if (argc == 3 && !strcmp(argv[1], "duty")) {
-		printf("%u\n", (unsigned)slotled_duty_us(atoi(argv[2])));
+	if (argc == 2 && !strcmp(argv[1], "duty")) {
+		for (i = 0; i <= SLOTLED_MAX; i++)
+			printf("%u\n", (unsigned)slotled_duty_us(i));
 		return 0;
 	}
 	if (argc >= 3 && !strcmp(argv[1], "steps")) {

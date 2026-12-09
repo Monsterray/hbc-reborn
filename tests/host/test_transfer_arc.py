@@ -1,8 +1,9 @@
-"""Exercise the transfer line's progress circle renderer with the host C compiler."""
+"""Exercise the transfer line's progress circle renderer with the host C
+compiler: tests/host/transfer_arc_host checks it against the circle worked
+out pixel by pixel once, and renders every circle the tests read in one run."""
 
 import os
 import pathlib
-import subprocess
 import sys
 import unittest
 
@@ -11,88 +12,31 @@ sys.path.insert(0, str(ROOT / "tests" / "lib"))
 import hostcc  # noqa: E402
 
 SIZE = 24
+# (filled, start) of every circle a test reads.
+FRAMES = [(0, 0), (1, 0), (64, 0), (128, 0), (192, 0), (255, 0), (256, 0), (999, 0), (64, 64), (64, 320)]
 
 
 @hostcc.requires_cc
 class TransferArcTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        src = hostcc.sources("transfer_arc", {"arc.c": r'''
-#include <assert.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include "transfer_arc.h"
-
-// The circle worked out pixel by pixel, with no table: what the renderer
-// must give.
-static void direct(unsigned char *pixels, unsigned filled, unsigned start) {
-    const float tau = 6.28318530718f;
-    for (unsigned y = 0; y < TRANSFER_ARC_SIZE; ++y)
-        for (unsigned x = 0; x < TRANSFER_ARC_SIZE; ++x) {
-            unsigned alpha = 0;
-            for (unsigned sy = 0; sy < 2; ++sy)
-                for (unsigned sx = 0; sx < 2; ++sx) {
-                    float dx = x + 0.25f + 0.5f * sx - TRANSFER_ARC_SIZE / 2;
-                    float dy = y + 0.25f + 0.5f * sy - TRANSFER_ARC_SIZE / 2;
-                    float radius = sqrtf(dx * dx + dy * dy);
-                    if (radius < 7.5f || radius > 10.0f)
-                        continue;
-                    float angle = atan2f(dx, -dy);
-                    if (angle < 0)
-                        angle += tau;
-                    unsigned turn = (unsigned) (angle * TRANSFER_ARC_TURN / tau);
-                    turn = (turn + TRANSFER_ARC_TURN - start) % TRANSFER_ARC_TURN;
-                    alpha += turn < filled ? 255 : 48;
-                }
-            unsigned offset = ((y / 4) * (TRANSFER_ARC_SIZE / 4) + x / 4) * 64 +
-                              ((y % 4) * 4 + x % 4) * 2;
-            pixels[offset] = (alpha + 2) / 4;
-            pixels[offset + 1] = 255;
-            pixels[offset + 32] = 255;
-            pixels[offset + 33] = 255;
-        }
-}
-
-int main(int argc, char **argv) {
-    unsigned char pixels[TRANSFER_ARC_SIZE * TRANSFER_ARC_SIZE * 4 + 2];
-    unsigned char want[TRANSFER_ARC_SIZE * TRANSFER_ARC_SIZE * 4];
-    unsigned char got[TRANSFER_ARC_SIZE * TRANSFER_ARC_SIZE * 4];
-    assert(argc == 3);
-    for (unsigned filled = 0; filled <= TRANSFER_ARC_TURN; filled += 5)
-        for (unsigned start = 0; start < TRANSFER_ARC_TURN; start += 7) {
-            direct(want, filled, start);
-            transfer_arc_render(got, filled, start);
-            assert(!memcmp(want, got, sizeof(got)));
-        }
-    assert(transfer_arc_amount(0, 0) == 0);
-    assert(transfer_arc_amount(0, 100) == 0);
-    assert(transfer_arc_amount(25, 100) == 64);
-    assert(transfer_arc_amount(100, 100) == 256);
-    assert(transfer_arc_amount(101, 100) == 256);
-    assert(transfer_arc_amount(UINT32_MAX - 1, UINT32_MAX) == 255);
-    pixels[0] = pixels[sizeof(pixels) - 1] = 123;
-    transfer_arc_render(pixels + 1, strtoul(argv[1], NULL, 10), strtoul(argv[2], NULL, 10));
-    assert(pixels[0] == 123 && pixels[sizeof(pixels) - 1] == 123);
-    for (unsigned y = 0; y < TRANSFER_ARC_SIZE; ++y)
-        for (unsigned x = 0; x < TRANSFER_ARC_SIZE; ++x) {
-            unsigned offset = 1 + ((y / 4) * (TRANSFER_ARC_SIZE / 4) + x / 4) * 64 +
-                                  ((y % 4) * 4 + x % 4) * 2;
-            assert(pixels[offset + 1] == 255);
-            assert(pixels[offset + 32] == 255 && pixels[offset + 33] == 255);
-            putchar(pixels[offset]);
-        }
-    return 0;
-}
-'''}) / "arc.c"
         cls.exe = hostcc.build("transfer_arc", ["-std=c99", "-Wall", "-Wextra", "-Werror",
-                                                "-I", ROOT / "channel/channelapp/source", src,
+                                                "-I", ROOT / "channel/channelapp/source",
+                                                ROOT / "tests/host/transfer_arc_host/main.c",
                                                 *([] if os.name == "nt" else ["-lm"])])
 
     def render(self, filled, start=0):
-        pixels = subprocess.check_output([str(self.exe), str(filled), str(start)])
-        self.assertEqual(len(pixels), SIZE * SIZE)
-        return pixels
+        if not hasattr(self, "frames"):
+            r = hostcc.run(self, [self.exe, *(str(n) for f in FRAMES for n in f)])
+            self.assertEqual(len(r.stdout), len(FRAMES) * SIZE * SIZE)
+            type(self).frames = {f: r.stdout[i * SIZE * SIZE:(i + 1) * SIZE * SIZE]
+                                 for i, f in enumerate(FRAMES)}
+        self.assertIn((filled, start), self.frames, "add it to FRAMES")
+        return self.frames[filled, start]
+
+    def test_renderer_matches_the_circle_worked_out_pixel_by_pixel(self):
+        r = hostcc.run(self, [self.exe, "check"], ok=False, text=True)
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "", ""))
 
     def test_empty_track_and_full_circle(self):
         empty, full = self.render(0), self.render(256)
@@ -127,3 +71,7 @@ int main(int argc, char **argv) {
         self.assertEqual(rotated[12 * SIZE + 20], 255)
         self.assertEqual(rotated[20 * SIZE + 12], 255)
         self.assertEqual(rotated, self.render(64, 320))
+
+
+if __name__ == "__main__":
+    unittest.main()
