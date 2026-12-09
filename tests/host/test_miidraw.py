@@ -530,8 +530,9 @@ class MiiDrawTest(unittest.TestCase):
 
     def test_anim_speed_and_rates(self):
         # The channel's speed: 0.6 over the height's body scale
-        # (0.5 + 0.77 h / 128); Walk 1.45 x speed, Run 4.0 x speed (a crowd)
-        # or 2.2 x speed (a Mii alone), Wait 1 (0 on an Empty body, which
+        # (0.5 + 0.77 h / 128); Walk 1.45 x speed, Run 4.0 x speed (Miis
+        # made in groups) or 2.2 x speed (made one at a time; which screen
+        # is which not checked), Wait 1 (0 on an Empty body, which
         # stands still), any other 1; no body 1.
         out = self.anim_lines()
         self.assertIn("speed: 0 1.200, 64 0.678, 127 0.475\n", out)
@@ -578,7 +579,7 @@ class MiiDrawTest(unittest.TestCase):
         # harness: it needs GX and the Wii's files. What a read of its source
         # can check: each frame's cues start where mii_anim_cues_from says,
         # with no lap back of its own (audit F1); it plays at the channel's
-        # rates for a Mii on its own and its height; the face mode comes
+        # rates for a Mii made one at a time (slow_run) and its height; the face mode comes
         # from mii_anim_face. What only a look at the screen shows is in
         # docs/review.md's open items.
         src = (root / "channel" / "channelapp" / "source" / "avatar.c").read_text(encoding="utf-8")

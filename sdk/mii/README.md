@@ -527,7 +527,9 @@ stands still.
   the file's 60 frames a second, and a tall Mii more slowly:
   `pose.frame = seconds * 60 * mii_anim_rate(&body, anim,
   mii_anim_speed(m.height), slow_run)` (`bodyWalk` 1.45 x speed, `bodyRun`
-  4.0 x speed for a crowd or 2.2 x speed with `slow_run`; the rest 1). Each
+  4.0 x speed or 2.2 x speed with `slow_run`, as the channel's code runs
+  the Mii objects it makes in groups and one at a time, which screen
+  showing which kind not checked: see Design notes; the rest 1). Each
   frame, `mii_anim_cues(&body, anim, last_frame, pose.frame, out, max)`
   lists what the channel does at the frames just passed: a foot down
   (`MII_CUE_STEP`), the body hitting the ground (`MII_CUE_GROUND`), an

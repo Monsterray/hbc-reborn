@@ -507,10 +507,11 @@ float mii_anim_frame(const mii_body *body, int anim, float seconds, int *done);
 
 /* How fast the channel plays animation anim (1 + its index): frames of the
  * animation a frame, at 60 a second. bodyWalk 1.45 x speed; bodyRun 4.0 x
- * speed, or 2.2 x speed with slow_run (the channel runs its crowds of Miis
- * at 4.0, a Mii on its own at 2.2); bodyWait 1, or 0 on an Empty body (it
- * stands still); any other 1, and 1 without a body. speed: mii_anim_speed.
- * For mii_anim_frame, pass the seconds times the rate. */
+ * speed, or 2.2 x speed with slow_run (in the channel's code, 4.0 for the
+ * Mii objects it makes in groups, 2.2 for those made one at a time; which
+ * screen shows which kind was not checked); bodyWait 1, or 0 on an Empty
+ * body (it stands still); any other 1, and 1 without a body. speed:
+ * mii_anim_speed. For mii_anim_frame, pass the seconds times the rate. */
 float mii_anim_rate(const mii_body *body, int anim, float speed, int slow_run);
 /* The channel's speed for a Mii of this height (0 to 127): 0.6 over the
  * height's body scale (0.5 + 0.77 x height / 128), so a tall Mii steps more

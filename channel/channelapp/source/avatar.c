@@ -323,9 +323,10 @@ static float approach(float v, float target, float rate, float dt) {
 
 // How fast the Mii Channel plays an animation, in its frames a frame:
 // bodyWalk and bodyRun faster than the file's 60 a second, a tall Mii more
-// slowly, the rest at 1. bodyRun at the channel's rate for a Mii it shows
-// on its own (slow_run, 2.2 x speed; the Miis it loads in groups run at
-// 4.0): the avatar is always one Mii by itself.
+// slowly, the rest at 1. bodyRun at 2.2 x speed (slow_run): the channel's
+// code runs the Mii objects it makes one at a time at 2.2 and those it
+// makes in groups at 4.0, and the avatar is one Mii by itself. Which
+// screen shows which kind was not checked (sdk/mii's README).
 static float anim_rate(int anim) {
 	return mii_anim_rate(&body, anim, anim_speed, 1);
 }
