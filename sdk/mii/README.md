@@ -42,10 +42,11 @@
   looks around, blinks, smiles and waves, looks at the Wii Remote's pointer,
   and A on it shows the next Mii.
 
-[example/](example) is a whole program that uses the data part (CI builds it
-with `make -C sdk/mii/example`). It lists this Wii's Miis and the Miis on Wii
-Remote 1; A adds a random Mii named "Example" to the Mii Channel's plaza (it
-asks first), HOME leaves.
+[examples/minimal](examples/minimal) is a whole program that uses the data
+part (CI builds it with `make -C sdk/mii/examples/minimal`). It lists this
+Wii's Miis and the Miis on Wii Remote 1; A adds a random Mii named "Example"
+to the Mii Channel's plaza (it asks first), HOME leaves.
+[examples/draw](examples/draw) draws one Mii with GX.
 
 ## Quick start
 
@@ -117,7 +118,7 @@ if (mii_db_load(&db) == MII_OK) {
 - Copy `mii.h` and `mii.c` into your project (and the drawing files, if you
   draw). Compile the `.c` files as C.
 - Link with `-lwiiuse -lbte -logc -lm`, in that order, as
-  [example/Makefile](example/Makefile) does. The library uses wiiuse for the
+  [examples/minimal/Makefile](examples/minimal/Makefile) does. The library uses wiiuse for the
   Remote and libogc's network code for the Wi-Fi MAC, even if your app uses
   neither.
 - With `-DMII_NO_OGC`, the parts that only touch bytes build on a PC, for
@@ -728,7 +729,8 @@ outside those files.
 - [docs/mii/rendering.md](../../docs/mii/rendering.md):
   the sources for the drawing.
 - [sdk/mboard](../mboard): Message Board letters with a Mii as the icon.
-- [example/](example): a whole program (`make -C sdk/mii/example`).
+- [examples/minimal](examples/minimal) and [examples/draw](examples/draw):
+  whole programs (`make -C sdk/mii/examples/minimal`, `.../draw`).
 
 Tests: `tests/host/test_mii.py` on the PC, `tests/dolphin/dolphin_mii.py` in Dolphin, and
 `tests/wii/wii_mii.py` on the bench Wii. For drawing: `tests/host/test_miidraw.py`,

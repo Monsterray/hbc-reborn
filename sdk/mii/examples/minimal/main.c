@@ -1,4 +1,5 @@
-// sdk/mii's example: a whole program, built in CI (make -C sdk/mii/example).
+// sdk/mii's smallest app, the data part: a whole program, built in CI
+// (make -C sdk/mii/examples/minimal).
 //
 // It lists this Wii's Miis and the Miis on Wii Remote 1. Press A to add a
 // random Mii named "Example" to the Mii Channel's plaza (it asks first), and
@@ -55,7 +56,7 @@ static void list_remote(void) {
 		printf("Wii Remote 1: %s\n", mii_strerror(r));
 		return;
 	}
-	printf("Wii Remote 1: %s\n", rm.copy < 0 ? "no Miis yet" : "");
+	printf("Wii Remote 1: %s\n", rm.copy < 0 ? "no Miis yet" : "its Miis");
 	for (i = 0; i < MII_REMOTE_SLOTS; ++i)
 		if (mii_remote_get(&rm, i, &m, 0) == MII_OK) {
 			mii_get_name(m.name, name, sizeof(name));
