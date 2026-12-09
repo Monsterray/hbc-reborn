@@ -2431,30 +2431,24 @@ static void mtx_mul(Mtx out, Mtx a, Mtx b) {
 	guMtxCopy(t, out);
 }
 
-static void mtx_trans(Mtx m, float x, float y, float z) {
-	guMtxIdentity(m);
-	guMtxTrans(m, x, y, z);
-}
+/* The normal matrix for mv: its inverse transpose (mv itself if singular). */
+static void normal_mtx(Mtx mv, Mtx nrm) {
+	Mtx inv;
 
-static void mtx_rot(Mtx m, char axis, float rad) {
-	guMtxRotRad(m, axis, rad);
-}
-
-static void mtx_scale(Mtx m, float x, float y, float z) {
-	guMtxScale(m, x, y, z);
+	if (guMtxInverse(mv, inv))
+		guMtxTranspose(inv, nrm);
+	else
+		guMtxCopy(mv, nrm);
 }
 
 /* view times model into a matrix slot: positions, and normals by the
  * inverse transpose. */
 static void load_to(Mtx view, Mtx model, int slot) {
-	Mtx mv, inv, nrm;
+	Mtx mv, nrm;
 
 	guMtxConcat(view, model, mv);
 	GX_LoadPosMtxImm(mv, slot);
-	if (guMtxInverse(mv, inv))
-		guMtxTranspose(inv, nrm);
-	else
-		guMtxCopy(mv, nrm);
+	normal_mtx(mv, nrm);
 	GX_LoadNrmMtxImm(nrm, slot);
 }
 
@@ -2514,10 +2508,6 @@ static void draw_mesh_lod(const mii_mesh *mesh, const GXTexObj *tex, int lod) {
 	part_state(mesh, tex, GX_TEXMAP0);
 	d = part_list(mesh, lod, &size);
 	GX_CallDispList((void *) d, size);
-}
-
-static void draw_mesh(const mii_mesh *mesh, const GXTexObj *tex) {
-	draw_mesh_lod(mesh, tex, 0);
 }
 
 static void setup(Mtx view) {
@@ -2688,7 +2678,7 @@ static int compile_head(mii_model *model, int lod) {
  *   camera. */
 static void head_mtx(Mtx view, Mtx head, int level) {
 	float tol, k;
-	Mtx in, t, mv, inv, nrm;
+	Mtx in, t, mv, nrm;
 
 	load_to(view, head, GX_PNMTX0);
 	if (level <= 0)
@@ -2700,10 +2690,7 @@ static void head_mtx(Mtx view, Mtx head, int level) {
 	guMtxConcat(head, in, t);
 	load_to(view, t, GX_PNMTX1);
 	guMtxConcat(view, head, mv);
-	if (guMtxInverse(mv, inv))
-		guMtxTranspose(inv, nrm);
-	else
-		guMtxCopy(mv, nrm);
+	normal_mtx(mv, nrm);
 	mv[2][3] += 1.2f * tol;
 	GX_LoadPosMtxImm(mv, GX_PNMTX2);
 	GX_LoadNrmMtxImm(nrm, GX_PNMTX2);
@@ -2833,7 +2820,7 @@ static void draw_body(const mii_model *model, const mii_pose *pose, Mtx view, Mt
 	float (*pn)[3][3] = mm->pal_nrm + mm->pal_size * mm->pal_next;
 	float (*pe)[3][4] = mm->pal_env + mm->pal_size * mm->pal_next;
 	int env = body->env.gx != NULL;
-	Mtx mv, inv, nmv, head, t;
+	Mtx mv, nmv, head, t;
 	GXTexObj tex;
 	int i, j, k, id;
 
@@ -2869,10 +2856,7 @@ static void draw_body(const mii_model *model, const mii_pose *pose, Mtx view, Mt
 	if (env)
 		DCZeroRange(pe, sizeof(float) * 12 * mm->pal_size);
 	guMtxConcat(view, root, mv);
-	if (guMtxInverse(mv, inv))
-		guMtxTranspose(inv, nmv);
-	else
-		guMtxCopy(mv, nmv);
+	normal_mtx(mv, nmv);
 	for (id = 0; id < body->nmatrices; ++id) {
 		int bone = body->matrix_bone[id];
 
@@ -2966,11 +2950,11 @@ static void draw_body(const mii_model *model, const mii_pose *pose, Mtx view, Mt
 	PROF_ADD(body, t2);
 	guMtxCopy(mm->last_head, head);
 	mtx_mul(head, root, head);
-	mtx_rot(t, 'y', pose->head_yaw);
+	guMtxRotRad(t, 'y', pose->head_yaw);
 	mtx_mul(head, head, t);
-	mtx_rot(t, 'x', -pose->head_pitch);
+	guMtxRotRad(t, 'x', -pose->head_pitch);
 	mtx_mul(head, head, t);
-	mtx_rot(t, 'z', pose->head_roll);
+	guMtxRotRad(t, 'z', pose->head_roll);
 	mtx_mul(head, head, t);
 	{
 		PROF_T(t3);
@@ -2981,8 +2965,9 @@ static void draw_body(const mii_model *model, const mii_pose *pose, Mtx view, Mt
 		draw_shadow(model, pose, view, root);
 }
 
+static const mii_pose still;   /* a NULL pose: standing still */
+
 void mii_draw(const mii_model *model, const mii_pose *pose, Mtx view, Mtx place) {
-	static const mii_pose still = { 0 };
 	Mtx root, m, t, s, part;
 	float sx, sy;
 	int side;
@@ -3005,9 +2990,9 @@ void mii_draw(const mii_model *model, const mii_pose *pose, Mtx view, Mtx place)
 		guMtxCopy(place, root);
 	else
 		guMtxIdentity(root);
-	mtx_rot(m, 'y', pose->yaw);
+	guMtxRotRad(m, 'y', pose->yaw);
 	mtx_mul(root, root, m);
-	mtx_trans(m, 0, pose->bob, 0);
+	guMtxTrans(m, 0, pose->bob, 0);
 	mtx_mul(root, root, m);
 
 	if (pose->head_only) {
@@ -3025,65 +3010,65 @@ void mii_draw(const mii_model *model, const mii_pose *pose, Mtx view, Mtx place)
 	for (side = 0; side < 2; ++side) {
 		float x = side ? -model->hip[0] : model->hip[0];
 
-		mtx_trans(t, x, model->hip[1], 0);
+		guMtxTrans(t, x, model->hip[1], 0);
 		mtx_mul(m, root, t);
-		mtx_rot(t, 'x', pose->leg_swing[side]);
+		guMtxRotRad(t, 'x', pose->leg_swing[side]);
 		mtx_mul(m, m, t);
-		mtx_scale(s, sx, sy, sx);
+		guMtxScale(s, sx, sy, sx);
 		mtx_mul(part, m, s);
 		load(view, part);
-		draw_mesh(&model->part[MII_BODY_LEG], NULL);
-		mtx_trans(t, 0, -model->hip[1] + model->shoe[0] * sy, model->shoe[1]);
+		draw_mesh_lod(&model->part[MII_BODY_LEG], NULL, 0);
+		guMtxTrans(t, 0, -model->hip[1] + model->shoe[0] * sy, model->shoe[1]);
 		mtx_mul(part, m, t);
-		mtx_scale(s, sx, sy, sx);
+		guMtxScale(s, sx, sy, sx);
 		mtx_mul(part, part, s);
 		load(view, part);
-		draw_mesh(&model->part[MII_BODY_SHOE], NULL);
+		draw_mesh_lod(&model->part[MII_BODY_SHOE], NULL, 0);
 	}
 	/* Hips and torso; breathing fills the chest a little. */
-	mtx_scale(s, sx, sy, sx);
+	guMtxScale(s, sx, sy, sx);
 	mtx_mul(part, root, s);
 	load(view, part);
-	draw_mesh(&model->part[MII_BODY_HIPS], NULL);
-	mtx_scale(s, sx * (1 + 0.025f * pose->breathe), sy * (1 + 0.012f * pose->breathe),
+	draw_mesh_lod(&model->part[MII_BODY_HIPS], NULL, 0);
+	guMtxScale(s, sx * (1 + 0.025f * pose->breathe), sy * (1 + 0.012f * pose->breathe),
 			  sx * (1 + 0.04f * pose->breathe));
 	mtx_mul(part, root, s);
 	load(view, part);
-	draw_mesh(&model->part[MII_BODY_TORSO], NULL);
+	draw_mesh_lod(&model->part[MII_BODY_TORSO], NULL, 0);
 	/* Arms: out to the side about Z, forward about X; a hand at the end. */
 	for (side = 0; side < 2; ++side) {
 		float x = side ? -model->shoulder[0] : model->shoulder[0];
 		float raise = side ? -pose->arm_raise[side] : pose->arm_raise[side];
 
-		mtx_trans(t, x, model->shoulder[1], model->shoulder[2]);
+		guMtxTrans(t, x, model->shoulder[1], model->shoulder[2]);
 		mtx_mul(m, root, t);
-		mtx_rot(t, 'z', raise + (side ? -0.12f : 0.12f));
+		guMtxRotRad(t, 'z', raise + (side ? -0.12f : 0.12f));
 		mtx_mul(m, m, t);
-		mtx_rot(t, 'x', -pose->arm_swing[side]);
+		guMtxRotRad(t, 'x', -pose->arm_swing[side]);
 		mtx_mul(m, m, t);
-		mtx_scale(s, sx, sy, sx);
+		guMtxScale(s, sx, sy, sx);
 		mtx_mul(part, m, s);
 		load(view, part);
-		draw_mesh(&model->part[MII_BODY_ARM], NULL);
-		mtx_trans(t, 0, -model->arm_len * sy, 0);
+		draw_mesh_lod(&model->part[MII_BODY_ARM], NULL, 0);
+		guMtxTrans(t, 0, -model->arm_len * sy, 0);
 		mtx_mul(part, m, t);
-		mtx_scale(s, (sx + sy) / 2, (sx + sy) / 2, (sx + sy) / 2);
+		guMtxScale(s, (sx + sy) / 2, (sx + sy) / 2, (sx + sy) / 2);
 		mtx_mul(part, part, s);
 		load(view, part);
-		draw_mesh(&model->part[MII_BODY_HAND], NULL);
+		draw_mesh_lod(&model->part[MII_BODY_HAND], NULL, 0);
 	}
 	/* Neck and head. */
-	mtx_trans(t, 0, model->head_y - 2, 0);
+	guMtxTrans(t, 0, model->head_y - 2, 0);
 	mtx_mul(part, root, t);
 	load(view, part);
-	draw_mesh(&model->part[MII_BODY_NECK], NULL);
-	mtx_trans(t, 0, model->head_y, 0);
+	draw_mesh_lod(&model->part[MII_BODY_NECK], NULL, 0);
+	guMtxTrans(t, 0, model->head_y, 0);
 	mtx_mul(m, root, t);
-	mtx_rot(t, 'y', pose->head_yaw);
+	guMtxRotRad(t, 'y', pose->head_yaw);
 	mtx_mul(m, m, t);
-	mtx_rot(t, 'x', -pose->head_pitch);
+	guMtxRotRad(t, 'x', -pose->head_pitch);
 	mtx_mul(m, m, t);
-	mtx_rot(t, 'z', pose->head_roll);
+	guMtxRotRad(t, 'z', pose->head_roll);
 	mtx_mul(m, m, t);
 	draw_head(model, pose->expression, view, m, pose->lod);
 }
@@ -3144,9 +3129,10 @@ static int capture(const mii_model *model, const mii_pose *pose, const mii_fx_st
 }
 
 /* The whole Mii in view, from the front: fovy 20 degrees, the distance that
- * fits its height and width (with margin on each side) in aspect. */
-static void frame(const mii_model *model, const mii_pose *pose, float aspect, float margin,
-				  guVector *eye, guVector *target) {
+ * fits its height and width (with margin on each side) in aspect. Returns
+ * more than the Mii reaches from its centre, in any pose. */
+static float frame(const mii_model *model, const mii_pose *pose, float aspect, float margin,
+				   guVector *eye, guVector *target) {
 	float top, half, t = tanf(20 * (float) M_PI / 360), need_h, need_w;
 
 	mii_model_bounds(model, pose->head_only, &top, &half);
@@ -3157,26 +3143,23 @@ static void frame(const mii_model *model, const mii_pose *pose, float aspect, fl
 	target->z = 0;
 	*eye = *target;
 	eye->z = (need_h > need_w ? need_h : need_w) / t;
+	return top + half;
 }
 
 int mii_view(const mii_model *model, const mii_pose *pose, float aspect, float margin, Mtx44 proj,
 			 Mtx view) {
-	static const mii_pose still = { 0 };
 	guVector eye, target, up = { 0, 1, 0 };
-
-	float top, half, r, near;
+	float r, near;
 
 	if (!model || !proj || !view || !(aspect > 0))
 		return MII_E_ARG;
 	if (!pose)
 		pose = &still;
-	frame(model, pose, aspect, margin, &eye, &target);
 	/* Near and far just around the Mii, so a depth range of any size spends
 	 * its precision on the Mii: with 10 and 4000 a Mii 400 away had about
 	 * 0.4% of the range, and a narrow viewport depth band left the face's
 	 * layers (mask, nose line, glasses) a few dozen Z steps to fight over. */
-	mii_model_bounds(model, pose->head_only, &top, &half);
-	r = top + half;   /* more than the Mii reaches from its centre, any pose */
+	r = frame(model, pose, aspect, margin, &eye, &target);
 	near = eye.z - r > 1 ? eye.z - r : 1;
 	guPerspective(proj, 20, aspect, near, eye.z + r);
 	guLookAt(view, &eye, &up, &target);
@@ -3206,7 +3189,6 @@ float mii_pixels_tall(const mii_model *model, Mtx view, Mtx place, Mtx44 proj, f
 
 int mii_capture(const mii_model *model, const mii_pose *pose, int w, int h, float margin,
 				float stretch_x, GXColor clear, void *dst) {
-	static const mii_pose still = { 0 };
 	guVector eye, target;
 
 	if (!model || w <= 0 || h <= 0)
