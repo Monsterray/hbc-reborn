@@ -2052,7 +2052,7 @@ static int nick_utf16(fl_change *c, const char *nick) {
 	c->nick_len = -1;
 	if (!nick)
 		return 0;
-	/* More than 11 units is refused, not cut. */
+	/* More than MBOARD_NICK_MAX units is refused, not cut. */
 	if (mboard_utf16(big, MBOARD_NICK_MAX + 1, nick) > MBOARD_NICK_MAX)
 		return MBOARD_E_ARG;
 	c->nick_len = mboard_utf16(c->nick, MBOARD_NICK_MAX, nick);

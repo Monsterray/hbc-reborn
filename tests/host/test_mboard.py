@@ -817,15 +817,18 @@ class MboardTest(unittest.TestCase):
         self.assertEqual(n, 2)
         self.assertEqual(rows[0][:4], ["0", "1", "1", f"{LRWII:016d}"])
         self.assertEqual(rows[1], ["1", "1", "0", f"{OTHER:016d}", "Bench Wii".encode("utf-16-be").hex(), mii.hex()])
-        # Nickname and Mii only; a nickname of 11 units is the most.
-        self.assertEqual(self.fl(f, "set", 0, "Living room".encode().hex(), mii.hex())[0], 0)
-        struct.pack_into(">24s", want, 0x360 + 8, "Living room".encode("utf-16-be").ljust(24, b"\0"))
+        # Nickname and Mii only; a nickname of 10 units is the most: the Wii
+        # Menu's NWC24WriteFriendInfo wants a NUL within 11.
+        self.assertEqual(self.fl(f, "set", 0, "Livingroom".encode().hex(), mii.hex())[0], 0)
+        struct.pack_into(">24s", want, 0x360 + 8, "Livingroom".encode("utf-16-be").ljust(24, b"\0"))
         want[0x360 + 0x20:0x360 + 0x28] = mii
         self.assertEqual(f.read_bytes(), bytes(want))
         before = f.read_bytes()
         for args, err in [(("add", OTHER, "Again".encode().hex()), E_ARG),          # already there
                           (("add", 10 ** 16, "Big".encode().hex()), E_ARG),
                           (("add", 4444, "Twelve chars".encode().hex()), E_ARG),
+                          (("add", 4444, "Living room".encode().hex()), E_ARG),   # 11 units
+                          (("set", 0, "Living room".encode().hex()), E_ARG),
                           (("set", 5, "Nobody".encode().hex()), E_ARG),
                           # A Mii with no creation ID is no Mii (as for a post's face).
                           (("add", 4444, "NoMii".encode().hex(), "00" * 8), E_ARG),

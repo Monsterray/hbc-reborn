@@ -132,7 +132,7 @@ int mboard_log_play(const char *name_utf8, const char *id, uint32_t seconds);
 
 #define MBOARD_FRIENDS 100
 #define MBOARD_FRIENDS_SIZE 32864u
-#define MBOARD_NICK_MAX 11        /* UTF-16 units */
+#define MBOARD_NICK_MAX 10        /* UTF-16 units: the Wii Menu wants a NUL within 11 */
 
 typedef struct {
 	int slot;                    /* 0-99 */
@@ -147,7 +147,7 @@ typedef struct {
 /* Every contact, up to max; returns how many. */
 int mboard_friends(mboard_friend *out, int max);
 /* Adds a Wii as the Wii Menu does: pending until both Wiis have registered
- * each other (KD sends the registration). nick: UTF-8, 1-11 UTF-16 units;
+ * each other (KD sends the registration). nick: UTF-8, 1-10 UTF-16 units;
  * mii: a Mii (MBOARD_FACE_SIZE bytes) to show for it, or NULL. Returns the
  * slot, MBOARD_E_FULL, or MBOARD_E_ARG (a number already there, or bad, or
  * a Mii with no creation ID). */

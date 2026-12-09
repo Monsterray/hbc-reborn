@@ -102,7 +102,7 @@ touches the network (through KD).
 | Name | What it does |
 | --- | --- |
 | `int mboard_friends(out, max)` | Every contact, up to `max`; returns how many. At most `MBOARD_FRIENDS` (100). |
-| `int mboard_friend_add(wii_number, nick_utf8, mii)` | Adds a Wii as the Wii Menu does: pending until both Wiis have registered each other (KD sends the registration). `nick`: UTF-8, 1-11 UTF-16 units. `mii`: a Mii (74 bytes) to show for it, or NULL. Returns the slot, `MBOARD_E_FULL`, or `MBOARD_E_ARG` (a number already there, or bad). |
+| `int mboard_friend_add(wii_number, nick_utf8, mii)` | Adds a Wii as the Wii Menu does: pending until both Wiis have registered each other (KD sends the registration). `nick`: UTF-8, 1-10 UTF-16 units (more is `MBOARD_E_ARG`, as the Wii Menu refuses it). `mii`: a Mii (74 bytes) to show for it, or NULL. Returns the slot, `MBOARD_E_FULL`, or `MBOARD_E_ARG` (a number already there, or bad). |
 | `int mboard_friend_set(slot, nick_utf8, mii)` | Changes a contact's nickname and Mii (either NULL: keep it). The address cannot change: remove the contact and add it again. Returns the slot. |
 | `int mboard_friend_remove(slot)` | Removes a contact. |
 

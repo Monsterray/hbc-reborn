@@ -270,7 +270,8 @@ since KD reads and writes it too. The file-level cores are
 - **Adding** leaves the contact pending. KD sends the registration, and sets
   the confirmed bit when the other Wii's arrives.
 - **The address cannot change:** remove the contact and add it again.
-- **A nickname** is 1-11 UTF-16 units. More is refused, not cut.
+- **A nickname** is 1-10 UTF-16 units: the Wii Menu's NWC24WriteFriendInfo
+  refuses one with no NUL within 11 units. More is refused, not cut.
 - **Not done:**
   - setting the confirmed bit by hand (KD would never register the contact);
   - writing Miis into `RFL_DB.dat` (it has a CRC).
