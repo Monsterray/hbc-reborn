@@ -31,6 +31,14 @@ int agent_hbcl_header(char *out, unsigned uptime_ms, const char *name);
  * of a longer write are copied. Returns the new head. */
 unsigned agent_ring_put(char *ring, unsigned size, unsigned head, const char *p, unsigned len);
 
+/* Reset (1) or Power (2) pressed, from the interrupt: the first press is
+ * kept until it is taken, as the Wii Menu's cbReset and cbPowerOff keep a
+ * request already pending. */
+static inline void agent_button_press(volatile unsigned *button, unsigned which) {
+	if (!*button)
+		*button = which;
+}
+
 /* A slot menu's item count as the overlay takes it: 0 to 12. */
 #define AGENT_MENU_ITEMS 12
 static inline int agent_menu_count(int count) {

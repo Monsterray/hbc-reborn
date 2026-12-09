@@ -106,6 +106,11 @@ class PortableTest(unittest.TestCase):
         """The log ring's two-memcpy write leaves what the byte loop did."""
         self.run_host("ring")
 
+    def test_buttons(self):
+        """Reset then Power before either is taken leaves Reset; Power then
+        Reset leaves Power: the first press wins, as in the Wii Menu."""
+        self.run_host("buttons")
+
     def test_menu(self):
         """A slot menu's count is kept to 0-12; a negative one is none."""
         self.run_host("menu")

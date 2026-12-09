@@ -100,7 +100,7 @@ static bool marks;             // marker words under it
 #define DABR_DW 2              // data write
 #define DABR_BT 4              // with address translation on, as the app runs
 
-static volatile u32 button;    // 1 Reset, 2 Power, from the interrupt
+static volatile unsigned button;   // 1 Reset, 2 Power, from the interrupt; the first kept
 static bool took_reset, took_power;
 static resetcallback prev_reset;  // what the app had, for safety_stop()
 static powercallback prev_power;
@@ -399,11 +399,11 @@ void __attribute__((weak, noreturn)) abort(void) {
 static void on_reset(u32 irq, void *ctx) {
 	(void) irq;
 	(void) ctx;
-	button = 1;
+	agent_button_press(&button, 1);
 }
 
 static void on_power(void) {
-	button = 2;
+	agent_button_press(&button, 2);
 }
 
 // A handler that does nothing: libogc 3's defaults are a bare blr.

@@ -139,10 +139,28 @@ static void menu(void) {
 	CHECK(agent_menu_count(13) == 12 && agent_menu_count(1 << 30) == 12, "more than 12");
 }
 
+/* Reset then Power before the agent takes either: Reset (1); Power then
+ * Reset: Power (2). Once taken (0), the next press counts. */
+static void buttons(void) {
+	volatile unsigned b = 0;
+
+	agent_button_press(&b, 1);
+	agent_button_press(&b, 2);
+	CHECK(b == 1, "Reset then Power gave %u", b);
+	b = 0;
+	agent_button_press(&b, 2);
+	agent_button_press(&b, 1);
+	CHECK(b == 2, "Power then Reset gave %u", b);
+	b = 0;
+	agent_button_press(&b, 1);
+	CHECK(b == 1, "a press after one was taken gave %u", b);
+}
+
 static const struct {
 	const char *name;
 	void (*run)(void);
 } tests[] = {
+	{ "buttons", buttons },
 	{ "prio", prio },
 	{ "jcat", jcat },
 	{ "hbcl", hbcl },

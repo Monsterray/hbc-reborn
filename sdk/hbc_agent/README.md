@@ -10,7 +10,7 @@
 | **Changes on the Wii** | Nothing lasting, but it opens TCP port 4299 (see [below](#what-it-changes-on-the-wii)) |
 | **Since** | HBC 1.5.0 |
 
-Version 1.0.4 (`HBC_AGENT_VERSION_MAJOR`, `_MINOR`, `_PATCH`; HBCS
+Version 1.0.5 (`HBC_AGENT_VERSION_MAJOR`, `_MINOR`, `_PATCH`; HBCS
 `agent_version`). 1.0.0, the first numbered agent (HBC 1.16.5), replaces
 `HBC_AGENT_HAS_STOP` and `HBC_AGENT_HAS_PUSH_KEYS`: test
 `#ifdef HBC_AGENT_VERSION_MAJOR` instead, as every numbered agent has both
@@ -21,7 +21,8 @@ remotes). 1.0.3 (HBC 1.16.5) starts no monitor before `hbc_agent_init()`
 (`hbc_agent_alive()` then does nothing), keeps a slot menu's count to 0-12
 and writes the log ring with two copies. 1.0.4 (HBC 1.16.5) resets through
 STM, then HW_RESETS, when the reset libogc tried in `hbc_leave()` returns
-(the HOME overlay's System Menu, Restart and Power off).
+(the HOME overlay's System Menu, Restart and Power off). 1.0.5 (HBC 1.16.5)
+keeps the first of Reset and Power when both are pressed.
 
 **Contents:** [What it does](#what-it-does) · [Quick start](#quick-start) ·
 [Add it to your app](#add-it-to-your-app) · [API](#api) ·
@@ -316,7 +317,8 @@ on unless the app turns them off with `no_safety`.
 - **`assert()` and `abort()`** come back as reports (`assert` with
   `file:line: expression`) instead of a frozen screen.
 - **Reset and Power**, when the app left libogc's defaults: Reset exits to
-  HBC, Power switches off after the app's `on_exit`.
+  HBC, Power switches off after the app's `on_exit`. When both are pressed
+  before the agent acts, the first one counts, as in the Wii Menu.
 - **SD and USB are written back** when the app exits, after its own `atexit`
   handlers, so a quick exit does not lose a save.
 - **Frame pacing** in `hbc.py status` (`safety.frames`): frames a second, the
