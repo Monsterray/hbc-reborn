@@ -70,6 +70,35 @@ The keyboard works but needs a lot more bindings to feel right (Monty,
 ### Signed updates: what is still open
 
 From 1.15.22 ([docs/history/1.15.md](history/1.15.md), "1.15.22").
+The `signed-updates` branch is not merged into develop yet: the first two items
+block the merge.
+
+- **Ok in Options during the update check restarts HBC (blocks the merge).**
+  While the start-up update check runs (about the first 30 s in Dolphin),
+  confirming Options makes HBC take a normal exit; the Dolphin log shows
+  `/dev/es` opened, an IOS reload and "Re-launching title 000100014f484243",
+  and the agent reports no crash. The new settings are lost because
+  settings.xml is never written. `dolphin_options_edges`, `dolphin_meta` and
+  `dolphin_transfer_progress` fail on the branch and pass on develop's 1.15.21.
+  They pass with the update check off, or with Options used only after
+  45 s. Not found yet: which exit path runs (main.c's reset and power
+  callbacks, the net-hang reload, HOME choices, `update_execute`, launches).
+  Next: log the exit reason to a status field; compare update.c's worker with
+  `app_entry_set_device()`'s rescan (both take MEM2 blobs). **Trigger:** before
+  the merge; then rerun the three Dolphin tests.
+- **The attended Wii job has not run (blocks the merge).**
+  `tests/wii/wii_signed_updates.py` installs the branch's HBC as OHBC on the
+  dev Wii, checks the update check, Mii faces, the play log and MEM2_PROT,
+  runs `tests/wii/wii_wiiupdate.py --install`, and always reinstalls the HBC
+  that was there (its WAD must be at `sd:/wad/hbc-reborn-X.Y.Z-OHBC.wad`).
+  It writes NAND, so Monty must be at the dev Wii. **Trigger:** after the fix
+  above; queue it with `--wii dev`.
+- **The merge needs develop again.** The branch is based on 1.15.21; develop
+  has moved to 1.16.x. Merge develop in, rerun the host tests and
+  `tools/check_secrets.py --range develop..HEAD`, and set the next version in
+  the last commit before the push.
+- **SDGecko A/B labels lose their letter** at the 0.7 scale of the one-row
+  device buttons in Options (dialogs.c, `DLG_DEV_SCALE`).
 
 - **More IOS builds for the signature-check patch.** sigscan.c's table has IOS
   58 v6175 only (the dev Wii). On any other IOS build the update install
