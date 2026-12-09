@@ -227,6 +227,62 @@ static int post(int argc, char **argv) {
 	return 0;
 }
 
+// The daily Mii exchange: mboard_host exchange CTL MBX FL WII-NUMBER DOMAIN UTC LOCAL
+// FACE SEED [isolated=1] (a send box's CTL and MBX). Prints the result, the
+// seed after it, and the recipients mboard_exchange_to picks from the same seed.
+static int exchange(int argc, char **argv) {
+	static uint8_t ctl[MBOARD_SEND_CTL_SIZE], fl[MBOARD_FRIENDS_SIZE];
+	uint64_t to[MBOARD_EXCHANGE_TO];
+	uint32_t size, seed, seed2;
+	const uint8_t *face;
+	mboard_env env;
+	mboard_io io;
+	FILE *fc, *fm, *ff;
+	int res, n, i;
+
+	if (argc < 11) {
+		fprintf(stderr, "usage: mboard_host exchange CTL MBX FL WII-NUMBER DOMAIN UTC LOCAL FACE SEED "
+						"[isolated=1]\n");
+		return 2;
+	}
+	fc = fopen(argv[2], "r+b");
+	fm = fopen(argv[3], "r+b");
+	ff = fopen(argv[4], "rb");
+	if (!fc || !fm || !ff || fread(ctl, 1, sizeof(ctl), fc) != sizeof(ctl) ||
+			fread(fl, 1, sizeof(fl), ff) != sizeof(fl)) {
+		fprintf(stderr, "cannot read %s, %s or %s\n", argv[2], argv[3], argv[4]);
+		return 2;
+	}
+	fclose(ff);
+	memset(&env, 0, sizeof(env));
+	env.wii_number = strtoull(argv[5], NULL, 10);
+	env.domain = argv[6];
+	env.app_id = 0x41424344;   // the letter must not use these
+	env.group_id = 0x3031;
+	env.utc = secs_2000(argv[7]) + 946684800;
+	env.local = ticks(argv[8]);
+	face = strcmp(argv[9], "-") ? slurp(argv[9], &size) : NULL;
+	if (face && size != MBOARD_FACE_SIZE) {
+		fprintf(stderr, "a face is %d bytes\n", MBOARD_FACE_SIZE);
+		return 2;
+	}
+	seed = seed2 = (uint32_t) strtoul(argv[10], NULL, 0);
+	env.isolated = argc > 11 && !strcmp(argv[11], "isolated=1");
+	io.ctx = fm;
+	io.read = file_read;
+	io.write = file_write;
+	res = mboard_exchange_box(ctl, &io, &env, fl, face, &seed);
+	if (res == MBOARD_OK && (fseek(fc, 0, SEEK_SET) || fwrite(ctl, 1, sizeof(ctl), fc) != sizeof(ctl)))
+		res = MBOARD_E_IO;
+	fclose(fc);
+	fclose(fm);
+	printf("%d\n%u\n", res, seed);
+	n = mboard_exchange_to(fl, &seed2, to);
+	for (i = 0; i < n; ++i)
+		printf("%016llu\n", (unsigned long long) to[i]);
+	return 0;
+}
+
 // The address book: mboard_host friends FILE list | add NUMBER NICK-HEX [MII-ID-HEX]
 // | set SLOT NICK-HEX|- [MII-ID-HEX] | remove SLOT. Prints the result, and for
 // list one line per contact: slot type confirmed number nick-utf16-hex mii-id-hex,
@@ -296,6 +352,8 @@ int main(int argc, char **argv) {
 		return post(argc, argv);
 	if (argc > 1 && !strcmp(argv[1], "friends"))
 		return friends(argc, argv);
+	if (argc > 1 && !strcmp(argv[1], "exchange"))
+		return exchange(argc, argv);
 	if (argc > 2 && (!strcmp(argv[1], "wiiid") || !strcmp(argv[1], "number")))
 		return small(argc, argv);
 	if (argc > 2 && !strcmp(argv[1], "strerror")) {
@@ -305,6 +363,6 @@ int main(int argc, char **argv) {
 			puts(mboard_strerror(atoi(argv[i])));
 		return 0;
 	}
-	fprintf(stderr, "usage: mboard_host play|post|friends|wiiid|number|strerror ...\n");
+	fprintf(stderr, "usage: mboard_host play|post|friends|exchange|wiiid|number|strerror ...\n");
 	return 2;
 }

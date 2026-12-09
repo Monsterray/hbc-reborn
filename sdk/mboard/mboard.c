@@ -1050,6 +1050,7 @@ typedef struct {
 	const uint8_t *face;
 	int reply, delay_hours;
 	int b64_text;                /* to another Wii: the text part in base64 */
+	int exchange;                /* the daily Mii exchange: no text, alt name, LED or NoReply */
 	uint16_t reg_date;           /* the SDK's: (year - 2000) << 9 | month << 5 | day */
 	int n_att;
 	const uint8_t *att[ATTACH_MAX];
@@ -1100,9 +1101,11 @@ static void put_b64_body(buf *b, const uint8_t *p, uint32_t n) {
  * box for a game's NWC24_MSGTYPE_WII_MENU message to itself: an alt name,
  * its text as UTF-16 in 8 bits and an LED pattern (Super Mario Galaxy's
  * letters), and what else the game set: a face, the board's Reply, filing
- * date and delay, and attachments. No SMTP envelope: it is not sent. */
-static uint32_t compose(buf *b, offsets *o, const mboard_env *env, uint64_t to, uint32_t msg_id,
-						uint32_t minutes, const parts *p) {
+ * date and delay, and attachments. No SMTP envelope: it is not sent.
+ * to: n_to recipients (the SDK takes up to 8; only the exchange sends to
+ * more than one). */
+static uint32_t compose(buf *b, offsets *o, const mboard_env *env, const uint64_t *to, int n_to,
+						uint32_t msg_id, uint32_t minutes, const parts *p) {
 	static const char *const months[] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun",
 										  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
 	civil c = civil_from_secs((uint64_t) (env->utc - 946684800));
@@ -1110,13 +1113,18 @@ static uint32_t compose(buf *b, offsets *o, const mboard_env *env, uint64_t to, 
 	int i;
 
 	/* For the send box, the SMTP envelope KD hands the server (the SDK's
-	 * WriteSMTP_MAILFROM, _RCPTTO, _DATA); the offsets below count it. */
-	if (to != env->wii_number) {
+	 * WriteSMTP_MAILFROM, _RCPTTO: a line per recipient, _DATA); the
+	 * offsets below count it. */
+	if (to[0] != env->wii_number) {
 		put_str(b, "MAIL FROM: ");
 		put_addr(b, env, env->wii_number);
-		put_str(b, "\r\nRCPT TO: ");
-		put_addr(b, env, to);
-		put_str(b, "\r\nDATA\r\n");
+		put_str(b, "\r\n");
+		for (i = 0; i < n_to; ++i) {
+			put_str(b, "RCPT TO: ");
+			put_addr(b, env, to[i]);
+			put_str(b, "\r\n");
+		}
+		put_str(b, "DATA\r\n");
 	}
 	put_str(b, "Date: ");
 	put_dec(b, (uint32_t) c.d, 2);
@@ -1136,9 +1144,14 @@ static uint32_t compose(buf *b, offsets *o, const mboard_env *env, uint64_t to, 
 	o->from = b->n;
 	put_addr(b, env, env->wii_number);
 	o->from = pack(o->from, b->n - o->from);
+	/* WriteToField(): the addresses joined by ",\r\n " (a folded line). */
 	put_str(b, "\r\nTo: ");
 	o->to = b->n;
-	put_addr(b, env, to);
+	for (i = 0; i < n_to; ++i) {
+		if (i)
+			put_str(b, ",\r\n ");
+		put_addr(b, env, to[i]);
+	}
 	o->to = pack(o->to, b->n - o->to);
 	put_str(b, "\r\n");
 
@@ -1154,19 +1167,23 @@ static uint32_t compose(buf *b, offsets *o, const mboard_env *env, uint64_t to, 
 	put_hex(b, env->app_id, 8);
 	put_str(b, "-");
 	put_hex(b, env->group_id, 4);
-	put_str(b, "\r\nX-Wii-Cmd: ");
-	put_hex(b, LED_DEFAULT, 8);
 	put_str(b, "\r\n");
-
-	/* The alt name with its terminating NUL, then the face. mboard_utf16
-	 * kept the title and body within their limits. */
-	for (i = 0; i < p->title_len; ++i)
-		put16(alt + 2 * i, p->title[i]);
-	put16(alt + 2 * i, 0);
-	put_b64_field(b, "X-Wii-AltName:", alt, (uint32_t) (2 * (i + 1)));
+	/* The exchange has no LED pattern, alt name or board flags: the SDK
+	 * writes those headers only when they are set. */
+	if (!p->exchange) {
+		put_str(b, "X-Wii-Cmd: ");
+		put_hex(b, LED_DEFAULT, 8);
+		put_str(b, "\r\n");
+		/* The alt name with its terminating NUL, then the face. mboard_utf16
+		 * kept the title and body within their limits. */
+		for (i = 0; i < p->title_len; ++i)
+			put16(alt + 2 * i, p->title[i]);
+		put16(alt + 2 * i, 0);
+		put_b64_field(b, "X-Wii-AltName:", alt, (uint32_t) (2 * (i + 1)));
+	}
 	if (p->face)
 		put_b64_field(b, "X-WiiFace:", p->face, MBOARD_FACE_SIZE);
-	if (!p->reply)
+	if (!p->reply && !p->exchange)
 		put_str(b, "X-Wii-MB-NoReply: -\r\n");
 	if (p->reg_date) {
 		put_str(b, "X-Wii-MB-RegDate: ");
@@ -1189,14 +1206,18 @@ static uint32_t compose(buf *b, offsets *o, const mboard_env *env, uint64_t to, 
 		put_boundary(b, minutes, msg_id, 0);
 	}
 	put_str(b, "Content-Type: text/plain; charset=");
-	o->ctype = pack(b->n, 9);  /* "utf-16be" and its NUL */
+	o->ctype = pack(b->n, 9);  /* "utf-16be" or "us-ascii", and the NUL */
 	/* To another Wii the text goes base64, as the Wii Menu's own letters
 	 * do: a mail server rewrites line ends, and in raw UTF-16 a line end is
 	 * the bytes 00 0A (WiiLink's makes it 00 0D 0A, and every character
-	 * after it lands a byte off). The loop-back never meets a server. */
-	put_str(b, "utf-16be\r\nContent-Transfer-Encoding: ");
-	o->txenc = pack(b->n, p->b64_text ? 7 : 5);  /* "base64" or "8bit", and the NUL */
-	put_str(b, p->b64_text ? "base64\r\n\r\n" : "8bit\r\n\r\n");
+	 * after it lands a byte off). The loop-back never meets a server. The
+	 * exchange has no text: NWC24InitMsgObj's us-ascii and 7bit, and
+	 * nothing after them. */
+	put_str(b, p->exchange ? "us-ascii" : "utf-16be");
+	put_str(b, "\r\nContent-Transfer-Encoding: ");
+	/* "7bit", "8bit" or "base64", and the NUL */
+	o->txenc = pack(b->n, p->exchange ? 5 : p->b64_text ? 7 : 5);
+	put_str(b, p->exchange ? "7bit\r\n\r\n" : p->b64_text ? "base64\r\n\r\n" : "8bit\r\n\r\n");
 	if (!p->n_att)
 		o->start = b->n;
 
@@ -1344,19 +1365,17 @@ static int check_msg(const mboard_msg *m, parts *p, uint16_t *title, uint16_t *b
 	return MBOARD_OK;
 }
 
+static int box_put(uint8_t *ctl, const mboard_io *mbx, const mboard_env *env, const uint64_t *to,
+				   int n_to, parts *p, const box_kind *k);
+
 /* One message into a mailbox: to this Wii's own number, the receive box (as
  * the SDK's loop-back); to another's, the send box. */
 static int box_commit(uint8_t *ctl, const mboard_io *mbx, const mboard_env *env, uint64_t to,
 					  const mboard_msg *m, const box_kind *k) {
 	static uint16_t title[MBOARD_TITLE_MAX], body[MBOARD_BODY_MAX];
-	uint32_t num, cap, next_id, free_at, next_free, free_space, msg_id, minutes, len, off, oldest;
-	uint32_t room, flags;
-	uint8_t *e, *msg, face[MBOARD_FACE_SIZE];
-	offsets o;
+	uint8_t face[MBOARD_FACE_SIZE];
 	parts p;
-	buf b;
-	vff v;
-	int res, i;
+	int res;
 
 	if ((res = check_msg(m, &p, title, body)) < 0)
 		return res;
@@ -1370,12 +1389,27 @@ static int box_commit(uint8_t *ctl, const mboard_io *mbx, const mboard_env *env,
 			face[0x21] |= 4;
 		p.face = face;
 	}
+	return box_put(ctl, mbx, env, &to, 1, &p, k);
+}
+
+/* The message in p, to n_to recipients (1-8), into a mailbox. */
+static int box_put(uint8_t *ctl, const mboard_io *mbx, const mboard_env *env, const uint64_t *to,
+				   int n_to, parts *p, const box_kind *k) {
+	uint32_t num, cap, next_id, free_at, next_free, free_space, msg_id, minutes, len, off, oldest;
+	uint32_t room, flags;
+	uint8_t *e, *msg;
+	offsets o;
+	buf b;
+	vff v;
+	int res, i;
+
 	if (!env->wii_number || env->wii_number > 9999999999999999ull || !env->domain ||
 			env->domain[0] != '@' || strlen(env->domain) > 63)
 		return MBOARD_E_NO_ID;
-	if (!to || to > 9999999999999999ull)
-		return MBOARD_E_ARG;
-	p.b64_text = to != env->wii_number;
+	for (i = 0; i < n_to; ++i)
+		if (!to[i] || to[i] > 9999999999999999ull)
+			return MBOARD_E_ARG;
+	p->b64_text = to[0] != env->wii_number && !p->exchange;
 
 	/* The control file, as GetCachedMBCHeader() and AddMBCEntry() check it. */
 	num = get32(ctl + 0x08);
@@ -1402,16 +1436,16 @@ static int box_commit(uint8_t *ctl, const mboard_io *mbx, const mboard_env *env,
 
 	/* CheckMsgBoxSpace(): the encoded attachments and the text, under the
 	 * box's largest message. */
-	room = (uint32_t) (2 * p.body_len);
-	if (p.b64_text)
+	room = (uint32_t) (2 * p->body_len);
+	if (p->b64_text)
 		room = (room * 4 + 2) / 3 + room / B64_STEP * 2 + 4;
-	for (i = 0; i < p.n_att; ++i)
-		room += (p.att_size[i] * 4 + 2) / 3 + p.att_size[i] / B64_STEP * 2 + 4;
+	for (i = 0; i < p->n_att; ++i)
+		room += (p->att_size[i] * 4 + 2) / 3 + p->att_size[i] / B64_STEP * 2 + 4;
 	if (room >= MSG_LIMIT)
 		return MBOARD_E_TOO_BIG;
 
 	minutes = (uint32_t) ((env->utc + 2208988800ll) / 60);
-	b.max = room + 2048 + (uint32_t) p.n_att * 512;   /* + the headers */
+	b.max = room + 2048 + (uint32_t) n_to * 64 + (uint32_t) p->n_att * 512;   /* + the headers */
 	msg = malloc(b.max + 32);                          /* + the padding */
 	if (!msg)
 		return MBOARD_E_MEM;
@@ -1419,7 +1453,7 @@ static int box_commit(uint8_t *ctl, const mboard_io *mbx, const mboard_env *env,
 	b.n = 0;
 	b.over = 0;
 	memset(&o, 0, sizeof(o));
-	len = compose(&b, &o, env, to, msg_id, minutes, &p);
+	len = compose(&b, &o, env, to, n_to, msg_id, minutes, p);
 	if (b.over) {
 		free(msg);
 		return MBOARD_E_TOO_BIG;
@@ -1449,9 +1483,9 @@ static int box_commit(uint8_t *ctl, const mboard_io *mbx, const mboard_env *env,
 
 		/* CopyMsgObjToMBCFmt(), then AddMBCEntry()'s header update. */
 		flags = F_FOR_RECIPIENT | F_FOR_MENU | k->flag | F_INITIALIZED | F_DELIVERING | F_21;
-		if (p.n_att)
+		if (p->n_att)
 			flags |= F_MULTIPART;
-		if (p.delay_hours)
+		if (p->delay_hours)
 			flags |= F_DESIGNATED;
 		memset(e, 0, BOX_ENTRY);
 		put32(e + 0x00, msg_id);
@@ -1459,14 +1493,15 @@ static int box_commit(uint8_t *ctl, const mboard_io *mbx, const mboard_env *env,
 		put32(e + 0x08, len);
 		put32(e + 0x0c, env->app_id);
 		put32(e + 0x10, o.start);         /* the first boundary, or the text */
-		put32(e + 0x18, LED_DEFAULT);
+		if (!p->exchange)
+			put32(e + 0x18, LED_DEFAULT);
 		put64(e + 0x20, env->wii_number);  /* from */
 		put32(e + 0x28, minutes);
 		/* CorrectHeadersForMBDelay(): the time it may be shown, in minutes. */
-		if (p.delay_hours)
-			put32(e + 0x2c, minutes + (uint32_t) p.delay_hours * 60);
-		e[0x30] = 1;                        /* one recipient */
-		e[0x31] = (uint8_t) p.n_att;
+		if (p->delay_hours)
+			put32(e + 0x2c, minutes + (uint32_t) p->delay_hours * 60);
+		e[0x30] = (uint8_t) n_to;           /* the recipients */
+		e[0x31] = (uint8_t) p->n_att;
 		put16(e + 0x32, env->group_id);
 		put32(e + 0x34, o.from);
 		put32(e + 0x38, o.to);
@@ -1475,10 +1510,10 @@ static int box_commit(uint8_t *ctl, const mboard_io *mbx, const mboard_env *env,
 		put32(e + 0x48, o.body);
 		put32(e + 0x4c, o.body_len);
 		for (i = 0; i < ATTACH_MAX; ++i) {
-			put32(e + 0x50 + 8 * i, i < p.n_att ? o.att[i] : 0);
-			put32(e + 0x54 + 8 * i, i < p.n_att ? o.att_len[i] : 0);
-			put32(e + 0x60 + 4 * i, i < p.n_att ? p.att_size[i] : 0);
-			put32(e + 0x68 + 4 * i, i < p.n_att ? p.att_type[i] : TXT_PLAIN);
+			put32(e + 0x50 + 8 * i, i < p->n_att ? o.att[i] : 0);
+			put32(e + 0x54 + 8 * i, i < p->n_att ? o.att_len[i] : 0);
+			put32(e + 0x60 + 4 * i, i < p->n_att ? p->att_size[i] : 0);
+			put32(e + 0x68 + 4 * i, i < p->n_att ? p->att_type[i] : TXT_PLAIN);
 		}
 		put32(e + 0x70, o.body_raw);        /* the text's size before encoding */
 		put32(e + 0x78, ICON_NEW_NONE);
@@ -1668,6 +1703,71 @@ int mboard_book_remove(uint8_t *fl, int slot) {
 	return MBOARD_OK;
 }
 
+/* ---- The daily Mii exchange -------------------------------------------------
+ * makeNWC24MsgforExchange_ (the Wii Menu 4.3U at 0x814e9630). */
+
+int mboard_exchange_to(const uint8_t *fl, uint32_t *seed, uint64_t to[MBOARD_EXCHANGE_TO]) {
+	uint64_t all[MBOARD_FRIENDS], t;
+	int slot, n = 0, k, j;
+
+	if (!seed)
+		return MBOARD_E_ARG;
+	if (!fl_ok(fl))
+		return MBOARD_E_FORMAT;
+	/* NWC24ReadFriendInfo(): a Wii (type 1) whose status is confirmed (2),
+	 * which KD's header bit also makes it. */
+	for (slot = 0; slot < MBOARD_FRIENDS; ++slot) {
+		const uint8_t *e = fl + FL_HEAD + FL_ENTRY * slot;
+
+		if (get64(fl + 0x40 + 8 * slot) && get32(e) == 1 && (get32(e + 4) == 2 || fl_bit(fl, slot)))
+			all[n++] = get64(e + 0x40);
+	}
+	/* More than 8: the Menu's shuffle on the same random chain as the Mii's
+	 * pick, then the first 8. */
+	if (n > MBOARD_EXCHANGE_TO) {
+		for (k = 0; k < n; ++k) {
+			*seed = (*seed + 0x02ED47B1u) * 0x032ED8B7u;
+			j = (int) (*seed % (uint32_t) n);
+			t = all[k];
+			all[k] = all[j];
+			all[j] = t;
+		}
+		n = MBOARD_EXCHANGE_TO;
+	}
+	memcpy(to, all, (size_t) n * sizeof(*to));
+	return n;
+}
+
+int mboard_exchange_box(uint8_t *ctl, const mboard_io *mbx, const mboard_env *env,
+						const uint8_t *fl, const uint8_t face[MBOARD_FACE_SIZE], uint32_t *seed) {
+	uint64_t to[MBOARD_EXCHANGE_TO];
+	uint8_t f[MBOARD_FACE_SIZE];
+	mboard_env e;
+	parts p;
+	int n;
+
+	if (!face || !creation_id(face + 0x18))
+		return MBOARD_E_ARG;
+	if (env->isolated)
+		return MBOARD_E_ISOLATED;   /* RFLiGetIsolation(): nothing is sent */
+	if ((n = mboard_exchange_to(fl, seed, to)) < 0)
+		return n;
+	if (!n)
+		return MBOARD_E_NO_FRIENDS;
+	/* Sent as no one's favourite, and free to mingle. */
+	memcpy(f, face, MBOARD_FACE_SIZE);
+	f[1] &= 0xfe;
+	f[0x21] &= ~4;
+	memset(&p, 0, sizeof(p));
+	p.face = f;
+	p.exchange = 1;
+	/* commitHiddenDB(): the Wii Menu's own application ID and group. */
+	e = *env;
+	e.app_id = MBOARD_EXCHANGE_APP_ID;
+	e.group_id = 1;
+	return box_put(ctl, mbx, &e, to, n, &p, &SEND_BOX);
+}
+
 /* ---- Text ------------------------------------------------------------------ */
 
 /* At most max of the n units at s, never ending on half a surrogate pair. */
@@ -1748,6 +1848,8 @@ const char *mboard_strerror(int result) {
 	case MBOARD_E_TOO_BIG: return "photo, board data or message too big";
 	case MBOARD_E_NO_MII: return "no Mii in that slot";
 	case MBOARD_E_NO_AHBPROT: return "needs AHBPROT (<ahb_access/> in meta.xml)";
+	case MBOARD_E_ISOLATED: return "this Wii's Miis do not mingle";
+	case MBOARD_E_NO_FRIENDS: return "no confirmed Wii in the Address Book";
 	case MBOARD_QUEUED: return "queued; WiiConnect24 sends it on its next round";
 	default: return "unknown error";
 	}
@@ -1772,6 +1874,7 @@ static char ctl_path[] ATTRIBUTE_ALIGN(32) = "/shared2/wc24/mbox/wc24recv.ctl";
 static char mbx_path[] ATTRIBUTE_ALIGN(32) = "/shared2/wc24/mbox/wc24recv.mbx";
 static char send_ctl_path[] ATTRIBUTE_ALIGN(32) = "/shared2/wc24/mbox/wc24send.ctl";
 static char send_mbx_path[] ATTRIBUTE_ALIGN(32) = "/shared2/wc24/mbox/wc24send.mbx";
+static char fl_path[] ATTRIBUTE_ALIGN(32) = "/shared2/wc24/nwc24fl.bin";
 static char kd_path[] ATTRIBUTE_ALIGN(32) = "/dev/net/kd/request";
 static char kd_time_path[] ATTRIBUTE_ALIGN(32) = "/dev/net/kd/time";
 static char cdb_path[] ATTRIBUTE_ALIGN(32) = "/title/00000001/00000002/data/cdb.vff";
@@ -1854,6 +1957,20 @@ static int read_config(u64 *id, char *domain) {
 	return MBOARD_E_NO_ID;
 }
 
+/* The whole Address Book, into a new buffer (*fl, the caller frees it). */
+static int read_fl(u8 **fl) {
+	s32 fd, n;
+
+	if (!(*fl = memalign(32, MBOARD_FRIENDS_SIZE)))
+		return MBOARD_E_MEM;
+	fd = IOS_Open(fl_path, IPC_OPEN_READ);
+	if (fd < 0)
+		return nand_error(fd);
+	n = IOS_Read(fd, *fl, MBOARD_FRIENDS_SIZE);
+	IOS_Close(fd);
+	return n == (s32) MBOARD_FRIENDS_SIZE ? MBOARD_OK : MBOARD_E_FORMAT;
+}
+
 static s32 kd_call(s32 fd, s32 cmd) {
 	static u8 in[32] ATTRIBUTE_ALIGN(32);
 	static u8 out[32] ATTRIBUTE_ALIGN(32);
@@ -1903,7 +2020,13 @@ static void app_identity(u32 *app, u16 *group) {
 	ISFS_GetAttr(path, &owner, group, &attr, &own, &grp, &oth);
 }
 
-static int commit(uint64_t to, const mboard_msg *msg);
+/* The exchange letter's own arguments, for commit(). */
+typedef struct {
+	const uint8_t *face;
+	uint32_t *seed;
+} exchange_arg;
+
+static int commit(uint64_t to, const mboard_msg *msg, const exchange_arg *x);
 static int rfl_isolated(void);
 
 int mboard_post(const char *title_utf8, const char *body_utf8) {
@@ -1916,19 +2039,30 @@ int mboard_post(const char *title_utf8, const char *body_utf8) {
 }
 
 int mboard_post_msg(const mboard_msg *msg) {
-	return commit(0, msg);
+	return commit(0, msg, NULL);
 }
 
 int mboard_send_msg(uint64_t to, const mboard_msg *msg) {
-	return to ? commit(to, msg) : MBOARD_E_ARG;
+	return to ? commit(to, msg, NULL) : MBOARD_E_ARG;
 }
 
-/* to: 0 for the receive box (this Wii's board), else the send box. */
-static int commit(uint64_t to, const mboard_msg *msg) {
+int mboard_send_exchange(const uint8_t face[MBOARD_FACE_SIZE], uint32_t *seed) {
+	uint32_t own = (uint32_t) gettime();
+	exchange_arg x;
+
+	x.face = face;
+	x.seed = seed ? seed : &own;
+	return commit(0, NULL, &x);
+}
+
+/* to: 0 for the receive box (this Wii's board), else the send box; x: the
+ * exchange letter instead of msg, into the send box. */
+static int commit(uint64_t to, const mboard_msg *msg, const exchange_arg *x) {
 	static char domain[64];
-	const box_kind *k = to ? &SEND_BOX : &RECV_BOX;
-	char *ctl_file = to ? send_ctl_path : ctl_path, *mbx_file = to ? send_mbx_path : mbx_path;
-	u8 *ctl = NULL;
+	int send = to || x;
+	const box_kind *k = send ? &SEND_BOX : &RECV_BOX;
+	char *ctl_file = send ? send_ctl_path : ctl_path, *mbx_file = send ? send_mbx_path : mbx_path;
+	u8 *ctl = NULL, *fl = NULL;
 	mboard_env env;
 	mboard_io io;
 	s32 kd, fd, r;
@@ -1940,7 +2074,7 @@ static int commit(uint64_t to, const mboard_msg *msg) {
 		return res;
 	env.domain = domain;
 	app_identity(&env.app_id, &env.group_id);
-	env.isolated = to && msg && msg->face ? rfl_isolated() : 0;
+	env.isolated = x || (to && msg && msg->face) ? rfl_isolated() : 0;
 	env.local = gettime();
 	env.utc = utc_now(env.local);
 
@@ -1961,6 +2095,8 @@ static int commit(uint64_t to, const mboard_msg *msg) {
 		res = nand_error(fd);
 	} else if (IOS_Read(fd, ctl, k->ctl_size) != (s32) k->ctl_size) {
 		res = MBOARD_E_FORMAT;
+	} else if (x && (res = read_fl(&fl)) < 0) {
+		/* res says why */
 	} else {
 		s32 box = IOS_Open(mbx_file, IPC_OPEN_RW);
 		if (box < 0) {
@@ -1969,7 +2105,8 @@ static int commit(uint64_t to, const mboard_msg *msg) {
 			io.ctx = (void *) box;
 			io.read = ios_read;
 			io.write = ios_write;
-			res = to ? mboard_send_box(ctl, &io, &env, to, msg) : mboard_post_box(ctl, &io, &env, msg);
+			res = x ? mboard_exchange_box(ctl, &io, &env, fl, x->face, x->seed)
+				: to ? mboard_send_box(ctl, &io, &env, to, msg) : mboard_post_box(ctl, &io, &env, msg);
 			IOS_Close(box);
 		}
 		/* The control entry last: it is what makes the message exist. */
@@ -1980,11 +2117,12 @@ static int commit(uint64_t to, const mboard_msg *msg) {
 	if (fd >= 0)
 		IOS_Close(fd);
 	free(ctl);
+	free(fl);
 	r = kd_call(kd, KD_RESUME);
 	(void) r;
 	/* KD uploads the send box on its own rounds; ask for one now. If it
 	 * will not, the message waits for the next (MBOARD_QUEUED). */
-	if (to && res == MBOARD_OK && kd_call(kd, KD_SEND_MAIL_NOW) < 0)
+	if (send && res == MBOARD_OK && kd_call(kd, KD_SEND_MAIL_NOW) < 0)
 		res = MBOARD_QUEUED;
 	IOS_Close(kd);
 	return res;
@@ -2166,8 +2304,6 @@ int mboard_log_play(const char *name_utf8, const char *id, uint32_t seconds) {
 }
 
 /* ---- The address book, on the Wii ---------------------------------------- */
-
-static char fl_path[] ATTRIBUTE_ALIGN(32) = "/shared2/wc24/nwc24fl.bin";
 
 /* The whole file, changed by `change` (NULL: only read), with KD paused, as
  * NWC24OpenLib() would have it: KD reads and writes this file itself. */

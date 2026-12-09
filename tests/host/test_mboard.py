@@ -229,10 +229,11 @@ def empty_fl():
     return b
 
 
-def put_friend(b, slot, number, nick, confirmed=False, mii_id=bytes(8)):
-    """As NWC24WriteFriendInfo writes a Wii; KD's bit when confirmed."""
+def put_friend(b, slot, number, nick, confirmed=False, mii_id=bytes(8), status=1):
+    """As NWC24WriteFriendInfo writes a Wii (status 1, pending); KD's bit
+    when confirmed."""
     e = 0x360 + 0x140 * slot
-    struct.pack_into(">II24s8s", b, e, 1, 1, nick.encode("utf-16-be").ljust(24, b"\0"), mii_id)
+    struct.pack_into(">II24s8s", b, e, 1, status, nick.encode("utf-16-be").ljust(24, b"\0"), mii_id)
     struct.pack_into(">Q", b, e + 0x40, number)
     struct.pack_into(">Q", b, 0x40 + 8 * slot, number)
     struct.pack_into(">I", b, 0x0C, struct.unpack_from(">I", b, 0x0C)[0] + 1)
@@ -380,6 +381,7 @@ NAND_SEND = ("/shared2/wc24/mbox/wc24send.ctl", "/shared2/wc24/mbox/wc24send.mbx
 NAND_CDB = "/title/00000001/00000002/data/cdb.vff"
 NAND_WIIID = "/title/00000001/00000002/data/nocopy/cdbwiiid.dat"
 NAND_RFL = "/shared2/menu/FaceLib/RFL_DB.dat"
+NAND_FL = "/shared2/wc24/nwc24fl.bin"
 NOW_SECS = int((datetime.datetime.fromisoformat(LOCAL) - datetime.datetime(2000, 1, 1)).total_seconds())
 
 
@@ -486,6 +488,48 @@ def expected_full(msg_id, title, body, face=None, jpeg=None, board=None, reply=F
         if i == len(atts) - 1:
             out += f"\r\n--{divider}--\r\n".encode()
     return out, minutes, {"start": start, "body": body_at, "text_len": text_len, "atts": spans}
+
+
+EXCHANGE_APP = 0x48414341   # 'HACA'
+E_ISOLATED, E_NO_FRIENDS = -12, -13
+
+
+def exchange_to(numbers, seed):
+    """makeNWC24MsgforExchange_ (Wii Menu 4.3U 0x814e9630): more than 8
+    recipients are shuffled on the Mii pick's random chain, then the first 8
+    go. Returns (recipients, seed after)."""
+    a = list(numbers)
+    if len(a) > 8:
+        for k in range(len(a)):
+            seed = (seed + 0x02ED47B1) * 0x032ED8B7 & 0xFFFFFFFF
+            j = seed % len(a)
+            a[k], a[j] = a[j], a[k]
+        a = a[:8]
+    return a, seed
+
+
+def expected_exchange(msg_id, to, face, utc=UTC):
+    """NWC24CommitMsgInternal's bytes for the exchange letter: an RCPT line
+    per recipient, a folded To:, the Menu's app ID and group, no X-Wii-Cmd,
+    alt name or board headers, and a us-ascii 7bit text part with no text.
+    Returns (bytes, minutes, the To: field's offset and length)."""
+    t = datetime.datetime.strptime(utc, "%Y-%m-%dT%H:%M:%S")
+    unix = int(t.replace(tzinfo=datetime.timezone.utc).timestamp())
+    minutes = (unix + 2208988800) // 60
+    addr = f"w{WII:016d}{DOMAIN}"
+    rcpt = [f"w{n:016d}{DOMAIN}" for n in to]
+    h = f"MAIL FROM: {addr}\r\n" + "".join(f"RCPT TO: {a}\r\n" for a in rcpt) + "DATA\r\n"
+    h += (f"Date: {t.day:02d} {t.strftime('%b')} {t.year} {t:%H:%M:%S} -0000\r\n"
+          f"From: {addr}\r\nTo: ")
+    to_at = len(h)
+    h += ",\r\n ".join(rcpt)
+    to_len = len(h) - to_at
+    h += (f"\r\nMessage-Id: <{msg_id:05X}{WII >> 32:08X}{WII & 0xffffffff:08X}{minutes:08X}{DOMAIN}>\r\n"
+          f"X-Wii-AppId: 2-{EXCHANGE_APP:08X}-0001\r\n")
+    h += "X-WiiFace:" + "".join(f" {l}\r\n" for l in b64_lines(face, 42))
+    h += ("MIME-Version: 1.0\r\nContent-Type: text/plain; charset=us-ascii\r\n"
+          "Content-Transfer-Encoding: 7bit\r\n\r\n")
+    return h.encode(), minutes, (to_at, to_len)
 
 
 @hostcc.requires_cc
@@ -1119,16 +1163,45 @@ class MboardTest(unittest.TestCase):
         self.check_full((nand / NAND_RECV[0][1:]).read_bytes(), (nand / NAND_RECV[1][1:]).read_bytes(), 1, 1,
                         "WiiStation", "Mii.", face=FACE, utc=LOCAL)
 
+    def test_wii_exchange(self):
+        """mboard_send_exchange through the Wii half: the Address Book read
+        with KD suspended, the letter in the send box as mboard_exchange_box
+        makes it, then KD asked to send now (11). With isolation on, KD is
+        resumed and nothing is written or sent."""
+        face = self.dir / "wii_xface.bin"
+        face.write_bytes(FACE)
+        fl = empty_fl()
+        put_friend(fl, 0, OTHER, "other", confirmed=True)
+        put_friend(fl, 1, LRWII, "pending")
+        put_friend(fl, 4, NEW, "new", status=2)
+        for label, isolation, want_res, want_kd in [("mingling", 0x7FFFFFFF, 0, [2, 3, 11]),
+                                                     ("isolated", 0x80000000, E_ISOLATED, [2, 3])]:
+            with self.subTest(label):
+                ctl0, mbx0 = empty_send()
+                nand = self.nand("nand_exch", {NAND_CFG: nwc24_cfg(), NAND_SEND[0]: ctl0,
+                                               NAND_SEND[1]: mbx0, NAND_FL: fl, NAND_RFL: rfl_db(isolation)})
+                res, _, trace = self.wii(nand, "exchange", f"face={face}", 5)
+                self.assertEqual(res, want_res)
+                self.assertEqual(self.kd_requests(trace), want_kd)
+                self.assertEqual((nand / NAND_FL[1:]).read_bytes(), bytes(fl))
+                ctl, mbx = (nand / NAND_SEND[0][1:]).read_bytes(), (nand / NAND_SEND[1][1:]).read_bytes()
+                if want_res:
+                    self.assertEqual((ctl, mbx), (bytes(ctl0), bytes(mbx0)))
+                    continue
+                want, _, _ = expected_exchange(1, [OTHER, NEW], sent_face(FACE), utc=LOCAL)
+                self.assertEqual(self.exchange_letter(mbx), want + bytes(-len(want) % 32))
+                self.assertEqual(ctl[0x80 + 0x30], 2)
+
     def test_strerror_names_what_happened(self):
         """MBOARD_OK is "done" for every call, not "posted"; E_ARG is any bad
         argument, not only text or an ID. HBC's play log prints these."""
-        codes = range(-12, 5)   # MBOARD_E_NO_AHBPROT (-11) to MBOARD_QUEUED (3), and one past each end
+        codes = range(-14, 5)   # MBOARD_E_NO_FRIENDS (-13) to MBOARD_QUEUED (3), and one past each end
         names = dict(zip(codes, self.run_host("strerror", *codes, sep="\n")))
         self.assertEqual((names[0], names[E_ARG]), ("done", "bad argument"))
-        known = [names[c] for c in range(-11, 4)]
-        self.assertEqual(len(set(known)), 15, known)   # one name each
+        known = [names[c] for c in range(-13, 4)]
+        self.assertEqual(len(set(known)), 17, known)   # one name each
         self.assertNotIn("unknown error", known)
-        self.assertEqual((names[-12], names[4]), ("unknown error", "unknown error"))
+        self.assertEqual((names[-14], names[4]), ("unknown error", "unknown error"))
 
     def test_refusals_change_nothing(self):
         def ctl_with(**kw):
@@ -1367,6 +1440,102 @@ class MboardTest(unittest.TestCase):
         # The receive box's control file is not a send box's.
         c, m = self.box(empty_ctl()[:SEND_CTL], mbx0, name="sendref")
         self.assertEqual(self.post(c, m, to=OTHER), E_FORMAT)
+
+    # ---- The daily Mii exchange (issue #51) ---------------------------------
+
+    def exchange(self, fl, face=FACE, seed=0x12345678, isolated=False, name="exch"):
+        """Returns (result, seed after, recipients, ctl, mbx, ctl and mbx before)."""
+        ctl0, mbx0 = empty_send()
+        c, m = self.box(ctl0, mbx0, name=name)
+        f = self.dir / f"{name}.fl"
+        f.write_bytes(fl)
+        fa = "-"
+        if face is not None:
+            fa = self.dir / f"{name}.face"
+            fa.write_bytes(face)
+        out = self.run_host("exchange", c, m, f, WII, DOMAIN, UTC, LOCAL, fa, seed,
+                            *(["isolated=1"] if isolated else []), sep="\n")
+        return (int(out[0]), int(out[1]), [int(n) for n in out[2:]], c.read_bytes(), m.read_bytes(),
+                ctl0, mbx0)
+
+    def exchange_letter(self, mbx):
+        fat = Fat12(mbx)
+        mb = next(e for e in fat.entries(0) if e["short"] == b"MB         ")
+        files = {e["long"]: e for e in fat.entries(mb["cluster"]) if e["attr"] == 0x20}
+        self.assertEqual(sorted(files), ["s0000001.msg"])
+        return fat.read(files["s0000001.msg"])
+
+    def test_exchange_letter(self):
+        """The Wii Menu's exchange letter (makeNWC24MsgforExchange_ 0x814e9630,
+        commitHiddenDB 0x8133ed68, NWC24CommitMsgInternal 0x814a6590): to
+        every Wii whose status is confirmed (2) or whose KD bit is set, in
+        slot order; not to a pending Wii or an e-mail contact; app ID HACA,
+        group 0001, type 2; the Mii not favourite and free to mingle; no text."""
+        fl = empty_fl()
+        wiis = [make_wii_number(0x1000 + i) for i in range(5)]
+        put_friend(fl, 0, wiis[0], "bit", confirmed=True)          # KD's bit
+        put_friend(fl, 1, wiis[1], "status", status=2)             # the entry's status
+        put_friend(fl, 2, wiis[2], "pending")
+        put_email_friend(fl, 3, "someone@example.com", "mail")
+        struct.pack_into(">I", fl, 0x10, struct.unpack_from(">I", fl, 0x10)[0] | 1 << 3)   # its KD bit too
+        put_friend(fl, 5, wiis[4], "five", confirmed=True)
+        face = bytearray(FACE)
+        face[0x21] |= 4                                            # local-only: cleared
+        res, seed, to, ctl, mbx, _, _ = self.exchange(fl, face=bytes(face), seed=77)
+        self.assertEqual(res, 0)
+        self.assertEqual(to, [wiis[0], wiis[1], wiis[4]])
+        self.assertEqual(seed, 77)                                 # 8 or fewer: no shuffle
+        sent = bytearray(face)
+        sent[1] &= 0xFE
+        sent[0x21] &= ~4 & 0xFF
+        want, minutes, (to_at, to_len) = expected_exchange(1, to, bytes(sent))
+        self.assertEqual(self.exchange_letter(mbx), want + bytes(-len(want) % 32))
+        for h in (b"X-Wii-Cmd", b"X-Wii-AltName", b"X-Wii-MB-", b"utf-16be", b"base64\r\n\r\n"):
+            self.assertNotIn(h, want)
+        f = struct.unpack(">8IQIIBBH5I2I8I3II", ctl[0x80:0x100])
+        self.assertEqual(f[0:5], (1, 0x200319, len(want), EXCHANGE_APP, len(want)))
+        self.assertEqual(f[6], 0)                                  # no LED pattern
+        self.assertEqual(f[8:14], (WII, minutes, 0, 3, 0, 1))      # 3 recipients, group 1
+        self.assertEqual(f[15], to_at | to_len << 20)
+        self.assertEqual(f[18], want.index(b"7bit\r\n\r\n") | 5 << 20)
+        self.assertEqual(f[19:21], (len(want), 0))                 # no text
+        self.assertEqual(f[29], 0)
+
+    def test_exchange_shuffles_more_than_8(self):
+        """Eleven confirmed Wiis: the Menu's shuffle on the caller's seed,
+        the first 8 in the letter, and the seed carried on."""
+        fl = empty_fl()
+        wiis = [make_wii_number(0x2000 + i) for i in range(11)]
+        for i, n in enumerate(wiis):
+            put_friend(fl, i * 9, n, f"w{i}", confirmed=True)
+        for seed in (0, 0x12345678, 0xFFFFFFFF):
+            with self.subTest(seed=seed):
+                want_to, want_seed = exchange_to(wiis, seed)
+                res, after, to, ctl, mbx, _, _ = self.exchange(fl, seed=seed)
+                self.assertEqual((res, after, to), (0, want_seed, want_to))
+                self.assertEqual(len(set(to)), 8)
+                want, _, _ = expected_exchange(1, want_to, sent_face(FACE))
+                self.assertEqual(self.exchange_letter(mbx), want + bytes(-len(want) % 32))
+                self.assertEqual(ctl[0x80 + 0x30], 8)
+
+    def test_exchange_refusals_change_nothing(self):
+        fl = empty_fl()
+        put_friend(fl, 0, OTHER, "other", confirmed=True)
+        alone = empty_fl()
+        put_friend(alone, 0, OTHER, "pending")
+        broken = bytearray(fl)
+        broken[0:4] = b"WcFm"
+        no_id = bytearray(FACE)
+        no_id[0x18:0x20] = bytes(8)
+        for name, kw, want in [("isolated", dict(fl=fl, isolated=True), E_ISOLATED),
+                               ("no confirmed Wii", dict(fl=alone), E_NO_FRIENDS),
+                               ("no face", dict(fl=fl, face=None), E_ARG),
+                               ("a Mii with no creation ID", dict(fl=fl, face=bytes(no_id)), E_ARG),
+                               ("a damaged Address Book", dict(fl=broken), E_FORMAT)]:
+            with self.subTest(name):
+                res, _, _, ctl, mbx, ctl0, mbx0 = self.exchange(name="exchref", **kw)
+                self.assertEqual(res, want)
+                self.assertEqual((ctl, mbx), (bytes(ctl0), bytes(mbx0)))
 
     # ---- The address book (nwc24fl.bin) -------------------------------------
 

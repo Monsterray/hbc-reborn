@@ -16,7 +16,10 @@ Only sending needs the internet; only the play history needs AHBPROT. It
 writes the WiiConnect24 mail boxes, the Address Book and the Wii Menu's
 `cdb.vff` on the NAND, and never deletes anything already on the board
 ([below](#what-it-changes-on-the-wii)).
-Version 2.0.0 (`MBOARD_VERSION`): first shipped with HBC 1.10.9 and numbered
+Version 2.1.0 (`MBOARD_VERSION`): sends the Wii Menu's daily Mii exchange
+letter (`mboard_send_exchange`), and the play history's permission patch
+puts back only what it lifted (a play-history line 336 ms to 184 ms on the
+bench Wii, [Speed](#speed)). First shipped with HBC 1.10.9 and numbered
 at the 2026-12 audit; in HBC 1.16.5 the play history keeps the Wii Menu's 10
 titles, its "other" line and its sent-letter log, a receive box's folder holds
 all 255 messages, a shorter rewrite frees the rest of its chain, a damaged
@@ -102,8 +105,8 @@ above, plus libwiiuse for the Wii Remote).
 
 In `mboard.h`'s order. Every call returns 0 or more on success, or a
 negative `MBOARD_E_*` code. Call from one thread at a time, with ISFS free to
-use. Only `mboard_send_msg` touches the network (through KD, IOS's
-WiiConnect24 service).
+use. Only `mboard_send_msg` and `mboard_send_exchange` touch the network
+(through KD, IOS's WiiConnect24 service).
 
 ### Results
 
@@ -124,6 +127,8 @@ WiiConnect24 service).
 | `MBOARD_E_TOO_BIG` | -9 | A photo or board data over its limit, or the whole message. |
 | `MBOARD_E_NO_MII` | -10 | `mboard_mii()`: no Mii in that slot. |
 | `MBOARD_E_NO_AHBPROT` | -11 | `mboard_log_play`: AHBPROT is closed (`<ahb_access/>` in `meta.xml`); nothing was tried. |
+| `MBOARD_E_ISOLATED` | -12 | `mboard_send_exchange`: this Wii's Miis do not mingle (the Mii database's isolation bit); nothing was written. |
+| `MBOARD_E_NO_FRIENDS` | -13 | `mboard_send_exchange`: no confirmed Wii in the Address Book; nothing was written. |
 
 `const char *mboard_strerror(result)` names any of them (0 is "done").
 
@@ -143,6 +148,8 @@ WiiConnect24 service).
 | `int mboard_send_msg(to_wii_number, &msg)` | The same message to another Wii by its 16-digit Wii number. `MBOARD_OK` when KD took the upload request, `MBOARD_QUEUED` when it waits for KD's next round. The other Wii files it when it next fetches mail, if each Wii has the other in its Address Book. The Mii goes as the Wii Menu sends one: not a favourite, and local-only ("don't mingle") when this Wii's Miis do not mingle (the Mii database's isolation bit; a missing or unreadable database counts as isolated, as `RFLiGetIsolation` has it). A number that fails `mboard_wii_number_ok` is `MBOARD_E_ARG`. |
 | `int mboard_wii_number_ok(wii_number)` | 1 when a Wii number passes the Wii Menu's check (`NWC24CheckUserId`): unscrambled, it is a multiple of the polynomial 0x635, so a mistyped digit fails it (about 1 in 1000 typos still passes). 0 otherwise, and for 0 or more than 16 digits. |
 | `int mboard_mii(slot, face)` | Reads slot 0-99 of this Wii's Mii database (`/shared2/menu/FaceLib/RFL_DB.dat`) into `MBOARD_FACE_SIZE` bytes, for `mboard_msg.face` or a contact's Mii. `MBOARD_E_NO_MII` for an empty slot. |
+| `int mboard_send_exchange(face, &seed)` | The Wii Menu's daily Mii exchange letter ([below](#the-daily-mii-exchange)). `MBOARD_OK` or `MBOARD_QUEUED`: it is in the send box, so record the exchange then (sdk/mii's `mii_exchange_sent`, `mii_db_save`). `MBOARD_E_ISOLATED`, `MBOARD_E_NO_FRIENDS`, or `MBOARD_E_ARG` for a Mii with no creation ID: nothing was written. |
+| `MBOARD_EXCHANGE_TO`, `MBOARD_EXCHANGE_APP_ID` | 8, the most Wiis one exchange letter goes to; `0x48414341` ("HACA"), its application ID. |
 
 The limits are the Nintendo SDK's `NWC24SetMsgAttached()` ones.
 
@@ -163,6 +170,31 @@ Stationery (a letter's border, its icon on the board, and music) is made on
 the PC with [tools/msgboard/stationery.py](../../tools/msgboard/stationery.py);
 [stationery_themes.py](../../tools/msgboard/stationery_themes.py) makes five
 examples.
+
+#### The daily Mii exchange
+
+Once a day the Wii Menu sends one Mii to the Wii's friends, and their Menus
+read it, unseen, into their hidden Mii databases. sdk/mii picks the Mii and
+keeps the date ([its README](../mii/README.md#the-daily-mii-exchange));
+`mboard_send_exchange` sends the letter as the Menu 4.3U builds it
+(`makeNWC24MsgforExchange_` at 0x814e9630, `commitHiddenDB` at 0x8133ed68):
+
+- **To** every Address Book contact that is a Wii (type 1) and confirmed
+  (status 2, or KD's bit, as `NWC24ReadFriendInfo` reads it), in slot order;
+  never a pending Wii or an e-mail contact. With more than 8, the Menu's
+  shuffle picks 8: for each `k` of the `n`, `seed = (seed + 0x02ED47B1) *
+  0x032ED8B7`, then swap `k` with `seed % n`; the first 8 go. `seed` is the
+  chain `mii_exchange_pick` used, carried on (NULL: one from the clock).
+- **One message** to all of them (an SMTP `RCPT TO` each, one folded `To:`),
+  of the Menu's own type with application ID "HACA" and group 0001
+  (`X-Wii-AppId: 2-48414341-0001`), the Mii as `X-WiiFace` sent not
+  favourite and not local-only, and no text, LED pattern, alt name or board
+  headers (`text/plain; charset=us-ascii`, `7bit`, empty).
+- **Nothing** when this Wii's Miis do not mingle (`MBOARD_E_ISOLATED`) or no
+  Wii qualifies (`MBOARD_E_NO_FRIENDS`).
+
+It mails other people's Wiis: the host tests check its bytes, and no test
+sends one from a Wii.
 
 ### The play history
 
@@ -208,13 +240,15 @@ and `tests/host/mboard_host` runs them on PC images).
 | `void mboard_wiiid(mac, wiiid)` | The console's 8-byte ID from its wireless MAC, as the Wii Menu makes `cdbwiiid.dat` (`CDBInitHashedMacAddr`): the first 8 bytes of SHA-1(MAC + `"uyy"`). |
 | `int mboard_play_vff(&cdb, &session, now, wiiid)` | Writes a play session into the Wii Menu's `cdb.vff`. `wiiid`: the console's 8-byte ID (the first 8 bytes of `data/nocopy/cdbwiiid.dat`, or `mboard_wiiid`) for a new message. `MBOARD_E_ARG` when `end` is before `start` or `wiiid` is NULL. |
 | `mboard_book_parse`, `_add`, `_set`, `_remove` | The Address Book on a whole `nwc24fl.bin` image, changed in place; write it back when the result is 0 or more. `mii_id`: a Mii's creation ID (8 bytes at RFLCharData 0x18), or NULL. |
+| `int mboard_exchange_to(fl, &seed, to)` | The exchange letter's recipients from a whole `nwc24fl.bin` image: their Wii numbers (0-8 of them), as `mboard_send_exchange` picks them. |
+| `int mboard_exchange_box(ctl, &mbx, &env, fl, face, &seed)` | The exchange letter into a whole `wc24send.ctl` and `wc24send.mbx`, as `mboard_send_box`. `env`'s `app_id` and `group_id` are not used (the letter is the Wii Menu's); `env->isolated` refuses it. |
 
 ### What it changes on the Wii
 
 | Part | What changes | How long it lasts |
 | --- | --- | --- |
 | Posting | Writes into this Wii's WiiConnect24 receive box (`/shared2/wc24/mbox/wc24recv.*`), as a game's message to its own Wii is delivered. The Wii Menu files it on the board the next time it starts. | On the board like any other message. The library never deletes one; a full receive box refuses the post (`MBOARD_E_FULL`) rather than dropping old mail as the Wii Menu would. |
-| Sending | Writes into the send box (`wc24send.*`) and asks KD to upload it now. | Until KD has sent it. |
+| Sending, the Mii exchange | Writes into the send box (`wc24send.*`) and asks KD to upload it now; the exchange also reads the Address Book. | Until KD has sent it. |
 | Play history | Writes the Wii Menu's own `cdb.vff`. IOS's NAND permission check is lifted for the write and put back. Needs AHBPROT. | For good. |
 | Address Book | Reads and edits `/shared2/wc24/nwc24fl.bin`, with KD paused around the file. | For good. |
 
@@ -241,7 +275,7 @@ the Address Book.
 | [docs/mboard/README.md](../../docs/mboard/README.md) | Every call, the files and IOS calls, what can go wrong, and the proof on a Wii. |
 | [docs/mboard/storage.md](../../docs/mboard/storage.md) | How the board stores a message, and what sets the sender, icon, contents and stationery. |
 | [docs/mboard/play-log.md](../../docs/mboard/play-log.md) | The play history. |
-| `tests/host/test_mboard.py` (with `tests/host/mboard_host`) | The cores on PC images: posting, sending, the play history (against `tools/msgboard/cdb_log.py`, the reference writer), the Address Book, damaged and full files. |
+| `tests/host/test_mboard.py` (with `tests/host/mboard_host`) | The cores on PC images: posting, sending, the play history (against `tools/msgboard/cdb_log.py`, the reference writer), the Address Book, the Mii exchange letter, damaged and full files. |
 | `tests/dolphin/dolphin_mboard.py` | A post and a play-log line in Dolphin, filed by the real Wii Menu 4.3U (`--full`: with a Mii, a photo and board data). |
 | `tests/wii/wii_mboard.py` | The same on the bench Wii as queue steps (backup, post, play, full, ...), checked byte for byte. |
 | `tests/host/test_sdk_cxx.py` | `mboard.h` compiles as C++. |

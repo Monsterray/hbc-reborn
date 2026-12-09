@@ -8,7 +8,8 @@
  *   mboard_send_msg(number, &msg)   that message to another Wii (the internet)
  *   mboard_log_play(name, id, s)    a line in today's play history (AHBPROT)
  *   mboard_mii(slot, face)          a Mii from this Wii's Mii database
- *   mboard_friends(...)             the Address Book: read, add, change, remove
+ *   mboard_send_exchange(face, &s)  the Wii Menu's daily Mii exchange letter
+ *   mboard_friends(...)            the Address Book: read, add, change, remove
  *
  * Posting writes into this Wii's WiiConnect24 receive box, as a game's
  * message to its own Wii is delivered (the SDK's loop-back); the Wii Menu
@@ -31,7 +32,8 @@
  * failure part way (MBOARD_E_IO) can leave that one message half written;
  * the FAT never points at unwritten clusters. Call from one
  * thread at a time, with ISFS free to use (mboard calls ISFS_Initialize
- * itself). Only mboard_send_msg touches the network (through KD).
+ * itself). Only mboard_send_msg and mboard_send_exchange touch the network
+ * (through KD).
  *
  * docs/mboard/README.md has the formats and the proof on a Wii. Needs nothing beyond
  * libogc. This file and mboard.c are in the public domain: copy them into
@@ -41,7 +43,7 @@
 #ifndef MBOARD_H
 #define MBOARD_H
 
-#define MBOARD_VERSION "2.0.0"
+#define MBOARD_VERSION "2.1.0"
 
 #include <stdint.h>
 
@@ -71,6 +73,10 @@ enum {
 	MBOARD_E_NO_MII = -10, /* mboard_mii(): no Mii in that slot */
 	MBOARD_E_NO_AHBPROT = -11, /* mboard_log_play: AHBPROT is closed (meta.xml
 	                              <ahb_access/>); nothing was tried */
+	MBOARD_E_ISOLATED = -12,   /* mboard_send_exchange: this Wii's Miis do not
+	                              mingle (the Mii database's isolation bit) */
+	MBOARD_E_NO_FRIENDS = -13, /* mboard_send_exchange: no confirmed Wii in the
+	                              Address Book */
 };
 
 const char *mboard_strerror(int result);
@@ -125,6 +131,19 @@ int mboard_wii_number_ok(uint64_t wii_number);
 /* Slot 0-99 of this Wii's Mii database (/shared2/menu/FaceLib/RFL_DB.dat), for
  * mboard_msg.face or a contact's Mii. MBOARD_E_NO_MII for an empty slot. */
 int mboard_mii(int slot, uint8_t face[MBOARD_FACE_SIZE]);
+
+/* The Wii Menu's daily Mii exchange letter (makeNWC24MsgforExchange_): one
+ * message of the Menu's own type, application ID "HACA", no text, with face
+ * (from sdk/mii's mii_exchange_pick) as its Mii, sent not favourite and not
+ * local-only, to every confirmed Wii in the Address Book, or to 8 of them
+ * picked by the Menu's shuffle when there are more. seed: the random chain
+ * mii_exchange_pick used, carried on (NULL: start one from the clock).
+ * >= 0 (MBOARD_OK or MBOARD_QUEUED): the letter is in the send box; only
+ * then record the exchange (mii_exchange_sent, mii_db_save).
+ * MBOARD_E_ISOLATED, MBOARD_E_NO_FRIENDS: nothing was written. */
+#define MBOARD_EXCHANGE_TO 8
+#define MBOARD_EXCHANGE_APP_ID 0x48414341u  /* "HACA" */
+int mboard_send_exchange(const uint8_t face[MBOARD_FACE_SIZE], uint32_t *seed);
 
 /* ---- The play history ---------------------------------------------------------- */
 
@@ -253,6 +272,16 @@ int mboard_book_add(uint8_t *fl, uint64_t wii_number, const uint16_t *nick, int 
 int mboard_book_set(uint8_t *fl, int slot, const uint16_t *nick, int nick_len,
 					const uint8_t *mii_id);
 int mboard_book_remove(uint8_t *fl, int slot);
+
+/* The exchange's recipients from fl (nwc24fl.bin): the Wii numbers of every
+ * confirmed Wii in slot order, or 8 of them shuffled with *seed (carried on)
+ * when there are more. Returns how many (0-8). */
+int mboard_exchange_to(const uint8_t *fl, uint32_t *seed, uint64_t to[MBOARD_EXCHANGE_TO]);
+/* The exchange letter into the send box (ctl and mbx as mboard_send_box),
+ * to mboard_exchange_to's recipients; env's app_id and group_id are not used
+ * (the letter is the Wii Menu's: "HACA", group 1), env->isolated refuses it. */
+int mboard_exchange_box(uint8_t *ctl, const mboard_io *mbx, const mboard_env *env,
+						const uint8_t *fl, const uint8_t face[MBOARD_FACE_SIZE], uint32_t *seed);
 
 #ifdef __cplusplus
 }

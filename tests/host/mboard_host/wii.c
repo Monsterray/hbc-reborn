@@ -9,6 +9,7 @@
 //   CMD: log NAME ID SECONDS            mboard_log_play
 //        post TITLE BODY [OPT...]       mboard_post; with OPT mboard_post_msg
 //        send TO TITLE BODY [OPT...]    mboard_send_msg
+//        exchange FACE-OPT SEED         mboard_send_exchange
 //     TITLE and BODY ASCII. OPT: face=slot:N (mboard_mii), face=FILE (74
 //     bytes), jpeg=FILE.
 // Prints the result and how many calls of each kind it made; every IOS call
@@ -229,7 +230,7 @@ int main(int argc, char **argv) {
 	int res;
 
 	if (argc < 7) {
-		fprintf(stderr, "usage: wii NAND AHBPROT MAC NOW log|post|send ...\n");
+		fprintf(stderr, "usage: wii NAND AHBPROT MAC NOW log|post|send|exchange ...\n");
 		return 2;
 	}
 	nand = strcmp(argv[1], "-") ? argv[1] : NULL;
@@ -255,6 +256,11 @@ int main(int argc, char **argv) {
 		m.body = argv[8];
 		if ((res = parts(&m, argc - 9, argv + 9)) == MBOARD_OK)
 			res = mboard_send_msg(strtoull(argv[6], NULL, 10), &m);
+	} else if (!strcmp(argv[5], "exchange") && argc == 8) {
+		uint32_t seed = (uint32_t) strtoul(argv[7], NULL, 0);
+
+		if ((res = parts(&m, 1, argv + 6)) == MBOARD_OK)
+			res = mboard_send_exchange(m.face, &seed);
 	} else {
 		fprintf(stderr, "unknown command %s\n", argv[5]);
 		return 2;

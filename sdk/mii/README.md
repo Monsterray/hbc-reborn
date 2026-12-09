@@ -309,12 +309,13 @@ Wii's local time (`localtime()`: `tm_mon + 1`, `tm_mday`).
 | `int mii_exchange_last(db, int *month, int *day)` | The date of the last exchange; `MII_E_EMPTY` if none. |
 | `MII_EXCHANGE_APP_ID`, `MII_EXCHANGE_FRIENDS` | `0x48414341` ("HACA"), the letter's application ID, by which the other Wii's Menu knows it; 8, the most friends it goes to. |
 
-The letter is [sdk/mboard](../mboard)'s; it cannot send this one yet
-(issue in "Wii Menu behaviours not implemented"). The Menu sends one letter
-of its own type (`NWC24_MSGTYPE_WII_MENU`, application ID "HACA", no text)
-with the Mii as its face, to every Address Book contact that is a Wii and
-confirmed, or to 8 of them at random when there are more, and only then
-records the date. An app doing it in the Menu's place would:
+The letter is [sdk/mboard](../mboard/README.md#the-daily-mii-exchange)'s
+(2.1.0): `mboard_send_exchange` sends one letter of the Menu's own type
+(`NWC24_MSGTYPE_WII_MENU`, application ID "HACA", no text) with the Mii as
+its face, to every Address Book contact that is a Wii and confirmed, or to
+8 of them picked by the Menu's shuffle on the same random chain when there
+are more. The Menu records the date only once the letter is made; so does
+an app doing it in the Menu's place:
 
 ```c
 time_t now = time(NULL);
@@ -324,8 +325,8 @@ uint8_t face[MII_SIZE];
 
 if (mii_exchange_due(&db, t->tm_mon + 1, t->tm_mday) == 1 &&
     mii_exchange_pick(&db, &seed, face) == MII_OK &&
-    /* mboard: the HACA letter with face to up to 8 confirmed Wii friends */
-    send_exchange_letter(face) == 0) {
+    /* the HACA letter with face to up to 8 confirmed Wii friends */
+    mboard_send_exchange(face, &seed) >= 0) {
 	mii_exchange_sent(&db, t->tm_mon + 1, t->tm_mday);
 	mii_db_save(&db);
 }
@@ -895,7 +896,7 @@ a read of the Menu's own code (2026-12-08):
 
 - **Sending the daily Mii exchange.** The library picks the Mii and keeps
   the date ([The daily Mii exchange](#the-daily-mii-exchange), 2.1.0);
-  the letter itself is sdk/mboard's, which cannot send it yet (issue #51).
+  the letter itself is sdk/mboard's `mboard_send_exchange` (mboard 2.1.0).
 - **Isolation on a Mii arriving by letter.** The Menu drops a Mii that
   comes on a letter while `mii_db_isolated`. `mii_hidden_put` does not check
   it: do so before you call it for a Mii from a letter.
