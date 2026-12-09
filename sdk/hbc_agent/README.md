@@ -10,7 +10,7 @@
 | **Changes on the Wii** | Nothing lasting, but it opens TCP port 4299 (see [below](#what-it-changes-on-the-wii)) |
 | **Since** | HBC 1.5.0 |
 
-Version 1.1.2 (`HBC_AGENT_VERSION_MAJOR`, `_MINOR`, `_PATCH`; HBCS
+Version 1.1.3 (`HBC_AGENT_VERSION_MAJOR`, `_MINOR`, `_PATCH`; HBCS
 `agent_version`). 1.0.0, the first numbered agent (HBC 1.16.5), replaces
 `HBC_AGENT_HAS_STOP` and `HBC_AGENT_HAS_PUSH_KEYS`: test
 `#ifdef HBC_AGENT_VERSION_MAJOR` instead, as every numbered agent has both
@@ -36,7 +36,9 @@ highlight with the GameCube, Classic and Nunchuk sticks
 app's output for the Log page only while DEV is open and only after the
 app wrote more, not 8 KiB with interrupts off every frame. 1.1.2
 (HBC 1.16.5) only corrects this README: the D-pad and the pointer, and IR
-without remote handles.
+without remote handles. 1.1.3 (HBC 1.16.5) ends an HBCS or HBCH reply that
+would not fit at its last whole member, with `"truncated":true`, so it
+still parses.
 
 **Contents:** [What it does](#what-it-does) · [Quick start](#quick-start) ·
 [Add it to your app](#add-it-to-your-app) · [API](#api) ·

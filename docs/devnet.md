@@ -542,8 +542,12 @@ An app linked with [`sdk/hbc_agent`](../sdk/hbc_agent/README.md) answers on port
 | `HBCX` | replies, then the app exits to HBC |
 | `HBCK` | header bytes 4-5: a count (at most 64), then that many of `udlrabh12w`; queued as controller presses (`h` is HOME, `1` and `2` the remote's buttons, `w` Test's speaker.wav button, which apps check with `hbc_agent_home_pending()`) |
 | `HBCP` | reply header, then u32 width, u32 height, and the YUYV framebuffer the VI is showing |
-| `HBCL` | the app's output so far, with the kept log's header line: `HBCL 1 live <uptime_ms> <app>\n`, then up to 4 KiB of text |
+| `HBCL` | the app's output so far, with the kept log's header line: `HBCL 1 live <uptime_ms> <app>\n`, then up to 4 KiB of text (the newest; the header cuts the app's name, so the reply always fits) |
 | `HBCH` | as HBC's: DEV > Info's pages as JSON (8 KiB borrowed for the reply) |
+
+An `HBCS` (4 KiB) or `HBCH` (8 KiB) reply that would not fit its buffer
+ends at its last whole member with `"truncated":true` (agent 1.1.3 on), so
+it still parses; before, it was cut mid-text.
 | `HAXX` | closes the connection without reading, then exits to HBC: the upload fails once, and the retry reaches HBC |
 
 The agent is HBC's own `devfile.c`, `devstream.c` and `tcp.c` built into a

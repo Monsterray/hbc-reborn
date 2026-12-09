@@ -507,8 +507,9 @@ static u32 stack_used(void) {
 	return AGENT_STACK - i;
 }
 
-// Each part is added with agent_jcat, so a reply that would not fit is cut at
-// size - 1 (the JSON then does not parse) instead of running past buf.
+// Each part is added with agent_jcat up to lim, so a reply that would not fit
+// never runs past buf: it ends at the last whole member instead, with
+// "truncated":true (agent_json_end).
 static int status_json(char *buf, int size) {
 	hbc_netlog_block *block = (hbc_netlog_block *) HBC_NETLOG_ADDR;
 	const devfile_transfer *last = &devfile_last;
@@ -516,13 +517,13 @@ static int status_json(char *buf, int size) {
 	char name[48], version[32], dev[8];
 	u32 ip = net_gethostip();
 	bool first = true;
-	int n = 0;
+	int n = 0, lim = size - AGENT_JSON_TAIL, mark = 0;
 	u32 i;
 
 	json_safe(name, cfg.name, sizeof(name));
 	json_safe(version, cfg.version, sizeof(version));
 
-	agent_jcat(buf, &n, size,
+	agent_jcat(buf, &n, lim,
 			"{\"agent\":true,\"version\":\"%s\",\"agent_version\":\"%d.%d.%d\",\"proto\":%d,\"app\":\"%s\","
 			"\"app_version\":\"%s\",\"uptime_ms\":%u,\"ios\":%d,\"ios_revision\":%d,"
 			"\"ahbprot\":%s,\"arena1_free\":%u,\"arena2_free\":%u,\"heap_free\":%u,\"heap_arena\":%u,"
@@ -545,53 +546,64 @@ static int status_json(char *buf, int size) {
 		snprintf(probe, sizeof(probe), "%s:", device_names[i]);
 		if (FindDevice(probe) < 0)
 			continue;
-		agent_jcat(buf, &n, size, "%s\"%s\"", first ? "" : ",", device_names[i]);
+		agent_jcat(buf, &n, lim, "%s\"%s\"", first ? "" : ",", device_names[i]);
 		if (first)
 			strcpy(dev, device_names[i]);
 		first = false;
 	}
 	if (dev[0])
-		agent_jcat(buf, &n, size, "],\"device\":\"%s\"", dev);
+		agent_jcat(buf, &n, lim, "],\"device\":\"%s\"", dev);
 	else
-		agent_jcat(buf, &n, size, "],\"device\":null");
+		agent_jcat(buf, &n, lim, "],\"device\":null");
+	agent_json_mark(n, size, &mark);
 
 	DCInvalidateRange(block, sizeof(*block));
 	if (hbc_netlog_valid(block))
-		agent_jcat(buf, &n, size, ",\"log\":\"%u.%u.%u.%u:%u\"",
+		agent_jcat(buf, &n, lim, ",\"log\":\"%u.%u.%u.%u:%u\"",
 				block->ip >> 24, (block->ip >> 16) & 0xff, (block->ip >> 8) & 0xff,
 				block->ip & 0xff, block->port);
 	else
-		agent_jcat(buf, &n, size, ",\"log\":null");
+		agent_jcat(buf, &n, lim, ",\"log\":null");
+	agent_json_mark(n, size, &mark);
 
 	if (last->op)
-		agent_jcat(buf, &n, size, ",\"last\":{\"op\":\"%c\",\"bytes\":%u,"
+		agent_jcat(buf, &n, lim, ",\"last\":{\"op\":\"%c\",\"bytes\":%u,"
 				"\"wire\":%u,\"ms\":%u,\"net_ms\":%u,\"disk_ms\":%u,\"cpu_ms\":%u}",
 				last->op, last->bytes, last->st.wire,
 				(u32) ticks_to_millisecs(last->total),
 				(u32) ticks_to_millisecs(last->st.net),
 				(u32) ticks_to_millisecs(last->st.disk),
 				(u32) ticks_to_millisecs(last->st.cpu));
+	agent_json_mark(n, size, &mark);
 	if (agent_wpad_handles)
-		agent_jcat(buf, &n, size, ",\"wpad_handles\":%s",
+		agent_jcat(buf, &n, lim, ",\"wpad_handles\":%s",
 				agent_wpad_handles() ? "true" : "false");
+	agent_json_mark(n, size, &mark);
 	if (agent_remote_diag) {
-		agent_jcat(buf, &n, size, ",\"remotes\":");
-		n += agent_remote_diag(buf + n, size - n);
+		agent_jcat(buf, &n, lim, ",\"remotes\":");
+		n += agent_remote_diag(buf + n, lim - n);
 	}
+	agent_json_mark(n, size, &mark);
 	// What the HOME overlay cost the last time it was open.
 	if (agent_overlay_cost_json)
-		n += agent_overlay_cost_json(buf + n, size - n);
-	agent_jcat(buf, &n, size, ",\"agent_idle_wakes\":%u,\"agent_idle_us\":%u,"
+		n += agent_overlay_cost_json(buf + n, lim - n);
+	agent_json_mark(n, size, &mark);
+	agent_jcat(buf, &n, lim, ",\"agent_idle_wakes\":%u,\"agent_idle_us\":%u,"
 			"\"agent_request_ms\":%u", idle_wakes, (u32) ticks_to_microsecs(idle_ticks),
 			(u32) ticks_to_millisecs(request_ticks));
+	agent_json_mark(n, size, &mark);
 	if (agent_overlay_state)
-		n += agent_overlay_state(buf + n, size - n);
-	n += safety_json(buf + n, size - n);
-	n += lasting_json(buf + n, size - n);
+		n += agent_overlay_state(buf + n, lim - n);
+	agent_json_mark(n, size, &mark);
+	n += safety_json(buf + n, lim - n);
+	agent_json_mark(n, size, &mark);
+	n += lasting_json(buf + n, lim - n);
+	agent_json_mark(n, size, &mark);
 	// The Wii's clock, the one file times (op L, S) come from.
-	agent_jcat(buf, &n, size, ",\"time\":%lld", (long long) time(NULL));
-	agent_jcat(buf, &n, size, ",\"tcp_last_failure\":\"%s\"}", tcp_last_failure());
-	return n;
+	agent_jcat(buf, &n, lim, ",\"time\":%lld", (long long) time(NULL));
+	agent_json_mark(n, size, &mark);
+	agent_jcat(buf, &n, lim, ",\"tcp_last_failure\":\"%s\"}", tcp_last_failure());
+	return agent_json_end(buf, n, size, mark);
 }
 
 // HBCN: the log target for the apps after this one, in low memory, where

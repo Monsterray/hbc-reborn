@@ -24,6 +24,19 @@ int agent_jcat(char *buf, int *n, int size, const char *fmt, ...) {
 	return *n;
 }
 
+int agent_json_end(char *buf, int n, int size, int mark) {
+	if (size < AGENT_JSON_TAIL) {   // no room even for the marker
+		if (size > 0)
+			buf[0] = 0;
+		return 0;
+	}
+	if (n < size - AGENT_JSON_TAIL - 1)
+		return n;   // the parts fit: nothing was cut
+	n = mark;
+	buf[n] = 0;
+	return agent_jcat(buf, &n, size, "%s", mark ? ",\"truncated\":true}" : "{\"truncated\":true}");
+}
+
 unsigned agent_ring_put(char *ring, unsigned size, unsigned head, const char *p, unsigned len) {
 	unsigned first;
 

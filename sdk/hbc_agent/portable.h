@@ -19,6 +19,21 @@ static inline int agent_prio_from_core(unsigned core) {
 int agent_jcat(char *buf, int *n, int size, const char *fmt, ...)
 	__attribute__((format(printf, 4, 5)));
 
+/* A JSON reply (HBCS, HBCH) built in parts that may not fit its buffer: the
+ * parts go in with agent_jcat up to size - AGENT_JSON_TAIL, keeping that
+ * much back. After each part that leaves the object complete but for its
+ * closing brace, agent_json_mark records the place. agent_json_end then
+ * returns the reply's length: n as it is when everything fit (the last part
+ * closed the object), or else the object cut back to the last mark and
+ * closed with ,"truncated":true} ({"truncated":true} without a mark), so a
+ * reply that does not fit still parses and says so. */
+#define AGENT_JSON_TAIL 19   /* ,"truncated":true} and its NUL */
+static inline void agent_json_mark(int n, int size, int *mark) {
+	if (n < size - AGENT_JSON_TAIL - 1)
+		*mark = n;
+}
+int agent_json_end(char *buf, int n, int size, int mark);
+
 /* HBCL's first line, the same as HBC's kept log starts with:
  * "HBCL 1 live <uptime ms> <name>\n", the name cut (and any control
  * character in it made '?') so the line and its NUL fit AGENT_HBCL_HEADER

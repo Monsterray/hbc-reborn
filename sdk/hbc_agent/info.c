@@ -464,7 +464,7 @@ bool agent_info_gather(void *out, const struct _gx_rmodeobj *rmode, u32 mask) {
 s32 agent_info_json(char *buf, int size, u32 mask) {
 	static const char *names[OV_INFO_PAGES] = { "System", "Video", "Storage", "USB", "Network" };
 	ov_page *pages = malloc(OV_INFO_PAGES * sizeof(*pages));
-	int n = 0;
+	int n = 0, lim = size - AGENT_JSON_TAIL, mark = 0;
 	int p, i;
 
 	if (!pages)
@@ -475,11 +475,11 @@ s32 agent_info_json(char *buf, int size, u32 mask) {
 		free(pages);
 		return -EBUSY;
 	}
-	agent_jcat(buf, &n, size, "{");
+	agent_jcat(buf, &n, lim, "{");
 	for (p = 0; p < OV_INFO_PAGES; ++p) {
 		if (!(mask & (1 << p)))
 			continue;
-		agent_jcat(buf, &n, size, "%s\"%s\":{", buf[n - 1] == '{' ? "" : ",", names[p]);
+		agent_jcat(buf, &n, lim, "%s\"%s\":{", mark ? "," : "", names[p]);
 		for (i = 0; i < pages[p].count; ++i) {
 			char v[sizeof(pages[p].row[i].value)];
 			const char *s = pages[p].row[i].value;
@@ -489,11 +489,12 @@ s32 agent_info_json(char *buf, int size, u32 mask) {
 			for (; *s && j + 1 < (int) sizeof(v); ++s)
 				v[j++] = *s == '"' ? '\'' : *s == '\\' ? '/' : (u8) *s < 0x20 ? ' ' : *s;
 			v[j] = 0;
-			agent_jcat(buf, &n, size, "%s\"%s\":\"%s\"", i ? "," : "", pages[p].row[i].label, v);
+			agent_jcat(buf, &n, lim, "%s\"%s\":\"%s\"", i ? "," : "", pages[p].row[i].label, v);
 		}
-		agent_jcat(buf, &n, size, "}");
+		agent_jcat(buf, &n, lim, "}");
+		agent_json_mark(n, size, &mark);   // after a whole page
 	}
-	agent_jcat(buf, &n, size, "}");
+	agent_jcat(buf, &n, lim, "}");
 	free(pages);
-	return n;
+	return agent_json_end(buf, n, size, mark);
 }

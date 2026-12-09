@@ -10,6 +10,7 @@ header line fits its 64 bytes with any app name. No reply in sdk/hbc_agent
 is built with an unbounded `n += snprintf(`, and the HOME overlay has no
 drawing call or ov_ext field that nothing uses."""
 
+import json
 import os
 import pathlib
 import re
@@ -131,6 +132,21 @@ class PortableTest(unittest.TestCase):
         not every frame."""
         self.run_host("logcopy")
 
+    def test_jsonend(self):
+        """An HBCS or HBCH reply that does not fit its buffer ends at its last
+        whole member with "truncated":true, so it still parses (Q82); one
+        that fits is unchanged. Every buffer size from 19 to 159 bytes."""
+        r = subprocess.run([str(self.exe), "jsonend"], capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        seen = 0
+        for line in r.stdout.splitlines():
+            if line.startswith("JSON "):
+                size, text = line[5:].split(" ", 1)
+                reply = json.loads(text)
+                self.assertTrue(reply.get("truncated") or "tcp_last_failure" in reply, f"size {size}: {text}")
+                seen += 1
+        self.assertEqual(seen, 160 - 19)
+
     def test_menu(self):
         """A slot menu's count is kept to 0-12; a negative one is none."""
         self.run_host("menu")
@@ -148,6 +164,13 @@ class SourceTest(unittest.TestCase):
                 self.fail(f"{path.name}:{line}: {m.group(0)}")
         handler = (AGENT / "agent.c").read_text()
         self.assertIn("agent_hbcl_header(reply,", handler)
+        # HBCS and HBCH end with agent_json_end: cut, they still parse.
+        for name, fn in (("agent.c", "static int status_json("), ("info.c", "s32 agent_info_json(")):
+            text = (AGENT / name).read_text()
+            body = text[text.index(fn):]
+            body = body[:body.index("\n}\n")]
+            self.assertIn("return agent_json_end(buf, n, size, mark);", body, name)
+            self.assertNotRegex(body, r"agent_jcat\(buf, &n, size,", f"{name}: a part past the marker's room")
 
     def test_no_monitor_before_init(self):
         """hbc_agent_alive() and hbc_agent_fatal() before hbc_agent_init()

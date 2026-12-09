@@ -244,10 +244,48 @@ static void logcopy(void) {
 	CHECK(!agent_log_recopy(1, 0, &copied), "copied again after the wrap");
 }
 
+/* A JSON reply built as HBCS and HBCH build theirs, into every buffer size:
+ * whole when it fits, else cut back to its last whole member and marked
+ * "truncated":true, never past the buffer. Each reply is printed as
+ * "JSON <size> <text>" for test_hbc_agent.py to parse. */
+static int json_parts(char *buf, int size) {
+	int n = 0, lim = size - AGENT_JSON_TAIL, mark = 0;
+
+	agent_jcat(buf, &n, lim, "{\"agent\":true,\"inserted\":[\"sd\",\"usb\"]");
+	agent_json_mark(n, size, &mark);
+	agent_jcat(buf, &n, lim, ",\"remotes\":[{\"chan\":0},{\"chan\":1}]");
+	agent_json_mark(n, size, &mark);
+	agent_jcat(buf, &n, lim, ",\"tcp_last_failure\":\"%s\"}", "none");
+	return agent_json_end(buf, n, size, mark);
+}
+
+static void jsonend(void) {
+	static const char whole[] = "{\"agent\":true,\"inserted\":[\"sd\",\"usb\"],"
+		"\"remotes\":[{\"chan\":0},{\"chan\":1}],\"tcp_last_failure\":\"none\"}";
+	int size;
+
+	for (size = 0; size < 160; ++size) {
+		char *buf = malloc(size ? size : 1);
+		int n = json_parts(buf, size);
+
+		CHECK(size ? n < size && (size_t) n == strlen(buf) : n == 0, "size %d: n %d", size, n);
+		// A reply that ends exactly at the limit counts as cut (agent_jcat
+		// cannot tell), so it fits from one byte more.
+		if (size > (int) sizeof(whole) + AGENT_JSON_TAIL)
+			CHECK(!strcmp(buf, whole), "size %d: cut though it fits: %s", size, buf);
+		else if (size >= AGENT_JSON_TAIL)
+			CHECK(n >= 17 && !strcmp(buf + n - 17, "\"truncated\":true}"), "size %d: %s", size, buf);
+		if (size >= AGENT_JSON_TAIL)
+			printf("JSON %d %s\n", size, buf);
+		free(buf);
+	}
+}
+
 static const struct {
 	const char *name;
 	void (*run)(void);
 } tests[] = {
+	{ "jsonend", jsonend },
 	{ "logcopy", logcopy },
 	{ "stick", stick },
 	{ "buttons", buttons },
