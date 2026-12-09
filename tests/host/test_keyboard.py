@@ -26,6 +26,7 @@ class KeyboardTest(unittest.TestCase):
     def test_keyboard(self):
         exe = hostcc.build("keyboard_test", ["-O2", "-Wall", "-Werror", "-D_CRT_SECURE_NO_WARNINGS",
                                              "-I", HOST / "include", "-I", root / "tests/host/keymap_host/include",
+                                             "-I", root / "tests/host/ogc_common",
                                              HOST / "test.c"])
         out = hostcc.run(self, [exe], ok=False, text=True)
         self.assertEqual(out.stdout.splitlines(), [f"ok {name}" for name in CHECKS], out.stderr)

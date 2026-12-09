@@ -34,7 +34,8 @@ class KeymapTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.exe = hostcc.build("keymap_test", ["-Wall", "-Werror", "-D_CRT_SECURE_NO_WARNINGS",
-                                               "-I", HOST / "include", HOST / "test.c"])
+                                               "-I", HOST / "include", "-I", root / "tests/host/ogc_common",
+                                               HOST / "test.c"])
 
     def buttons(self, *chords):
         """The buttons each chord (a tuple of usage codes) gives, from one run of the host program."""

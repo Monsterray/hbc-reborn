@@ -60,7 +60,8 @@ class WiiSpkTest(unittest.TestCase):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.exe = hostcc.build("wiispk_test", ["-O2", "-Wall", "-Werror", "-D_CRT_SECURE_NO_WARNINGS",
                                                "-Wno-deprecated-declarations", "-Wno-unused-function",
-                                               "-I", host / "include", host / "test.c",
+                                               "-I", host / "include", "-I", root / "tests/host/ogc_common",
+                                               host / "test.c",
                                                *([] if os.name == "nt" else ["-lm"])])
 
     @classmethod

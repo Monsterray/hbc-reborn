@@ -31,7 +31,8 @@ class ControlsRumbleTest(unittest.TestCase):
     def setUpClass(cls):
         host = root / "tests/host/controls_host"
         exe = hostcc.build("controls", ["-O1", "-Wall", "-Wextra", "-Werror", "-D_CRT_SECURE_NO_WARNINGS",
-                                        "-D_USE_MATH_DEFINES", "-I", host / "include", host / "test.c",
+                                        "-D_USE_MATH_DEFINES", "-I", host / "include",
+                                        "-I", root / "tests/host/ogc_common", host / "test.c",
                                         *([] if os.name == "nt" else ["-lm"])])
         out = subprocess.run([str(exe)], check=True, capture_output=True, text=True).stdout
         cls.cases = {name: (started, calls.split())

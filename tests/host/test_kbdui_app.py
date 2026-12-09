@@ -42,6 +42,7 @@ class KbduiAppTest(unittest.TestCase):
     def setUpClass(cls):
         exe = hostcc.build("kbdui_app", ["-O1", "-Wall", "-Wextra", "-Werror", "-D_CRT_SECURE_NO_WARNINGS",
                                          "-I", root / "tests/host/controls_host/include",
+                                         "-I", root / "tests/host/ogc_common",
                                          root / "tests/host/kbdui_app_host/test.c"])
         out = subprocess.run([str(exe)], check=True, capture_output=True, text=True).stdout
         cls.lines = dict(re.findall(r"^([\w -]+?): (.*)$", out, re.M))

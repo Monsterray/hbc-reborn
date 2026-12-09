@@ -34,7 +34,7 @@ class SdkCxxTest(unittest.TestCase):
         includes = [f"-I{root / d}" for d in ("sdk/hbc_agent", "sdk/hbc_netlog", "sdk/mboard", "sdk/mii",
                                               "sdk/slotled", "sdk/usbguard", "sdk/wiifmt", "sdk/wiispk",
                                               "tests/host/netlog_host/include",
-                                              "tests/host/usbguard_host/include")]
+                                              "tests/host/usbguard_host/include", "tests/host/ogc_common")]
         with concurrent.futures.ThreadPoolExecutor(len(SOURCES)) as pool:
             builds = {name: pool.submit(hostcc.build, f"sdk_cxx_{name}",
                                         ["-Wall", "-Wextra", "-Werror", *includes, src / (name + ".cpp")],

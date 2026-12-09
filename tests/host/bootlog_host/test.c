@@ -8,6 +8,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <ogcsys.h>
+
 #include "bootlog.h"
 
 static u32 now_ms, self = 0x10000;

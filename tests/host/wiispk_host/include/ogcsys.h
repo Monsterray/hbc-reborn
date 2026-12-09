@@ -1,7 +1,7 @@
 #ifndef HOST_OGCSYS_H
 #define HOST_OGCSYS_H
 #include <time.h>
-#include "gctypes.h"
+#include <gctypes.h>
 typedef u32 syswd_t;
 typedef void (*alarmcallback)(syswd_t alarm, void *arg);
 s32 SYS_CreateAlarm(syswd_t *alarm);

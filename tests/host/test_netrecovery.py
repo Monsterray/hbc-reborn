@@ -15,7 +15,8 @@ HOST = ROOT / "tests/host/netrecovery_host"
 class NetrecoveryTest(unittest.TestCase):
     def test_restart_escalation(self):
         exe = hostcc.build("netrecovery", ["-std=c99", "-Wall", "-Wextra", "-Werror",
-                                           "-I", HOST / "include", "-I", ROOT / "channel/channelapp/source",
+                                           "-I", HOST / "include", "-I", ROOT / "tests/host/ogc_common",
+                                           "-I", ROOT / "channel/channelapp/source",
                                            HOST / "main.c", ROOT / "channel/channelapp/source/netrecovery.c"])
         hostcc.run(self, [exe])
 

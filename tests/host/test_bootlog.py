@@ -32,7 +32,7 @@ class BootlogTest(unittest.TestCase):
                                          "src/devnet.h": DEVNET_H, "config.h": ""})
         src = tmp / "src"
         exe = hostcc.build("bootlog_test", ["-O1", "-Wall", "-Werror", "-D_CRT_SECURE_NO_WARNINGS",
-                                            "-I", host / "include", "-I", src, src / "bootlog.c", host / "test.c"])
+                                            "-I", host / "include", "-I", root / "tests/host/ogc_common", "-I", src, src / "bootlog.c", host / "test.c"])
         run = subprocess.run([str(exe)], capture_output=True, text=True, timeout=60)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertEqual(run.stdout.count("  PASS:"), 10, run.stdout)

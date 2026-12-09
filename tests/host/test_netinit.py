@@ -15,7 +15,8 @@ HOST = ROOT / "tests/host/netinit_host"
 class NetinitTest(unittest.TestCase):
     def test_deadline_and_cancellation(self):
         exe = hostcc.build("netinit", ["-std=gnu99", "-Wall", "-Wextra", "-Werror",
-                                       "-I", HOST / "include", "-I", ROOT / "channel/channelapp/source",
+                                       "-I", HOST / "include", "-I", ROOT / "tests/host/ogc_common",
+                                       "-I", ROOT / "channel/channelapp/source",
                                        HOST / "main.c", ROOT / "channel/channelapp/source/netinit.c"])
         hostcc.run(self, [exe])
 

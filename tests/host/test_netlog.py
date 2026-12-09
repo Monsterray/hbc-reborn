@@ -34,7 +34,7 @@ class NetlogTest(unittest.TestCase):
     def setUpClass(cls):
         cls.exe = {name: hostcc.build(f"netlog_{name}", ["-std=c99", "-O1", "-Wall", "-Wextra", "-Werror",
                                                          "-D_CRT_SECURE_NO_WARNINGS", *extra, "-I", host / "include",
-                                                         "-I", root / "sdk/hbc_netlog", host / "test.c"])
+                                                         "-I", root / "tests/host/ogc_common", "-I", root / "sdk/hbc_netlog", host / "test.c"])
                    for name, extra in (("plain", []), ("agent", ["-DNETLOG_TEST_AGENT"]))}
 
     def run_case(self, build, case):

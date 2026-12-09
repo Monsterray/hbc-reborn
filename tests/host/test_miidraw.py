@@ -931,7 +931,8 @@ class MiiGXTest(unittest.TestCase):
         # mii.c's Wii half (NAND, the MAC, the Remote) is not drawing: PC only.
         mii_o = hostcc.build("miigx_mii", flags + ["-DMII_NO_OGC", "-I", root / "sdk/mii", root / "sdk/mii/mii.c"],
                              kind="object")
-        cls.exe = hostcc.build("miigx_host", flags + ["-I", host / "include", "-I", host, "-I", root / "sdk/mii"]
+        cls.exe = hostcc.build("miigx_host", flags + ["-I", host / "include", "-I", root / "tests/host/ogc_common",
+                                                      "-I", host, "-I", root / "sdk/mii"]
                                + [root / "sdk/mii" / f for f in ("miidraw.c", "miibody.c", "miifx.c")]
                                + [host / "gxrec.c", host / "main.c", mii_o]
                                + ([] if os.name == "nt" else ["-lm"]))
@@ -1020,7 +1021,8 @@ class MiiGXTest(unittest.TestCase):
         setters too and compares line by line."""
         host = root / "tests/host/miigx_host"
         flags = ["-std=gnu99", "-O2", "-Wall", "-Wextra", "-Werror", "-D_CRT_SECURE_NO_WARNINGS"]
-        exe = hostcc.build("miigx_pack", flags + ["-I", host / "include", "-I", host, host / "gxrec.c", host / "pack.c"]
+        exe = hostcc.build("miigx_pack", flags + ["-I", host / "include", "-I", root / "tests/host/ogc_common",
+                                                  "-I", host, host / "gxrec.c", host / "pack.c"]
                            + ([] if os.name == "nt" else ["-lm"]), asan=True)
         got = hostcc.run(self, [exe], text=True).stdout
         self.assertEqual(got.count("\n"), 6000)

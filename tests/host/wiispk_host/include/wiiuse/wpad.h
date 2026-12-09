@@ -1,6 +1,6 @@
 #ifndef HOST_WPAD_H
 #define HOST_WPAD_H
-#include "../gctypes.h"
+#include <gctypes.h>
 typedef u8 ubyte;
 struct bd_addr {
 	u8 addr[6];

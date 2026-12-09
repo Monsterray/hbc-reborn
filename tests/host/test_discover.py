@@ -19,7 +19,7 @@ HOST = ROOT / "tests/host/discover_host"
 class DiscoverTest(unittest.TestCase):
     def test_only_queries_are_answered(self):
         exe = hostcc.build("discover", ["-std=c99", "-Wall", "-Werror", "-I", HOST / "include",
-                                        "-I", ROOT / "channel/channelapp/source", HOST / "main.c"])
+                                        "-I", ROOT / "tests/host/ogc_common", "-I", ROOT / "channel/channelapp/source", HOST / "main.c"])
         hostcc.run(self, [exe])
 
 

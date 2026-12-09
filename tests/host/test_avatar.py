@@ -66,7 +66,7 @@ class AvatarTest(unittest.TestCase):
     def setUpClass(cls):
         cls.exe = hostcc.build("avatar_host", [
             "-std=gnu99", "-O1", "-Wall", "-Wextra", "-Werror", "-D_CRT_SECURE_NO_WARNINGS",
-            "-D_USE_MATH_DEFINES", "-DMII_NO_OGC", "-I", HOST / "include", "-I", MII,
+            "-D_USE_MATH_DEFINES", "-DMII_NO_OGC", "-I", HOST / "include", "-I", root / "tests/host/ogc_common", "-I", MII,
             HOST / "main.c", MII / "mii.c", MII / "miidraw.c", MII / "miibody.c",
             *([] if os.name == "nt" else ["-lm"])])
 

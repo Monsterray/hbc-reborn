@@ -37,7 +37,8 @@ class WayOutTest(unittest.TestCase):
         host = root / "tests/host/way_out_host"
         exe = hostcc.build("way_out_test", ["-O1", "-Wall", "-Werror", "-Wno-unused-function",
                                             "-Wno-initializer-overrides",   # WANT(): defaults, then the scenario's
-                                            "-D_CRT_SECURE_NO_WARNINGS", "-I", host / "include", host / "test.c"])
+                                            "-D_CRT_SECURE_NO_WARNINGS", "-I", host / "include",
+                                            "-I", root / "tests/host/ogc_common", host / "test.c"])
         run = subprocess.run([str(exe)], capture_output=True, text=True, timeout=120)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         total = re.search(r"^(\d+) checks: all way-out scenarios passed$", run.stdout, re.M)

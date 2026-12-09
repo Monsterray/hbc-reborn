@@ -20,6 +20,7 @@ class PanicHostTest(unittest.TestCase):
     def test_logic(self):
         exe = hostcc.build("panic_test", ["-O1", "-Wall", "-Werror", "-Wno-unused-function",
                                           "-D_CRT_SECURE_NO_WARNINGS", "-I", root / "tests/host/way_out_host/include",
+                                          "-I", root / "tests/host/ogc_common",
                                           root / "tests/host/panic_host/test.c"])
         run = subprocess.run([str(exe)], capture_output=True, text=True, timeout=60)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)

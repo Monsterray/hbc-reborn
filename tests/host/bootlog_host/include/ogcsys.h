@@ -2,12 +2,8 @@
 #ifndef _OGCSYS_H_
 #define _OGCSYS_H_
 
-#include <stdbool.h>
-#include <stdint.h>
+#include <gctypes.h>
 
-typedef uint8_t u8;
-typedef uint32_t u32;
-typedef int32_t s32;
 typedef u32 lwp_t;
 
 lwp_t LWP_GetSelf(void);
