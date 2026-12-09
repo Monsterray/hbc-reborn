@@ -864,14 +864,17 @@ static void fx_rumble(int chan, int on) {
 	fx[chan].rumble = on;
 }
 
-static void fx_sound(int chan, const snd *so) {
+// False when the sound cannot play: no memory for it, or no remote handle
+// for the speaker (wiispk_play).
+static bool fx_sound(int chan, const snd *so) {
 	if (!so->pcm)
-		return;
+		return false;
 	wiispk_set_volume(chan, volume_byte[volume[chan]] * (so->format == WIISPK_PCM ? 2 : 1));
-	if (wiispk_play(chan, so->pcm, so->count, so->format) == 0) {
-		fx[chan].sound = so;
-		fx[chan].speaker_used = true;
-	}
+	if (wiispk_play(chan, so->pcm, so->count, so->format) != 0)
+		return false;
+	fx[chan].sound = so;
+	fx[chan].speaker_used = true;
+	return true;
 }
 
 static void wav_play(int chan) {
@@ -927,9 +930,14 @@ static void find_start(int chan) {
 	if (fx[chan].find_end)
 		return;
 	snd_init();
+	// A chime that never starts gets a toast: a Find without one would stop
+	// at the next tick and say nothing.
+	if (!fx_sound(chan, &chime)) {
+		toast("Find: this remote's speaker didn't start");
+		return;
+	}
 	fx[chan].find_end = fx_frame + FIND_TIMEOUT;
 	ses.finding[chan] = true;
-	fx_sound(chan, &chime);
 }
 
 static void find_stop(int chan) {
@@ -1381,6 +1389,16 @@ static void do_exit(int choice) {
 	// autoboot or "Return to" setting cannot bring the app back (sysmenu.h).
 	hbc_leave(choice == HBC_AGENT_EXIT_SYSTEM_MENU ? HBC_LEAVE_SYSTEM_MENU :
 			  choice == HBC_AGENT_EXIT_RESTART ? HBC_LEAVE_RESTART : HBC_LEAVE_POWER_OFF);
+	// Still here: no reset happened (libogc's, STM's, HW_RESETS). libogc has
+	// shut down interrupts and IOS's devices and cleared low memory on the
+	// way (the end of SYS_ResetSystem), so the app cannot go on, and a wait
+	// for the next frame would never end: leave for HBC as the way out does,
+	// with polled IPC. The Priiloader word goes first, so a later reset is
+	// not steered by it.
+	hbc_priiloader_word_store((unsigned char *) 0x80000000, HBC_PRII_WORD_NONE);
+	DCFlushRange((void *) HBC_PRII_ADDR_1, 4);
+	DCFlushRange((void *) HBC_PRII_ADDR_2, 4);
+	agent_leave();
 }
 
 static void act(int action, int arg, void *user) {
@@ -1824,6 +1842,7 @@ static s32 home(const GXRModeObj *rmode, void *fb0, void *fb1) {
 	for (i = 0; i < 4; ++i)
 		mp_release(i);
 	fx_stop_all();
+	cal_run.chan = -1;   // a calibration left running does not resume at the next open
 	ir_restore();
 	if (sd != LWP_THREAD_NULL)
 		LWP_JoinThread(sd, NULL);

@@ -10,7 +10,7 @@
 | **Changes on the Wii** | Nothing lasting, but it opens TCP port 4299 (see [below](#what-it-changes-on-the-wii)) |
 | **Since** | HBC 1.5.0 |
 
-Version 1.0.8 (`HBC_AGENT_VERSION_MAJOR`, `_MINOR`, `_PATCH`; HBCS
+Version 1.0.9 (`HBC_AGENT_VERSION_MAJOR`, `_MINOR`, `_PATCH`; HBCS
 `agent_version`). 1.0.0, the first numbered agent (HBC 1.16.5), replaces
 `HBC_AGENT_HAS_STOP` and `HBC_AGENT_HAS_PUSH_KEYS`: test
 `#ifdef HBC_AGENT_VERSION_MAJOR` instead, as every numbered agent has both
@@ -26,7 +26,11 @@ keeps the first of Reset and Power when both are pressed. 1.0.6 (HBC 1.16.5) sho
 HOME overlay toast of up to 63 characters whole. 1.0.7 (HBC 1.16.5) drops
 overlay code nothing called (no change an app sees). 1.0.8 (HBC 1.16.5)
 returns `-EINVAL` from `hbc_agent_home_fb()` when a lent framebuffer is the
-one on screen, which the overlay would have drawn its menu into.
+one on screen, which the overlay would have drawn its menu into. 1.0.9
+(HBC 1.16.5) leaves for HBC when the overlay's System Menu, Restart or
+Power off could not reset the Wii, instead of stopping on a black screen;
+says so when Find's chime cannot start; and ends a calibration left
+running when the overlay closes.
 
 **Contents:** [What it does](#what-it-does) · [Quick start](#quick-start) ·
 [Add it to your app](#add-it-to-your-app) · [API](#api) ·

@@ -145,6 +145,23 @@ class SourceTest(unittest.TestCase):
             first = text[text.index(fn):].split("\n")[1]
             self.assertIn("state != AGENT_RUNNING", first, f"{fn} starts {first.strip()!r}")
 
+    def test_overlay_exit_find_and_close(self):
+        """overlay.c (Wii only, so read as text): an Exit whose hbc_leave()
+        comes back leaves for HBC (libogc has turned interrupts off by then,
+        so the overlay's next frame wait would never end); a Find whose chime
+        cannot start says so; closing ends a calibration left running."""
+        text = (AGENT / "overlay.c").read_text()
+        do_exit = text[text.index("static void do_exit("):]
+        do_exit = do_exit[:do_exit.index("\n}\n")]
+        after = do_exit[do_exit.index("hbc_leave("):]
+        self.assertIn("agent_leave();", after, "do_exit returns when hbc_leave does")
+        find = text[text.index("static void find_start("):]
+        find = find[:find.index("\n}\n")]
+        self.assertRegex(find, r"if \(!fx_sound\(chan, &chime\)\) \{\s*toast\(")
+        home = text[text.index("static s32 home("):]
+        home = home[home.index("// Give the app its picture back"):home.index("\n}\n")]
+        self.assertIn("cal_run.chan = -1;", home, "a calibration outlives the overlay")
+
     def test_overlay_no_dead_code(self):
         """Every drawing call ov_draw.h declares has a caller in the agent,
         and overlay.c fills every field of ov_ext that ov_ui.c reads (an
