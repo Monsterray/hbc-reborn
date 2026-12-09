@@ -61,6 +61,7 @@ static mii_res res;
 static mii_model model;
 static mii_body body;                 // the Mii Channel's body, when saved
 static int anim_wait, anim_greet;     // 1 + its animations (0: none)
+static float anim_speed = 1;          // mii_anim_speed of the Mii's height
 static volatile int state = AV_NONE;
 static volatile bool reload_asked;
 static volatile bool stopping;   // avatar_deinit: the loader ends at once
@@ -210,6 +211,7 @@ static void *loader_body(void *arg) {
 	if (r >= 0 && (r = mii_model_set_body(&model, &body)) >= 0) {
 		anim_wait = 1 + mii_body_anim(&body, "bodyWait");
 		anim_greet = 1 + mii_body_anim(&body, "bodyGreeting");
+		anim_speed = mii_anim_speed(m.height);
 	} else {
 		hlog("Avatar: no Mii Channel body (%s): the built one\n", mii_strerror(r));
 		mii_body_free(&body);
@@ -317,6 +319,15 @@ static float rnd(void) {   // 0 to 1
 
 static float approach(float v, float target, float rate, float dt) {
 	return v + (target - v) * (1 - expf(-rate * dt));
+}
+
+// How fast the Mii Channel plays an animation, in its frames a frame:
+// bodyWalk and bodyRun faster than the file's 60 a second, a tall Mii more
+// slowly, the rest at 1. bodyRun at the channel's rate for a Mii it shows
+// on its own (slow_run, 2.2 x speed; the Miis it loads in groups run at
+// 4.0): the avatar is always one Mii by itself.
+static float anim_rate(int anim) {
+	return mii_anim_rate(&body, anim, anim_speed, 1);
 }
 
 // What the Mii is doing; times in seconds since the avatar first stood.
@@ -553,7 +564,7 @@ static void pose_for(mii_pose *p, bool pointer, s32 px, s32 py, float sx, float 
 	if (a.play) {
 		int done;
 
-		play_frame = mii_anim_frame(&body, a.play, t - a.play_from, &done);
+		play_frame = mii_anim_frame(&body, a.play, (t - a.play_from) * anim_rate(a.play), &done);
 		if (done)
 			a.play = 0;
 	}
@@ -572,11 +583,11 @@ static void pose_for(mii_pose *p, bool pointer, s32 px, s32 py, float sx, float 
 	p->arm_swing[0] = wave >= 0 ? 0.35f : 0.05f * sinf(t * 0.9f);
 	p->arm_swing[1] = -0.05f * sinf(t * 0.9f);
 
-	// A Wii body plays its own animations, 60 frames a second: Wait, and
-	// Greeting for the wave.
+	// A Wii body plays its own animations, 60 frames a second at the
+	// channel's rate (anim_rate): Wait, and Greeting for the wave.
 	if (anim_wait) {
 		p->anim = wave >= 0 && anim_greet ? anim_greet : anim_wait;
-		p->frame = (wave >= 0 && anim_greet ? wave : t) * 60;
+		p->frame = (wave >= 0 && anim_greet ? wave : t) * 60 * anim_rate(p->anim);
 		if (a.play) {
 			p->anim = a.play;
 			p->frame = play_frame;
@@ -608,7 +619,8 @@ static void pose_for(mii_pose *p, bool pointer, s32 px, s32 py, float sx, float 
 			// one-shot) is done: it holds its last pose (frames wrap, so
 			// playing on would fade toward it starting over, the arm going
 			// up again).
-			p->from_frame = a.from_anim != anim_wait ? a.from_frame : a.from_frame + (t - a.from_t) * 60;
+			p->from_frame = a.from_anim != anim_wait ? a.from_frame :
+							a.from_frame + (t - a.from_t) * 60 * anim_rate(a.from_anim);
 		}
 	}
 
