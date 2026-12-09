@@ -216,6 +216,32 @@ P2, each with the measurement before and after; then give
   that glue (a path, an IOS call's order or size): then give the stub a
   NAND of files and test the call there.
 
+### HBC's Mii on the Mii Channel's timing (1.16.6): only a screen can tell
+
+Drawing 2.1.0 moved `avatar.c` onto the Mii Channel's rates, cues and faces.
+`avatar.c` has no host harness (it needs GX and the Wii's files), so the
+host tests check the SDK functions it calls (`mii_anim_rate`,
+`mii_anim_cues`, `mii_anim_cues_from`, the face) and, by reading its source,
+that it calls them (`test_miidraw.py`'s `test_avatar_cue_window`). What
+changed on screen, unseen so far (2026-12-08 audit 3fb9bc2e):
+
+- **Landing dust.** HBC's own landing check is gone, so only the slaps the
+  channel cues (`bodySlap_00`, `bodySlap_03`) and `bodyGetDown` puff smoke;
+  `bodySlap_01`, `_02`, `_04`, `_05`, `_06` and `bodySlip_01` land with
+  none.
+- **Faces on slaps and slips.** They blink, as the channel does, in place of
+  HBC's old anger and surprise.
+- **The `bodyTalk_01` balloon** comes at random (past 100 frames 1 in 100 a
+  frame, at 200 at the latest), not at fixed frames.
+- **Walk and Run speed by height**: a tall Mii steps more slowly; the feet
+  may slide.
+
+Trigger: the next Dolphin round on the avatar (play each with `hbc.py anim
+NAME` and look at a frame dump), or an avatar harness: then
+build `avatar.c`'s `pose_for` and `effects` on the PC against stubs of the
+model and effect calls, and check the cues and faces it starts frame by
+frame.
+
 ### More keyboard keys
 
 The keyboard works but needs a lot more bindings to feel right (Monty,
