@@ -8,8 +8,14 @@
  *   - IOS acks or replies only while Y1, Y2 and the PPC's IPC interrupt flag
  *     are all clear (WiiIPC::IsReady()), so a reply the PPC leaves untaken
  *     holds up every ack after it.
- *   - Writing Y1 or Y2 with its interrupt enabled raises the IPC interrupt,
- *     even when the write clears the bit, so the flag must be cleared after.
+ *   - PPCCTRL reads back IY1 (0x10) and IY2 (0x20), which libogc leaves set;
+ *     a write that changes them fails (the code must write them back).
+ *   - Writing Y1 with IY1, or Y2 with IY2, raises the IPC interrupt, even
+ *     when the write clears the bit (WII_IPC.cpp, the PPCCTRL write), so the
+ *     flag must be cleared after. An ack or reply raises it only when its
+ *     own IY bit is set, and a Y bit left set with its IY bit raises it again
+ *     after any write (UpdateInterrupts()). IRQFLAG clears the flag only when
+ *     the written value has its bit, 0x40000000.
  *   - ES's launch acks twice (it goes ahead) or replies (it refused), and
  *     each ES ioctlv's vector counts and lengths are checked.
  *   - Clearing HW_RESETS bit 0, X2 after a launch's second ack, and STM's
@@ -90,13 +96,22 @@ static struct {
 	bool hw_reset_dud;    // HW_RESETS does nothing
 	bool ahbprot, vwii;
 	bool stale_reply;     // a reply libogc never took, pending at the start
+	bool stale_ack;       // an ack libogc never took (Y2), pending at the start
+	bool stale_request;   // a request libogc wrote (X1) that IOS has not taken yet
 	bool trailing_reply;  // a reply arrives after the last close's
+	bool mute;            // acks every request and answers none
+	bool es_refused;      // /dev/es does not open
+	bool viewcnt_silent;  // ES_GETVIEWCNT is acked and never answered
+	u32 viewcnt;          // the view count ES gives an installed title (0: 1)
+	bool views_fail;      // ES_GETVIEWS fails for every title
+	bool launch_noack;    // the ES launch is never acked
+	bool stm_noack;       // STM's hot reset ioctl is never acked
 	// State.
 	u32 ctrl, armmsg, msg, resets, requests, closes, irq, sent, bad;
 	u32 queue[16], ready[16], held;
 	s32 result[16];       // written into the request as its reply comes
 	int queued, launch_stage;
-	u64 launched;
+	u64 launched, first_asked;
 	jmp_buf end;
 } m;
 
@@ -118,6 +133,13 @@ static void bad(const char *why) {
 	m.bad = 1;
 }
 
+// A Y bit set with its IY bit raises the PPC's IPC interrupt
+// (WiiIPC::UpdateInterrupts()).
+static void update_irq(void) {
+	if (((m.ctrl & 4) && (m.ctrl & 0x10)) || ((m.ctrl & 2) && (m.ctrl & 0x20)))
+		m.irq = 1;
+}
+
 static void ioctlv(ipc_req *r, u32 addr) {
 	vec *v = virt(r->arg[3]);
 	u32 n = r->arg[0], in = r->arg[1], out = r->arg[2];
@@ -126,18 +148,26 @@ static void ioctlv(ipc_req *r, u32 addr) {
 	if (n == 0x12) {
 		if (in != 1 || out != 1 || v[0].len != 8 || v[1].len != 4)
 			bad("ES_GETVIEWCNT's vectors");
-		*(u32 *) virt(v[1].data) = has(tid) ? 1 : 0;
+		if (!m.first_asked)
+			m.first_asked = tid;
+		if (m.viewcnt_silent)
+			return;
+		*(u32 *) virt(v[1].data) = has(tid) ? (m.viewcnt ? m.viewcnt : 1) : 0;
 		reply_later(addr, 50, 0);
 		return;
 	} else if (n == 0x13) {
 		if (in != 2 || out != 1 || v[0].len != 8 || v[1].len != 4 ||
 				v[2].len != 0xd8 * *(u32 *) virt(v[1].data))
 			bad("ES_GETVIEWS' vectors");
-		reply_later(addr, 50, has(tid) ? 0 : -1017);
+		if (*(u32 *) virt(v[1].data) > 4)
+			bad("ES_GETVIEWS for more views than the agent keeps (4)");
+		reply_later(addr, 50, has(tid) && !m.views_fail ? 0 : -1017);
 		return;
 	} else if (n == 0x08) {
 		if (in != 2 || out != 0 || v[0].len != 8 || v[1].len != 0xd8)
 			bad("ES_LAUNCH's vectors");
+		if (m.viewcnt > 4 || m.views_fail)
+			bad("a launch with no ticket view to launch by");
 		m.launched = tid;
 		if (m.launch_slow) {
 			// The refusal comes after the agent has stopped waiting for it, as
@@ -161,16 +191,25 @@ static void receive(u32 addr) {
 	u32 held = m.held;
 
 	++m.requests;
+	if (r->cmd == 6 && r->arg[0] == 0x2001 && (r->fd != 8 || r->arg[2] != 0x20 || r->arg[4] != 0x20))
+		bad("STM's hot reset: not to STM's descriptor, or not with 0x20-byte buffers");
+	if ((m.launch_noack && r->cmd == 7 && r->arg[0] == 0x08) ||
+			(m.stm_noack && r->cmd == 6 && r->arg[0] == 0x2001))
+		return;   // taken, and never acked
 	if (held) {   // the late reply first; this request's a millisecond after
 		reply_later(held, 0, -1017);
 		m.held = 0;
 	}
 	m.ctrl |= 2;   // ack
-	m.irq = 1;
+	update_irq();
+	if (m.mute) {
+		m.closes += r->cmd == 2;
+		return;
+	}
 	switch (r->cmd) {
 	case 1:   // open
 		if (!strcmp(virt(r->arg[0]), "/dev/es"))
-			reply_later(addr, 50, 7);
+			reply_later(addr, 50, m.es_refused ? -6 : 7);
 		else if (!strcmp(virt(r->arg[0]), "/dev/stm/immediate"))
 			reply_later(addr, 50, m.stm_refused ? -6 : 8);
 		else
@@ -187,11 +226,8 @@ static void receive(u32 addr) {
 		}
 		break;
 	case 6:   // ioctl
-		if (r->arg[0] == 0x2001) {
-			if (r->fd != 8)
-				bad("STM's hot reset sent to a descriptor STM did not give");
+		if (r->arg[0] == 0x2001)
 			longjmp(m.end, END_STM);
-		}
 		reply_later(addr, 50, -4);
 		break;
 	case 7:
@@ -221,7 +257,7 @@ static void step(void) {
 	if (m.launch_stage == 2) {   // the second ack: going ahead
 		m.launch_stage = 3;
 		m.ctrl |= 2;
-		m.irq = 1;
+		update_irq();
 		return;
 	}
 	for (i = 0; i < m.queued && (u32) now < m.ready[i]; ++i)
@@ -231,7 +267,7 @@ static void step(void) {
 	m.armmsg = m.queue[i];
 	((ipc_req *) virt(m.queue[i]))->result = m.result[i];
 	m.ctrl |= 4;
-	m.irq = 1;
+	update_irq();
 	for (j = i + 1; j < m.queued; ++j) {
 		m.queue[j - 1] = m.queue[j];
 		m.ready[j - 1] = m.ready[j];
@@ -251,7 +287,7 @@ static u32 hw_read(u32 a) {
 	switch (a) {
 	case IPC_PPCCTRL:
 		step();
-		return m.ctrl | 0x30;
+		return m.ctrl;
 	case IPC_ARMMSG:
 		return m.armmsg;
 	case HW_AHBPROT:
@@ -272,8 +308,11 @@ static void hw_write(u32 a, u32 v) {
 		m.msg = v;
 		break;
 	case IPC_PPCCTRL:
-		// IY1 (0x10) and IY2 (0x20) are kept, as the code writes them back.
-		if ((v & 6) && (v & 0x30) == 0x30)
+		// IY1 (0x10) and IY2 (0x20) are written as the code read them.
+		if ((v & 0x30) != (m.ctrl & 0x30))
+			bad("a PPCCTRL write that changes IY1 or IY2");
+		m.ctrl = (m.ctrl & ~0x30u) | (v & 0x30);
+		if (((v & 4) && (v & 0x10)) || ((v & 2) && (v & 0x20)))
 			m.irq = 1;   // Dolphin: a Y write with its interrupt enabled
 		if (v & 2) {
 			m.ctrl &= ~2u;
@@ -282,6 +321,7 @@ static void hw_write(u32 a, u32 v) {
 		}
 		if (v & 4)
 			m.ctrl &= ~4u;
+		update_irq();
 		if ((v & 8) && m.launch_stage == 3) {
 			if (!m.launch_hangs)
 				longjmp(m.end, END_LAUNCHED);
@@ -291,7 +331,9 @@ static void hw_write(u32 a, u32 v) {
 			m.sent = 1;
 		break;
 	case IPC_IRQFLAG:
-		m.irq = 0;
+		if (v & 0x40000000)
+			m.irq = 0;
+		update_irq();
 		break;
 	case HW_RESETS:
 		if (!(v & 1) && !m.hw_reset_dud)
@@ -313,7 +355,16 @@ static void note(u32 way, const char *text) {
 	printf("    %s", text);
 }
 
-static int failures;
+static int failures, checks;
+
+// Every check prints one PASS or FAIL line; test_way_out.py compares their
+// count with the total main() prints last.
+static void result(bool ok, const char *text) {
+	printf("  %s: %s\n", ok ? "PASS" : "FAIL", text);
+	++checks;
+	if (!ok)
+		++failures;
+}
 
 typedef struct {
 	u64 title;            // the stub's (0: none)
@@ -322,19 +373,22 @@ typedef struct {
 	u32 ret;              // when end is END_NONE
 	u32 closes;           // 0: not checked
 	u64 launched;         // the title the launch went ahead with (0: not checked)
+	u64 first;            // the title ES was asked about first (0: not checked)
 } want_t;
 
 static void scenario(const char *name, want_t w, const u32 *want_notes) {
 	volatile int end;
 	volatile u32 ret = 0;
 	u32 i;
+	char text[96];
 
 	printf("%s\n", name);
 	nnotes = 0;
-	m.ctrl = m.armmsg = m.msg = m.requests = m.closes = m.bad = m.irq = m.sent = 0;
+	m.armmsg = m.msg = m.requests = m.closes = m.bad = m.irq = m.sent = 0;
+	m.ctrl = 0x30;   // libogc's: IY1 and IY2 set
 	m.resets = 0xffffffff;
 	m.queued = m.launch_stage = 0;
-	m.launched = 0;
+	m.launched = m.first_asked = 0;
 	if (!m.installed[0])
 		m.installed[0] = OHBC;
 	nptrs = 0;
@@ -342,14 +396,26 @@ static void scenario(const char *name, want_t w, const u32 *want_notes) {
 		static ipc_req stale;
 
 		m.armmsg = phys(&stale);
-		m.ctrl = 4;
+		m.ctrl |= 4;
+		m.irq = 1;
+	}
+	if (m.stale_ack) {
+		m.ctrl |= 2;
+		m.irq = 1;
+	}
+	if (m.stale_request) {   // an ioctl IOS answers with an error
+		static ipc_req stale = { .cmd = 6, .fd = 5, .arg = { 1 } };
+
+		m.msg = phys(&stale);
+		m.sent = 1;
 	}
 	deadline = now + 200000000ull;   // the longest way out takes about 40 s
 	end = setjmp(m.end);
 	if (!end)
 		ret = way_out_run(w.title, w.stub, w.may_reset, note);
 	bool ok = !m.bad && end == w.end && (end != END_NONE || ret == w.ret) &&
-			  (!w.closes || m.closes == w.closes) && (!w.launched || m.launched == w.launched);
+			  (!w.closes || m.closes == w.closes) && (!w.launched || m.launched == w.launched) &&
+			  (!w.first || m.first_asked == w.first);
 	for (i = 0; want_notes[i] != ~0u; ++i)
 		if (i >= nnotes || want_notes[i] != notes[i])
 			ok = false;
@@ -366,10 +432,9 @@ static void scenario(const char *name, want_t w, const u32 *want_notes) {
 		if ((m.ctrl & 6) || m.irq)
 			ok = false;
 	}
-	printf("  %s: end %d, returned %u, %u notes, %u closes\n", ok ? "PASS" : "FAIL", end,
-		   (unsigned) ret, (unsigned) nnotes, (unsigned) m.closes);
-	if (!ok)
-		++failures;
+	snprintf(text, sizeof(text), "end %d, returned %u, %u notes, %u closes", end, (unsigned) ret,
+			 (unsigned) nnotes, (unsigned) m.closes);
+	result(ok, text);
 	memset(&m, 0, sizeof(m) - sizeof(m.end));
 	m.dead_after = -1;
 	hbc_agent_way_out_test = 0;
@@ -392,18 +457,36 @@ static void no_time_left(void) {
 	for (parity = 0; parity < 2; ++parity) {
 		u64 start;
 		ipc_status st;
+		char text[32];
 
 		reads = parity;
 		start = now;
 		deadline = now + 1000000;
 		used = 0;
 		st = recv_reply(&slot[0], 0);
-		bool ok = st == POLL_NO_REPLY && now - start < 1000;
-		printf("no time left (clock parity %u)\n  %s: %llu us\n", (unsigned) parity,
-			   ok ? "PASS" : "FAIL", (unsigned long long) (now - start));
-		if (!ok)
-			++failures;
+		printf("no time left (clock parity %u)\n", (unsigned) parity);
+		snprintf(text, sizeof(text), "%llu us", (unsigned long long) (now - start));
+		result(st == POLL_NO_REPLY && now - start < 1000, text);
 	}
+}
+
+// Every request slot held by IOS: the next request is not sent at all, and
+// reads as unanswered.
+static void out_of_slots(void) {
+	s32 fd = 0;
+	ipc_status st;
+
+	printf("every request slot taken: no request sent\n");
+	m.ctrl = 0x30;
+	m.bad = 0;
+	nptrs = 0;
+	used = SLOTS;
+	st = ios_open("/dev/es", &fd);
+	result(st == POLL_NO_REPLY && fd == -1 && !m.sent && !m.requests && !m.bad,
+		   "ios_open: no reply, fd -1");
+	memset(&m, 0, sizeof(m) - sizeof(m.end));
+	m.dead_after = -1;
+	used = 0;
 }
 
 // What HBCS's safety.way_out.hw_reset reports: a system reset is open only
@@ -420,9 +503,8 @@ static void reset_open(void) {
 				agent_vwii() != (m.ahbprot && m.vwii) || m.bad)
 			ok = false;
 	}
-	printf("hw_reset open: AHBPROT open, not a vWii\n  %s\n", ok ? "PASS: as documented" : "FAIL");
-	if (!ok)
-		++failures;
+	printf("hw_reset open: AHBPROT open, not a vWii\n");
+	result(ok, "as documented");
 	m.ahbprot = m.vwii = false;
 	m.bad = 0;
 }
@@ -431,6 +513,7 @@ int main(void) {
 	m.dead_after = -1;
 	no_time_left();
 	reset_open();
+	out_of_slots();
 
 	// Every close answered: HBC through ES all the same, with time limits.
 	// The stub's own launch has none, and a real wedge (2026-10-25) answered
@@ -545,6 +628,51 @@ int main(void) {
 	scenario("a reset came in the last 10 minutes: no second one, the stub anyway",
 			 WANT(.may_reset = false, .end = END_NONE, .ret = ANYWAY), NOTES(ES, ES, ES, ANYWAY));
 
+	// What libogc may leave at the start, and each way a launch can fail.
+	m.stale_ack = true;
+	scenario("an ack libogc left pending (Y2): drained, then HBC through ES",
+			 WANT(.end = END_LAUNCHED, .closes = 32, .launched = OHBC), NOTES(ES));
+
+	m.stale_request = true;
+	scenario("a request libogc wrote that IOS had not taken (X1): its ack and reply drained, "
+			 "then HBC through ES", WANT(.end = END_LAUNCHED, .closes = 32, .launched = OHBC), NOTES(ES));
+
+	m.mute = true;
+	m.ahbprot = true;
+	scenario("IOS acks every request and answers none: three closes, ES does not open, STM does "
+			 "not open, HW_RESETS", WANT(.end = END_HW_RESET, .closes = 3), NOTES(ES, ES, STM, HW));
+
+	m.es_refused = true;
+	scenario("every close answers, /dev/es does not open: STM",
+			 WANT(.end = END_STM, .closes = 32), NOTES(ES, ES, STM));
+
+	m.viewcnt_silent = true;
+	scenario("ES never answers the ticket view count: STM, no next title",
+			 WANT(.end = END_STM, .closes = 32), NOTES(ES, ES, STM));
+
+	m.viewcnt = 5;
+	scenario("ES gives 5 ticket views, more than the agent keeps: no launch, the next title, "
+			 "then the stub", WANT(.end = END_NONE, .ret = HBC_WAY_STUB, .closes = 32),
+			 NOTES(ES, ES, ES, HBC_WAY_STUB));
+
+	m.views_fail = true;
+	scenario("ES_GETVIEWS fails: no launch, the next title, then the stub",
+			 WANT(.end = END_NONE, .ret = HBC_WAY_STUB, .closes = 32), NOTES(ES, ES, ES, HBC_WAY_STUB));
+
+	m.launch_noack = true;
+	scenario("the launch is never acked: STM, no next title", WANT(.end = END_STM, .closes = 32),
+			 NOTES(ES, ES, STM));
+
+	m.refuse_launch = true;
+	m.stm_noack = true;
+	m.ahbprot = true;
+	scenario("ES refuses, no stub, STM's hot reset never acked: HW_RESETS",
+			 WANT(.stub = false, .end = END_HW_RESET, .closes = 32), NOTES(ES, ES, ES, STM, HW));
+
+	scenario("the stub's title is LULZ, only OHBC is there: LULZ asked first, then OHBC",
+			 WANT(.title = LULZ, .end = END_LAUNCHED, .closes = 32, .launched = OHBC, .first = LULZ),
+			 NOTES(ES, ES));
+
 	hbc_agent_way_out_test = WAY_TEST_STUCK_FD;
 	scenario("test bit: fd 3 stuck", WANT(.end = END_LAUNCHED, .closes = 32), NOTES(ES));
 
@@ -562,6 +690,6 @@ int main(void) {
 	scenario("test bits: stuck, no launch, no reset: the stub anyway",
 			 WANT(.end = END_NONE, .ret = ANYWAY, .closes = 32), NOTES(ES, ES, ES, ANYWAY));
 
-	printf("%s\n", failures ? "FAILED" : "all way-out scenarios passed");
+	printf("%d checks: %s\n", checks, failures ? "FAILED" : "all way-out scenarios passed");
 	return failures != 0;
 }
