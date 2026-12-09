@@ -125,6 +125,7 @@ volatile bool agent_listen_enabled = true;
 // neither may malloc.
 static char log_ring[LOG_SIZE];
 static u32 log_head, log_len;
+static u32 log_writes;   // how many writes so far: the overlay copies only after a new one
 static const devoptab_t *log_prev_out, *log_prev_err;
 
 static ssize_t log_write(const devoptab_t *prev, struct _reent *r, void *fd, const char *ptr,
@@ -135,6 +136,7 @@ static ssize_t log_write(const devoptab_t *prev, struct _reent *r, void *fd, con
 	_CPU_ISR_Disable(level);
 	log_head = agent_ring_put(log_ring, LOG_SIZE, log_head, ptr, len);
 	log_len = len >= LOG_SIZE || log_len + len > LOG_SIZE ? LOG_SIZE : log_len + len;
+	log_writes++;
 	_CPU_ISR_Restore(level);
 	if (prev && prev->write_r)
 		prev->write_r(r, fd, ptr, len);
@@ -274,6 +276,10 @@ u32 agent_log_text(char *dst, u32 size) {
 	dst[n] = 0;
 	_CPU_ISR_Restore(level);
 	return n;
+}
+
+u32 agent_log_writes(void) {
+	return log_writes;
 }
 
 // ---- App slots beside Exit ------------------------------------------------

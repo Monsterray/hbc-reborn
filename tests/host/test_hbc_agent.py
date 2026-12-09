@@ -125,6 +125,12 @@ class PortableTest(unittest.TestCase):
         held as the overlay opens."""
         self.run_host("stick")
 
+    def test_logcopy(self):
+        """The HOME overlay copies the app's output (8 KiB, interrupts off)
+        for its Log page only while DEV is open and only after a new write,
+        not every frame."""
+        self.run_host("logcopy")
+
     def test_menu(self):
         """A slot menu's count is kept to 0-12; a negative one is none."""
         self.run_host("menu")

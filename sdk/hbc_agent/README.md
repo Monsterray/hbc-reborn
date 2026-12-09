@@ -10,7 +10,7 @@
 | **Changes on the Wii** | Nothing lasting, but it opens TCP port 4299 (see [below](#what-it-changes-on-the-wii)) |
 | **Since** | HBC 1.5.0 |
 
-Version 1.1.0 (`HBC_AGENT_VERSION_MAJOR`, `_MINOR`, `_PATCH`; HBCS
+Version 1.1.1 (`HBC_AGENT_VERSION_MAJOR`, `_MINOR`, `_PATCH`; HBCS
 `agent_version`). 1.0.0, the first numbered agent (HBC 1.16.5), replaces
 `HBC_AGENT_HAS_STOP` and `HBC_AGENT_HAS_PUSH_KEYS`: test
 `#ifdef HBC_AGENT_VERSION_MAJOR` instead, as every numbered agent has both
@@ -32,7 +32,9 @@ Power off could not reset the Wii, instead of stopping on a black screen;
 says so when Find's chime cannot start; and ends a calibration left
 running when the overlay closes. 1.1.0 (HBC 1.16.5) moves the overlay's
 highlight with the GameCube, Classic and Nunchuk sticks
-([Pointer and D-pad](#pointer-and-d-pad)).
+([Pointer and D-pad](#pointer-and-d-pad)). 1.1.1 (HBC 1.16.5) copies the
+app's output for the Log page only while DEV is open and only after the
+app wrote more, not 8 KiB with interrupts off every frame.
 
 **Contents:** [What it does](#what-it-does) · [Quick start](#quick-start) ·
 [Add it to your app](#add-it-to-your-app) · [API](#api) ·

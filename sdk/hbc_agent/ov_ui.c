@@ -947,6 +947,12 @@ bool ov_step(ov_ui *ui, const ov_ext *e, unsigned pressed, ov_act_fn act, void *
 	return !(ui->closing && !ui->open_t);
 }
 
+// DEV, not only its Log page: the text is then in hand on the frame the Log
+// page opens.
+bool ov_dev_open(const ov_ui *ui) {
+	return ui->menu == MENU_DEV;
+}
+
 // FNV-1a over everything a frame's pixels depend on.
 static uint32_t fnv(uint32_t h, const void *p, size_t n) {
 	const uint8_t *b = p;

@@ -221,10 +221,34 @@ static void stick(void) {
 	CHECK(agent_stick_step(&s, 0, -100, 1) == AGENT_STICK_DOWN, "no press after centring");
 }
 
+/* The Log page's copy: only while DEV is open, and only after a new write
+ * (the overlay used to copy 8 KiB with interrupts off every frame). */
+static void logcopy(void) {
+	unsigned long long copied = 0;
+	unsigned writes = 5;
+	int f, copies = 0;
+
+	for (f = 0; f < 60; ++f)
+		copies += agent_log_recopy(0, writes++, &copied);
+	CHECK(copies == 0, "DEV closed, a chatty app: %d copies", copies);
+	CHECK(agent_log_recopy(1, writes, &copied), "DEV opened: no first copy");
+	for (copies = 0, f = 0; f < 60; ++f)
+		copies += agent_log_recopy(1, writes, &copied);
+	CHECK(copies == 0, "nothing written: %d copies", copies);
+	CHECK(agent_log_recopy(1, ++writes, &copied), "a write not copied");
+	CHECK(!agent_log_recopy(0, ++writes, &copied), "copied with DEV closed");
+	CHECK(agent_log_recopy(1, writes, &copied), "a write while closed not copied on reopening");
+	copied = 0;
+	CHECK(agent_log_recopy(1, 0xffffffffu, &copied), "the count's last value");
+	CHECK(agent_log_recopy(1, 0, &copied), "the count wrapping to 0");
+	CHECK(!agent_log_recopy(1, 0, &copied), "copied again after the wrap");
+}
+
 static const struct {
 	const char *name;
 	void (*run)(void);
 } tests[] = {
+	{ "logcopy", logcopy },
 	{ "stick", stick },
 	{ "buttons", buttons },
 	{ "lend", lend },

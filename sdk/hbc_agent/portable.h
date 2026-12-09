@@ -71,6 +71,17 @@ typedef struct {
 
 int agent_stick_step(agent_stick *s, int x, int y, int frames);
 
+/* The HOME overlay copies the app's output (up to 8 KiB, interrupts off)
+ * for its Log page only while DEV is open and the log has been written
+ * since the last copy. copied holds the log's write count + 1 at that copy,
+ * 0 before the first. Returns whether to copy now, and records it. */
+static inline int agent_log_recopy(int dev_open, unsigned writes, unsigned long long *copied) {
+	if (!dev_open || *copied == writes + 1ull)
+		return 0;
+	*copied = writes + 1ull;
+	return 1;
+}
+
 /* hbc_agent_home_fb()'s check of the framebuffers an app lends, by address
  * (cached or uncached alias alike): fb0 is needed, each must be in MEM1 or
  * MEM2 (the Wii's video interface scans either; Wii64 shows its game from

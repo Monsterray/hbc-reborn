@@ -28,6 +28,8 @@ extern volatile bool agent_listen_enabled;
  * length. The overlay's buffer is taken while it is open, not kept. */
 #define AGENT_LOG_SIZE 8192
 u32 agent_log_text(char *dst, u32 size);
+/* How many writes the log has taken: a new count means new text. */
+u32 agent_log_writes(void);
 
 /* App slots beside Exit: 0 left, 1 right ("Shot" unless the app set it). */
 const char *agent_slot_label(int slot);

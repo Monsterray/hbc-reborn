@@ -1124,6 +1124,7 @@ typedef struct {
 	volatile bool info_done;
 	lwp_t info_thread;
 	char *log;                // the Log page's text, taken while open
+	unsigned long long log_copied;   // agent_log_recopy's record of the last copy
 } ov_run;
 
 static ov_run *run;
@@ -1219,7 +1220,7 @@ static void reconnect(bool on) {
 #endif
 }
 
-static void poll(ov_run *r) {
+static void poll(ov_run *r, const ov_ui *ui) {
 	ov_ext *e = &r->ext;
 	const hbc_agent_config *cfg = agent_cfg();
 	time_t now = time(NULL);
@@ -1316,7 +1317,8 @@ static void poll(ov_run *r) {
 	e->show_net = e->show_log_pc = !cfg->no_network;
 	e->show_crash = !cfg->no_crash_handler;
 	e->exit_mask = 15 & ~cfg->hide_exit_choices;
-	agent_log_text(r->log, AGENT_LOG_SIZE + 1);
+	if (agent_log_recopy(ov_dev_open(ui), agent_log_writes(), &r->log_copied))
+		agent_log_text(r->log, AGENT_LOG_SIZE + 1);
 	e->log_text = r->log;
 
 	if (r->test_chan >= 0) {
@@ -1729,6 +1731,7 @@ static s32 home(const GXRModeObj *rmode, void *fb0, void *fb1) {
 		return -ENOMEM;
 	}
 	memset(ui, 0, sizeof(*ui));
+	r.log[0] = 0;   // copied only once DEV opens
 	size = r.w * r.h * 2;
 	agent_set_screen_size(r.w, r.h);
 	app_fb = agent_uncached(app_fb);
@@ -1819,7 +1822,7 @@ static s32 home(const GXRModeObj *rmode, void *fb0, void *fb1) {
 
 		if (agent_cfg()->on_frame)
 			agent_cfg()->on_frame(agent_cfg()->user);
-		poll(&r);
+		poll(&r, ui);
 		ir_update(r.w, r.h);
 		pressed = read_input(ui->ticks);
 		pointing = ir_read(px, py, pa);
