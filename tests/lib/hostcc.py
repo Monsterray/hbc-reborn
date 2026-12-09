@@ -20,8 +20,8 @@ place, so tests running at once never see half a file and need no lock.
 HBC_TEST_NO_CACHE=1 builds every program afresh in a temporary folder.
 
 asan=True builds with AddressSanitizer when the compiler has it. The probe
-(once per compiler, kept in the cache) builds a program with a heap overflow
-and checks that ASan reports it; on Windows it puts clang's runtime folder on
+(once per compiler, kept in the cache) builds a program with a heap overflow,
+in C or (cxx=True) C++, and checks that ASan reports it; on Windows it puts clang's runtime folder on
 PATH for the programs the tests start. Where ASan cannot run, the program is
 built without it and one line on stderr says so.
 """
@@ -121,27 +121,34 @@ def _compile_env():
 
 # ---- the compiler: identity and the AddressSanitizer probe ----
 
-PROBE = r"""#include <stdlib.h>
+# A heap overflow, in each language: reads past the 4 bytes when given an argument.
+PROBE = {"c": ("probe.c", r"""#include <stdlib.h>
 int main(int argc, char **argv) {
     volatile char *p = malloc(4);
-    int r = argc > 1 ? p[argc + 3] : 0;  /* reads past the 4 bytes when given an argument */
+    int r = argc > 1 ? p[argc + 3] : 0;
     free((void *)p);
     (void)argv;
     return r & 0;
 }
-"""
+"""), "c++": ("probe.cpp", r"""int main(int argc, char **) {
+    volatile char *p = new char[4]();
+    int r = argc > 1 ? p[argc + 3] : 0;
+    delete[] p;
+    return r & 0;
+}
+""")}
 
 _info = {}
 
 
-def _compiler(cc):
-    """{"id", "version", "asan", "asan_reason", "runtime"} for cc, from the
-    cache when the compiler file has not changed."""
-    if cc in _info:
-        return _info[cc]
+def _compiler(cc, lang="c"):
+    """{"id", "version", "asan", "asan_reason", "runtime"} for cc compiling
+    lang ("c" or "c++"), from the cache when the compiler file has not changed."""
+    if (cc, lang) in _info:
+        return _info[cc, lang]
     path = pathlib.Path(shutil.which(cc) or cc).resolve()
     st = path.stat()
-    ident = _sha(path, st.st_size, st.st_mtime_ns)
+    ident = _sha(path, st.st_size, st.st_mtime_ns, *([lang] if lang != "c" else []))   # C's notes kept
     note = build_dir() / f"cc-{ident[:24]}.json"
     try:
         info = json.loads(note.read_text())
@@ -149,9 +156,9 @@ def _compiler(cc):
     except (OSError, ValueError):
         info = {"id": ident, "version": subprocess.run([str(path), "--version"], capture_output=True,
                                                          text=True).stdout}
-        info.update(_probe_asan(str(path)))
+        info.update(_probe_asan(str(path), lang))
         _put(note, json.dumps(info, indent=1).encode())
-    _info[cc] = info
+    _info[cc, lang] = info
     return info
 
 
@@ -164,11 +171,12 @@ def _runtime_dir(cc):
     return str(d) if r.returncode == 0 and r.stdout.strip() and d.is_dir() else None
 
 
-def _probe_asan(cc):
+def _probe_asan(cc, lang):
     runtime = _runtime_dir(cc)
     with tempfile.TemporaryDirectory(prefix="hostcc-asan-", ignore_cleanup_errors=True) as tmp:
-        src, exe = pathlib.Path(tmp, "probe.c"), pathlib.Path(tmp, "probe" + EXE)
-        src.write_text(PROBE)
+        name, text = PROBE[lang]
+        src, exe = pathlib.Path(tmp, name), pathlib.Path(tmp, "probe" + EXE)
+        src.write_text(text)
         env = _compile_env()
         r = subprocess.run([cc, "-fsanitize=address", "-g", "-O0", str(src), "-o", str(exe)],
                            capture_output=True, text=True, env=env)
@@ -190,10 +198,10 @@ def _probe_asan(cc):
 _said = set()
 
 
-def asan_available(cc=None):
-    """True when programs built with asan=True really run under ASan (and,
-    on Windows, puts the runtime on this process's PATH for them)."""
-    info = _compiler(cc or CC)
+def asan_available(cxx=False):
+    """True when programs built with asan=True (and cxx) really run under
+    ASan (and, on Windows, puts the runtime on this process's PATH for them)."""
+    info = _compiler(CXX if cxx else CC, "c++" if cxx else "c")
     if info["asan"] and info.get("runtime") and info["runtime"] not in os.environ.get("PATH", ""):
         os.environ["PATH"] = info["runtime"] + os.pathsep + os.environ.get("PATH", "")
     return info["asan"]
@@ -299,18 +307,18 @@ def build(name, args, *, kind="exe", asan=False, cxx=False):
     cc = CXX if cxx else CC
     if not cc:
         raise BuildError(f"{name}: no host {'C++' if cxx else 'C'} compiler")
-    memo = (cc, name, kind, bool(asan), *map(str, args))
+    memo = (cc, bool(cxx), name, kind, bool(asan), *map(str, args))
     if memo not in _built:
-        _built[memo] = _build(cc, name, args, kind, asan)
+        _built[memo] = _build(cc, name, args, kind, asan, cxx)
     return _built[memo]
 
 
 _built = {}  # one lookup per build per process
 
 
-def _build(cc, name, args, kind, asan):
-    info = _compiler(cc)
-    sanitize = bool(asan) and asan_available(cc)
+def _build(cc, name, args, kind, asan, cxx):
+    info = _compiler(cc, "c++" if cxx else "c")
+    sanitize = bool(asan) and asan_available(cxx)
     if asan and not sanitize and (cc, name) not in _said:
         _said.add((cc, name))
         print(f"hostcc: {name} built WITHOUT AddressSanitizer: {info['asan_reason']} ({cc})", file=sys.stderr)

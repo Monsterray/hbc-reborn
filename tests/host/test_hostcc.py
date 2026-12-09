@@ -6,6 +6,7 @@ program built with asan=True has a read past a buffer reported (skipped,
 with the probe's reason, where AddressSanitizer cannot run)."""
 import os
 import pathlib
+import shutil
 import sys
 import tempfile
 import unittest
@@ -18,6 +19,8 @@ import hostcc  # noqa: E402
 MAIN = '#include <stdio.h>\n#include "a.h"\n#include "../lib/part.c"\nint main(void) { printf("%d %d\\n", A, part()); return 0; }\n'
 OVERFLOW = ("#include <stdlib.h>\nint main(int argc, char **argv) { volatile char *p = malloc(8);\n"
             "  int r = argc > 1 ? p[8 + argc] : 0; free((void *)p); (void)argv; return r & 0; }\n")
+OVERFLOW_CXX = ("int main(int argc, char **) { volatile char *p = new char[8]();\n"
+                "  int r = argc > 1 ? p[8 + argc] : 0; delete[] p; return r & 0; }\n")
 
 
 @hostcc.requires_cc
@@ -89,13 +92,25 @@ class HostccTest(unittest.TestCase):
             self.build()
 
     def test_asan_reports_an_overflow(self):
-        if not hostcc.asan_available():
-            self.skipTest(f"no AddressSanitizer: {hostcc._compiler(hostcc.CC)['asan_reason']}")
-        src = hostcc.sources("hostcc_overflow", {"overflow.c": OVERFLOW})
-        exe = hostcc.build("hostcc_overflow", ["-g", "-O0", src / "overflow.c"], asan=True)
-        hostcc.run(self, [exe])
-        with self.assertRaisesRegex(AssertionError, "AddressSanitizer"):
-            hostcc.run(self, [exe, "x"])
+        """In C, and in C++ (its probe a C++ program): the C++ partner of a C
+        compiler with ASan (same folder) must have it too."""
+        cc_dir = pathlib.Path(shutil.which(hostcc.CC) or hostcc.CC).resolve().parent
+        for cxx, name, text in ((False, "overflow.c", OVERFLOW), (True, "overflow.cpp", OVERFLOW_CXX)):
+            with self.subTest("C++" if cxx else "C"):
+                if cxx and not hostcc.CXX:
+                    self.skipTest("no host C++ compiler")
+                if not hostcc.asan_available(cxx):
+                    why = hostcc._compiler(hostcc.CXX if cxx else hostcc.CC, "c++" if cxx else "c")["asan_reason"]
+                    partner = cxx and hostcc.asan_available() and \
+                        pathlib.Path(shutil.which(hostcc.CXX) or hostcc.CXX).resolve().parent == cc_dir
+                    if partner:
+                        self.fail(f"the C compiler has AddressSanitizer, its C++ partner not: {why}")
+                    self.skipTest(f"no AddressSanitizer: {why}")
+                src = hostcc.sources("hostcc_overflow", {name: text})
+                exe = hostcc.build("hostcc_overflow", ["-g", "-O0", src / name], asan=True, cxx=cxx)
+                hostcc.run(self, [exe])
+                with self.assertRaisesRegex(AssertionError, "AddressSanitizer"):
+                    hostcc.run(self, [exe, "x"])
 
 
 if __name__ == "__main__":
