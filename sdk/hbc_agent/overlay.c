@@ -1255,7 +1255,7 @@ static void poll(ov_run *r) {
 			rm->battery = 4;
 		snprintf(rm->ext, sizeof(rm->ext), "%s", ext_name(d));
 		rm->motionplus = d->exp.type == EXP_MOTION_PLUS ||
-				(remote(chan) && remote(chan)->state & 0x100000);
+				(remote(chan) && remote(chan)->state & MPLUS_PRESENT);
 		rm->rumble = !ses.rumble_off[chan];
 		rm->volume = volume[chan];
 		rm->finding = ses.finding[chan];
@@ -1366,10 +1366,6 @@ static void set_all(void (*fn)(int chan)) {
 		fn(chan);
 }
 
-static void disconnect(int chan) {
-	WPAD_Disconnect(chan);
-}
-
 // Exit's choices, HBC_AGENT_EXIT_*.
 static void do_exit(int choice) {
 	const hbc_agent_config *cfg = agent_cfg();
@@ -1474,9 +1470,13 @@ static void act(int action, int arg, void *user) {
 		toast("Press SYNC on the Wii, then on the remote");
 #endif
 		break;
-	case OVA_DISCONNECT_ALL:
-		set_all(disconnect);
+	case OVA_DISCONNECT_ALL: {
+		int chan;
+
+		for (chan = 0; chan < 4; ++chan)
+			WPAD_Disconnect(chan);
 		break;
+	}
 	case OVA_RECONNECT:
 		reconnect(arg);
 		break;

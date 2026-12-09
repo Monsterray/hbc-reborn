@@ -419,8 +419,7 @@ static int build_wm(ov_ui *ui, const ov_ext *e) {
 		title(ui, 0, y, IW, "Controller settings");
 		add(ui, K_TEXT, 0, 196, y + 3, IW - 196, 18, F_LABEL | F_SMALL, "until you exit");
 		y += 32;
-		button(ui, ID_CONNECT, 0, y, CW, e->searching ? "Press 1+2..." : "Connect remote",
-			   e->searching ? F_ON : 0);
+		button(ui, ID_CONNECT, 0, y, CW, "Connect remote", 0);
 		button(ui, ID_DISC_ALL, CW + 10, y, CW, "Disconnect all", 0);
 		y += BH + GAP;
 		// The Wii Menu's Reconnect: every remote drops, and each takes the

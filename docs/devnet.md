@@ -810,6 +810,17 @@ Sources for the hardware behaviour, and what is not proven:
   wedged, and it would hand the choice to "Return to". libogc's
   `SYS_POWEROFF` goes straight to STM in idle mode too, so the agent's
   power-off skips Priiloader's "Shutdown to", unlike the Wii Menu's.
+- Two differences from the Wii Menu's own launch and reset (4.3U in Ghidra,
+  2026-12-08), both left as they are:
+  - Before every launch or reset the Menu releases its STM event hook
+    (`__OSUnRegisterStateEvent`, `/dev/stm/immediate` ioctl `0x3002`). The
+    way out only closes descriptors; the hook's pending reply is one of the
+    late replies it already takes.
+  - The Menu's `__OSLaunchMenu` launches only the System Menu and requires
+    exactly one ticket view; `__OSLaunchTitle` picks the ticket with
+    `__OSGetValidTicketIndex` (play-time limits). The way out always uses
+    view 0, which is fine for `OHBC` and `LULZ`. Neither the
+    Menu nor the agent retries a launch.
 - The agent writes no Priiloader magic word. An earlier draft wrote `Abra`
   at `0x817feff0` to force Priiloader's autoboot, but nothing showed the
   word was read, and two things showed harm:

@@ -253,18 +253,6 @@ void ov_sprite_at(ov_canvas *c, const ov_sprite *s, int x, int y, float angle, i
 		}
 }
 
-void ov_image(ov_canvas *c, int x, int y, int w, int h, const uint8_t *rgba) {
-	int i, j;
-
-	for (j = 0; j < h; ++j)
-		for (i = 0; i < w; ++i) {
-			const uint8_t *px = rgba + (j * w + i) * 4;
-
-			if (px[3])
-				put(c, x + i, y + j, ov_rgb(px[0], px[1], px[2]), px[3]);
-		}
-}
-
 int ov_text_width(const ov_font *f, const char *s) {
 	int w = 0;
 

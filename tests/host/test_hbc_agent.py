@@ -7,7 +7,8 @@ libogc-free code (portable.h, portable.c) built on the PC by
 tests/host/hbc_agent_host/test.c: the thread list's priorities match
 libogc2's own mapping, agent_jcat stops at its buffer's end, and HBCL's
 header line fits its 64 bytes with any app name. No reply in sdk/hbc_agent
-is built with an unbounded `n += snprintf(`."""
+is built with an unbounded `n += snprintf(`, and the HOME overlay has no
+drawing call or ov_ext field that nothing uses."""
 
 import os
 import pathlib
@@ -137,6 +138,25 @@ class SourceTest(unittest.TestCase):
         for fn in ("u32 agent_monitor_start(void) {", "void hbc_agent_alive(void) {"):
             first = text[text.index(fn):].split("\n")[1]
             self.assertIn("state != AGENT_RUNNING", first, f"{fn} starts {first.strip()!r}")
+
+    def test_overlay_no_dead_code(self):
+        """Every drawing call ov_draw.h declares has a caller in the agent,
+        and overlay.c fills every field of ov_ext that ov_ui.c reads (an
+        unset `searching` once kept a "Press 1+2..." label that never
+        showed)."""
+        others = "".join(p.read_text() for p in AGENT.glob("*.c") if p.name != "ov_draw.c")
+        for name in re.findall(r"(?m)^\w[\w\s\*]*?\b(ov_\w+)\(", (AGENT / "ov_draw.h").read_text()):
+            self.assertTrue(re.search(rf"\b{name}\(", others), f"ov_draw.h: {name} has no caller")
+        ui_h = (AGENT / "ov_ui.h").read_text()
+        ext = ui_h[ui_h.index("typedef struct {\n\tchar app["):ui_h.index("} ov_ext;")]
+        ext = re.sub(r"/\*.*?\*/", "", ext, flags=re.S)
+        overlay = (AGENT / "overlay.c").read_text()
+        fields = [re.sub(r"[*\s]|\[.*", "", d)
+                  for decl in re.findall(r"(?m)^\t(?:const |unsigned )*\w+ (.*);", ext)
+                  for d in decl.split(",")]
+        self.assertIn("toast", fields)
+        for field in fields:
+            self.assertTrue(re.search(rf"(->|\.){field}\b", overlay), f"ov_ext.{field} is never set")
 
 
 if __name__ == "__main__":

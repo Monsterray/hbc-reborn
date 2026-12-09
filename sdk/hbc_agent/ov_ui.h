@@ -74,7 +74,6 @@ typedef struct {
 	bool sideways;        /* Sideways remote: the D-pad turns with the remote */
 	bool gc_rumble;       /* GameCube rumble: the app rumbles GameCube controllers too */
 	bool can_gc_rumble;   /* the app has that setting (cfg.gc_rumble_setting) */
-	bool searching;      /* Connect remote in progress */
 	bool reconnecting;    /* Reconnect: remotes take players 1-4 in the order they join */
 	bool can_reconnect;   /* libogc 3 only (WPAD_Search) */
 	bool can_leds;        /* remote handles found: LEDs, IR and sensor bar work */

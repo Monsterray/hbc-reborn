@@ -67,8 +67,6 @@ void ov_glow(ov_canvas *c, int x, int y, int w, int h, int radius, int size, ov_
 /* A sprite with its hotspot at x, y, turned by angle degrees (clockwise, as
  * the remote twists) and scaled horizontally by sx/256, as HBC draws it. */
 void ov_sprite_at(ov_canvas *c, const ov_sprite *s, int x, int y, float angle, int sx);
-/* An RGBA image (8 bits each, rows top to bottom) with its top-left at x, y. */
-void ov_image(ov_canvas *c, int x, int y, int w, int h, const uint8_t *rgba);
 int ov_text_width(const ov_font *f, const char *s);
 /* Draws s with its line top at y; returns the pen position after it. */
 int ov_text(ov_canvas *c, const ov_font *f, int x, int y, const char *s, ov_color col);
