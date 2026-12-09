@@ -226,6 +226,30 @@ int main(int argc, char **argv) {
 		printf("model: %s\n", mii_strerror(r));
 		return 1;
 	}
+	if (getenv("MII_VIEW")) {   /* "aspect margin head_only": mii_view's matrices, mii_pixels_tall */
+		float aspect = 0, margin = 0, top, half;
+		int head_only = 0, k;
+		mii_pose pose;
+		Mtx44 proj;
+		Mtx view, place = { { 2, 0, 0, 30 }, { 0, 2, 0, 0 }, { 0, 0, 2, -500 } };
+
+		if (sscanf(getenv("MII_VIEW"), "%f %f %d", &aspect, &margin, &head_only) != 3)
+			return 2;
+		memset(&pose, 0, sizeof(pose));
+		pose.head_only = head_only;
+		r = mii_view(&md, &pose, aspect, margin, proj, view);
+		mii_model_bounds(&md, head_only, &top, &half);
+		printf("view %d bounds %.9g %.9g\n", r, top, half);
+		for (k = 0; k < 4; ++k)
+			printf("proj %.9g %.9g %.9g %.9g\n", proj[k][0], proj[k][1], proj[k][2], proj[k][3]);
+		for (k = 0; k < 3; ++k)
+			printf("view %.9g %.9g %.9g %.9g\n", view[k][0], view[k][1], view[k][2], view[k][3]);
+		printf("tall %.9g placed %.9g\n", mii_pixels_tall(&md, view, NULL, proj, 480),
+			   mii_pixels_tall(&md, view, place, proj, 480));
+		mii_model_free(&md);
+		mii_res_free(&res);
+		return 0;
+	}
 	for (e = 0; e < MII_EXPR_COUNT; ++e)
 		write_tex(dir, "mask", e, &md.mask[e]);
 	{   /* The packed meshes give back the floats; RGB5A3 the texels, to its bits. */

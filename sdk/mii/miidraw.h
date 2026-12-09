@@ -81,13 +81,16 @@
 #ifndef MII_NO_OGC
 #include <ogc/gx.h>
 #include <ogc/gu.h>
+#else
+typedef float Mtx[3][4];      /* libogc's, for mii_view and mii_pixels_tall on a PC */
+typedef float Mtx44[4][4];
 #endif
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-#define MIIDRAW_VERSION "2.0.1"   /* 2.0.1: the declarations in the order an app calls them (resource, build, faces, body, pose, draw, icons, effects); 2.0.0 (HBC 1.16.5): mii_body_attach refers to the caller's copy, mii_art_read, the TEV stage-1 order sent back, mii_anim_frame(NULL); 1.6.0 (HBC 1.16.2): the files in sd:/wiimenu/mii, with sd:/mii as the fallback (mii_art_fopen); 1.1.0 (HBC 1.11.0): the Wii's body, mii_view; 1.1.1: its depth; 1.2.0 (HBC 1.12.0): crowds; 1.2.1: levels by eye, hair whole; 1.3.0: animations loop or play once (mii_anim_frame), 4-byte rotation keys (bodyWallow); 1.4.0: the Mii Channel's look (env shading, the shadow, faces for the animations); 1.4.1: the C matrix product, not libogc's paired-single one; 1.5.0: Z writes left on (the effects, GPU faces: a crowd in the clear colour), mii_fx_place_in, mii_fx_state.replaced, pose.reuse for mii_body_pose and mii_fx_place; 1.5.1: the shadow on the floor at every height and build, not lifted with the feet */
+#define MIIDRAW_VERSION "2.0.1"   /* 2.0.1: the declarations in the order an app calls them (resource, build, faces, body, pose, camera, draw, icons, effects), mii_view and mii_pixels_tall build on a PC; 2.0.0 (HBC 1.16.5): mii_body_attach refers to the caller's copy, mii_art_read, the TEV stage-1 order sent back, mii_anim_frame(NULL); 1.6.0 (HBC 1.16.2): the files in sd:/wiimenu/mii, with sd:/mii as the fallback (mii_art_fopen); 1.1.0 (HBC 1.11.0): the Wii's body, mii_view; 1.1.1: its depth; 1.2.0 (HBC 1.12.0): crowds; 1.2.1: levels by eye, hair whole; 1.3.0: animations loop or play once (mii_anim_frame), 4-byte rotation keys (bodyWallow); 1.4.0: the Mii Channel's look (env shading, the shadow, faces for the animations); 1.4.1: the C matrix product, not libogc's paired-single one; 1.5.0: Z writes left on (the effects, GPU faces: a crowd in the clear colour), mii_fx_place_in, mii_fx_state.replaced, pose.reuse for mii_body_pose and mii_fx_place; 1.5.1: the shadow on the floor at every height and build, not lifted with the feet */
 /* Where HBC's HOME > HBC > Save Wii Menu art puts the Wii's own Mii files
  * (HBC 1.16.2 on). Older HBCs used MII_OLD_DIR: mii_art_fopen falls back to
  * it, so a card saved before still works. */
@@ -626,6 +629,28 @@ void mii_body_world(const mii_model *model, const mii_pose *pose, Mtx world[]);
 /* The bounds of a standing Mii (feet at 0), for framing a camera. */
 void mii_model_bounds(const mii_model *model, int head_only, float *top, float *half_width);
 
+/* ---- The camera ------------------------------------------------------------- */
+
+/* A camera for drawing the Mii straight into your frame: the projection and
+ * view that frame the whole Mii (or the head, for head_only) in a viewport
+ * whose width over height on the TV is `aspect`, with `margin` around it.
+ * Its near and far planes fit the Mii, so all of the viewport's depth range
+ * goes to it. Give it a wide range: the face's layers (mask, nose line,
+ * glasses) sit just in front of the faceline, and with a sliver of the Z
+ * buffer they break up on a real Wii (Dolphin hides it; HBC 1.11.1). Set
+ * your viewport to that area, load `proj` with GX_PERSPECTIVE, then
+ * mii_draw(model, pose, view, NULL). This is how to draw a Mii each frame:
+ * no copies, no pixel-format change. */
+int mii_view(const mii_model *model, const mii_pose *pose, float aspect, float margin, Mtx44 proj,
+			 Mtx view);
+
+/* How many pixels tall the Mii stands on screen, drawn with this camera
+ * (`view`), placing (`place`, or NULL) and perspective projection, in a
+ * viewport `viewport_h` pixels tall: what mii_body_lod_for and
+ * mii_model_set_mask_size go by. Measured at the Mii's middle; a Mii at or
+ * behind the camera is as near as can be. */
+float mii_pixels_tall(const mii_model *model, Mtx view, Mtx place, Mtx44 proj, float viewport_h);
+
 #ifndef MII_NO_OGC
 
 /* ---- Drawing ----------------------------------------------------------------- */
@@ -664,26 +689,6 @@ typedef struct {
 } mii_profile_ticks;
 extern mii_profile_ticks mii_profile;
 #endif
-
-/* A camera for drawing the Mii straight into your frame: the projection and
- * view that frame the whole Mii (or the head, for head_only) in a viewport
- * whose width over height on the TV is `aspect`, with `margin` around it.
- * Its near and far planes fit the Mii, so all of the viewport's depth range
- * goes to it. Give it a wide range: the face's layers (mask, nose line,
- * glasses) sit just in front of the faceline, and with a sliver of the Z
- * buffer they break up on a real Wii (Dolphin hides it; HBC 1.11.1). Set
- * your viewport to that area, load `proj` with GX_PERSPECTIVE, then
- * mii_draw(model, pose, view, NULL). This is how to draw a Mii each frame:
- * no copies, no pixel-format change. */
-int mii_view(const mii_model *model, const mii_pose *pose, float aspect, float margin, Mtx44 proj,
-			 Mtx view);
-
-/* How many pixels tall the Mii stands on screen, drawn with this camera
- * (`view`), placing (`place`, or NULL) and perspective projection, in a
- * viewport `viewport_h` pixels tall: what mii_body_lod_for and
- * mii_model_set_mask_size go by. Measured at the Mii's middle; a Mii at or
- * behind the camera is as near as can be. */
-float mii_pixels_tall(const mii_model *model, Mtx view, Mtx place, Mtx44 proj, float viewport_h);
 
 /* Draws the Mii into the EFB's top-left w x h pixels and copies that, with
  * alpha (clear where there is no Mii), to `dst` as GX_TF_RGBA8 (w*h*4 bytes,

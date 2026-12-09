@@ -838,7 +838,9 @@ The drawing code first shipped with HBC 1.10.21. Its history, from
 - **2.0.1** (HBC 1.16.5): `miidraw.h` in the order an app calls it: the face
   models, a Mii built and its GPU faces, the body, posing, drawing, icons,
   effects; `mii_body` and `mii_fx_state` are struct tags, declared before
-  the model and the icons.
+  the model and the icons. `mii_view` and `mii_pixels_tall` build on a PC
+  too (with `-DMII_NO_OGC`, `Mtx` and `Mtx44` are plain float arrays), and
+  the host tests check them against a projection worked out by hand.
 
 ## Docs and tests
 

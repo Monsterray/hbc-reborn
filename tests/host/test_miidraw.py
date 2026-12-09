@@ -3,11 +3,14 @@
 - a synthetic RFL_Res.dat built here (no Nintendo data), with RFL's archive
   sizes: a default Mii builds, every part it should have has triangles,
   each expression's face is composited where RFL puts the eyes and mouth,
-  and a damaged resource is refused;
+  a damaged resource is refused, and mii_view and mii_pixels_tall agree
+  with a projection worked out by hand;
+- a synthetic body: attached, freed, and fuzzed;
 - with MII_REAL_RES (your own RFL_Res.dat, from HOME > HBC > Save Wii Menu art)
   and MII_REAL_DB (your RFL_DB.dat): every Mii in the database builds.
 """
 
+import math
 import os
 import pathlib
 import re
@@ -280,6 +283,66 @@ class MiiDrawTest(unittest.TestCase):
         self.assertLessEqual(int(m[7]), 19)
         return corners, verts
 
+    def test_view_frames_the_mii(self):
+        """mii_view and mii_pixels_tall against a projection worked out here
+        by hand: fovy 20 degrees, the eye on +Z at the Mii's middle, far
+        enough that the Mii's height and width with `margin` on each side
+        fit; near and far one bounding radius (top + half width) either side;
+        the matrices as libogc's guPerspective and guLookAt make them. Then
+        the Mii's top lands at 1 / (1 + 2 margin) of the half-height (when
+        the height decides), and mii_pixels_tall is its height through
+        proj[1][1] at the Mii's middle's distance. Before 2.0.1 neither call
+        built on a PC, and nothing checked them."""
+        res = self.dir / "RFL_Res.dat"
+        res.write_bytes(resource())
+        t = math.tan(math.radians(10))
+        full_top = None
+        for aspect, margin, head_only in ((4 / 3, 0.05, 0), (16 / 9, 0, 1), (0.25, 0.1, 0)):
+            with self.subTest(aspect=aspect, margin=margin, head_only=head_only):
+                r = subprocess.run([str(self.exe), str(res), str(self.dir)], capture_output=True, text=True,
+                                   timeout=60, env=dict(os.environ, MII_VIEW=f"{aspect} {margin} {head_only}"))
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                rows = [line.split() for line in r.stdout.splitlines()]
+                head = next(row for row in rows if row[:1] == ["view"] and row[2:3] == ["bounds"])
+                self.assertEqual(head[1], "0")
+                top, half = float(head[3]), float(head[4])
+                if not head_only:
+                    full_top = top
+                proj =[list(map(float, row[1:])) for row in rows if row[0] == "proj"]
+                view = [list(map(float, row[1:])) for row in rows if row[0] == "view" and row[2] != "bounds"]
+                tall, placed = (float(x) for x in next(row for row in rows if row[0] == "tall")[1::2])
+
+                need_h, need_w = top * (1 + 2 * margin) / 2, half * (1 + 2 * margin) / aspect
+                ez, ty, radius = max(need_h, need_w) / t, top / 2, top + half
+                near, far = max(ez - radius, 1), ez + radius
+                want_proj = [[1 / t / aspect, 0, 0, 0], [0, 1 / t, 0, 0],
+                             [0, 0, -near / (far - near), -far * near / (far - near)], [0, 0, -1, 0]]
+                want_view = [[1, 0, 0, 0], [0, 1, 0, -ty], [0, 0, 1, -ez]]
+                for got, want in ((proj, want_proj), (view, want_view)):
+                    for g, w in zip(sum(got, []), sum(want, [])):
+                        self.assertAlmostEqual(g, w, delta=1e-4 * max(1, abs(w)))
+
+                def clip(x, y, z):   # a model point through view and proj: NDC x, y, depth
+                    e = [sum(a * b for a, b in zip(row, (x, y, z, 1))) for row in view]
+                    c = [sum(a * b for a, b in zip(row, (*e, 1))) for row in proj]
+                    return c[0] / c[3], c[1] / c[3], c[2] / c[3]
+                # The Mii's top and side reach the frame less the margin; the
+                # one that decides touches it.
+                y_top, x_side = clip(0, top, 0)[1], clip(half, ty, 0)[0]
+                self.assertLessEqual(y_top, 1 / (1 + 2 * margin) + 1e-5)
+                self.assertLessEqual(x_side, 1 / (1 + 2 * margin) + 1e-5)
+                self.assertAlmostEqual(max(y_top, x_side), 1 / (1 + 2 * margin), places=4)
+                self.assertAlmostEqual(clip(0, 0, 0)[1], -y_top, places=4)
+                # Everything within the radius is between near and far (GX's depth, -1 .. 0).
+                for z in (-radius, radius):
+                    self.assertTrue(-1 - 1e-5 <= clip(0, ty, z)[2] <= 1e-5, z)
+
+                # mii_pixels_tall goes by the whole Mii (full_top), at its
+                # middle: ez from the eye, or placed twice the size, 500
+                # further and 30 to the side, ez + 500; in a 480-line viewport.
+                self.assertAlmostEqual(tall, full_top / t * 240 / ez, delta=1e-4 * tall)
+                self.assertAlmostEqual(placed, 2 * full_top / t * 240 / (ez + 500), delta=1e-4 * placed)
+
     def test_damaged_resource_refused(self):
         good = resource()
         for bad in (good[:100], good[:len(good) // 2], b"\0\x12\x03\x9c" + good[4:],
@@ -405,17 +468,20 @@ class MiiDrawTest(unittest.TestCase):
 
     def test_body_fuzz(self):
         # Seeded mutations of a body, each attached and freed (2026-12-08
-        # audit T1; history/1.11.md's one WSL run was never checked in). On
-        # the user's own maleBody.brres with MII_REAL_BODIES; MII_FUZZ_N runs
-        # more by hand (a long run: MII_FUZZ_N=200000, and build miidraw_host
-        # with -fsanitize=address to see reads a crash would not show).
-        # Always: the synthetic body, which reaches the model parser.
+        # audit T1; history/1.11.md's one WSL run was never checked in), on
+        # the synthetic body: it reaches the BRRES and MDL0 parsers, but it
+        # has no animations or materials (docs/review.md's open items).
         seed = self.dir / "seed.brres"
         seed.write_bytes(body())
         out = self.fuzz(seed, 2000, 1)
         self.assertNotIn(" 0 attached", out, "some mutations still attach")
-        if not os.environ.get("MII_REAL_BODIES"):
-            self.skipTest("set MII_REAL_BODIES for the user's own body")
+
+    @unittest.skipUnless(os.environ.get("MII_REAL_BODIES"), "set MII_REAL_BODIES for the user's own body")
+    def test_body_fuzz_real(self):
+        # The same on the user's own maleBody.brres, which has all of it;
+        # MII_FUZZ_N runs more by hand (a long run: MII_FUZZ_N=200000, and
+        # build miidraw_host with -fsanitize=address to see reads a crash
+        # would not show).
         n = int(os.environ.get("MII_FUZZ_N", "300"))
         out = self.fuzz(pathlib.Path(os.environ["MII_REAL_BODIES"]) / "maleBody.brres", n, 1)
         print(out.strip())

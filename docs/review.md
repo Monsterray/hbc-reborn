@@ -194,6 +194,19 @@ P2, each with the measurement before and after; then give
   status` that fails to parse, or an HBCS member that can grow (the app list,
   the call log) getting longer.
 
+### Tests the 1.16.5 mii clean-up left
+
+- **examples/draw has never run.** CI builds it, but nothing has drawn a Mii
+  with it. It needs a Dolphin frame-dump smoke test with the user's own
+  RFL_Res.dat (and bodies) on an emulated SD card, no Nintendo data in git:
+  boot examples/draw, dump a frame, check a Mii is in it. Trigger: the next
+  change to miidraw.c's drawing, or the next Dolphin round.
+- **The body fuzz on synthetic data** (test_miidraw.py's test_body_fuzz)
+  reaches the BRRES and MDL0 parsers, but the synthetic body has no
+  animations (CHR0) or materials; test_body_fuzz_real covers them only with
+  `MII_REAL_BODIES`. Trigger: a change to miibody.c's animation or material
+  parsing: add them to the test's `body()` first, or run the real fuzz.
+
 ### More keyboard keys
 
 The keyboard works but needs a lot more bindings to feel right (Monty,

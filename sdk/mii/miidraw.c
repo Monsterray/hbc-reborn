@@ -2410,6 +2410,78 @@ void mii_model_bounds(const mii_model *model, int head_only, float *top, float *
 		*half_width = head_half;
 }
 
+/* ---- The camera (portable: tests/host/test_miidraw.py checks it) ------------ */
+
+/* The whole Mii in view, from the front: fovy 20 degrees, the distance that
+ * fits its height and width (with margin on each side) in aspect. The eye
+ * looks down -Z at the Mii's middle. Returns more than the Mii reaches from
+ * its centre, in any pose. */
+static float frame(const mii_model *model, int head_only, float aspect, float margin, float eye[3],
+				   float target[3]) {
+	float top, half, t = tanf(20 * (float) M_PI / 360), need_h, need_w;
+
+	mii_model_bounds(model, head_only, &top, &half);
+	need_h = top * (1 + 2 * margin) / 2;
+	need_w = half * (1 + 2 * margin) / aspect;
+	target[0] = eye[0] = 0;
+	target[1] = eye[1] = top / 2;
+	target[2] = 0;
+	eye[2] = (need_h > need_w ? need_h : need_w) / t;
+	return top + half;
+}
+
+int mii_view(const mii_model *model, const mii_pose *pose, float aspect, float margin, Mtx44 proj,
+			 Mtx view) {
+	float eye[3], target[3], r, n, f, cot = 1 / tanf(20 * (float) M_PI / 360);
+	int i;
+
+	if (!model || !proj || !view || !(aspect > 0))
+		return MII_E_ARG;
+	/* Near and far just around the Mii, so a depth range of any size spends
+	 * its precision on the Mii: with 10 and 4000 a Mii 400 away had about
+	 * 0.4% of the range, and a narrow viewport depth band left the face's
+	 * layers (mask, nose line, glasses) a few dozen Z steps to fight over. */
+	r = frame(model, pose ? pose->head_only : 0, aspect, margin, eye, target);
+	n = eye[2] - r > 1 ? eye[2] - r : 1;
+	f = eye[2] + r;
+	/* libogc's guPerspective(proj, 20, aspect, n, f) and guLookAt(view, eye,
+	 * +Y, target), written out so a PC builds them too. Straight down -Z,
+	 * the view is only a move. */
+	memset(proj, 0, sizeof(Mtx44));
+	proj[0][0] = cot / aspect;
+	proj[1][1] = cot;
+	proj[2][2] = -n / (f - n);
+	proj[2][3] = -(f * n) / (f - n);
+	proj[3][2] = -1;
+	memset(view, 0, sizeof(Mtx));
+	for (i = 0; i < 3; ++i) {
+		view[i][i] = 1;
+		view[i][3] = -eye[i];
+	}
+	return MII_OK;
+}
+
+float mii_pixels_tall(const mii_model *model, Mtx view, Mtx place, Mtx44 proj, float viewport_h) {
+	float top, half, at[3] = { 0, 0, 0 }, up = 1, z;
+	int i;
+
+	if (!model || !view || !proj)
+		return 0;
+	mii_model_bounds(model, 0, &top, &half);
+	if (place) {
+		/* The Mii's middle, and its height, as placed. */
+		for (i = 0; i < 3; ++i)
+			at[i] = place[i][1] * top / 2 + place[i][3];
+		up = sqrtf(place[0][1] * place[0][1] + place[1][1] * place[1][1] + place[2][1] * place[2][1]);
+	} else {
+		at[1] = top / 2;
+	}
+	z = -(view[2][0] * at[0] + view[2][1] * at[1] + view[2][2] * at[2] + view[2][3]);
+	if (z < 1)   /* at or behind the camera: as near as can be */
+		return 1e9f;
+	return top * up * proj[1][1] * viewport_h / 2 / z;
+}
+
 #ifndef MII_NO_OGC
 
 /* ---- Drawing (RFL_Model.c: RFLDrawOpaCore, RFLDrawXluCore) ------------------- */
@@ -3128,68 +3200,9 @@ static int capture(const mii_model *model, const mii_pose *pose, const mii_fx_st
 	return MII_OK;
 }
 
-/* The whole Mii in view, from the front: fovy 20 degrees, the distance that
- * fits its height and width (with margin on each side) in aspect. Returns
- * more than the Mii reaches from its centre, in any pose. */
-static float frame(const mii_model *model, const mii_pose *pose, float aspect, float margin,
-				   guVector *eye, guVector *target) {
-	float top, half, t = tanf(20 * (float) M_PI / 360), need_h, need_w;
-
-	mii_model_bounds(model, pose->head_only, &top, &half);
-	need_h = top * (1 + 2 * margin) / 2;
-	need_w = half * (1 + 2 * margin) / aspect;
-	target->x = 0;
-	target->y = top / 2;
-	target->z = 0;
-	*eye = *target;
-	eye->z = (need_h > need_w ? need_h : need_w) / t;
-	return top + half;
-}
-
-int mii_view(const mii_model *model, const mii_pose *pose, float aspect, float margin, Mtx44 proj,
-			 Mtx view) {
-	guVector eye, target, up = { 0, 1, 0 };
-	float r, near;
-
-	if (!model || !proj || !view || !(aspect > 0))
-		return MII_E_ARG;
-	if (!pose)
-		pose = &still;
-	/* Near and far just around the Mii, so a depth range of any size spends
-	 * its precision on the Mii: with 10 and 4000 a Mii 400 away had about
-	 * 0.4% of the range, and a narrow viewport depth band left the face's
-	 * layers (mask, nose line, glasses) a few dozen Z steps to fight over. */
-	r = frame(model, pose, aspect, margin, &eye, &target);
-	near = eye.z - r > 1 ? eye.z - r : 1;
-	guPerspective(proj, 20, aspect, near, eye.z + r);
-	guLookAt(view, &eye, &up, &target);
-	return MII_OK;
-}
-
-float mii_pixels_tall(const mii_model *model, Mtx view, Mtx place, Mtx44 proj, float viewport_h) {
-	float top, half, at[3] = { 0, 0, 0 }, up = 1, z;
-	int i;
-
-	if (!model || !view || !proj)
-		return 0;
-	mii_model_bounds(model, 0, &top, &half);
-	if (place) {
-		/* The Mii's middle, and its height, as placed. */
-		for (i = 0; i < 3; ++i)
-			at[i] = place[i][1] * top / 2 + place[i][3];
-		up = sqrtf(place[0][1] * place[0][1] + place[1][1] * place[1][1] + place[2][1] * place[2][1]);
-	} else {
-		at[1] = top / 2;
-	}
-	z = -(view[2][0] * at[0] + view[2][1] * at[1] + view[2][2] * at[2] + view[2][3]);
-	if (z < 1)   /* at or behind the camera: as near as can be */
-		return 1e9f;
-	return top * up * proj[1][1] * viewport_h / 2 / z;
-}
-
 int mii_capture(const mii_model *model, const mii_pose *pose, int w, int h, float margin,
 				float stretch_x, GXColor clear, void *dst) {
-	guVector eye, target;
+	float e[3], t[3];
 
 	if (!model || w <= 0 || h <= 0)
 		return MII_E_ARG;
@@ -3197,9 +3210,9 @@ int mii_capture(const mii_model *model, const mii_pose *pose, int w, int h, floa
 		pose = &still;
 	if (stretch_x <= 0)
 		stretch_x = 1;
-	frame(model, pose, (float) w * stretch_x / h, margin, &eye, &target);
-	return capture(model, pose, NULL, w, h, 20, eye, target, stretch_x,
-				   (GXColor) { 0, 0, 0, 0 }, clear, dst);
+	frame(model, pose->head_only, (float) w * stretch_x / h, margin, e, t);
+	return capture(model, pose, NULL, w, h, 20, (guVector) { e[0], e[1], e[2] }, (guVector) { t[0], t[1], t[2] },
+				   stretch_x, (GXColor) { 0, 0, 0, 0 }, clear, dst);
 }
 
 int mii_icon(const mii_model *model, int expression, int size, GXColor background, void *dst) {
