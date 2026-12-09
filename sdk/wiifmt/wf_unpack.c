@@ -62,7 +62,7 @@ wf_packing wf_packed(const void *dv, size_t n, uint32_t *size) {
 	if (n < 8)
 		return WF_RAW;
 	/* No magic: the type byte, and an unpacked size that the data could
-	 * make (LZ77 at most 8 times, as a sanity bound well above real files;
+	 * make (at most 64 times the packed size, a bound well above real files;
 	 * U8, TPL and the like start 0x55 or 0x00, never these). */
 	s = gba_size(d, n, &at);
 	if (!s || s / 64 > n)

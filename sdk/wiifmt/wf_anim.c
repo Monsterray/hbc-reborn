@@ -95,7 +95,7 @@ const char *wf_anim_texture(const wf_anim *a, int i) {
 	return (const char *) a->d + at;
 }
 
-/* The tag at offset `at`: its curve count, or -1 if it is damaged. */
+/* The tag at offset `at` and its curve count: 1, or 0 if it is damaged. */
 static int tag_at(const wf_anim *a, uint32_t at, uint32_t end, const uint8_t **t, int *n) {
 	if (at > end || end - at < 8)
 		return 0;

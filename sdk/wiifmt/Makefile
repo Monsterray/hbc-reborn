@@ -1,9 +1,9 @@
 # libwiifmt.a: read the Wii's own file formats in place (wiifmt.h).
 #
 #   make -C sdk/wiifmt
-#   app: -I<hbc-reborn>/sdk/wiifmt ... -L<hbc-reborn>/sdk/wiifmt -lwiifmt
 #
-# Or copy the .c files and wiifmt.h into your project: plain C99, no libogc.
+# The app's link line is in README.md's quick start; examples/minimal uses
+# it. Or copy the .c files and wiifmt.h into your project: plain C99, no libogc.
 
 ifeq ($(strip $(DEVKITPPC)),)
 $(error "Set DEVKITPPC in your environment.")

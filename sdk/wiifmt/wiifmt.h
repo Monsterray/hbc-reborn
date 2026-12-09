@@ -7,12 +7,13 @@
  *   wf_tpl_*()         TPL textures; wf_tex_* for any GX texture
  *   wf_font_*()        NW4R fonts, BRFNT and BRFNA (the system font)
  *   wf_lyt_*()         NW4R layouts (BRLYT): panes, materials, textures
+ *   wf_anim_*()        NW4R layout animations (BRLAN): entries, curves, values
  *   wf_brres_*()       BRRES: its TEX0 textures and MDL0 models' arrays,
  *                      shapes and materials
  *
  * Everything reads from a buffer you loaded and points into it: no copies,
- * no allocation (but wf_unpack's ASH0, which needs 10 KB of tables and
- * takes them from malloc). Texture and display-list data are already in the
+ * no allocation (but wf_unpack's ASH0, which needs 18,432 bytes of tables
+ * and takes them from malloc). Texture and display-list data are already in the
  * layout GX wants: give the pointers to GX_InitTexObj or GX_CallDispList
  * (after DCFlushRange, from 32-byte-aligned memory). wf_tex_rgba() decodes a
  * texture for software drawing and for the PC.
@@ -37,7 +38,7 @@
 extern "C" {
 #endif
 
-#define WIIFMT_VERSION "0.1.0"
+#define WIIFMT_VERSION "0.2.0"
 
 enum {
 	WF_OK = 0,
