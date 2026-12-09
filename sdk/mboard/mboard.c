@@ -544,8 +544,15 @@ static void put_ascii(text *t, const char *s) {
 		put_unit(t, (uint8_t) *s++);
 }
 
-static void put_hhmm(text *t, uint64_t ticks) {
+/* Minutes as the Wii Menu shows a line (create_playlog_text): at least 1;
+ * a title's at most 23:59, the others' line unbounded. */
+static uint64_t minutes(uint64_t ticks, int title) {
 	uint64_t m = ticks / MBOARD_TICKS_PER_SEC / 60;
+
+	return !m ? 1 : title && m / 60 > 23 ? 1439 : m;
+}
+
+static void put_hhmm(text *t, uint64_t m) {
 	char b[12];
 	int i = 0;
 	uint64_t h = m / 60;
@@ -593,8 +600,8 @@ static uint32_t build(uint8_t *out, const uint8_t *header, const uint8_t *list, 
 			put_unit(&t, u);
 		}
 		put_ascii(&t, "\n     ");
-		put_hhmm(&t, l - b);
-		total += l - b;
+		put_hhmm(&t, minutes(l - b, 1));
+		total += minutes(l - b, 1);
 		if (l > newest)
 			newest = l;
 	}
@@ -602,8 +609,8 @@ static uint32_t build(uint8_t *out, const uint8_t *header, const uint8_t *list, 
 	 * 0x89; its English text is not checked). */
 	if (other) {
 		put_ascii(&t, "\n\nOther\n     ");
-		put_hhmm(&t, other);
-		total += other;
+		put_hhmm(&t, minutes(other, 0));
+		total += minutes(other, 0);
 	}
 	put_ascii(&t, "\n\nTotal Play Time\n     ");
 	put_hhmm(&t, total);
@@ -705,6 +712,12 @@ static int play_add(vff *v, const mboard_session *s, uint64_t now, const uint8_t
 	uint8_t name84[84], lst[LIST_SIZE], rec[128], id[8];
 	civil end = to_civil(s->end);
 	stamp st = fat_stamp(now);
+	/* A clock past 2035 logs on 2035-12-31, as the Wii Menu's log() does. */
+	if (end.y > 2035) {
+		end.y = 2035;
+		end.mo = 12;
+		end.d = 31;
+	}
 	uint32_t foff, size, list, len, conf, number, where;
 	char n11[11], hex[9];
 	uint16_t dir;

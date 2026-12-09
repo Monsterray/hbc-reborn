@@ -167,8 +167,13 @@ def record(name, tid, start, end):
     return bytes(body)
 
 
-def hhmm(ticks):
+def minutes(ticks, title=True):
+    """As the Wii Menu shows a line: at least 1; a title's at most 23:59."""
     m = ticks // TICKS // 60
+    return 1 if m == 0 else 1439 if title and m // 60 > 23 else m
+
+
+def hhmm(m):
     return f"{m // 60:02d}:{m % 60:02d}"
 
 
@@ -181,13 +186,13 @@ def build(header, lst, count, now_ticks):
         e = lst[8 + i * 0x88:8 + (i + 1) * 0x88]
         nm = e[12:12 + 80].decode("utf-16-be").split("\0")[0]
         b, l = struct.unpack_from(">QQ", e, 8 + 0x58)
-        lines.append(f"{nm}\n     {hhmm(l - b)}")
-        total += l - b
+        lines.append(f"{nm}\n     {hhmm(minutes(l - b))}")
+        total += minutes(l - b)
         newest = max(newest, l)
     other = struct.unpack_from(">Q", lst, OTHER)[0]
     if other:
-        lines.append(f"Other\n     {hhmm(other)}")
-        total += other
+        lines.append(f"Other\n     {hhmm(minutes(other, False))}")
+        total += minutes(other, False)
     body = "Today's Play History\n\n" + "\n\n".join(lines) + f"\n\nTotal Play Time\n     {hhmm(total)}"
     text = "Today's Accomplishments".encode("utf-16-be") + b"\0\0" + body.encode("utf-16-be") + b"\0\0"
     list_at = (TEXT_AT + len(text) + 0x1f) & ~0x1f
@@ -221,8 +226,9 @@ def log(img, name, tid, start_tm, end_tm, now_tm, wiiid=None):
     stamp = fat_stamp(now_tm)
     now_ticks = secs2000(now_tm) * TICKS
     # The day's message: under /YYYY/MM-1/DD/*/*/HAEA_#1/LOG, type playtimelog.
-    day = [b"%-11s" % f"{end_tm.tm_year:04d}".encode(), b"%-11s" % f"{end_tm.tm_mon - 1:02d}".encode(),
-           b"%-11s" % f"{end_tm.tm_mday:02d}".encode()]
+    # A clock past 2035 logs on 2035-12-31, as the Wii Menu's log() does.
+    yy, mm, dd = (end_tm.tm_year, end_tm.tm_mon, end_tm.tm_mday) if end_tm.tm_year <= 2035 else (2035, 12, 31)
+    day = [b"%-11s" % f"{yy:04d}".encode(), b"%-11s" % f"{mm - 1:02d}".encode(), b"%-11s" % f"{dd:02d}".encode()]
     found = None
     d = 0
     for s in day:
@@ -289,7 +295,7 @@ def log(img, name, tid, start_tm, end_tm, now_tm, wiiid=None):
     if wiiid is None:
         raise SystemExit("no message to take the console ID from; pass it")
     cur = 0
-    for s in (f"{end_tm.tm_year:04d}", f"{end_tm.tm_mon - 1:02d}", f"{end_tm.tm_mday:02d}",
+    for s in (f"{yy:04d}", f"{mm - 1:02d}", f"{dd:02d}",
               f"{end_tm.tm_hour:02d}", f"{end_tm.tm_min:02d}", "HAEA_#1"):
         cur = v.subdir(cur, short(s), stamp)
     cur = v.subdir(cur, short("LOG"), stamp, lfn="log")

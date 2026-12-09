@@ -97,6 +97,13 @@ The text is generated from the list (English shown):
     Total Play Time
          hh:mm
 
+As the Wii Menu's `create_playlog_text` shows them, a title's line is at
+least 00:01 and at most 23:59, the "other" line (titles past the 10th) at
+least 00:01, and the total is the sum of the lines shown. The Wii Menu's
+`log()` files a clock past 2035 under 2035-12-31 (and one before 2000
+under 2000-01-01, which ticks since 2000 cannot give); the writer does the
+same.
+
 ## What HBC logs
 
 `channel/channelapp/source/playtime.c` drives the writer, `sdk/mboard`'s

@@ -387,6 +387,29 @@ class MboardTest(unittest.TestCase):
         self.assertEqual(struct.unpack_from(">Q", data, lst + 0x558)[0], (11 + 12) * 60 * 60750000)
         self.assertEqual(data[lst + 0x560:lst + 0x668], bytes(0x108))
 
+    def test_play_lines_show_as_the_menu_shows_them(self):
+        """The Wii Menu's create_playlog_text shows a line as at least 1 min
+        and at most 23:59, and totals those; its log() files a clock past
+        2035 under 2035-12-31. Before 1.0.0: 00:00, 25:00, and /2040."""
+        img = self.dir / "cdb_clamp.vff"
+        img.write_bytes(test_cdblog.empty_vff())
+        self.assertEqual(self.host("play", img, "Long", "LONG", "2026-10-01T00:00:00", "2026-10-02T01:00:00",
+                                   "2026-10-02T01:00:01", test_cdblog.WIIID.hex()), 2)
+        self.assertEqual(self.host("play", img, "Short", "SHORT", "2026-10-02T01:10:00", "2026-10-02T01:10:30",
+                                   "2026-10-02T01:10:31"), 0)
+        msg, _ = self.day_message(img)
+        text = img.read_bytes()[msg + 0x548:msg + 0x900].decode("utf-16-be", "replace")
+        for line in ("Long\n     23:59", "Short\n     00:01", "Total Play Time\n     24:00"):
+            self.assertIn(line, text)
+        img.write_bytes(test_cdblog.empty_vff())
+        self.assertEqual(self.host("play", img, "Late", "LATE", "2040-05-06T11:00:00", "2040-05-06T12:00:00",
+                                   "2040-05-06T12:00:01", test_cdblog.WIIID.hex()), 2)
+        v, d = test_cdblog.ref.Vff(bytearray(img.read_bytes())), 0
+        for name in (b"2035", b"11", b"31", b"12", b"00"):
+            off = v.find(d, name.ljust(11))
+            self.assertIsNotNone(off, name)
+            d = struct.unpack_from("<H", v.img, off + 26)[0]
+
     def test_play_keeps_the_menus_sent_letter_log(self):
         """A rewrite keeps the whole 0x668-byte list: the Wii Menu's word at
         +4 and its sent-letter log (+0x560 to +0x667). Before 1.0.0 build()
