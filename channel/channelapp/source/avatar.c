@@ -849,6 +849,9 @@ const gfx_queue_entry *avatar_frame(bool pointer, s32 px, s32 py, u32 down, u32 
 		a.wave_from -= 3600;
 		a.from_t -= 3600;
 		a.next_wave -= 3600;
+		// An animation playing (the PC's, or the playground's carry and
+		// landing) too, or it would stop at its first frame.
+		a.play_from -= 3600;
 	}
 
 	if (pg.on) {

@@ -219,11 +219,18 @@ P2, each with the measurement before and after; then give
 ### HBC's Mii on the Mii Channel's timing (1.16.6): only a screen can tell
 
 Drawing 2.1.0 moved `avatar.c` onto the Mii Channel's rates, cues and faces.
-`avatar.c` has no host harness (it needs GX and the Wii's files), so the
-host tests check the SDK functions it calls (`mii_anim_rate`,
-`mii_anim_cues`, `mii_anim_cues_from`, the face) and, by reading its source,
-that it calls them (`test_miidraw.py`'s `test_avatar_cue_window`). What
-changed on screen, unseen so far (2026-12-08 audit 3fb9bc2e):
+Since 1.16.7 `avatar.c` itself runs on the PC (`tests/host/test_avatar.py`,
+`tests/host/avatar_host`: a fake clock, a body built by hand, effects that
+print their names) frame by frame, so what it does with them is tested, not
+read from its source: each animation's frames a frame at two heights (Walk
+1.45 and Run 2.2 times the speed, the rest 1), each cue's effect once in the
+frame that passes it, Run begun over in and after its first lap with no
+stray step (audit F1), the face's mode for each animation and the
+expressions it shows, zzz started and stopped, talk's balloon at once then
+every 100 to 200 frames, the poof for another Mii, only the head's effects
+on the playground's icon, and an animation going on across the hourly clock
+restart (it stopped at frame 0 before 1.16.7). What still only a screen
+shows is how these look (2026-12-08 audit 3fb9bc2e):
 
 - **Landing dust.** HBC's own landing check is gone, so only the slaps the
   channel cues (`bodySlap_00`, `bodySlap_03`) and `bodyGetDown` puff smoke;
@@ -236,11 +243,9 @@ changed on screen, unseen so far (2026-12-08 audit 3fb9bc2e):
 - **Walk and Run speed by height**: a tall Mii steps more slowly; the feet
   may slide.
 
-Trigger: the next Dolphin round on the avatar (play each with `hbc.py anim
-NAME` and look at a frame dump), or an avatar harness: then
-build `avatar.c`'s `pose_for` and `effects` on the PC against stubs of the
-model and effect calls, and check the cues and faces it starts frame by
-frame.
+Trigger: the next Dolphin round on the avatar: play each with `hbc.py anim
+NAME` and look at a frame dump (where the dust is, the feet at a tall Mii's
+Walk and Run).
 
 ### More keyboard keys
 

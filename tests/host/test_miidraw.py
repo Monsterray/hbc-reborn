@@ -574,21 +574,8 @@ class MiiDrawTest(unittest.TestCase):
         self.assertIn("cues from: on 30.00, run again 1.64 with 0 cues (lap back 1), new Talk -0.50 with 1, "
                       "Greeting again 0.00\n", out)
 
-    def test_avatar_cue_window(self):
-        # HBC's avatar (channel/channelapp/source/avatar.c) has no host
-        # harness: it needs GX and the Wii's files. What a read of its source
-        # can check: each frame's cues start where mii_anim_cues_from says,
-        # with no lap back of its own (audit F1); it plays at the channel's
-        # rates for a Mii made one at a time (slow_run) and its height; the face mode comes
-        # from mii_anim_face. What only a look at the screen shows is in
-        # docs/review.md's open items.
-        src = (root / "channel" / "channelapp" / "source" / "avatar.c").read_text(encoding="utf-8")
-        self.assertRegex(src, r"from = mii_anim_cues_from\(cue\.last_anim, cue\.last_f, p->anim, p->frame, dt \* 60\);")
-        self.assertRegex(src, r"mii_anim_cues\(&body, p->anim, from, p->frame, cs, 8\)")
-        self.assertNotRegex(src, r"last_f\s*-=")
-        self.assertIn("mii_anim_rate(&body, anim, anim_speed, 1)", src)
-        self.assertIn("anim_speed = mii_anim_speed(m.height);", src)
-        self.assertIn("mii_face_mode(&face, mii_anim_face(&body, p->anim));", src)
+    # HBC's avatar playing these (its rates, cues, a restarted loop, face
+    # modes and effects) runs on the PC in tests/host/test_avatar.py.
 
     def test_anim_face_modes(self):
         # mii_anim_face, as the channel sets the face for each action:

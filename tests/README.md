@@ -10,6 +10,7 @@ test's own docstring: edit the docstring, then run the script.
 
 | Test | What it covers |
 | --- | --- |
+| [`avatar_host/`](host/avatar_host/) | HBC's avatar (channel/channelapp/source/avatar.c) on the PC, for tests/host/test_avatar.py: avatar.c itself, included whole, with stand-ins for the Wii (a fake clock, the loader thread run at once, GX calls that do nothing) and for the Mii's files: one or two Miis in the database, a body built by hand (the Mii Channel's animation names, lengths and loop flags, as tests/host/miidraw_host's --anim) and effects that only print their names. |
 | [`bootlog_host/`](host/bootlog_host/) | HBC's start-up call log (channel/channelapp/source/bootlog.c) on the host: a poll repeated before the first frame takes one row, the kept calls leave room for later ones, and a thread id that a new thread reuses names each call by the thread that made it. |
 | [`controls_host/`](host/controls_host/) | Host test for HBC's rumble pulse (channel/channelapp/source/controls.c): which motors controls_rumble (and its pick, then start) starts and stops for the pointer's focus and the D-pad's (the controller that moved it), and whether it says there is one (view_rumble's count, issue 32). |
 | [`devnet_status_host/`](host/devnet_status_host/) | HBC's own HBCS reply (status_json in channel/channelapp/source/devnet.c) on the PC, for tests/host/test_devnet_status.py. |
@@ -34,6 +35,7 @@ test's own docstring: edit the docstring, then run the script.
 | [`stub_layout.sh`](host/stub_layout.sh) | The reload stub is linked at 0x80001800, its BSS stays clear of the low-memory state and its image ends before the return-title words at 0x80002f00. |
 | [`sysmenu_host/`](host/sysmenu_host/) | sdk/hbc_agent/sysmenu.c's pure parts on a PC, for tests/host/test_sysmenu.py. |
 | [`test_apprun.py`](host/test_apprun.py) | New/updated app badges: the per-device apps_seen.txt (apprun.c) on the host. |
+| [`test_avatar.py`](host/test_avatar.py) | HBC's avatar (channel/channelapp/source/avatar.c) on the PC, through tests/host/avatar_host: avatar.c itself with a fake clock, a body built by hand (the Mii Channel's animation names, lengths and loop flags) and effects that print their names, frame by frame as HBC's loop calls avatar_frame: |
 | [`test_bootlog.py`](host/test_bootlog.py) | Build HBC's start-up call log (channel/channelapp/source/bootlog.c) on the host and run tests/host/bootlog_host/test.c against it: a poll repeated before the first frame takes one row with a repeat count, the calls kept from before the first frame leave room for later ones, a thread id reused by a new thread names each call by the thread that made it, and the status JSON ends whole. |
 | [`test_browser_nav.py`](host/test_browser_nav.py) | Page boundaries and held-key timing for the app picker. |
 | [`test_cdblog.py`](host/test_cdblog.py) | HBC's Message Board play log writer, sdk/mboard's mboard_play_vff() (HBC builds it into playtime.c since 1.10.9), against the reference the Wii Menu accepted in Dolphin (tools/msgboard/cdb_log.py): the same sessions, on the same image, must give the same bytes. |
