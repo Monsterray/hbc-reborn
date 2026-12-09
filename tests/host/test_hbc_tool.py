@@ -443,6 +443,11 @@ class HBCToolTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = pathlib.Path(tmp.name)
+        # `run` listens for the app's log on a free port, not 4405: copies
+        # running at once, or a real `hbc.py run` or bench job, may hold that.
+        port = mock.patch.object(hbc, "LOG_PORT", 0)
+        port.start()
+        self.addCleanup(port.stop)
 
     def cli(self, *argv):
         out = io.StringIO()
@@ -982,7 +987,9 @@ class HBCToolTest(unittest.TestCase):
                 hbc.sync(WII, str(src), "sd:/apps/sync2", out=lines.append)
         self.assertIn(("sd:/apps/sync2/a.bin", 10), seen)   # the size, for the timeout
         self.assertEqual(self.fake.files["sd:/apps/sync2/c.bin"], b"C" * 30)   # went on
-        self.assertTrue(any("1 failed" in l for l in lines))
+        self.assertEqual([l for l in lines if "failed" in l],
+                         ["sd:/apps/sync2/a.bin: failed: timed out",
+                          "sync: 1 uploaded (30 bytes), 1 unchanged, 0 deleted, 1 failed"])
 
     def test_put_reads_back_and_uploads_again(self):
         src = self.tmp / "rb.bin"
