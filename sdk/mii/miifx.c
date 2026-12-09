@@ -581,33 +581,6 @@ fail:
 	return r;
 }
 
-static int read_file(const char *path, void **data, size_t *size) {
-	FILE *f = mii_art_fopen(path);
-	long n;
-
-	*data = NULL;
-	if (!f)
-		return errno == ENOENT || errno == ENOTDIR ? MII_E_NO_FILE : MII_E_IO;
-	if (fseek(f, 0, SEEK_END) || (n = ftell(f)) <= 0 || n > 0x1000000 || fseek(f, 0, SEEK_SET)) {
-		fclose(f);
-		return MII_E_FORMAT;
-	}
-	*data = malloc(n);
-	if (!*data) {
-		fclose(f);
-		return MII_E_MEM;
-	}
-	if (fread(*data, 1, n, f) != (size_t) n) {
-		fclose(f);
-		free(*data);
-		*data = NULL;
-		return MII_E_IO;
-	}
-	fclose(f);
-	*size = (size_t) n;
-	return 0;
-}
-
 int mii_fx_load(mii_fx *fx, const char *breff_path, const char *breft_path) {
 	void *eff, *tex;
 	size_t esize = 0, tsize = 0;
@@ -616,9 +589,9 @@ int mii_fx_load(mii_fx *fx, const char *breff_path, const char *breft_path) {
 	if (!fx)
 		return MII_E_ARG;
 	memset(fx, 0, sizeof(*fx));
-	if ((r = read_file(breff_path ? breff_path : MII_FX_BREFF_PATH, &eff, &esize)) < 0)
+	if ((r = mii_art_read(breff_path ? breff_path : MII_FX_BREFF_PATH, &eff, &esize)) < 0)
 		return r;
-	if ((r = read_file(breft_path ? breft_path : MII_FX_BREFT_PATH, &tex, &tsize)) < 0) {
+	if ((r = mii_art_read(breft_path ? breft_path : MII_FX_BREFT_PATH, &tex, &tsize)) < 0) {
 		free(eff);
 		return r;
 	}

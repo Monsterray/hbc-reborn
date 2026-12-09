@@ -109,6 +109,11 @@ static inline FILE *mii_art_fopen(const char *path) {
 	return fopen(old, "rb");
 }
 
+/* A whole file (mii_art_fopen's fallback included) into *data, malloc'd,
+ * for you to free; at most 16 MB. MII_E_NO_FILE when it is not there,
+ * MII_E_FORMAT when it is empty or larger, MII_E_IO, MII_E_MEM. */
+int mii_art_read(const char *path, void **data, size_t *size);
+
 /* ---- The face models ----------------------------------------------------- */
 
 /* RFL_Res.dat, checked: 18 archives, a version RFL accepts (0x39D on), every

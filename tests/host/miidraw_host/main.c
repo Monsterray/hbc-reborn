@@ -163,6 +163,17 @@ static int attach(const char *path) {
 	return 0;
 }
 
+/* miidraw_host --read PATH: mii_art_read's answer, the size and the first byte. */
+static int read_art(const char *path) {
+	void *data = (void *) 1;
+	size_t size = 1;
+	int r = mii_art_read(path, &data, &size);
+
+	printf("read %d: %zu bytes, first %d\n", r, size, data ? *(uint8_t *) data : -1);
+	free(data);
+	return 0;
+}
+
 int main(int argc, char **argv) {
 	const char *dir = argv[argc - 1];
 	mii_res res;
@@ -176,6 +187,8 @@ int main(int argc, char **argv) {
 		return fuzz(argv[2], atol(argv[3]), (uint32_t) strtoul(argv[4], NULL, 0));
 	if (argc == 3 && !strcmp(argv[1], "--attach"))
 		return attach(argv[2]);
+	if (argc == 3 && !strcmp(argv[1], "--read"))
+		return read_art(argv[2]);
 	if (argc != 3 && argc != 5 && !(argc == 8 && !strcmp(argv[2], "-d"))) {
 		fprintf(stderr, "usage: miidraw_host RES [DB SLOT | -d SEX HEIGHT BUILD FAV] OUTDIR\n");
 		return 2;

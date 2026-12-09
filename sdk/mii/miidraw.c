@@ -93,34 +93,47 @@ int mii_res_attach(mii_res *res, const void *data, size_t size) {
 	return MII_OK;
 }
 
-int mii_res_load(mii_res *res, const char *path) {
+int mii_art_read(const char *path, void **data, size_t *size) {
 	FILE *f;
-	long size;
+	long n;
+
+	if (!path || !data || !size)
+		return MII_E_ARG;
+	*data = NULL;
+	*size = 0;
+	f = mii_art_fopen(path);
+	if (!f)
+		return errno == ENOENT || errno == ENOTDIR ? MII_E_NO_FILE : MII_E_IO;
+	if (fseek(f, 0, SEEK_END) || (n = ftell(f)) <= 0 || n > 0x1000000 || fseek(f, 0, SEEK_SET)) {
+		fclose(f);
+		return MII_E_FORMAT;
+	}
+	*data = malloc(n);
+	if (!*data) {
+		fclose(f);
+		return MII_E_MEM;
+	}
+	if (fread(*data, 1, n, f) != (size_t) n) {
+		fclose(f);
+		free(*data);
+		*data = NULL;
+		return MII_E_IO;
+	}
+	fclose(f);
+	*size = (size_t) n;
+	return MII_OK;
+}
+
+int mii_res_load(mii_res *res, const char *path) {
 	void *buf;
+	size_t size;
 	int r;
 
 	if (!res)
 		return MII_E_ARG;
 	memset(res, 0, sizeof(*res));
-	f = mii_art_fopen(path ? path : MII_RES_PATH);
-	if (!f)
-		return errno == ENOENT || errno == ENOTDIR ? MII_E_NO_FILE : MII_E_IO;
-	if (fseek(f, 0, SEEK_END) || (size = ftell(f)) <= 0 || size > 0x1000000 ||
-			fseek(f, 0, SEEK_SET)) {
-		fclose(f);
-		return MII_E_FORMAT;
-	}
-	buf = malloc(size);
-	if (!buf) {
-		fclose(f);
-		return MII_E_MEM;
-	}
-	if (fread(buf, 1, size, f) != (size_t) size) {
-		fclose(f);
-		free(buf);
-		return MII_E_IO;
-	}
-	fclose(f);
+	if ((r = mii_art_read(path ? path : MII_RES_PATH, &buf, &size)) < 0)
+		return r;
 	r = mii_res_attach(res, buf, size);
 	if (r < 0) {
 		free(buf);

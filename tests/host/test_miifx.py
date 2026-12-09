@@ -171,6 +171,7 @@ class MiiFxTest(unittest.TestCase):
         subprocess.run([CC, "-std=c99", "-O2", "-Wall", "-Wextra", "-Werror",
                         "-D_CRT_SECURE_NO_WARNINGS", "-DMII_NO_OGC", "-I", str(root / "sdk/mii"),
                         str(root / "sdk/mii/mii.c"), str(root / "sdk/mii/miifx.c"),
+                        str(root / "sdk/mii/miidraw.c"),   # mii_art_read
                         str(root / "tests/host/miifx_host/main.c"), "-o", str(cls.exe)]
                        + ([] if os.name == "nt" else ["-lm"]),
                        check=True, env=dict(os.environ, TMP=cls.tmp.name, TEMP=cls.tmp.name))

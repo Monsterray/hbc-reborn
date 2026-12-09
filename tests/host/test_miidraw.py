@@ -385,6 +385,18 @@ class MiiDrawTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(r.stdout.splitlines()[2], "no body, 1 s: frame 60, done 0")
 
+    def test_art_read(self):
+        # mii_art_read, the one reader under mii_res_load, mii_body_load and
+        # mii_fx_load: the whole file; no file MII_E_NO_FILE (-15), an empty
+        # one MII_E_FORMAT (-2), each leaving no buffer.
+        whole, empty = self.dir / "art.bin", self.dir / "empty.bin"
+        whole.write_bytes(bytes([7]) + bytes(4999))
+        empty.write_bytes(b"")
+        for path, want in ((whole, "read 0: 5000 bytes, first 7"), (self.dir / "none.bin", "read -15: 0 bytes, first -1"),
+                           (empty, "read -2: 0 bytes, first -1")):
+            r = subprocess.run([str(self.exe), "--read", str(path)], capture_output=True, text=True, timeout=60)
+            self.assertEqual(r.stdout.strip(), want, r.stderr)
+
     def fuzz(self, body, n, seed):
         r = subprocess.run([str(self.exe), "--fuzz", str(body), str(n), str(seed)],
                            capture_output=True, text=True, timeout=600)

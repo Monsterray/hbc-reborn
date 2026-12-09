@@ -885,32 +885,15 @@ fail:
 }
 
 int mii_body_load(mii_body *body, const char *path) {
-	FILE *f;
-	long size;
 	void *data;
+	size_t size;
 	int r;
 
 	if (!body)
 		return MII_E_ARG;
 	memset(body, 0, sizeof(*body));
-	f = mii_art_fopen(path ? path : MII_BODY_MALE_PATH);
-	if (!f)
-		return errno == ENOENT || errno == ENOTDIR ? MII_E_NO_FILE : MII_E_IO;
-	if (fseek(f, 0, SEEK_END) || (size = ftell(f)) <= 0 || size > 0x1000000 || fseek(f, 0, SEEK_SET)) {
-		fclose(f);
-		return MII_E_FORMAT;
-	}
-	data = malloc(size);
-	if (!data) {
-		fclose(f);
-		return MII_E_MEM;
-	}
-	if (fread(data, 1, size, f) != (size_t) size) {
-		fclose(f);
-		free(data);
-		return MII_E_IO;
-	}
-	fclose(f);
+	if ((r = mii_art_read(path ? path : MII_BODY_MALE_PATH, &data, &size)) < 0)
+		return r;
 	r = mii_body_attach(body, data, size);
 	if (r < 0)
 		free(data);
