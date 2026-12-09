@@ -84,6 +84,9 @@ jobs:
         env:
           HBC_TEST_NO_ASAN: 1
         run: |
+          # The container runs as root on a checkout the runner's user owns:
+          # without this, git refuses it and test_check_secrets fails.
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           .venv/bin/python tests/host/release_version.py
           tests/host/stub_layout.sh
           tests/host/host_bounds.sh

@@ -1,4 +1,4 @@
-CHANNEL_VERSION = 1.16.8
+CHANNEL_VERSION = 1.16.9
 
 TOOLS = ../../pywii/pywii-tools
 PYWII = ../../pywii/Common/pywii/wii.py
