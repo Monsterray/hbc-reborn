@@ -13,7 +13,11 @@
  * With MII_BODY set to a Mii Channel body (maleBody.brres, femaleBody.brres:
  * the user's own), the OBJ has that body instead, posed with MII_ANIM
  * (bodyWait, bodyGreeting, ...) at MII_FRAME, the head on its head bone; it
- * prints the bones, meshes and animations it read. */
+ * prints the bones, meshes and animations it read.
+ *
+ *   miidraw_host --fuzz BODY N SEED
+ *
+ * attaches N seeded mutations of a body (see fuzz below). */
 
 #include <float.h>
 #include <math.h>
@@ -82,6 +86,55 @@ static void place(const mii_model *md, int part, int side, float o[3], float s[3
 	}
 }
 
+/* miidraw_host --fuzz BODY N SEED: N seeded mutations of BODY (the user's own
+ * maleBody.brres), each attached and freed: a bad read crashes or, under a
+ * sanitizer, reports. */
+static int fuzz(const char *path, long n, uint32_t seed) {
+	uint8_t *orig;
+	long size, k, attached = 0;
+	FILE *f = fopen(path, "rb");
+
+	if (!f || fseek(f, 0, SEEK_END) || (size = ftell(f)) <= 0 || fseek(f, 0, SEEK_SET))
+		return 2;
+	orig = malloc((size_t) size);
+	if (!orig || fread(orig, 1, (size_t) size, f) != (size_t) size)
+		return 2;
+	fclose(f);
+	for (k = 0; k < n; ++k) {
+		uint8_t *d = malloc((size_t) size);
+		long len = size;
+		int edits, e;
+		mii_body body;
+
+		memcpy(d, orig, (size_t) size);
+		seed = seed * 1103515245u + 12345u;
+		edits = 1 + (int) ((seed >> 16) % 8);
+		for (e = 0; e < edits && len > 8; ++e) {
+			long at;
+
+			seed = seed * 1103515245u + 12345u;
+			at = (long) ((seed >> 8) % (uint32_t) (len - 4));
+			switch ((seed >> 4) & 7) {
+			case 0: len = at + 4; break;                        /* cut short */
+			case 1: memset(d + at, 0, 4); break;
+			case 2: memset(d + at, 0xff, 4); break;
+			case 3: d[at] = (uint8_t) (d[at] + 1); break;
+			case 4: d[at] = (uint8_t) (d[at] - 1); break;
+			default: d[at] = (uint8_t) (seed >> 24); break;
+			}
+		}
+		if (mii_body_attach(&body, d, (size_t) len) == MII_OK) {
+			++attached;
+			mii_body_free(&body);
+		} else {
+			free(d);
+		}
+	}
+	printf("fuzz: %ld cases, %ld attached\n", n, attached);
+	free(orig);
+	return 0;
+}
+
 int main(int argc, char **argv) {
 	const char *dir = argv[argc - 1];
 	mii_res res;
@@ -91,6 +144,8 @@ int main(int argc, char **argv) {
 	FILE *obj;
 	int r, i, e, side, base = 1;
 
+	if (argc == 5 && !strcmp(argv[1], "--fuzz"))
+		return fuzz(argv[2], atol(argv[3]), (uint32_t) strtoul(argv[4], NULL, 0));
 	if (argc != 3 && argc != 5 && !(argc == 8 && !strcmp(argv[2], "-d"))) {
 		fprintf(stderr, "usage: miidraw_host RES [DB SLOT | -d SEX HEIGHT BUILD FAV] OUTDIR\n");
 		return 2;

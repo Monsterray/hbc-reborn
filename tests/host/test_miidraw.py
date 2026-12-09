@@ -297,6 +297,27 @@ class MiiDrawTest(unittest.TestCase):
             self.assertEqual(r.returncode, 1, r.stdout)
             self.assertIn("body: ", r.stdout)
 
+    def fuzz(self, body, n, seed):
+        r = subprocess.run([str(self.exe), "--fuzz", str(body), str(n), str(seed)],
+                           capture_output=True, text=True, timeout=600)
+        self.assertEqual(r.returncode, 0, f"seed {seed}: {r.stdout}{r.stderr}")
+        return r.stdout
+
+    def test_body_fuzz(self):
+        # Seeded mutations of a body, each attached and freed (2026-12-08
+        # audit T1; history/1.11.md's one WSL run was never checked in). On
+        # the user's own maleBody.brres with MII_REAL_BODIES; MII_FUZZ_N runs
+        # more by hand (a long run: MII_FUZZ_N=200000, and build miidraw_host
+        # with -fsanitize=address to see reads a crash would not show).
+        seed = self.dir / "seed.brres"
+        seed.write_bytes(b"bres\xfe\xff\0\0\0\0\x10\0\0\x10\0\x01" + bytes(range(256)) * 4)
+        self.fuzz(seed, 200, 1)
+        if not os.environ.get("MII_REAL_BODIES"):
+            self.skipTest("set MII_REAL_BODIES for the user's own body")
+        n = int(os.environ.get("MII_FUZZ_N", "300"))
+        out = self.fuzz(pathlib.Path(os.environ["MII_REAL_BODIES"]) / "maleBody.brres", n, 1)
+        print(out.strip())
+
     @unittest.skipUnless(os.environ.get("MII_REAL_BODIES"),
                          "set MII_REAL_BODIES to a folder with your own maleBody.brres and femaleBody.brres")
     def test_real_bodies(self):
