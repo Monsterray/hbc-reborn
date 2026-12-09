@@ -248,20 +248,20 @@ int agent_overlay_state(char *buf, int size) {
 	page = open_ui->dev_page;
 	info = open_ui->info_page;
 	_CPU_ISR_Restore(level);
-	return snprintf(buf, size, ",\"overlay_ui\":{\"menu\":%d,\"focus\":%d,\"tab\":%d,"
-					"\"page\":%d,\"info_page\":%d}", menu, focus, tab, page, info);
+	return agent_jcat(buf, &(int) { 0 }, size, ",\"overlay_ui\":{\"menu\":%d,\"focus\":%d,"
+					  "\"tab\":%d,\"page\":%d,\"info_page\":%d}", menu, focus, tab, page, info);
 }
 
 // HBCS: ,"overlay":{...} after the overlay was open, else nothing.
 int agent_overlay_cost_json(char *buf, int size) {
 	if (!cost.frames)
 		return 0;
-	return snprintf(buf, size, ",\"overlay\":{\"frames\":%u,\"avg_us\":%u,\"max_us\":%u,"
-					"\"dim_us\":%u,\"draw_us\":%u,\"loops\":%u,\"loop_max_us\":%u,"
-					"\"input_max_us\":%u,\"slow_loops\":%u,\"bytes\":%u,\"buffers\":\"%s\"}",
-					cost.frames, cost.avg_us, cost.max_us, cost.dim_us, cost.draw_us, cost.loops,
-					cost.loop_max_us, cost.input_max_us, cost.slow_loops, cost.bytes,
-					cost.buffers);
+	return agent_jcat(buf, &(int) { 0 }, size, ",\"overlay\":{\"frames\":%u,\"avg_us\":%u,"
+					  "\"max_us\":%u,\"dim_us\":%u,\"draw_us\":%u,\"loops\":%u,\"loop_max_us\":%u,"
+					  "\"input_max_us\":%u,\"slow_loops\":%u,\"bytes\":%u,\"buffers\":\"%s\"}",
+					  cost.frames, cost.avg_us, cost.max_us, cost.dim_us, cost.draw_us, cost.loops,
+					  cost.loop_max_us, cost.input_max_us, cost.slow_loops, cost.bytes,
+					  cost.buffers);
 }
 
 int agent_wpad_handles(void) {
@@ -489,7 +489,7 @@ static void reset_remotes(void) {
 int agent_remote_diag(char *buf, int size) {
 	int n = 0, chan;
 
-	n += snprintf(buf + n, size - n, "[");
+	agent_jcat(buf, &n, size, "[");
 	for (chan = 0; chan < 4; ++chan) {
 		wiimote *wm = remote(chan);
 		struct cmd_blk_t *head;
@@ -505,7 +505,7 @@ int agent_remote_diag(char *buf, int size) {
 			snprintf(rpt, sizeof(rpt), "\"%02x\"", head->data[0]);
 		// spk: [sent, skipped, wrapped, worst gap us, fewest free ACL buffers,
 		// most, sniff]
-		n += snprintf(buf + n, size - n, "%s{\"chan\":%d,\"state\":\"%06x\",\"leds\":\"%02x\","
+		agent_jcat(buf, &n, size, "%s{\"chan\":%d,\"state\":\"%06x\",\"leds\":\"%02x\","
 				"\"exp\":%d,\"queued\":%d,\"head\":%s,\"head_sent\":%s,\"resent\":%u,"
 				"\"dropped\":%u,\"spk\":[%u,%u,%u,%u,%u,%u,%d]", n > 1 ? "," : "", chan, wm->state,
 				wm->leds, wm->exp.type, queued(wm), rpt, head && head->state == CMD_SENT ? "true" : "false",
@@ -518,17 +518,16 @@ int agent_remote_diag(char *buf, int size) {
 			WPADData *d = WPAD_Data(chan);
 			int active = d && d->exp.type == EXP_MOTION_PLUS;
 
-			n += snprintf(buf + n, size - n, ",\"mplus\":\"%s\",\"mplus_ours\":%s",
-						  active ? "active" : wm->state & MPLUS_PRESENT ? "present" : "none",
-						  mp_ours[chan] ? "true" : "false");
+			agent_jcat(buf, &n, size, ",\"mplus\":\"%s\",\"mplus_ours\":%s",
+					   active ? "active" : wm->state & MPLUS_PRESENT ? "present" : "none",
+					   mp_ours[chan] ? "true" : "false");
 			if (active)
-				n += snprintf(buf + n, size - n, ",\"gyro\":[%d,%d,%d]", d->exp.mp.rx, d->exp.mp.ry,
-							  d->exp.mp.rz);
-			n += snprintf(buf + n, size - n, "}");
+				agent_jcat(buf, &n, size, ",\"gyro\":[%d,%d,%d]", d->exp.mp.rx, d->exp.mp.ry,
+						   d->exp.mp.rz);
+			agent_jcat(buf, &n, size, "}");
 		}
 	}
-	n += snprintf(buf + n, size - n, "]");
-	return n;
+	return agent_jcat(buf, &n, size, "]");
 }
 
 // ---- Sounds for the remote's speaker (played by sdk/wiispk) ---------------
@@ -1178,12 +1177,13 @@ static void button_names(u32 b, char *out, size_t size) {
 		{ WPAD_BUTTON_RIGHT, "Right" }, { WPAD_NUNCHUK_BUTTON_C, "C" },
 		{ WPAD_NUNCHUK_BUTTON_Z, "Z" },
 	};
-	size_t n = 0, i;
+	int n = 0;
+	size_t i;
 
 	out[0] = 0;
 	for (i = 0; i < sizeof(names) / sizeof(names[0]); ++i)
 		if (b & names[i].bit)
-			n += snprintf(out + n, size - n, "%s%s", n ? ", " : "", names[i].name);
+			agent_jcat(out, &n, size, "%s%s", n ? ", " : "", names[i].name);
 	if (!n)
 		snprintf(out, size, "none held");
 }

@@ -8,6 +8,7 @@
 
 #include "hbc_agent.h"
 #include "ogc_flavor.h"
+#include "portable.h"
 
 const hbc_agent_config *agent_cfg(void);
 u32 agent_uptime_ms(void);
@@ -88,14 +89,14 @@ void safety_poll(bool from_monitor);
 void safety_on_death(void);
 /* A DSI from the stack guard's breakpoint. */
 bool safety_stack_hit(u32 exid, u32 dsisr, u32 dar);
-/* HBCS: ,"safety":{...} */
-s32 safety_json(char *buf, size_t size);
+/* HBCS: ,"safety":{...}, at most size - 1 bytes (agent_jcat) */
+int safety_json(char *buf, int size);
 
 /* info.c: DEV > Info's pages (rmode NULL for the preferred mode), and the
  * same as JSON for HBCH. One caller at a time: busy returns false / -EBUSY. */
 struct _gx_rmodeobj;
 bool agent_info_gather(void *pages, const struct _gx_rmodeobj *rmode, u32 mask);
-s32 agent_info_json(char *buf, size_t size, u32 mask);
+s32 agent_info_json(char *buf, int size, u32 mask);
 
 /* alloc_wrap.c, linked only with -Wl,--wrap=malloc,... */
 typedef struct {

@@ -436,7 +436,7 @@ static void send_screen(s32 s) {
 }
 
 static u16 get_u16(const u8 *p);
-static int lasting_json(char *buf, size_t size);
+static int lasting_json(char *buf, int size);
 
 bool hbc_agent_handle(s32 s, const u8 *hdr) {
 	if (!memcmp(hdr, "HBCK", 4)) {
@@ -507,20 +507,22 @@ static u32 stack_used(void) {
 	return AGENT_STACK - i;
 }
 
-static s32 status_json(char *buf, size_t size) {
+// Each part is added with agent_jcat, so a reply that would not fit is cut at
+// size - 1 (the JSON then does not parse) instead of running past buf.
+static int status_json(char *buf, int size) {
 	hbc_netlog_block *block = (hbc_netlog_block *) HBC_NETLOG_ADDR;
 	const devfile_transfer *last = &devfile_last;
 	struct mallinfo heap = mallinfo();
 	char name[48], version[32], dev[8];
 	u32 ip = net_gethostip();
 	bool first = true;
-	s32 n;
+	int n = 0;
 	u32 i;
 
 	json_safe(name, cfg.name, sizeof(name));
 	json_safe(version, cfg.version, sizeof(version));
 
-	n = snprintf(buf, size,
+	agent_jcat(buf, &n, size,
 			"{\"agent\":true,\"version\":\"%s\",\"agent_version\":\"%d.%d.%d\",\"proto\":%d,\"app\":\"%s\","
 			"\"app_version\":\"%s\",\"uptime_ms\":%u,\"ios\":%d,\"ios_revision\":%d,"
 			"\"ahbprot\":%s,\"arena1_free\":%u,\"arena2_free\":%u,\"heap_free\":%u,\"heap_arena\":%u,"
@@ -543,26 +545,26 @@ static s32 status_json(char *buf, size_t size) {
 		snprintf(probe, sizeof(probe), "%s:", device_names[i]);
 		if (FindDevice(probe) < 0)
 			continue;
-		n += snprintf(buf + n, size - n, "%s\"%s\"", first ? "" : ",", device_names[i]);
+		agent_jcat(buf, &n, size, "%s\"%s\"", first ? "" : ",", device_names[i]);
 		if (first)
 			strcpy(dev, device_names[i]);
 		first = false;
 	}
 	if (dev[0])
-		n += snprintf(buf + n, size - n, "],\"device\":\"%s\"", dev);
+		agent_jcat(buf, &n, size, "],\"device\":\"%s\"", dev);
 	else
-		n += snprintf(buf + n, size - n, "],\"device\":null");
+		agent_jcat(buf, &n, size, "],\"device\":null");
 
 	DCInvalidateRange(block, sizeof(*block));
 	if (hbc_netlog_valid(block))
-		n += snprintf(buf + n, size - n, ",\"log\":\"%u.%u.%u.%u:%u\"",
+		agent_jcat(buf, &n, size, ",\"log\":\"%u.%u.%u.%u:%u\"",
 				block->ip >> 24, (block->ip >> 16) & 0xff, (block->ip >> 8) & 0xff,
 				block->ip & 0xff, block->port);
 	else
-		n += snprintf(buf + n, size - n, ",\"log\":null");
+		agent_jcat(buf, &n, size, ",\"log\":null");
 
 	if (last->op)
-		n += snprintf(buf + n, size - n, ",\"last\":{\"op\":\"%c\",\"bytes\":%u,"
+		agent_jcat(buf, &n, size, ",\"last\":{\"op\":\"%c\",\"bytes\":%u,"
 				"\"wire\":%u,\"ms\":%u,\"net_ms\":%u,\"disk_ms\":%u,\"cpu_ms\":%u}",
 				last->op, last->bytes, last->st.wire,
 				(u32) ticks_to_millisecs(last->total),
@@ -570,16 +572,16 @@ static s32 status_json(char *buf, size_t size) {
 				(u32) ticks_to_millisecs(last->st.disk),
 				(u32) ticks_to_millisecs(last->st.cpu));
 	if (agent_wpad_handles)
-		n += snprintf(buf + n, size - n, ",\"wpad_handles\":%s",
+		agent_jcat(buf, &n, size, ",\"wpad_handles\":%s",
 				agent_wpad_handles() ? "true" : "false");
 	if (agent_remote_diag) {
-		n += snprintf(buf + n, size - n, ",\"remotes\":");
+		agent_jcat(buf, &n, size, ",\"remotes\":");
 		n += agent_remote_diag(buf + n, size - n);
 	}
 	// What the HOME overlay cost the last time it was open.
 	if (agent_overlay_cost_json)
 		n += agent_overlay_cost_json(buf + n, size - n);
-	n += snprintf(buf + n, size - n, ",\"agent_idle_wakes\":%u,\"agent_idle_us\":%u,"
+	agent_jcat(buf, &n, size, ",\"agent_idle_wakes\":%u,\"agent_idle_us\":%u,"
 			"\"agent_request_ms\":%u", idle_wakes, (u32) ticks_to_microsecs(idle_ticks),
 			(u32) ticks_to_millisecs(request_ticks));
 	if (agent_overlay_state)
@@ -587,8 +589,8 @@ static s32 status_json(char *buf, size_t size) {
 	n += safety_json(buf + n, size - n);
 	n += lasting_json(buf + n, size - n);
 	// The Wii's clock, the one file times (op L, S) come from.
-	n += snprintf(buf + n, size - n, ",\"time\":%lld", (long long) time(NULL));
-	n += snprintf(buf + n, size - n, ",\"tcp_last_failure\":\"%s\"}", tcp_last_failure());
+	agent_jcat(buf, &n, size, ",\"time\":%lld", (long long) time(NULL));
+	agent_jcat(buf, &n, size, ",\"tcp_last_failure\":\"%s\"}", tcp_last_failure());
 	return n;
 }
 
@@ -660,10 +662,10 @@ static void handle(s32 s, const u8 *hdr, u32 client_ip) {
 		devfile_reply(s, 0, NULL, 0);
 	} else if (!memcmp(hdr, "HBCL", 4)) {
 		// The log so far: the same header line as HBC's kept log, "live".
-		char *reply = malloc(64 + HBC_LASTLOG_SIZE + 1);
+		char *reply = malloc(AGENT_HBCL_HEADER + HBC_LASTLOG_SIZE + 1);
 
 		if (reply) {
-			int n = snprintf(reply, 64, "HBCL 1 live %u %s\n", (unsigned) uptime_ms(), cfg.name);
+			int n = agent_hbcl_header(reply, uptime_ms(), record_name());
 
 			// the newest HBC_LASTLOG_SIZE bytes
 			n += agent_log_text(reply + n, HBC_LASTLOG_SIZE + 1);
@@ -1036,10 +1038,11 @@ static void lasting_lose(int slot) {
 }
 
 // HBCS: ,"agent_mem":{...}, where the lasting block is.
-static int lasting_json(char *buf, size_t size) {
-	return snprintf(buf, size, ",\"agent_mem\":{\"addr\":\"%08x\",\"bytes\":%u,\"from\":\"%s\"}",
-					(unsigned) (u32) lasting, (unsigned) lasting_total(),
-					!lasting ? "none" : lasting_arena ? "arena2_top" : "heap");
+static int lasting_json(char *buf, int size) {
+	return agent_jcat(buf, &(int) { 0 }, size,
+					  ",\"agent_mem\":{\"addr\":\"%08x\",\"bytes\":%u,\"from\":\"%s\"}",
+					  (unsigned) (u32) lasting, (unsigned) lasting_total(),
+					  !lasting ? "none" : lasting_arena ? "arena2_top" : "heap");
 }
 
 volatile bool agent_overlay_open;

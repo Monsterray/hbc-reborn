@@ -5,7 +5,9 @@ no HBC_AGENT_HAS_* feature macros left (the version replaced them); and the
 README's link line is the one examples/minimal links with. And the agent's
 libogc-free code (portable.h, portable.c) built on the PC by
 tests/host/hbc_agent_host/test.c: the thread list's priorities match
-libogc2's own mapping."""
+libogc2's own mapping, agent_jcat stops at its buffer's end, and HBCL's
+header line fits its 64 bytes with any app name. No reply in sdk/hbc_agent
+is built with an unbounded `n += snprintf(`."""
 
 import os
 import pathlib
@@ -89,6 +91,30 @@ class PortableTest(unittest.TestCase):
         """The kept log's thread list shows libogc2's priorities 128-255 as
         libogc2 numbers them (its __lwp_priofromcore), not as -1."""
         self.run_host("prio")
+
+    def test_jcat(self):
+        """agent_jcat, which builds HBCS, HBCH and the overlay's JSON, stops
+        at size - 1 however much more comes, and writes nothing past it."""
+        self.run_host("jcat")
+
+    def test_hbcl(self):
+        """HBCL's header line fits its 64 bytes with a 200-character app
+        name, so the 4 KiB log after it stays inside the reply."""
+        self.run_host("hbcl")
+
+
+class SourceTest(unittest.TestCase):
+    def test_no_unbounded_appends(self):
+        """Every reply built in parts goes through agent_jcat: an
+        `n += snprintf(` (or a part returning snprintf's count) runs past the
+        buffer once the text no longer fits, as HBCS could with four remotes."""
+        for path in AGENT.glob("*.c"):
+            text = path.read_text()
+            for m in re.finditer(r"\+=\s*v?snprintf\s*\(|return\s+v?snprintf\s*\(", text):
+                line = text.count("\n", 0, m.start()) + 1
+                self.fail(f"{path.name}:{line}: {m.group(0)}")
+        handler = (AGENT / "agent.c").read_text()
+        self.assertIn("agent_hbcl_header(reply,", handler)
 
 
 if __name__ == "__main__":

@@ -700,54 +700,53 @@ void safety_stop(void) {
 	bytes_held = 0;
 }
 
-s32 safety_json(char *buf, size_t size) {
-	s32 n;
+int safety_json(char *buf, int size) {
+	int n = 0;
 
-	n = snprintf(buf, size, ",\"safety\":{\"stack_guard\":\"%s\"",
-				 guard ? "breakpoint" : marks ? "marker" : "off");
+	agent_jcat(buf, &n, size, ",\"safety\":{\"stack_guard\":\"%s\"",
+			   guard ? "breakpoint" : marks ? "marker" : "off");
 	if (stk_hi)
-		n += snprintf(buf + n, size - n, ",\"main_stack\":{\"size\":%u,\"deepest\":%u}",
-					  (unsigned) (stk_hi - stk_lo), (unsigned) stack_deepest());
-	n += snprintf(buf + n, size - n, ",\"reset\":%s,\"power\":%s,\"flush_at_exit\":%s",
-				  took_reset ? "true" : "false", took_power ? "true" : "false",
-				  off & HBC_AGENT_NO_FLUSH || !UNMOUNT ? "false" : "true");
+		agent_jcat(buf, &n, size, ",\"main_stack\":{\"size\":%u,\"deepest\":%u}",
+				   (unsigned) (stk_hi - stk_lo), (unsigned) stack_deepest());
+	agent_jcat(buf, &n, size, ",\"reset\":%s,\"power\":%s,\"flush_at_exit\":%s",
+			   took_reset ? "true" : "false", took_power ? "true" : "false",
+			   off & HBC_AGENT_NO_FLUSH || !UNMOUNT ? "false" : "true");
 	// The way out (way_out.c): checked, and whether a system reset is open
 	// to it now (AHBPROT, which the app's IOS reloads may have changed, and
 	// not a vWii).
-	n += snprintf(buf + n, size - n, ",\"way_out\":{\"ios_check\":%s,\"hw_reset\":%s}",
-				  off & HBC_AGENT_NO_IOS_CHECK ? "false" : "true",
-				  agent_hw_reset_open() ? "true" : "false");
+	agent_jcat(buf, &n, size, ",\"way_out\":{\"ios_check\":%s,\"hw_reset\":%s}",
+			   off & HBC_AGENT_NO_IOS_CHECK ? "false" : "true",
+			   agent_hw_reset_open() ? "true" : "false");
 	if (frames_on) {
 		u32 r = retraces, f = flips;
 
-		n += snprintf(buf + n, size - n, ",\"frames\":{\"fps\":%u,\"flips\":%u,\"retraces\":%u,"
-					  "\"worst_ms\":%u,\"late\":%u,\"single_buffer\":%s}",
-					  (unsigned) (checks ? fps : r ? f * 60 / r : 0), (unsigned) f,
-					  (unsigned) r, (unsigned) (worst_gap * 1000 / 60), (unsigned) late,
-					  r > 120 && f < 2 ? "true" : "false");
+		agent_jcat(buf, &n, size, ",\"frames\":{\"fps\":%u,\"flips\":%u,\"retraces\":%u,"
+				   "\"worst_ms\":%u,\"late\":%u,\"single_buffer\":%s}",
+				   (unsigned) (checks ? fps : r ? f * 60 / r : 0), (unsigned) f,
+				   (unsigned) r, (unsigned) (worst_gap * 1000 / 60), (unsigned) late,
+				   r > 120 && f < 2 ? "true" : "false");
 	} else {
-		n += snprintf(buf + n, size - n, ",\"frames\":null");
+		agent_jcat(buf, &n, size, ",\"frames\":null");
 	}
 	if (stub_copy)
-		n += snprintf(buf + n, size - n, ",\"stub\":{\"changed_at_ms\":%u}",
-					  (unsigned) stub_changed_ms);
+		agent_jcat(buf, &n, size, ",\"stub\":{\"changed_at_ms\":%u}",
+				   (unsigned) stub_changed_ms);
 	else
-		n += snprintf(buf + n, size - n, ",\"stub\":null");
+		agent_jcat(buf, &n, size, ",\"stub\":null");
 	if (mem_on && checks)
-		n += snprintf(buf + n, size - n, ",\"mem_low\":{\"mem1\":%u,\"mem2\":%u,\"heap\":%u}",
-					  (unsigned) low_mem1, (unsigned) low_mem2, (unsigned) low_heap);
+		agent_jcat(buf, &n, size, ",\"mem_low\":{\"mem1\":%u,\"mem2\":%u,\"heap\":%u}",
+				   (unsigned) low_mem1, (unsigned) low_mem2, (unsigned) low_heap);
 	else
-		n += snprintf(buf + n, size - n, ",\"mem_low\":null");
+		agent_jcat(buf, &n, size, ",\"mem_low\":null");
 	if (&agent_alloc)
-		n += snprintf(buf + n, size - n, ",\"alloc_failures\":{\"count\":%u,\"last_size\":%u,"
-					  "\"last_from\":\"%08x\"}", (unsigned) agent_alloc.count,
-					  (unsigned) agent_alloc.last_size, (unsigned) agent_alloc.last_from);
+		agent_jcat(buf, &n, size, ",\"alloc_failures\":{\"count\":%u,\"last_size\":%u,"
+				   "\"last_from\":\"%08x\"}", (unsigned) agent_alloc.count,
+				   (unsigned) agent_alloc.last_size, (unsigned) agent_alloc.last_from);
 	else
-		n += snprintf(buf + n, size - n, ",\"alloc_failures\":null");
-	n += snprintf(buf + n, size - n, ",\"cost\":{\"checks\":%u,\"check_us\":%u,"
-				  "\"retraces\":%u,\"retrace_us\":%u,\"bytes\":%u}}",
-				  (unsigned) checks, (unsigned) ticks_to_microsecs(check_ticks),
-				  (unsigned) retrace_calls, (unsigned) ticks_to_microsecs(retrace_ticks),
-				  (unsigned) bytes_held);
-	return n;
+		agent_jcat(buf, &n, size, ",\"alloc_failures\":null");
+	return agent_jcat(buf, &n, size, ",\"cost\":{\"checks\":%u,\"check_us\":%u,"
+					  "\"retraces\":%u,\"retrace_us\":%u,\"bytes\":%u}}",
+					  (unsigned) checks, (unsigned) ticks_to_microsecs(check_ticks),
+					  (unsigned) retrace_calls, (unsigned) ticks_to_microsecs(retrace_ticks),
+					  (unsigned) bytes_held);
 }

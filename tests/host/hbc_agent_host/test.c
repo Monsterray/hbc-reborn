@@ -29,11 +29,89 @@ static void prio(void) {
 	CHECK(agent_prio_from_core(191) == 64, "libogc's main thread (64) is %d", agent_prio_from_core(191));
 }
 
+/* agent_jcat into a heap buffer of exactly size bytes (AddressSanitizer
+ * catches a write past it) and into a bigger one with a sentinel after size:
+ * text that fills it and keeps coming stops at size - 1, NUL-terminated. */
+static void jcat(void) {
+	static const int sizes[] = { 1, 2, 7, 64, 4096 };
+	size_t s;
+
+	for (s = 0; s < sizeof(sizes) / sizeof(sizes[0]); ++s) {
+		int size = sizes[s], n = 0, i, ret = 0;
+		char *exact = malloc(size), *roomy = malloc(size + 32);
+
+		memset(roomy, 0x5a, size + 32);
+		for (i = 0; i < size + 40; ++i) {
+			int before = n, m = n;
+
+			ret = agent_jcat(exact, &n, size, ",\"part\":%d", i);
+			agent_jcat(roomy, &m, size, ",\"part\":%d", i);
+			CHECK(ret == n && m == n, "size %d: returned %d, n %d, the other buffer %d", size, ret, n, m);
+			CHECK(n >= before && n <= size - 1, "size %d: n went from %d to %d", size, before, n);
+		}
+		CHECK(n == size - 1, "size %d: n stopped at %d", size, n);
+		CHECK(strlen(exact) == (size_t) n && strlen(roomy) == (size_t) n,
+			  "size %d: the text is %zu bytes, n %d", size, strlen(exact), n);
+		for (i = size; i < size + 32; ++i)
+			CHECK((unsigned char) roomy[i] == 0x5a, "size %d: byte %d after the buffer written", size, i);
+		CHECK(!strncmp(exact, ",\"part\":0,\"part\":1", size - 1 < 18 ? size - 1 : 18),
+			  "size %d: starts \"%.20s\"", size, exact);
+		free(exact);
+		free(roomy);
+	}
+
+	/* An n past the end (a part that returned too much) is pulled back. */
+	{
+		char buf[16];
+		int n = 40;
+
+		memset(buf, 0, sizeof(buf));
+		CHECK(agent_jcat(buf, &n, sizeof(buf), "more") == 15 && n == 15 && !buf[15],
+			  "n 40 in 16 bytes became %d", n);
+		n = -3;
+		CHECK(agent_jcat(buf, &n, sizeof(buf), "ab%s", "c") == 3 && !strcmp(buf, "abc"),
+			  "n -3: %d, \"%s\"", n, buf);
+	}
+}
+
+/* HBCL's header line in exactly AGENT_HBCL_HEADER bytes, a 200-character
+ * name included, then the reply as agent.c builds it: the header and a full
+ * 4 KiB log (with its NUL) in AGENT_HBCL_HEADER + 4096 + 1 bytes. */
+static void hbcl(void) {
+	char name[201], *head = malloc(AGENT_HBCL_HEADER), *reply;
+	int n, i;
+
+	memset(name, 'n', 200);
+	name[200] = 0;
+	n = agent_hbcl_header(head, 4294967295u, name);
+	CHECK(n == AGENT_HBCL_HEADER - 1 && head[n - 1] == '\n' && !head[n],
+		  "200-char name: %d bytes, ends %02x", n, (unsigned char) head[n - 1]);
+	CHECK(!strncmp(head, "HBCL 1 live 4294967295 nnn", 26), "200-char name: \"%.30s\"", head);
+
+	n = agent_hbcl_header(head, 1234, "Wii64");
+	CHECK(!strcmp(head, "HBCL 1 live 1234 Wii64\n") && n == 23, "short name: %d \"%s\"", n, head);
+	n = agent_hbcl_header(head, 5, "two\nlines");
+	CHECK(!strcmp(head, "HBCL 1 live 5 two?lines\n"), "a newline in the name: \"%s\"", head);
+	n = agent_hbcl_header(head, 5, NULL);
+	CHECK(!strcmp(head, "HBCL 1 live 5 \n"), "no name: \"%s\"", head);
+	free(head);
+
+	reply = malloc(AGENT_HBCL_HEADER + 4096 + 1);
+	n = agent_hbcl_header(reply, 4294967295u, name);
+	for (i = 0; i < 4096; ++i)
+		reply[n + i] = 'a' + i % 26;
+	reply[n + 4096] = 0;
+	CHECK(strlen(reply) == (size_t) n + 4096, "the reply is %zu bytes", strlen(reply));
+	free(reply);
+}
+
 static const struct {
 	const char *name;
 	void (*run)(void);
 } tests[] = {
 	{ "prio", prio },
+	{ "jcat", jcat },
+	{ "hbcl", hbcl },
 };
 
 int main(int argc, char **argv) {

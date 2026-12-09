@@ -461,10 +461,10 @@ bool agent_info_gather(void *out, const struct _gx_rmodeobj *rmode, u32 mask) {
 
 // HBCH: the same as JSON, {"System":{"Console":"...",...},...}; mask is
 // the pages (bit per OV_INFO_*), 0 for all.
-s32 agent_info_json(char *buf, size_t size, u32 mask) {
+s32 agent_info_json(char *buf, int size, u32 mask) {
 	static const char *names[OV_INFO_PAGES] = { "System", "Video", "Storage", "USB", "Network" };
 	ov_page *pages = malloc(OV_INFO_PAGES * sizeof(*pages));
-	s32 n = 0;
+	int n = 0;
 	int p, i;
 
 	if (!pages)
@@ -475,11 +475,11 @@ s32 agent_info_json(char *buf, size_t size, u32 mask) {
 		free(pages);
 		return -EBUSY;
 	}
-	n += snprintf(buf + n, size - n, "{");
+	agent_jcat(buf, &n, size, "{");
 	for (p = 0; p < OV_INFO_PAGES; ++p) {
 		if (!(mask & (1 << p)))
 			continue;
-		n += snprintf(buf + n, size - n, "%s\"%s\":{", buf[n - 1] == '{' ? "" : ",", names[p]);
+		agent_jcat(buf, &n, size, "%s\"%s\":{", buf[n - 1] == '{' ? "" : ",", names[p]);
 		for (i = 0; i < pages[p].count; ++i) {
 			char v[sizeof(pages[p].row[i].value)];
 			const char *s = pages[p].row[i].value;
@@ -489,12 +489,11 @@ s32 agent_info_json(char *buf, size_t size, u32 mask) {
 			for (; *s && j + 1 < (int) sizeof(v); ++s)
 				v[j++] = *s == '"' ? '\'' : *s == '\\' ? '/' : (u8) *s < 0x20 ? ' ' : *s;
 			v[j] = 0;
-			n += snprintf(buf + n, size - n, "%s\"%s\":\"%s\"", i ? "," : "",
-						  pages[p].row[i].label, v);
+			agent_jcat(buf, &n, size, "%s\"%s\":\"%s\"", i ? "," : "", pages[p].row[i].label, v);
 		}
-		n += snprintf(buf + n, size - n, "}");
+		agent_jcat(buf, &n, size, "}");
 	}
-	n += snprintf(buf + n, size - n, "}");
+	agent_jcat(buf, &n, size, "}");
 	free(pages);
-	return n < (s32) size ? n : (s32) size - 1;
+	return n;
 }

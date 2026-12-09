@@ -11,4 +11,19 @@ static inline int agent_prio_from_core(unsigned core) {
 	return core & 128 ? 255 ^ core : 128 ^ core;
 }
 
+/* Appends printf text at buf + *n and moves *n past it, stopping at size - 1
+ * (the text is cut there, and buf stays NUL-terminated), so a reply built
+ * from many calls never runs past its buffer. Returns the new *n. A JSON
+ * part another file adds (safety_json, the overlay's) is built with it from
+ * its own 0, so it returns at most its size - 1. */
+int agent_jcat(char *buf, int *n, int size, const char *fmt, ...)
+	__attribute__((format(printf, 4, 5)));
+
+/* HBCL's first line, the same as HBC's kept log starts with:
+ * "HBCL 1 live <uptime ms> <name>\n", the name cut (and any control
+ * character in it made '?') so the line and its NUL fit AGENT_HBCL_HEADER
+ * bytes. Returns the line's length. */
+#define AGENT_HBCL_HEADER 64
+int agent_hbcl_header(char *out, unsigned uptime_ms, const char *name);
+
 #endif

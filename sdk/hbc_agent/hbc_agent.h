@@ -104,7 +104,7 @@
  * marked new calls. HBCS "agent_version" reports it. */
 #define HBC_AGENT_VERSION_MAJOR 1
 #define HBC_AGENT_VERSION_MINOR 0
-#define HBC_AGENT_VERSION_PATCH 1
+#define HBC_AGENT_VERSION_PATCH 2
 
 /* The crash block sits in MEM2 next to hbc_netlog.h's kept copy: IOS clears
  * low memory when the reload stub boots the installed channel, and HBC reads
