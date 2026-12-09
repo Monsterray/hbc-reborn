@@ -21,7 +21,11 @@
  *
  *   miidraw_host --attach BODY
  *
- * attaches one from the caller's buffer and frees it (see attach). */
+ * attaches one from the caller's buffer and frees it (see attach), and
+ *
+ *   miidraw_host --anim
+ *
+ * prints the Mii Channel's timing on a body built by hand (see anim_timing). */
 
 #include <float.h>
 #include <math.h>
@@ -174,6 +178,190 @@ static int read_art(const char *path) {
 	return 0;
 }
 
+/* The cues of animation `name` met frame by frame from 0 up to `to`, as an
+ * app meets them (from: the last frame's, to: this one's), each with the
+ * frame it came on: "13 step, 33 step, ...". */
+static void print_cues(const mii_body *body, const char *name, int to) {
+	static const char *kinds[] = { "step", "ground", "effect", "mark" };
+	int anim = 1 + mii_body_anim(body, name), f, i, n, first = 1;
+	const mii_cue *cs[8];
+
+	printf("cues %s:", name);
+	for (f = 0; f < to; ++f) {
+		n = mii_anim_cues(body, anim, (float) f, (float) (f + 1), cs, 8);
+		for (i = 0; i < n; ++i) {
+			printf("%s %d %s", first ? "" : ",", f, kinds[cs[i]->kind]);
+			if (cs[i]->effect)
+				printf(" %s", cs[i]->effect);
+			first = 0;
+		}
+	}
+	printf("\n");
+}
+
+/* miidraw_host --anim: the Mii Channel's timing (drawing 2.1.0) on a body
+ * built by hand, its animations only names, lengths and loop flags (no
+ * file): the fade, speeds and rates, the cues, the face modes and a long
+ * run of the blinking and talking face from a fixed seed. */
+static int anim_timing(void) {
+	static const struct {
+		const char *name;
+		int frames, loop;
+	} anims[] = {
+		{ "bodyWait", 120, 1 }, { "bodyWalk", 40, 1 }, { "bodyRun", 40, 1 }, { "bodyGreeting", 96, 0 },
+		{ "bodyTalk", 100, 1 }, { "bodyTalk_01", 150, 1 }, { "bodyCatnap_00", 120, 1 },
+		{ "bodyCatnap_01", 90, 0 }, { "bodySlap_00", 150, 0 }, { "bodySlap_03", 180, 0 },
+		{ "bodyGetDown", 60, 0 }, { "bodySlip_00", 60, 0 }, { "bodysnart_00", 40, 0 },
+		{ "bodysnart_01", 40, 0 }, { "bodyWallow", 80, 1 },
+	};
+	static mii_body body;
+	const mii_cue *cs[2];
+	mii_face face, again;
+	int i, f, walk, run, wait, n, shut, open, runs, len, gap, last, pauses;
+	float sum_len, sum_gap, from, to;
+
+	memset(&body, 0, sizeof(body));
+	body.nanims = (int) (sizeof(anims) / sizeof(anims[0]));
+	for (i = 0; i < body.nanims; ++i) {
+		strcpy(body.anim[i].name, anims[i].name);
+		body.anim[i].frames = anims[i].frames;
+		body.anim[i].loop = anims[i].loop;
+	}
+	walk = 1 + mii_body_anim(&body, "bodyWalk");
+	run = 1 + mii_body_anim(&body, "bodyRun");
+	wait = 1 + mii_body_anim(&body, "bodyWait");
+
+	/* The fade: from_weight a frame at a time, half a frame on, and the
+	 * eased one halfway. */
+	printf("fade:");
+	for (f = 0; f <= 11; ++f)
+		printf(" %.3f", mii_fade_weight(f / 60.0f));
+	printf(", half a frame %.3f, smooth half %.3f\n", mii_fade_weight(0.5f / 60), mii_fade_smooth(0.2f, 0.4f));
+
+	printf("speed: 0 %.3f, 64 %.3f, 127 %.3f\n", mii_anim_speed(0), mii_anim_speed(64), mii_anim_speed(127));
+	printf("rate at 0.5: Walk %.3f, Run %.3f, Run slow %.3f, Wait %.3f, Greeting %.3f, none %.3f\n",
+		   mii_anim_rate(&body, walk, 0.5f, 0), mii_anim_rate(&body, run, 0.5f, 0),
+		   mii_anim_rate(&body, run, 0.5f, 1), mii_anim_rate(&body, wait, 0.5f, 0),
+		   mii_anim_rate(&body, 1 + mii_body_anim(&body, "bodyGreeting"), 0.5f, 0),
+		   mii_anim_rate(NULL, walk, 0.5f, 0));
+
+	print_cues(&body, "bodyWalk", 80);
+	print_cues(&body, "bodyRun", 80);
+	print_cues(&body, "bodySlap_00", 200);
+	print_cues(&body, "bodySlap_03", 200);
+	print_cues(&body, "bodyGetDown", 60);
+	print_cues(&body, "bodySlip_00", 60);
+	print_cues(&body, "bodysnart_01", 60);
+	print_cues(&body, "bodyGreeting", 200);
+	print_cues(&body, "bodyTalk", 1);
+	/* The edges (from <= frame < to), a short out, and Walk met at its
+	 * rate in uneven steps: each step once, as in one call. */
+	n = 0;
+	for (from = 0, to = 0.7f; from < 400; from = to, to += 1.45f * 0.681f)
+		n += mii_anim_cues(&body, walk, from, to, NULL, 0);
+	i = mii_anim_cues(&body, walk, 0, 80, cs, 2);
+	printf("cue edges: at 13 %d, before 13 %d, to 13 %d, out of 2 %d (%.0f %.0f), stepped %d of %d\n",
+		   mii_anim_cues(&body, walk, 13, 13.5f, NULL, 0), mii_anim_cues(&body, walk, 12, 13, NULL, 0),
+		   mii_anim_cues(&body, walk, 12, 13.01f, NULL, 0), i, cs[0]->frame, cs[1]->frame, n,
+		   mii_anim_cues(&body, walk, 0, from, NULL, 0));
+
+	/* The face mode for each animation, and on an Empty body. */
+	printf("face modes:");
+	for (i = 0; i < body.nanims; ++i)
+		printf(" %s %d", body.anim[i].name + 4, mii_anim_face(&body, i + 1));
+	printf(", none %d", mii_anim_face(&body, 0));
+	body.empty = 1;
+	printf(", empty Wait %d Talk %d, empty Wait rate %.3f\n", mii_anim_face(&body, wait),
+		   mii_anim_face(&body, 1 + mii_body_anim(&body, "bodyTalk")), mii_anim_rate(&body, wait, 0.5f, 0));
+	body.empty = 0;
+
+	/* Blinking, seed 1, 6000 frames (100 s): how many blinks, how far
+	 * apart, how long. */
+	memset(&face, 0, sizeof(face));
+	face.seed = 1;
+	mii_face_mode(&face, MII_FACE_BLINKING);
+	again = face;
+	runs = 0, len = 0, sum_len = 0, sum_gap = 0, last = -1, shut = 0;
+	for (f = 0; f < 6000; ++f) {
+		int e = mii_face_step(&face, 1);
+
+		if (e == MII_EXPR_BLINK) {
+			if (!shut) {
+				if (last >= 0)
+					sum_gap += f - last;
+				last = f;
+				++runs;
+			}
+			++len;
+			shut = 1;
+		} else {
+			if (shut)
+				sum_len += len;
+			len = 0;
+			shut = 0;
+		}
+		if (e != MII_EXPR_BLINK && e != MII_EXPR_NORMAL)
+			printf("blink: face %d\n", e);
+	}
+	printf("blink: %d blinks, gap %.1f, length %.1f", runs, runs > 1 ? sum_gap / (runs - 1) : 0,
+		   runs ? sum_len / runs : 0);
+	/* The same seed, the same face; KEEP and the same mode leave it. */
+	for (f = 0; f < 6000; ++f)
+		mii_face_step(&again, 1);
+	mii_face_mode(&again, MII_FACE_KEEP);
+	mii_face_mode(&again, MII_FACE_BLINKING);
+	printf(", same seed %d, kept %d\n", again.phase == face.phase && again.seed == face.seed,
+		   again.mode == MII_FACE_BLINKING);
+
+	/* Talking, seed 1, 6000 frames: the mouth's openings, how long open
+	 * and shut, and the pauses (shut more than 60 frames). */
+	memset(&face, 0, sizeof(face));
+	face.seed = 1;
+	mii_face_mode(&face, MII_FACE_TALKING);
+	open = 0, runs = 0, len = 0, sum_len = 0, sum_gap = 0, pauses = 0, shut = 0, gap = 0;
+	for (f = 0; f < 6000; ++f) {
+		int e = mii_face_step(&face, 1);
+
+		if (e == MII_EXPR_OPEN_MOUTH) {
+			if (!open) {
+				++runs;
+				sum_gap += gap;
+				pauses += gap > 60;
+				shut += gap > 0;
+			}
+			gap = 0;
+			++len;
+			open = 1;
+		} else {
+			if (open)
+				sum_len += len;
+			len = 0;
+			open = 0;
+			++gap;
+		}
+	}
+	printf("talk: %d openings, open %.1f, shut %.1f, pauses %d\n", runs, runs ? sum_len / runs : 0,
+		   shut ? sum_gap / shut : 0, pauses);
+
+	/* Two frames a step: the phase twice as far, as fast in time. */
+	memset(&face, 0, sizeof(face));
+	face.seed = 1;
+	mii_face_mode(&face, MII_FACE_BLINKING);
+	for (f = 0, runs = 0, shut = 0; f < 3000; ++f) {
+		int e = mii_face_step(&face, 2);
+
+		runs += e == MII_EXPR_BLINK && !shut;
+		shut = e == MII_EXPR_BLINK;
+	}
+	memset(&face, 0, sizeof(face));
+	mii_face_mode(&face, MII_FACE_EYES_SHUT);
+	n = mii_face_step(&face, 1);
+	mii_face_mode(&face, MII_FACE_NORMAL);
+	printf("blink at 2 frames a step: %d blinks in 3000 steps; eyes shut %d, normal %d, null %d\n", runs, n,
+		   mii_face_step(&face, 1), mii_face_step(NULL, 1));
+	return 0;
+}
+
 int main(int argc, char **argv) {
 	const char *dir = argv[argc - 1];
 	mii_res res;
@@ -189,6 +377,8 @@ int main(int argc, char **argv) {
 		return attach(argv[2]);
 	if (argc == 3 && !strcmp(argv[1], "--read"))
 		return read_art(argv[2]);
+	if (argc == 2 && !strcmp(argv[1], "--anim"))
+		return anim_timing();
 	if (argc != 3 && argc != 5 && !(argc == 8 && !strcmp(argv[2], "-d"))) {
 		fprintf(stderr, "usage: miidraw_host RES [DB SLOT | -d SEX HEIGHT BUILD FAV] OUTDIR\n");
 		return 2;

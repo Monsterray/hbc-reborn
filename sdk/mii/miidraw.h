@@ -560,8 +560,9 @@ int mii_face_step(mii_face *face, float frames);
 /* The mode the channel gives animation anim: TALKING for bodyTalk and
  * bodyTalk_01, EYES_SHUT for bodyCatnap_00 and the sneeze (bodysnart_00,
  * _01), BLINKING for every other (bodyCatnap_01 wakes blinking; the slaps,
- * slips and bodyWallow too), NORMAL for any on an Empty body; KEEP without
- * a body or animation. */
+ * slips and bodyWallow too), NORMAL in place of BLINKING on an Empty body
+ * (the channel gives those only Walk, Wait and Run); KEEP without a body
+ * or animation. */
 int mii_anim_face(const mii_body *body, int anim);
 
 /* Makes coarser levels of the body, as games draw a crowd's far Miis (Wii

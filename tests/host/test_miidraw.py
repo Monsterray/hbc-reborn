@@ -513,6 +513,87 @@ class MiiDrawTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(r.stdout.splitlines()[2], "no body, 1 s: frame 60, done 0")
 
+    def anim_lines(self):
+        r = subprocess.run([str(self.exe), "--anim"], capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return r.stdout
+
+    def test_anim_fade_is_the_channels_ten_frames(self):
+        # Drawing 2.1.0: the Mii Channel cross-fades in a straight line,
+        # the new animation's weight up 0.1 a frame (rate 0x803be484 in its
+        # program), so from_weight is 1 at the change and 0 from frame 10.
+        # Before 2.1.0 mii_fade_weight was a smoothstep over a length the
+        # caller gave; that one is mii_fade_smooth now.
+        out = self.anim_lines()
+        self.assertIn("fade: 1.000 0.900 0.800 0.700 0.600 0.500 0.400 0.300 0.200 0.100 0.000 0.000, "
+                      "half a frame 0.950, smooth half 0.500\n", out)
+
+    def test_anim_speed_and_rates(self):
+        # The channel's speed: 0.6 over the height's body scale
+        # (0.5 + 0.77 h / 128); Walk 1.45 x speed, Run 4.0 x speed (a crowd)
+        # or 2.2 x speed (a Mii alone), Wait 1 (0 on an Empty body, which
+        # stands still), any other 1; no body 1.
+        out = self.anim_lines()
+        self.assertIn("speed: 0 1.200, 64 0.678, 127 0.475\n", out)
+        self.assertIn("rate at 0.5: Walk 0.725, Run 2.000, Run slow 1.100, Wait 1.000, Greeting 1.000, "
+                      "none 1.000\n", out)
+        self.assertIn("empty Wait rate 0.000\n", out)
+
+    def test_anim_cues(self):
+        # The frames the channel acts on, met frame by frame as an app
+        # does: a looping animation's cues again each time round (Walk and
+        # Run 40 frames here), a one-shot's once; each slap smoke a frame
+        # before its thud. A cue fires when from <= frame < to, once, even
+        # in uneven steps (Walk at its rate for a Mii of height 64).
+        out = self.anim_lines()
+        for line in ("cues bodyWalk: 13 step, 33 step, 53 step, 73 step",
+                     "cues bodyRun: 15 step, 35 step, 55 step, 75 step",
+                     "cues bodySlap_00: 29 effect Nc_slapsmoke01, 30 ground, 58 effect Nc_slapsmoke01, 59 ground, "
+                     "79 effect Nc_slapsmoke02, 80 ground, 120 ground",
+                     "cues bodySlap_03: 69 effect Nc_slapsmoke01, 70 ground, 97 effect Nc_slapsmoke01, 98 ground, "
+                     "118 effect Nc_slapsmoke02, 119 ground, 159 ground",
+                     "cues bodyGetDown: 1 ground, 5 effect Nc_slapsmoke01",
+                     "cues bodySlip_00: 27 effect Nc_bodyslip01",
+                     "cues bodysnart_01: 13 effect Nc_sneeze01",
+                     "cues bodyGreeting: 23 mark",
+                     "cues bodyTalk: 0 mark",
+                     "cue edges: at 13 1, before 13 0, to 13 1, out of 2 2 (13 33), stepped 20 of 20"):
+            self.assertIn(line + "\n", out)
+
+    def test_anim_face_modes(self):
+        # mii_anim_face, as the channel sets the face for each action:
+        # talking (3) for both talks, eyes shut (4) asleep and through the
+        # sneeze, blinking (2) for the rest, waking, slaps, slips and
+        # Wallow too (it shows no smile, anger, sorrow or surprise); on an
+        # Empty body Normal (1) in place of blinking; KEEP (0) without one.
+        out = self.anim_lines()
+        self.assertIn("face modes: Wait 2 Walk 2 Run 2 Greeting 2 Talk 3 Talk_01 3 Catnap_00 4 Catnap_01 2 "
+                      "Slap_00 2 Slap_03 2 GetDown 2 Slip_00 2 snart_00 4 snart_01 4 Wallow 2, none 0, "
+                      "empty Wait 1 Talk 3", out)
+
+    def test_anim_blink_and_talk_cadence(self):
+        # The channel's face over 6000 frames from seed 1. Blinking: the
+        # phase steps 0 to 2 a frame (1 on average) round 300, eyes shut
+        # from 295: a blink of about 5 frames about every 300 (5 s).
+        # Talking: from 60 the mouth opens at 68 and at 75 goes back to 60,
+        # or 1 in 5 times to 0, a pause of about a second: openings about
+        # 7 frames long, about 8 shut between (about 15 a round), with the
+        # pauses about 21 on average. A seed gives the same face; KEEP and
+        # the mode it has leave it; two frames a step blink as often a
+        # frame.
+        out = self.anim_lines()
+        m = re.search(r"blink: (\d+) blinks, gap ([\d.]+), length ([\d.]+), same seed 1, kept 1\n", out)
+        self.assertTrue(m, out)
+        blinks, gap, length = int(m.group(1)), float(m.group(2)), float(m.group(3))
+        self.assertTrue(17 <= blinks <= 22 and 280 < gap < 320 and 4 < length < 6.5, m.group(0))
+        m = re.search(r"talk: (\d+) openings, open ([\d.]+), shut ([\d.]+), pauses (\d+)\n", out)
+        self.assertTrue(m, out)
+        opens, open_, shut, pauses = int(m.group(1)), float(m.group(2)), float(m.group(3)), int(m.group(4))
+        self.assertTrue(180 < opens < 260 and 5 < open_ < 10 and 14 < shut < 28, m.group(0))
+        self.assertTrue(0.12 < pauses / opens < 0.3, m.group(0))
+        m = re.search(r"blink at 2 frames a step: (\d+) blinks in 3000 steps; eyes shut 5, normal 0, null 0\n", out)
+        self.assertTrue(m and 17 <= int(m.group(1)) <= 22, out)
+
     def test_art_read(self):
         # mii_art_read, the one reader under mii_res_load, mii_body_load and
         # mii_fx_load: the whole file; no file MII_E_NO_FILE (-15), an empty
