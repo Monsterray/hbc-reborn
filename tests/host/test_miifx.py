@@ -4,7 +4,8 @@
   each: forms and even spreads, rate, start, interval, life, speed and drag,
   gravity, spin, the curves (linear, smooth, step, random), the flip-book,
   child emitters, the emitter's own curves, placing by a matrix, the pools;
-- damaged and cut files refused without a crash;
+- damaged and cut files, and a name one byte past its section, refused
+  without a crash or an AddressSanitizer report;
 - with MII_REAL_EFFECTS set to a folder holding your own
   effect_nigaoe.breff and .breft (the Mii Channel's Character.szs/effect):
   every emitter loads, and a few facts about how they play.
@@ -16,7 +17,6 @@ import pathlib
 import random
 import re
 import struct
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -53,6 +53,11 @@ def project(magic, name, entries, proj_size):
     body = proj + struct.pack(">IHH", tsize, len(entries), 0) + head + blobs
     total = 0x18 + len(body)
     return magic + struct.pack(">HHIHH", 0xFEFF, 5, total, 0x10, 1) + magic + struct.pack(">I", total - 0x18) + body
+
+
+def sized(data, cut):
+    """A file cut to `cut` bytes, its header's file size saying so."""
+    return data[:8] + struct.pack(">I", cut) + data[12:cut]
 
 
 def texture(w=8, h=8, fmt=3):
@@ -183,8 +188,29 @@ class MiiFxTest(unittest.TestCase):
         e.write_bytes(eff)
         if tex is not None:
             t.write_bytes(tex)
-        return subprocess.run([str(self.exe), str(e), str(t) if tex is not None else "-", *map(str, args)],
-                              capture_output=True, text=True, timeout=60, env=dict(os.environ, **(env or {})))
+        # exit 1 is a refusal; an AddressSanitizer report (also exit 1) fails the test
+        return hostcc.run(self, [self.exe, e, t if tex is not None else "-", *args], ok=False, text=True,
+                          env=dict(os.environ, **(env or {})))
+
+    def batch(self, cases):
+        """Each (breff bytes, breft bytes, emitter or "-") loaded (and played
+        30 frames) in one run of the host: their exit codes, one per case."""
+        files, lines = {}, []
+
+        def file(data):   # each content once, named without spaces, in cwd
+            if data not in files:
+                files[data] = f"d{len(files)}"
+                (self.dir / files[data]).write_bytes(data)
+            return files[data]
+
+        for e, t, name in cases:
+            lines.append(f"{file(e)} {file(t)} {name} 30\n")
+        (self.dir / "cases.txt").write_text("".join(lines))
+        r = hostcc.run(self, [self.exe, "--batch", "cases.txt"], ok=False, text=True, cwd=self.dir)
+        rcs = [int(m) for m in re.findall(r"^case \d+ rc (\d+)$", r.stdout, re.M)]
+        self.assertEqual(len(rcs), len(cases), f"stopped after case {len(rcs) - 1}: rc {r.returncode:#x}\n{r.stderr}")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return rcs
 
     def play(self, emitters, name, frames, seed=1, env=None, tex=None):
         r = self.host(breff(emitters), tex or breft(), name, frames, seed, env=env)
@@ -380,9 +406,14 @@ class MiiFxTest(unittest.TestCase):
         tex = breft()
         # (breff, breft, emitter to play or "-", what it must answer: 0, 1 or either)
         cases = [(eff, tex, "-", {0})]
-        cases += [(eff[:cut], tex, "-", {1}) for cut in range(0, len(eff), 7)]
-        cases += [(eff, tex[:cut], "-", {1}) for cut in range(0, len(tex), 5)]
+        # cut short of the header's file size; then with that size made to
+        # agree, so that the part cut has to refuse it
+        cases += [(eff[:cut], tex, "-", {1}) for cut in (0, 4, 12, len(eff) - 1)]
+        cases += [(eff, tex[:cut], "-", {1}) for cut in (0, 4, 12, len(tex) - 1)]
+        cases += [(sized(eff, cut), tex, "-", {1}) for cut in range(12, len(eff), 7)]
+        cases += [(eff, sized(tex, cut), "-", {1}) for cut in range(12, len(tex), 5)]
         seed = 5
+        print(f"test_damaged_refused: mutation seed {seed}", file=sys.stderr)
         rng = random.Random(seed)
         for _ in range(150):
             e, t = bytearray(eff), bytearray(tex)
@@ -390,19 +421,27 @@ class MiiFxTest(unittest.TestCase):
                 b = e if rng.random() < 0.8 else t
                 b[rng.randrange(len(b))] = rng.choice([0, 0xFF, 0x7F, 0x80, rng.randrange(256)])
             cases.append((bytes(e), bytes(t), "a", {0, 1}))
-        lines = []
-        for i, (e, t, name, _) in enumerate(cases):
-            (self.dir / f"d{i}.breff").write_bytes(e)
-            (self.dir / f"d{i}.breft").write_bytes(t)
-            lines.append(f"d{i}.breff d{i}.breft {name} 30\n")   # names without spaces, in cwd
-        (self.dir / "damaged.txt").write_text("".join(lines))
-        r = hostcc.run(self, [self.exe, "--batch", "damaged.txt"], ok=False, text=True, cwd=self.dir)
-        rcs = [int(m) for m in re.findall(r"^case \d+ rc (\d+)$", r.stdout, re.M)]
-        self.assertEqual(len(rcs), len(cases), f"stopped after case {len(rcs) - 1} (mutation seed {seed}) "
-                         f"rc {r.returncode:#x}\n{r.stderr}")
-        self.assertEqual(r.returncode, 0, r.stderr)
+        rcs = self.batch([c[:3] for c in cases])
         for i, (rc, (_, _, _, want)) in enumerate(zip(rcs, cases)):
             self.assertIn(rc, want, f"case {i} (mutation seed {seed})")
+
+    def test_name_past_its_section_refused(self):
+        """The particle's texture name ending on its section's last byte
+        loads; its length one longer is refused, though the byte past the
+        section (the track count's high byte) is a 0 that would end it."""
+        e = emitter(tex="t0")
+        psz = struct.unpack_from(">I", e, 0x148)[0]
+        end = 0x7C + 3   # 0x7A: length 3, then "t0\0"
+        fits = e[:0x148] + struct.pack(">I", end) + e[0x14C:0x14C + end] + e[0x14C + psz:]
+        self.assertEqual(fits[0x14C + end], 0)
+        long = bytearray(fits)
+        struct.pack_into(">H", long, 0x14C + 0x7A, 4)
+        r = self.host(breff([("a", fits)]), breft())
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(re.findall(r"^emitter 0 a .* tex (-?\d+)", r.stdout, re.M), ["0"])
+        r = self.host(breff([("a", bytes(long))]), breft())
+        self.assertEqual((r.returncode, r.stdout),
+                         (1, "load: the data is not as the Wii makes it; nothing was written\n"))
 
     @unittest.skipUnless(os.environ.get("MII_REAL_EFFECTS"),
                          "set MII_REAL_EFFECTS to a folder with your own effect_nigaoe.breff and .breft")
@@ -411,10 +450,7 @@ class MiiFxTest(unittest.TestCase):
         eff, tex = d / "effect_nigaoe.breff", d / "effect_nigaoe.breft"
 
         def run(*args):
-            r = subprocess.run([str(self.exe), str(eff), str(tex), *map(str, args)], capture_output=True,
-                               text=True, timeout=60)
-            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            return r.stdout
+            return hostcc.run(self, [self.exe, eff, tex, *args], text=True).stdout
 
         out = run()
         self.assertEqual(re.findall(r"^emitter \d+ (\S+)", out, re.M), REAL_NAMES)
@@ -439,19 +475,16 @@ class MiiFxTest(unittest.TestCase):
             self.assertIn("frame 59", run(name, 60))
         cursor = d / "nw4r_defcursor_all01.breff"
         if cursor.exists():
-            r = subprocess.run([str(self.exe), str(cursor), str(d / "nw4r_defcursor_all01.breft")],
-                               capture_output=True, text=True, timeout=60)
-            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            hostcc.run(self, [self.exe, cursor, d / "nw4r_defcursor_all01.breft"])
 
     @unittest.skipUnless(os.environ.get("MII_REAL_EFFECTS"), "set MII_REAL_EFFECTS")
     def test_real_effects_cut(self):
         d = pathlib.Path(os.environ["MII_REAL_EFFECTS"])
         eff = (d / "effect_nigaoe.breff").read_bytes()
         tex = (d / "effect_nigaoe.breft").read_bytes()
-        for cut in range(0, len(eff), 97):
-            self.assertEqual(self.host(eff[:cut], tex).returncode, 1, cut)
-        for cut in range(0, len(tex), 211):
-            self.assertEqual(self.host(eff, tex[:cut]).returncode, 1, cut)
+        cuts = [(eff[:cut], tex, "-") for cut in range(0, len(eff), 97)]
+        cuts += [(eff, tex[:cut], "-") for cut in range(0, len(tex), 211)]
+        self.assertEqual(self.batch(cuts), [1] * len(cuts))
 
 
 if __name__ == "__main__":
