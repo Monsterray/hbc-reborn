@@ -27,7 +27,7 @@
 extern "C" {
 #endif
 
-#define SLOTLED_VERSION "1.1.2"
+#define SLOTLED_VERSION "1.1.3"
 
 #define SLOTLED_MAX 255             /* full brightness */
 #define SLOTLED_PERIOD_US 4000      /* one modulation period: 250 Hz */
@@ -174,7 +174,8 @@ int slotled_build_morse(slotled_step *steps, size_t max, const char *text, int l
                         uint32_t unit_ms, int *chars);
 
 /* Finds IPL.IDL in a SYSCONF image and reads or sets its Slot illumination
- * byte, in place. Returns the old value (0..2), or SLOTLED_E_FORMAT. */
+ * byte, in place. Returns the old value (0..2), or SLOTLED_E_FORMAT, also
+ * when IPL.IDL is not 2 bytes (the Wii Menu reads no other size). */
 int slotled_sysconf_illum(uint8_t *sysconf, size_t size, int set);
 
 #ifdef __cplusplus

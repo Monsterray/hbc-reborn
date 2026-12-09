@@ -14,11 +14,11 @@ slotled drives the Wii's blue disc-slot light every way the Wii allows:
 It needs only libogc. zlib licence (not GPL): use it in anything,
 including closed apps. Only `slotled_save_level` writes anything (one
 byte of SYSCONF, [below](#what-it-changes-on-the-wii)). In HBC since 1.14.28.
-Version 1.1.2 (`SLOTLED_VERSION`): 1.0.0 came with HBC 1.14.28; in HBC
+Version 1.1.3 (`SLOTLED_VERSION`): 1.0.0 came with HBC 1.14.28; in HBC
 1.16.5, 1.0.1 keeps a save past `WPAD_Shutdown`, 1.1.0 moves the timer's
 decisions into a pure `tick()`, 1.1.1 brought this README and
-`examples/minimal`, and 1.1.2 uses only the GPIO bank that needs no
-AHBPROT.
+`examples/minimal`, 1.1.2 uses only the GPIO bank that needs no AHBPROT,
+and 1.1.3 takes `IPL.IDL` only as the 2 bytes the Wii Menu reads.
 
 ## Quick start
 
@@ -236,7 +236,9 @@ bug, [RESEARCH.md](RESEARCH.md)).
 SYSCONF is 0x4000 bytes: "SCv0", a big-endian count and offsets, then
 entries of one byte (type << 5 | name length - 1), the name and the value,
 and "SCed" at the end. `IPL.IDL` is a small array of two bytes, the
-standby mode then Slot illumination. `slotled_save_level` reads the file,
+standby mode then Slot illumination; the Wii Menu reads no other size and
+replaces an entry that is not 2 bytes, so slotled refuses one
+(`SLOTLED_E_FORMAT`) rather than guess its byte. `slotled_save_level` reads the file,
 changes that one byte and writes it back in place, as libogc's
 `CONF_SaveChanges` does, so the file keeps the System Menu as its owner;
 Dolphin's way (a new file renamed over the old) would leave it owned by

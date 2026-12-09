@@ -266,8 +266,10 @@ int slotled_sysconf_illum(uint8_t *sc, size_t size, int set)
 		if (off >= size || (size_t)(sc[off] & 0x1F) + 1 != nlen ||
 		    off + 1 + nlen + 2 > size || memcmp(sc + off + 1, name, nlen))
 			continue;
-		/* A small array (type 2) of 2 or 3 bytes: a length byte of 1 or 2. */
-		if (sc[off] >> 5 != 2 || sc[off + 1 + nlen] < 1 || sc[off + 1 + nlen] > 2)
+		/* A small array (type 2) of exactly 2 bytes (a length byte of 1),
+		 * shutdown mode then Slot illumination: the Wii Menu reads no other
+		 * size, and replaces one that is not 2 bytes. */
+		if (sc[off] >> 5 != 2 || sc[off + 1 + nlen] != 1)
 			return SLOTLED_E_FORMAT;
 		val = off + 1 + nlen + 1 + sc[off + 1 + nlen];
 		if (val >= size)

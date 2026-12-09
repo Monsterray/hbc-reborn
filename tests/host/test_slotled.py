@@ -241,13 +241,20 @@ class SlotledTest(unittest.TestCase):
         return old, path.read_bytes()
 
     def test_reads_and_sets_only_that_byte(self):
-        for idl, at in ((b"\x01\x02", 1), (b"\x01\x00\x02", 2)):   # libogc/Dolphin, WiiBrew
-            data = sysconf(entries(idl))
-            old, new = self.patch(data, 1)
-            self.assertEqual(old, 2)
-            want = bytearray(data)
-            want[data.index(b"IPL.IDL") + 7 + 1 + at] = 1
-            self.assertEqual(new, bytes(want))
+        data = sysconf(entries(b"\x01\x02"))         # shutdown mode, Slot illumination
+        old, new = self.patch(data, 1)
+        self.assertEqual(old, 2)
+        want = bytearray(data)
+        want[data.index(b"IPL.IDL") + 7 + 1 + 1] = 1
+        self.assertEqual(new, bytes(want))
+
+    def test_only_two_bytes(self):
+        # The Wii Menu reads IPL.IDL only as 2 bytes and replaces any other
+        # size (ReVa on the 4.3U Menu). Before slotled 1.1.3 a 3-byte entry
+        # (WiiBrew's) was read and written at its third byte, a value the
+        # Menu never reads.
+        bad = sysconf(entries(b"\x01\x00\x02"))
+        self.assertEqual(self.patch(bad, 1), (E_FORMAT, bad))
 
     def test_read_only(self):
         data = sysconf(entries(b"\x00\x01"))
