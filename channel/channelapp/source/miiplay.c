@@ -233,7 +233,7 @@ bool show_mii_playground(void) {
 	view_set_focus(v, PL_ITEM);
 
 	while (true) {
-		s8 at;
+		s8 at, was;
 		int tab = shown_tab, page = shown_page;
 
 		view_plot(v, 0, &bd, &bh, &bu);
@@ -252,7 +252,7 @@ bool show_mii_playground(void) {
 
 		// The D-pad: up to the tabs, down to the buttons; along the
 		// buttons, off the end of a page onto the next.
-		at = v->focus;
+		at = was = v->focus;
 		if (bd & (PADS_LEFT | PADS_RIGHT)) {
 			int d = bd & PADS_RIGHT ? 1 : -1;
 
@@ -262,8 +262,10 @@ bool show_mii_playground(void) {
 				int k = (shown_page * per_page + at - PL_ITEM + d + nitems) % nitems;
 
 				page = k / per_page;
-				if (page != shown_page)
+				if (page != shown_page) {
 					show(v, tab, page);
+					was = -1;   // another page: the same button holds another item
+				}
 				view_set_focus(v, PL_ITEM + k % per_page);
 			} else {
 				view_set_focus(v, PL_ITEM);
@@ -273,6 +275,9 @@ bool show_mii_playground(void) {
 			view_set_focus(v, PL_TAB + (shown_tab >= 0 ? shown_tab : 0));
 		if (bd & PADS_DOWN)
 			view_set_focus(v, PL_ITEM);
+		// The pulse of the controller whose D-pad moved the focus, as on HBC's other views.
+		if ((bd & PADS_DPAD) && !(bd & PADS_A))
+			view_dpad_focused(v, was);
 		if (bd & PADS_MINUS)
 			avatar_pg_size(-1);
 		if (bd & PADS_PLUS)

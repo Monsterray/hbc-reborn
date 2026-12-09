@@ -437,6 +437,7 @@ int show_mii_picker(const view *sub_view, const char *current, char *id_out) {
 	view *v;
 	u32 bd, bu;
 	int page = -1, i, chosen = -1, at, hover = -1;
+	s8 was;
 	u64 hover_at = 0;
 	u8 *ring_px, *tip_px;
 	u16 dw = theme_gfx[THEME_DIALOG]->w;
@@ -515,6 +516,7 @@ int show_mii_picker(const view *sub_view, const char *current, char *id_out) {
 			continue;
 
 		at = page;
+		was = v->focus;
 		if (bd & PADS_MINUS)
 			at = (page + pages - 1) % pages;
 		if (bd & PADS_PLUS)
@@ -542,7 +544,11 @@ int show_mii_picker(const view *sub_view, const char *current, char *id_out) {
 			if (f >= MP_TILE && f < MP_TILE + MP_PAGE &&
 					!(v->widgets[f].flags & WF_VISIBLE))
 				view_set_focus(v, MP_TILE + (count - 1) % MP_PAGE);
+			was = -1;   // another page: the same coin holds another Mii
 		}
+		// The pulse of the controller whose D-pad moved the focus, as on HBC's other views.
+		if ((bd & PADS_DPAD) && !(bd & PADS_A))
+			view_dpad_focused(v, was);
 
 		// A second on one coin, by pointer or D-pad: its name.
 		i = v->focus >= MP_TILE && v->focus < MP_TILE + MP_PAGE ?
