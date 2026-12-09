@@ -2831,8 +2831,9 @@ static void draw_body(const mii_model *model, const mii_pose *pose, Mtx view, Mt
 		const float (*b)[3] = body->bone[body->head].bind_rot;
 		Mtx bt;
 
-		/* On the paired-single unit: each bone a matrix concatenation, its
-		 * scale a column scale (ps_guMtxApplyScale). */
+		/* Each bone a matrix concatenation (the C one: libogc's paired-single
+		 * one is broken, see the top), its scale a column scale on the
+		 * paired-single unit (ps_guMtxApplyScale). */
 		mii_body_world(model, pose, bw);
 		for (i = 0; i < body->nbones; ++i)
 			guMtxApplyScale(bw[i], bp[i], model->bone_scale[i][0], model->bone_scale[i][1],

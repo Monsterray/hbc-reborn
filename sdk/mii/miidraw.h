@@ -50,14 +50,19 @@
  *     shared by many Miis, 12 to 31 KB each). Call it outside the frame
  *     loop, from any thread (it writes no GX commands; Miis sharing a
  *     cache are built and freed on one thread at a time). Drawing replays
- *     display lists: a whole Mii puts a few KB into the GX FIFO, not its
- *     vertices, and costs the CPU about 16 us (a frame's commands should
+ *     display lists: a Mii puts under 2 KB into the GX FIFO a frame (the
+ *     body's matrix palette), not its vertices, and costs the CPU about
+ *     16 us when it shares a pose, about 70 us posing its own (measured on
+ *     the Wii: docs/mii/README.md, "The body"; a frame's commands should
  *     stay well under the FIFO).
  *   - mii_capture and mii_draw leave GX state changed (see each): restore
  *     yours after them.
  *
- * Building: compile miidraw.c with mii.c (and miibody.c, miifx.c for the
- * bodies and the effects). With -DMII_NO_OGC the parts that touch only
+ * Building: on the Wii, drawing needs all six files: mii.h, mii.c,
+ * miidraw.h, miidraw.c, miibody.c and miifx.c (drawing calls the body and
+ * effects code: without the last two the link misses mii_body_world,
+ * mii_body_shadow and mii_fx_draw). Link -lwiiuse -lbte -logc -lm, in that
+ * order. With -DMII_NO_OGC the parts that touch only
  * bytes (the resource, meshes, the composited face, the effects' simulation)
  * build on a PC, for tools and tests. This file and miidraw.c are in the public domain.
  */
@@ -894,10 +899,11 @@ int mii_icon_fx(const mii_model *model, int expression, const mii_fx_state *fx, 
  * RFLiMakeTexture: the parts as quads into the EFB's corner, coloured by
  * TEV, copied out as RGB5A3. Call it between frames, on the thread that
  * draws: after your last copy, before you draw the next frame. It leaves
- * the corner in `clear` (your clear colour), the pixel format RGB8_Z24,
- * Z on (LEQUAL, update), and changes the viewport, scissor, projection,
- * copy filter, vertex format, channels, TEV, blending and culling: set
- * yours again. */
+ * the corner in `clear` (your clear colour), the copy clear colour at
+ * `clear` (Z 0xFFFFFF), the pixel format RGB8_Z24, Z on (LEQUAL, update),
+ * TEV swap tables 1 to 3 at GX's defaults, and changes the viewport,
+ * scissor, projection, copy filter, vertex format, channels, TEV, blending
+ * and culling: set yours again. */
 int mii_model_make_faces(mii_model *model, const mii_res *res, GXColor clear);
 
 /* Draws the effects' particles with your projection loaded and `view` the
