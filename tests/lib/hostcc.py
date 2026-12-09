@@ -249,7 +249,7 @@ def _listing(args):
     srcs = [pathlib.Path(a).parent for a in args if pathlib.Path(a).suffix in (".c", ".cc", ".cpp")]
     for d in dict.fromkeys(_include_dirs(args) + srcs):
         for top, subdirs, files in os.walk(d):
-            subdirs[:] = sorted(s for s in subdirs if not s.startswith("."))  # not .build, .git
+            subdirs[:] = sorted(s for s in subdirs if not s.startswith(".") and s != "__pycache__")  # not .build, .git, .pyc
             names += [_norm(pathlib.Path(top, f)) for f in sorted(files)]
     return names
 

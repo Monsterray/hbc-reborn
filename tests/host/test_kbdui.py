@@ -50,20 +50,28 @@ and the memo, from an older shared file once, from a cut-off save's .part,
 and written only when they changed.
 
 Everything but the pixels runs here (tests/host/kbdui_host/main.c on the
-library's pure files, lytgx's tree and sdk/kbd). Small layouts made here
-stand in for the Wii's; set LYTGX_MENU_U8 to the unpacked sofkeybd archive
-(the Wii Menu's layout/common/sofkeybd.ash after ASH0, a U8 file) to also run
-the real keyboard: the places tests/wii/wii_kbdtest.py steers to, its
-steer_key run on the D-pad's moves from every button to each of them, the
-symbols window's modality, the lit tab, the strip and the drawing order. The
-file belongs to Nintendo and stays outside the repository. The look itself
-is checked on a Wii with tests/wii/wii_kbdtest.py."""
+library's pure files, lytgx's tree and sdk/kbd). Layouts made here
+(tests/host/kbdui_host/keyboards.py) stand in for the Wii's: small ones for
+the logic, and a full keyboard with a pane of each name kbdui looks for, at
+the Wii's places, so the tests of "the full keyboards" (the letters' paper,
+the symbols window, the phone pad's tabs, the strip as drawn, 16:9, the
+drawing order, the D-pad on every board, held A, the feedback) run on it
+every time. Set LYTGX_MENU_U8 to the unpacked sofkeybd archive (the Wii
+Menu's layout/common/sofkeybd.ash after ASH0, a U8 file) to run them on the
+real keyboard too, with the tests only the real one answers: the looks the
+Wii's own animations give (the lit Shift and Caps, the dictionary dialog's
+colours, the box arrows' fades), the number entry's hidden panes, and
+tests/wii/wii_kbdtest.py's steering (the places it steers to, its steer_key
+run on the D-pad's moves from every button to each of them); WIIFMT_FONT adds
+the Wii's font. The files belong to Nintendo and stay outside the repository.
+The look itself is checked on a Wii with tests/wii/wii_kbdtest.py. KBDUI_COST=1
+prints test_cost_per_frame's table."""
 
 import hashlib
 import os
 import pathlib
+import functools
 import re
-import struct
 import sys
 import tempfile
 import unittest
@@ -72,8 +80,9 @@ root = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(root / "tests" / "lib"))
 import testenv  # noqa: E402,F401
 import hostcc  # noqa: E402
-import test_wiifmt  # noqa: E402
 import wii_kbdtest  # noqa: E402
+from kbdui_host.keyboards import (BOX_DOWN_XY, BOX_UP_XY, DIGIT_XY, DOT_XY, ENG_XY,  # noqa: E402
+                                  SMALL_SWITCH, small_keyboard, stand_in_keyboard)
 
 SDK = root / "sdk"
 MENU_U8 = os.environ.get("LYTGX_MENU_U8")
@@ -83,8 +92,6 @@ REAL = unittest.skipUnless(MENU_U8 and os.path.exists(MENU_U8), "LYTGX_MENU_U8 n
 PURE = ["ku_core", "ku_controls", "ku_config", "ku_memo", "ku_anim", "ku_focus", "ku_place", "ku_bg", "ku_textbox", "ku_wrap",
         "ku_letter", "ku_qwerty", "ku_phone",
         "ku_symbols", "ku_strip", "ku_toolbar", "ku_bigbox", "ku_dict", "ku_feedback", "ku_user"]
-LAYOUTS = ["fs_VK_bg_a", "fs_VK_textBox_a", "fs_VK_ascii_keytop_a", "fs_VK_cellPhone_a", "fs_signWindow_a",
-           "fs_VK_predictInput_a", "fs_VK_toolbar_a", "fs_prdicSelWidw_a", "fs_VK_textBox_b"]
 PART_TEXTBOX, PART_QWERTY, PART_PHONE, PART_SYMBOLS, PART_STRIP, PART_TOOLBAR, PART_DICT, PART_BIGBOX = \
     1, 2, 3, 4, 5, 6, 7, 8   # KBDUI_PART_*
 PART_BG = 0
@@ -100,15 +107,11 @@ US_ALL, EU_ALL = 0b111, 0b111111000
 NARROW = 608 / 832
 # The layouts' plane (KBDUI_W x KBDUI_H): the whole picture at either aspect.
 KBDUI_W, KBDUI_H = 608.0, 456.0
-# The QWERTY board's Eng button (W_USEU_prdc_lang) in the small layouts, and in the Wii's.
-ENG_XY, REAL_ENG_XY = (-200, 150), (-187, 130)
+# The QWERTY board's Eng button (W_USEU_prdc_lang) in the Wii's layouts and the stand-in (ENG_XY: the small ones').
+REAL_ENG_XY = (-187, 130)
 
-# The phone pad's key centres in the real fs_VK_cellPhone_a (layout units, y down): the number entry's 1-9 in
-# three columns, the 0 under the 8, backspace right of the 3; the toolbar's Quit and OK.
-DIGIT_XY = {d: (-109 + 116 * ((d - 1) % 3), -41 + 53 * ((d - 1) // 3)) for d in range(1, 10)}
-DIGIT_XY[0] = (7, 118)
-DOT_XY = (123, 118)                               # W_CPkey_11, right of the 0 (status units, y down)
-DOT_FILE_XY = (float(DOT_XY[0]), -float(DOT_XY[1]))
+# The phone pad's backspace right of the 3, the toolbar's Quit and OK, in the real fs_VK_cellPhone_a (layout
+# units, y down; DIGIT_XY and DOT_XY the keys').
 DELETE_XY, QUIT_XY, OK_XY = (264, -41), (-195, 185), (198, 185)
 DIGIT_PANE = {d: f"W_CPkey_{d - 1:02d}" for d in range(1, 10)}
 DIGIT_PANE[0] = "W_CPkey_10"
@@ -126,10 +129,6 @@ BOX_NORMAL, BOX_BIG, BOX_LETTER, BOX_PHOTO_LETTER = 0, 1, 2, 3   # kbdui_box
 QWERTY, SYMBOLS, PHONE, DIGITS = 0, 1, 2, 3                         # kbd_board
 # The small layouts' keys (status units, y down): w right of the first focus q, the toolbar's OK.
 SMALL_W, SMALL_OK = "p:0:0", "p:20:185"
-# The small text box's scroll arrows (status units, y down), inside T_2l_TextBox at its right.
-BOX_UP_XY, BOX_DOWN_XY = (230.0, -175.0), (230.0, -145.0)
-# small_keyboard(fades=True): the arrows' fades' length (half a second), the phone pad switch (status units, y down).
-FADE_FRAMES, SMALL_SWITCH = 30, (100, 185)
 
 # The buttons tests/wii/wii_kbdtest.py steers to on each screen, with the point it steers toward (status units,
 # y down): its constants where it names them, else the places its main() gives inline.
@@ -154,78 +153,16 @@ ITEM_RE = re.compile(r"^item (\S+) (\S+) (-?\d+) (\d) (\S+) (\S+) (\S+) (\S+) (\
                      r"(-?\d+),(-?\d+),(-?\d+),(-?\d+) clip (\S+) (\S+) (\S+) (\S+) \"(.*)\"$")
 
 
-def text_pane(font_w, font_h):
-    """A txt1 pane's body with no text of its own, centred, at a font size of font_w x font_h."""
-    return struct.pack(">HHHHBBxxI", 0, 0, 0, 0, 4, 1, 116) + struct.pack(">IIffff", 0, 0, font_w, font_h, 0.0, 0.0)
-
-
-def layout(panes):
-    """A layout of null panes under the root: [(name, (x, y) in file units, y up, (w, h))]; a bnd1 for B_ names,
-    and a text pane for an entry with a font size after the size: (name, at, size, font_w, font_h)."""
-    secs = [b"lyt1" + struct.pack(">IB3xff", 20, 1, 608.0, 456.0), test_wiifmt.pane(b"pan1", "RootPane"),
-            b"pas1" + struct.pack(">I", 8)]
-    for name, at, size, *text in panes:
-        tag = b"bnd1" if name.startswith("B_") else b"txt1" if text else b"pan1"
-        secs.append(test_wiifmt.pane(tag, name, text_pane(*text) if text else b"", at=at, size=size))
-    secs.append(b"pae1" + struct.pack(">I", 8))
-    out = b"RLYT" + struct.pack(">HHIHH", 0xFEFF, 8, 0, 16, len(secs)) + b"".join(secs)
-    return out[:8] + struct.pack(">I", len(out)) + out[12:]
-
-
-def small_keyboard(text_box=False, fades=False):
-    """The seven layouts, empty but for a 3 x 3 grid of QWERTY keys 40 apart round the middle (P_key_00-02 the
-    digits' row, 11-13 q w e, 21-23 a s d) and B_key_13 apart from its key, at x 200, so the pointer shows which
-    pane it tests. text_box: the normal text box has its text pane, T_2l_TextBox, at the Wii's size (488 x 76,
-    a font 32 x 37: two rows), for word wrap, and its scroll arrows inside it at the right (BOX_UP_XY,
-    BOX_DOWN_XY). fades: also the arrows' Fade_IN and Fade_OUT (FADE_FRAMES each, on P_txtScrll_UP, the family
-    entry both arrows play) and the toolbar's phone pad switch P_kyChng_CP at SMALL_SWITCH."""
-    files = {f"arc/blyt/{n}.brlyt": layout([]) for n in LAYOUTS}
-    if fades:
-        fade = test_wiifmt.brlan(FADE_FRAMES).replace(b"P_pic".ljust(20, b"\0"), b"P_txtScrll_UP".ljust(20, b"\0"))
-        files.update({f"arc/anim/fs_VK_textBox_a_{f}.brlan": fade for f in ("Fade_IN", "Fade_OUT")})
-    if text_box:
-        files["arc/blyt/fs_VK_textBox_a.brlyt"] = layout([
-            ("T_2l_TextBox", (0.0, 160.0), (488.0, 76.0), 32.0, 37.0),
-            ("P_txtScrll_UP", (BOX_UP_XY[0], -BOX_UP_XY[1]), (20.0, 20.0)),
-            ("P_txtScrll_DOWN", (BOX_DOWN_XY[0], -BOX_DOWN_XY[1]), (20.0, 20.0))])
-    keys = []
-    for row, first in enumerate((0, 11, 21)):
-        for col in range(3):
-            keys.append((f"P_key_{first + col:02d}", (-40.0 + 40 * col, 40.0 - 40 * row), (36.0, 36.0)))
-    keys.append(("B_key_13", (200.0, 0.0), (36.0, 36.0)))
-    # The Eng button, down at the left, away from the grid's D-pad walks.
-    keys += [("W_USEU_prdc_lang", (ENG_XY[0], -ENG_XY[1]), (60.0, 30.0)), ("T_USEU_prdc_lang", (0.0, 0.0), (10.0, 10.0))]
-    # Enter, down at the right, as far from the grid.
-    keys.append(("P_key_LF", (-ENG_XY[0], -ENG_XY[1]), (60.0, 30.0)))
-    files["arc/blyt/fs_VK_ascii_keytop_a.brlyt"] = layout(keys)
-    # The dictionary dialog: the title, both groups' toggles where the real file has them (file units, y up), each
-    # with its B_ pane and caption, and the group panes.
-    dialog = [("N_PRDCkeytop_all", (0.0, 0.0), (64.0, 64.0)), ("T_PRDC_title", (0.0, 50.0), (480.0, 48.0)),
-              ("N_PRDCkey_US", (0.0, 0.0), (64.0, 64.0)), ("N_PRDCkey_EU", (0.0, 0.0), (64.0, 64.0))]
-    places = {"US_US": (-180, -85), "US_Fre": (0, -85), "US_Spa": (179, -85), "EU_UK": (-179, -39), "EU_Ger": (0, -39),
-              "EU_Fre": (179, -39), "EU_Spa": (-179, -136), "EU_Ita": (0, -136), "EU_Dut": (179, -136)}
-    for name, (x, y) in places.items():
-        dialog += [(f"{p}_PRDC_{name}", (float(x), float(y)), (160.0, 80.0)) for p in ("P", "B", "T")]
-    files["arc/blyt/fs_prdicSelWidw_a.brlyt"] = layout(dialog)
-    # The number entry: the phone pad's keys where the real file has them (file units, y up), the number box's
-    # group and text, the toolbar's buttons and labels (left of the QWERTY grid's right column, so the D-pad
-    # tests above never step onto them).
-    pad = [(f"W_CPkey_{i:02d}", (x, -y), (116.0, 54.0)) for i, (x, y) in
-           enumerate(DIGIT_XY[d] for d in (1, 2, 3, 4, 5, 6, 7, 8, 9))]
-    pad += [("W_CPkey_10", (7.0, -118.0), (116.0, 54.0)), ("W_CPkey_DELETE", (264.0, 41.0), (116.0, 54.0))]
-    # The dot key right of the 0 (shown only for a field with the dot option).
-    pad += [("W_CPkey_11", DOT_FILE_XY, (116.0, 54.0))]
-    pad += [(f"T_CPkey_{i:02d}", (0.0, 0.0), (10.0, 10.0)) for i in range(12)]
-    files["arc/blyt/fs_VK_cellPhone_a.brlyt"] = layout(pad)
-    files["arc/blyt/fs_VK_textBox_b.brlyt"] = layout([("N_TextBox", (0.0, 180.0), (8.0, 8.0)),
-                                                      ("T_2l_TextBox", (0.0, 126.0), (472.0, 60.0), 47.0, 57.0),
-                                                      ("N_separateBarAll", (0.0, 126.0), (8.0, 8.0))])
-    toolbar = [("P_BT_cancel", (-60.0, -185.0), (60.0, 52.0)), ("T_BT_cancel", (-60.0, -185.0), (60.0, 30.0)),
-               ("P_BT_confirm", (20.0, -185.0), (60.0, 52.0)), ("T_BT_confirm", (20.0, -185.0), (60.0, 30.0))]
-    if fades:
-        toolbar.append(("P_kyChng_CP", (float(SMALL_SWITCH[0]), -float(SMALL_SWITCH[1])), (60.0, 52.0)))
-    files["arc/blyt/fs_VK_toolbar_a.brlyt"] = layout(toolbar)
-    return test_wiifmt.u8(files)
+def each_keyboard(test):
+    """A test of the Wii's keyboard, run on the stand-in (keyboards.stand_in_keyboard: the panes kbdui finds by name,
+    at the Wii's places) and, when LYTGX_MENU_U8 names it, on the Wii's file: test(self, arc) once for each, each in
+    a subTest."""
+    @functools.wraps(test)
+    def run(self):
+        for name, arc in self.keyboards():
+            with self.subTest(keyboard=name):
+                test(self, arc)
+    return run
 
 
 @hostcc.requires_cc
@@ -243,10 +180,16 @@ class KbduiTest(unittest.TestCase):
         cls.small.write_bytes(small_keyboard())
         cls.boxed = cls.dir / "boxed.u8"
         cls.boxed.write_bytes(small_keyboard(text_box=True))
+        cls.full = cls.dir / "stand_in.u8"
+        cls.full.write_bytes(stand_in_keyboard())
 
     @classmethod
     def tearDownClass(cls):
         cls.tmp.cleanup()
+
+    def keyboards(self):
+        """The keyboards an each_keyboard test runs on: the stand-in, and the Wii's file when it is here."""
+        return [("stand-in", self.full)] + ([("Wii", MENU_U8)] if MENU_U8 and os.path.exists(MENU_U8) else [])
 
     def host(self, *args):
         return hostcc.run(self, [self.exe, *args], text=True, encoding="utf-8", errors="replace").stdout
@@ -631,9 +574,9 @@ class KbduiTest(unittest.TestCase):
         self.assertAlmostEqual(half["rect"][1], rest["rect"][1] + self.HALF_DROP, delta=0.006)
         self.assertEqual((half["rect"][0], half["rect"][2:]), (rest["rect"][0], rest["rect"][2:]))
 
-    def real_items(self, *tokens, wide=False):
+    def items(self, arc, *tokens, wide=False):
         """The last step's scene on the Wii's files: {(part, pane): item}."""
-        steps = self.run_kbd(MENU_U8, *tokens, "scene", wide=wide)
+        steps = self.run_kbd(arc, *tokens, "scene", wide=wide)
         return {(it["part"], it["pane"]): it for it in steps[-1]["scene"]}
 
     # ---- the letter boxes: the Message Board's paper (ku_letter.c) ----
@@ -641,12 +584,12 @@ class KbduiTest(unittest.TestCase):
     # Six rows of 41 on the paper with the stand-in advance (10 a code point in a pane 413 wide: 41 fit).
     SIX = " ".join(c * 40 for c in "abcdef")
 
-    def letter_scene(self, box, *tokens, arc=None):
+    def letter_scene(self, arc, box, *tokens):
         """The last step's scene items of a letter box's start with the stand-in advance and the tokens: a list (a
         repeated pane is there once per copy)."""
         kind = "letter" if box == BOX_LETTER else "photo_letter"
         initial = tokens[0].replace(" ", "%20")   # a token with no space: the status line's
-        steps = self.run_kbd(arc or MENU_U8, "advance:fake", "controls:1", f"preset:{PRESETS[kind]}:{initial}",
+        steps = self.run_kbd(arc, "advance:fake", "controls:1", f"preset:{PRESETS[kind]}:{initial}",
                              *tokens[1:], "scene")
         return steps[-1]["scene"]
 
@@ -660,8 +603,8 @@ class KbduiTest(unittest.TestCase):
             self.assertEqual(self.text_of_arc(self.boxed, PART_TEXTBOX, "T_2l_TextBox", f"preset:{PRESETS[kind]}:hi"),
                              "hi")
 
-    @REAL
-    def test_real_letter_paper_grows_with_the_rows(self):
+    @each_keyboard
+    def test_letter_paper_grows_with_the_rows(self, arc):
         """The memo (my_Memo_a) and the photo letter (my_LetterL) in place of the text box: the paper at _MailIn's
         end with the board's arrows, the Mii, the header text and the photo hidden; the ruled body once a row (the
         memo, 42 apart) or once per 4 rows (the letter, 168), never shorter than 4 rows, the footer under the last;
@@ -669,7 +612,7 @@ class KbduiTest(unittest.TestCase):
         for box, body, step, per in ((BOX_LETTER, "Body_s", 42.0, 1), (BOX_PHOTO_LETTER, "LetterE", 168.0, 4)):
             part = "letter" if box == BOX_LETTER else "photo_letter"
             for text, rows in (("", 4), ("hi", 4), (self.SIX, 6)):
-                items = self.letter_scene(box, text)
+                items = self.letter_scene(arc, box, text)
                 parts = {it["part"] for it in items}
                 self.assertIn(part, parts)
                 self.assertNotIn("textbox", parts)
@@ -682,45 +625,45 @@ class KbduiTest(unittest.TestCase):
                     self.assertAlmostEqual(b - a, step, delta=0.02)
                 t = [it["tint"] for it in items if it["part"] == part and it["pane"] == "T_2l_TextBox"]
                 self.assertEqual(t, ["141414ff"])
-                shown = self.text_of_arc(MENU_U8, PART_LETTER if box == BOX_LETTER else PART_PHOTO_LETTER,
+                shown = self.text_of_arc(arc, PART_LETTER if box == BOX_LETTER else PART_PHOTO_LETTER,
                                          "T_2l_TextBox", "advance:fake", f"preset:{PRESETS[part]}:{text}")
                 self.assertEqual(shown.count("\\n"), rows - 1 if text == self.SIX else 0, "every row on the paper")
 
-    @REAL
-    def test_real_letter_past_32_rows_shows_the_band(self):
+    @each_keyboard
+    def test_letter_past_32_rows_shows_the_band(self, arc):
         """kbdui puts 32 rows of a letter in its pane (ku_textbox.c's DRAW_LINES): a letter of 40 rows (prefilled
         past its limit) puts in the 32 around the band, the first 32 at the start (the window at the top), the last
         ones once the band has gone to the caret at the end."""
         text = "%0A".join(f"r{i:02d}" for i in range(40))
         start = ["advance:fake", "controls:1", f"preset:{PRESETS['letter']}:{text}", "wait:20"]
         for tokens, ends in (([], ["r30", "r31"]), (["l", "wait:400"], ["r38", "r39"])):
-            lines = self.text_of_arc(MENU_U8, PART_LETTER, "T_2l_TextBox", *start, *tokens).split("\\n")
+            lines = self.text_of_arc(arc, PART_LETTER, "T_2l_TextBox", *start, *tokens).split("\\n")
             self.assertLessEqual(len(lines), 32, tokens)
             self.assertEqual(lines[-2:], ends, tokens)
 
-    @REAL
-    def test_real_letter_slides_up_without_a_fade(self):
+    @each_keyboard
+    def test_letter_slides_up_without_a_fade(self, arc):
         """The appear: the paper's root rises from 0 to 145 (memo) or 151 (photo letter) units as a smoothstep over
         30 frames, its alpha never faded; the keyboard's other parts drop and fade as for any field."""
         for box, rise, pane in ((BOX_LETTER, 145.0, "Body_s"), (BOX_PHOTO_LETTER, 151.0, "LetterE")):
             part = "letter" if box == BOX_LETTER else "photo_letter"
 
             def first(*tokens):
-                items = self.letter_scene(box, "", *tokens)
+                items = self.letter_scene(arc, box, "", *tokens)
                 return [it for it in items if it["part"] == part and it["pane"] == pane][0]
 
             kind = "letter" if box == BOX_LETTER else "photo_letter"
-            steps = self.run_kbd(MENU_U8, "advance:fake", "appear:1", f"preset:{PRESETS[kind]}:", "scene")
+            steps = self.run_kbd(arc, "advance:fake", "appear:1", f"preset:{PRESETS[kind]}:", "scene")
             t0 = [it for it in steps[-1]["scene"] if it["part"] == part and it["pane"] == pane][0]
-            steps = self.run_kbd(MENU_U8, "advance:fake", "appear:1", f"preset:{PRESETS[kind]}:", "wait:250", "scene")
+            steps = self.run_kbd(arc, "advance:fake", "appear:1", f"preset:{PRESETS[kind]}:", "wait:250", "scene")
             half = [it for it in steps[-1]["scene"] if it["part"] == part and it["pane"] == pane][0]
             rest = first()
             self.assertAlmostEqual(t0["rect"][1] - rest["rect"][1], rise, delta=0.02)
             self.assertAlmostEqual(t0["rect"][1] - half["rect"][1], rise / 2, delta=0.02)
             self.assertEqual((t0["alpha"], half["alpha"], rest["alpha"]), (rest["alpha"],) * 3)
 
-    @REAL
-    def test_real_letter_window_scrolls_the_paper(self):
+    @each_keyboard
+    def test_letter_window_scrolls_the_paper(self, arc):
         """The window is a band of two rows (memo::InputForm in edit mode): the caret moved to the last of six rows
         brings it down 4 whole rows (168), as the text box's auto scroll does, and the whole paper moves up 168
         under the band; the arrows show rows above, none below (the down arrow, shown at the start, fades out)."""
@@ -728,29 +671,29 @@ class KbduiTest(unittest.TestCase):
             kind = "letter" if box == BOX_LETTER else "photo_letter"
             part = PART_LETTER if box == BOX_LETTER else PART_PHOTO_LETTER
             start = ["controls:1", f"preset:{PRESETS[kind]}:{self.SIX}", "wait:20"]
-            b = self.box("advance:fake", *start, "box", "l", "wait:400", "box", arc=MENU_U8)
+            b = self.box("advance:fake", *start, "box", "l", "wait:400", "box", arc=arc)
             self.assertEqual((b[0]["rows"], b[0]["held"], b[0]["scroll"], b[0]["down"]), (6, 2, 0.0, 1))
             self.assertEqual((b[1]["scroll"], b[1]["first"], b[1]["up"], b[1]["down"]), (168.0, 4, 1, 0))
             ys = []
             for tokens in ([], ["l", "wait:400"]):
-                items = self.run_kbd(MENU_U8, "advance:fake", *start, *tokens, "scene")[-1]["scene"]
+                items = self.run_kbd(arc, "advance:fake", *start, *tokens, "scene")[-1]["scene"]
                 ys.append([it["rect"][1] for it in items if it["pane"] == pane])
             self.assertAlmostEqual(ys[0][0] - ys[1][0], 168.0, delta=0.02)
-            st = self.host("run", MENU_U8, "advance:fake", *start, "l", "wait:400", f"st:{part}:P_txtScrll_UP",
+            st = self.host("run", arc, "advance:fake", *start, "l", "wait:400", f"st:{part}:P_txtScrll_UP",
                            f"st:{part}:P_txtScrll_DOWN")
             # the text box's arrows' machine: shown fades in, hidden fades out (and stays at the end)
             self.assertIn("st P_txtScrll_UP fade_in", st)
             self.assertIn("st P_txtScrll_DOWN fade_out", st)
 
-    @REAL
-    def test_real_letter_hint_until_edited(self):
+    @each_keyboard
+    def test_letter_hint_until_edited(self, arc):
         """T_TouchLetter shows the setting's hint over an empty paper until the first edit (the Menu's mbEdited);
         deleting the text again does not bring it back."""
         for kind in ("letter", "photo_letter"):
             part = PART_LETTER if kind == "letter" else PART_PHOTO_LETTER
             start = ["advance:fake", "hint:Touch here", f"preset:{PRESETS[kind]}:"]
-            self.assertEqual(self.text_of_arc(MENU_U8, part, "T_TouchLetter", *start), "Touch here")
-            out = self.host("run", MENU_U8, *start, "p:-200:-20", "a", "wait:20", f"shown:{part}:T_TouchLetter")
+            self.assertEqual(self.text_of_arc(arc, part, "T_TouchLetter", *start), "Touch here")
+            out = self.host("run", arc, *start, "p:-200:-20", "a", "wait:20", f"shown:{part}:T_TouchLetter")
             self.assertIn("shown T_TouchLetter 0", out)
 
     @REAL
@@ -758,7 +701,7 @@ class KbduiTest(unittest.TestCase):
     def test_real_letter_measures_in_the_letter_font(self):
         """The letters lay their rows out in the letter font (kbdui_art.font2, wbf2: Utrillo; the one field
         ku_gx draws with and ku_font_ctx measures with) at T_2l_TextBox's 29.24 across: the rows ku_wrap_rows
-        gives in that font."""
+        gives in that font. The Wii's file only: the letter's text pane as the file has it."""
         wbf2 = os.environ.get("WIIFMT_FONT2") or str(pathlib.Path(os.environ["WIIFMT_FONT"]).with_name("wbf2.brfna"))
         if not os.path.exists(wbf2):
             self.skipTest("no wbf2.brfna next to WIIFMT_FONT (or set WIIFMT_FONT2)")
@@ -772,14 +715,14 @@ class KbduiTest(unittest.TestCase):
         wbf1 = self.host("wrap", 413, 1, 0, text.replace(" ", "%20"), os.environ["WIIFMT_FONT"], 29.24, -1)
         self.assertLess(rows, int(wbf1.split()[1]))
 
-    @REAL
-    def test_real_appear_slides_and_fades(self):
+    @each_keyboard
+    def test_appear_slides_and_fades(self, arc):
         """Half way (250 ms): the board and the text box 100 units lower at alpha 127 / 255, the toolbar's buttons
         a third of that lower, its top mask a third higher at its own alpha, the background faded in place; at
         4:3 and 16:9 alike (the drop is in y, which the widescreen rule leaves)."""
         for wide in (False, True):
-            rest = self.real_items(f"start:{TYPES['normal']}", "wait:20", wide=wide)
-            half = self.real_items("appear:1", f"start:{TYPES['normal']}", "wait:250", wide=wide)
+            rest = self.items(arc, f"start:{TYPES['normal']}", "wait:20", wide=wide)
+            half = self.items(arc, "appear:1", f"start:{TYPES['normal']}", "wait:250", wide=wide)
             for key, dy, fades in ((("qwerty", "P_key_13"), self.HALF_DROP, 1),
                                    (("textbox", "W_TextBox_00"), self.HALF_DROP, 1),
                                    (("toolbar", "P_BT_confirm"), self.HALF_DROP / 3, 1),
@@ -792,16 +735,16 @@ class KbduiTest(unittest.TestCase):
                 self.assertEqual(b["rect"][2:], a["rect"][2:], msg)
                 self.assertAlmostEqual(b["alpha"], a["alpha"] * (self.HALF_ALPHA if fades else 1), places=4, msg=msg)
         # t = 0: only the toolbar's top mask shows (N_UP keeps its alpha); the background's fill is at alpha 0
-        first = self.real_items("appear:1", f"start:{TYPES['normal']}")
+        first = self.items(arc, "appear:1", f"start:{TYPES['normal']}")
         seen = {k for k, it in first.items() if (int(it["tint"][6:], 16) if it["kind"] < 0 else it["alpha"]) > 0}
         self.assertEqual(seen, {("toolbar", "P_toolbar_mskUP")})
         self.assertEqual(first[("bg", "BC_white")]["alpha"], 0.0)
 
-    @REAL
-    def test_real_disappear_freezes_the_panes(self):
+    @each_keyboard
+    def test_disappear_freezes_the_panes(self, arc):
         """OK pointed (grown) and pressed: the keyboard goes down and out with OK in that pose, every pane animation
         stopped where it was (the Menu's Disappear runs no part's calc); the symbols window is not drawn."""
-        s = self.run_kbd(MENU_U8, f"start:{TYPES['normal']}", "p:198:185", "wait:200", "a", "scene", "wait:230",
+        s = self.run_kbd(arc, f"start:{TYPES['normal']}", "p:198:185", "wait:200", "a", "scene", "wait:230",
                          "scene", "wait:300", "scene")
         at_close, half, gone = s[-3], s[-2], s[-1]
         self.assertEqual([x["state"] for x in (at_close, half, gone)], ["disappearing", "disappearing", "hidden_after"])
@@ -813,7 +756,7 @@ class KbduiTest(unittest.TestCase):
         self.assertAlmostEqual(b["alpha"], a["alpha"] * self.HALF_ALPHA, places=4)
         self.assertEqual(gone["scene"], [], "nothing drawn once it has gone")
         # The symbols window (opened by its button, W_USEU_Chng_sign) shows while VISIBLE, not once it closes.
-        s = self.run_kbd(MENU_U8, f"start:{TYPES['normal']}", "p:186:129", "a", "wait:400", "scene", "close", "scene")
+        s = self.run_kbd(arc, f"start:{TYPES['normal']}", "p:186:129", "a", "wait:400", "scene", "close", "scene")
         self.assertIn("symbols", {it["part"] for it in s[-2]["scene"]})
         self.assertNotIn("symbols", {it["part"] for it in s[-1]["scene"]})
 
@@ -825,12 +768,12 @@ class KbduiTest(unittest.TestCase):
             self.assertEqual((s[0]["ret"], s[0]["state"]), (-2, "hidden"), bad)
         self.assertIn("preset unknown", self.host("run", self.small, f"start:{len(PRESET_NAMES)}"))
 
-    @REAL
-    def test_real_ok_and_back_close_it(self):
+    @each_keyboard
+    def test_ok_and_back_close_it(self, arc):
         """The toolbar's OK (B_BT_confirm, centre 198, 185) and Back (B_BT_cancel, -195, 185): the text and
         pressOK when the keyboard has gone."""
         for at, ok in (("p:198:185", 1), ("p:-195:185", 0)):
-            s = self.real("p:-60:-15", "a", at, "a", "wait:480")   # the disappear: 500 ms
+            s = self.normal(arc, "p:-60:-15", "a", at, "a", "wait:480")   # the disappear: 500 ms
             self.assertEqual([x["state"] for x in s[-2:]], ["disappearing", "hidden_after"], at)
             self.assertEqual((s[-1]["ok"], s[-1]["text"]), (ok, "t"), at)
 
@@ -870,12 +813,6 @@ class KbduiTest(unittest.TestCase):
                     seen.add(to)
                     todo.append(to)
         self.assertEqual(sorted(set(graph) - seen), [], msg)
-
-    def test_dpad_reaches_every_button(self):
-        """On the small layouts too: the grid, Eng and the toolbar's two from the first focus."""
-        graph = self.nav(self.small, f"start:{TYPES['normal']}", "wait:20")
-        self.assertIn("W_USEU_prdc_lang", graph)
-        self.assert_reaches_all(graph, "P_key_11", "small")
 
     def test_pointer_uses_the_hit_pane(self):
         # B_key_13 stands at x 200: the pointer on it focuses its visual P_key_13; on P_key_13's own art at x 40
@@ -1353,22 +1290,22 @@ class KbduiTest(unittest.TestCase):
         s = self.run_kbd(self.boxed, *start[:3], "opt:refuse=0", *start[4:], "-")
         self.assertEqual(s[-1]["text"], b47[:48])
 
-    @REAL
+    @each_keyboard
     @unittest.skipUnless(os.environ.get("WIIFMT_FONT"), "set WIIFMT_FONT to the Wii's wbf1.brfna")
-    def test_real_box_scrolls_by_its_rows(self):
-        """In the Wii's T_2l_TextBox (488 x 76, 37 a row) and font: a text of more than two rows opens on the first
-        two; Left brings the window to the last two, 37 units a row; Up lands on the row above; the text pane is
-        cut by its own rectangle."""
+    def test_box_scrolls_by_its_rows(self, arc):
+        """In the full keyboards' T_2l_TextBox (488 x 76, 37 a row) and the Wii's font: a text of more than two rows
+        opens on the first two; Left brings the window to the last two, 37 units a row; Up lands on the row above; the
+        text pane is cut by its own rectangle."""
         font = os.environ["WIIFMT_FONT"]
         text = ("The quick brown fox jumps over the lazy dog " * 4).strip()
         start = [f"advance:{font}", "controls:1", f"start:{PRESETS['default']}:0:{text}", "wait:20"]
-        b = self.box(*start, "box", "l", "wait:300", "box", "u", "box", arc=MENU_U8)
+        b = self.box(*start, "box", "l", "wait:300", "box", "u", "box", arc=arc)
         n = b[0]["rows"]
         self.assertGreater(n, 2)
         self.assertEqual((b[0]["held"], b[0]["first"], b[0]["scroll"], b[0]["caret"]), (2, 0, 0.0, n - 1))
         self.assertEqual((b[1]["first"], b[1]["scroll"], b[1]["up"], b[1]["down"]), (n - 2, 37.0 * (n - 2), 1, 0))
         self.assertEqual(b[2]["caret"], n - 2)
-        pane = self.real_items(*start, "l", "wait:300")[("textbox", "T_2l_TextBox")]
+        pane = self.items(arc, *start, "l", "wait:300")[("textbox", "T_2l_TextBox")]
         self.assertEqual(pane["clip"], pane["rect"])
 
     @REAL
@@ -1378,7 +1315,7 @@ class KbduiTest(unittest.TestCase):
         (Fade_IN, 11 frames, then normal), the up arrow Off; the down arrow plays the up arrow's entries (the files
         have no others), so its picture's alpha goes 0 to 255 too. Pointed it goes Focus-IN; A scrolls a row (37
         units) and plays Pushed; at the bottom the up arrow has faded in and the down arrow out (Fade_OUT, 10
-        frames, then Off at alpha 0)."""
+        frames, then Off at alpha 0). The Wii's file only: the frames and alphas are its fades'."""
         font = os.environ["WIIFMT_FONT"]
         text = ("The quick brown fox jumps over the lazy dog " * 4).strip()
         start = [f"advance:{font}", "controls:1", f"start:{PRESETS['default']}:0:{text}"]
@@ -1391,7 +1328,7 @@ class KbduiTest(unittest.TestCase):
             return round(items[("textbox", pane)]["alpha"] * 255) if ("textbox", pane) in items else 0
 
         # normal's one frame is its frame 0: the alpha between its keys -10:0 and 1:255, 249
-        items = self.real_items(*start, "wait:300")
+        items = self.items(MENU_U8, *start, "wait:300")
         self.assertEqual((alpha(items, "P_txtScrll_UP"), alpha(items, "P_txtScrll_DOWN")), (0, 249))
         graph = self.nav(MENU_U8, *start, "wait:300")
         x, y, w, h = graph["P_txtScrll_DOWN"]["rect"]
@@ -1405,7 +1342,7 @@ class KbduiTest(unittest.TestCase):
         got = self.appear_log(MENU_U8, *end, self.UP, self.DOWN)
         self.assertEqual([g[1:] for g in got if g[0] == "st"],
                          [("P_txtScrll_UP", "normal"), ("P_txtScrll_DOWN", "off")])
-        items = self.real_items(*end)
+        items = self.items(MENU_U8, *end)
         self.assertEqual((alpha(items, "P_txtScrll_UP"), alpha(items, "P_txtScrll_DOWN")), (249, 0))
 
     @REAL
@@ -1414,7 +1351,7 @@ class KbduiTest(unittest.TestCase):
         """In the Wii's T_2l_TextBox (488 units, the font at 32 with a spacing of -1) and font: each row ends
         where the Menu's rule ends it. Every row fits (its pen, from 1, stays short of 488), and the word after a
         wrapped row would have crossed the edge; a long word breaks at the character. The keyboard shows the
-        same rows."""
+        same rows. The Wii's file only: its text pane's size and spacing with the font."""
         font = os.environ["WIIFMT_FONT"]
         text = "The quick brown fox jumps over the lazy dog and keeps running far away from here"
         rows = self.rows(488, text, font=(font, 32, -1))
@@ -1447,24 +1384,24 @@ class KbduiTest(unittest.TestCase):
             self.assertEqual("P_key_LF" in self.nav(self.small, *start), shown == "1", kind)
         self.assertEqual(self.shown(PART_QWERTY, "P_key_LF", f"preset:{PRESETS['default']}", "wait:20"), "1")
 
-    @REAL
-    def test_real_typed_text_is_blue(self):
+    @each_keyboard
+    def test_typed_text_is_blue(self, arc):
         """The typed text is blue 0x0072FF in both boxes, as the Menu draws it: the big box's file has that colour,
         the normal box's (dark grey) is tinted."""
         for kind, part in (("normal", "textbox"), ("big", "bigbox")):
-            scene = self.run_kbd(MENU_U8, f"start:{TYPES[kind]}:0:abc", "wait:20", "scene")[-1]["scene"]
+            scene = self.run_kbd(arc, f"start:{TYPES[kind]}:0:abc", "wait:20", "scene")[-1]["scene"]
             text = [it for it in scene if it["pane"] == "T_2l_TextBox" and it["part"] == part]
             self.assertEqual([it["text"] for it in text], ["abc"], kind)
             if kind == "normal":
                 self.assertEqual(text[0]["tint"], "0072ffff")
 
-    @REAL
-    def test_real_enter_and_dot_keys(self):
-        """On the Wii's files: QWERTY's Enter (P_key_LF) and the phone pad's (W_CPkey_LF) are drawn for a letter
+    @each_keyboard
+    def test_enter_and_dot_keys(self, arc):
+        """On the full keyboards: QWERTY's Enter (P_key_LF) and the phone pad's (W_CPkey_LF) are drawn for a letter
         and not for a field without line feed; the number pad's dot key (W_CPkey_11, labelled ".") right of the 0
         for an IP address only."""
         def drawn(kind, *tokens):
-            return {it["pane"]: it for it in self.run_kbd(MENU_U8, f"start:{TYPES[kind]}", "wait:20", *tokens,
+            return {it["pane"]: it for it in self.run_kbd(arc, f"start:{TYPES[kind]}", "wait:20", *tokens,
                                                           "scene")[-1]["scene"]}
         phone = ("p:32:184", "a", "wait:300")
         self.assertIn("P_key_LF", drawn("letter"))
@@ -1480,11 +1417,12 @@ class KbduiTest(unittest.TestCase):
 
     @REAL
     def test_real_number_entry(self):
-        """On the Wii's files: the parts the number entry draws, in order (background, number box, toolbar, phone
-        pad); the box and (for a Wii Number) its separator bars as the file has them at 4:3, narrowed about the middle at 16:9 by the
-        widescreen rule alone (they are location adjusted; no factor of kbdui's own); no tabs, Eng, More, Enter,
-        keys 9 and 11 or board switch; "Quit" and "OK"; the D-pad and the pointer on the places
-        tests/wii/wii_kbdtest.py steers to; the PIN's mask."""
+        """On the Wii's files: the parts the number entry draws, in order (background, number box, toolbar, phone pad);
+        the box and (for a Wii Number) its separator bars as the file has them at 4:3, narrowed about the middle at 16:9
+        by the widescreen rule alone (they are location adjusted; no factor of kbdui's own); no tabs, Eng, More, Enter,
+        keys 9 and 11 or board switch; "Quit" and "OK"; the D-pad and the pointer on the places tests/wii/wii_kbdtest.py
+        steers to; the PIN's mask. The Wii's file only: its hidden panes (the Korean bars, the Japanese title) and its
+        sizes."""
         def parts(scene):
             out = []
             for it in scene:
@@ -1681,7 +1619,8 @@ class KbduiTest(unittest.TestCase):
         """On the Wii's QWERTY board B held lights the Shift key by its own animations: toggleON_Focus-OUT to the lit
         rest (normal_toggle-ON: the white's blue 32, scale 1); let go, toggle-OFF back to the blue 255. B going down
         again over a Shift its key lit plays toggleON_Focus-OUT again (the Menu's updateInput, event 10), and let go
-        while that plays, it plays on to rest. No tint."""
+        while that plays, it plays on to rest. No tint.
+        The Wii's file only: the looks are its Shift and Caps animations' (the stand-in has none)."""
         sh = self.SHIFT
         got = self.toggle_looks(sh, "down:b", sh, "wait:300", sh, "scene", "up:b", sh, "wait:300", sh, "scene",
                                 controls=1)
@@ -1693,13 +1632,13 @@ class KbduiTest(unittest.TestCase):
                                 "wait:300", sh, controls=1)
         self.assertEqual([s for _, s in got], ["on_normal", "on_focus_out", "on_focus_out_off", "normal"])
 
-    @REAL
-    def test_real_menu_symbols_window_takes_the_dpad_and_minus_deletes(self):
+    @each_keyboard
+    def test_menu_symbols_window_takes_the_dpad_and_minus_deletes(self, arc):
         """Under the Wii Menu's controls the symbols window's D-pad moves its focus (kbdui's addition: the Menu's
         does nothing there) and never the caret; - still deletes, repeating, as the Menu's EditMemoState::updateInput
         runs updateInputCommon before the window (issue #31); B closes nothing."""
         s = self.menu(f"start:{TYPES['normal']}:0:abcd", "wait:20", "p:186:129", "a", "wait:1000", "r", "l", "u", "-",
-                      "down:-", "wait:400", "wait:60", "up:-", "b", arc=MENU_U8)
+                      "down:-", "wait:400", "wait:60", "up:-", "b", arc=arc)
         self.assertEqual((s[4]["board"], s[4]["focus"]), (1, "P_SGNkey_00"))
         self.assertNotEqual(s[5]["focus"], "P_SGNkey_00")
         self.assertEqual(s[6]["focus"], "P_SGNkey_00")
@@ -1742,32 +1681,32 @@ class KbduiTest(unittest.TestCase):
     REAL_DELETE, REAL_SPACE = "p:236:-50", "p:21:90"
     REPEAT_FRAMES = (35, 36, 44, 45, 53, 54)
 
-    @REAL
-    def test_real_held_a_repeats_backspace_and_space(self):
-        """On the Wii's QWERTY board A held on Backspace deletes again 36 frames after it went down (not at 35),
-        then every 9 (45, 54), each repeat a DELETE; on Space it types a space each time, a TYPE. Under both
+    @each_keyboard
+    def test_held_a_repeats_backspace_and_space(self, arc):
+        """On the full keyboards' QWERTY board A held on Backspace deletes again 36 frames after it went down (not at
+        35), then every 9 (45, 54), each repeat a DELETE; on Space it types a space each time, a TYPE. Under both
         controls."""
         steps = [(f, "wait") for f in self.REPEAT_FRAMES]
         for controls in (1, 0):
             start = [f"start:{TYPES['normal']}:0:abcdefgh", "wait:20", self.REAL_DELETE]
-            got = self.held_a(MENU_U8, start, steps, controls=controls)
+            got = self.held_a(arc, start, steps, controls=controls)
             self.assertEqual([len(r["text"]) for r in got], [7, 7, 6, 6, 5, 5, 4], controls)
             self.assertEqual([r["fb"] for r in got], [["delete:0"], [], ["delete:0"], [], ["delete:0"], [],
                                                       ["delete:0"]], controls)
-            got = self.held_a(MENU_U8, [f"start:{TYPES['normal']}", "wait:20", self.REAL_SPACE], steps,
+            got = self.held_a(arc, [f"start:{TYPES['normal']}", "wait:20", self.REAL_SPACE], steps,
                               controls=controls)
             self.assertEqual([r["text"].count(" ") for r in got], [1, 1, 2, 2, 3, 3, 4], controls)
             self.assertEqual([r["fb"] for r in got], [["type:0"], [], ["type:0"], [], ["type:0"], [], ["type:0"]],
                              controls)
 
-    @REAL
-    def test_real_held_a_restarts_pushed_each_repeat(self):
+    @each_keyboard
+    def test_held_a_restarts_pushed_each_repeat(self, arc):
         """Each repeat presses the key again from its Pushed's frame 0 (the Menu's changeAnimation): the first
         press's Pushed (20 frames) has ended in Roll-over by frame 35, the repeat at 36 is Pushed again, and the
         one at 54 runs its own 20 frames after A is let go (Pushed at 72, Roll-over by 76), where the one at 36
         would have ended at 56."""
         k = f"st:{PART_QWERTY}:P_key_DELETE"
-        got = self.held_a(MENU_U8, [f"start:{TYPES['normal']}:0:abcdefgh", "wait:20", self.REAL_DELETE],
+        got = self.held_a(arc, [f"start:{TYPES['normal']}:0:abcdefgh", "wait:20", self.REAL_DELETE],
                           [(35, "wait", k), (36, "wait", k), (45, "wait", k), (54, "wait", k), (57, "up:a", k),
                            (72, "wait", k), (76, "wait", k)])
         self.assertEqual([r["st"].get("P_key_DELETE") for r in got[1:]],
@@ -1860,23 +1799,23 @@ class KbduiTest(unittest.TestCase):
                 got.append(("fb", [] if line == "fb -" else line.split()[1:]))
         return got
 
-    @REAL
-    def test_real_pointer_leaving_a_key_and_coming_back(self):
-        """On the Wii's QWERTY board the pointer leaving Backspace for no button, or off the picture, plays its
-        Focus-OUT with no feedback, and back on it its Focus-IN with FOCUS 1 (the Menu's SE 4 and rumble, 4.3U
-        0x81415b44); the focus is kept (the D-pad's). A over no button presses nothing (the Menu sends ON_TRIG only
-        to a pointed component). The pointer lost leaves the key pointed: no Focus-OUT, and A presses it."""
+    @each_keyboard
+    def test_pointer_leaving_a_key_and_coming_back(self, arc):
+        """On the full keyboards' QWERTY board the pointer leaving Backspace for no button, or off the picture, plays
+        its Focus-OUT with no feedback, and back on it its Focus-IN with FOCUS 1 (the Menu's SE 4 and rumble, 4.3U
+        0x81415b44); the focus is kept (the D-pad's). A over no button presses nothing (the Menu sends ON_TRIG only to a
+        pointed component). The pointer lost leaves the key pointed: no Focus-OUT, and A presses it."""
         k = f"st:{PART_QWERTY}:P_key_DELETE"
         for away in ("p:0:-215", "p:400:0"):
-            got = self.looks(MENU_U8, f"start:{TYPES['normal']}:0:ab", "wait:20", self.REAL_DELETE, "wait:300", k,
+            got = self.looks(arc, f"start:{TYPES['normal']}:0:ab", "wait:20", self.REAL_DELETE, "wait:300", k,
                              "fb", away, k, "fb", "a", "fb", "wait:300", self.REAL_DELETE, k, "fb", "wait:300", k)
             self.assertEqual(got, [("st", "P_key_DELETE", "roll_over"), ("fb", ["open:0", "focus:1"]),
                                    ("st", "P_key_DELETE", "focus_out"), ("fb", []), ("fb", []),
                                    ("st", "P_key_DELETE", "focus_in"), ("fb", ["focus:1"]),
                                    ("st", "P_key_DELETE", "roll_over")], away)
-            s = self.run_kbd(MENU_U8, f"start:{TYPES['normal']}:0:ab", "wait:20", self.REAL_DELETE, away, "a")
+            s = self.run_kbd(arc, f"start:{TYPES['normal']}:0:ab", "wait:20", self.REAL_DELETE, away, "a")
             self.assertEqual((s[-1]["focus"], s[-1]["text"]), ("P_key_DELETE", "ab"), away)
-        got = self.looks(MENU_U8, f"start:{TYPES['normal']}:0:ab", "wait:20", self.REAL_DELETE, "wait:300", "fb",
+        got = self.looks(arc, f"start:{TYPES['normal']}:0:ab", "wait:20", self.REAL_DELETE, "wait:300", "fb",
                          "p:-", k, "fb", "a", "fb", self.REAL_DELETE, "fb")
         self.assertEqual(got[1:], [("st", "P_key_DELETE", "roll_over"), ("fb", []), ("fb", ["delete:0"]),
                                    ("fb", [])])
@@ -2020,21 +1959,21 @@ class KbduiTest(unittest.TestCase):
             self.assertEqual(got[0]["focus"], "W_CPkey_01")
             self.assertEqual([r["text"] for r in got], texts, mode)
 
-    @REAL
-    def test_real_held_a_repeat_typing_leaves_shift_and_repeats_symbols(self):
-        """On the Wii's files with repeat_typing: A held on Shift turns it on once, no repeat after; a key of the
+    @each_keyboard
+    def test_held_a_repeat_typing_leaves_shift_and_repeats_symbols(self, arc):
+        """On the full keyboards with repeat_typing: A held on Shift turns it on once, no repeat after; a key of the
         symbols window types again at 36, 45, 54, under the Menu's controls too (the window takes the dialog's
         table there)."""
         steps = [(f, "wait") for f in (36, 45, 54)]
         on = "opt:repeat=1"
         for controls in (1, 0):
-            got = self.held_a(MENU_U8, [on, f"start:{TYPES['normal']}", "wait:20", "p:-227:55"], steps,
+            got = self.held_a(arc, [on, f"start:{TYPES['normal']}", "wait:20", "p:-227:55"], steps,
                               controls=controls)
             self.assertEqual(got[0]["focus"], "P_key_SHIFT")
             self.assertNotEqual(got[0]["fb"], [], controls)
             self.assertEqual([r["fb"] for r in got[1:]], [[]] * 3, controls)
             symbols = [on, f"start:{TYPES['normal']}", "wait:20", "p:186:129", "a", "wait:400", "p:-215:-42"]
-            got = self.held_a(MENU_U8, symbols, steps, controls=controls)
+            got = self.held_a(arc, symbols, steps, controls=controls)
             self.assertEqual(got[0]["focus"], "P_SGNkey_00")
             self.assertEqual([r["text"] for r in got], [".", "..", "...", "...."], controls)
 
@@ -2178,56 +2117,54 @@ class KbduiTest(unittest.TestCase):
                       "fb")
         self.assertEqual(got[1:], [[f"window_close:{PART_DICT}"]])
 
-    @REAL
-    def test_real_feedback_symbols_window(self):
-        """The Wii's symbols window: More opens it (WINDOW_OPEN 4, KBDUI_PART_SYMBOLS), its next page arrow is PAGE
-        with the page now, a symbol TYPE (the Menu's SE 10), and its close button WINDOW_CLOSE 4 (the Menu's SE 9,
-        signwindow::LayoutByNW4R::onKey) with nothing else."""
-        got = self.fb(f"start:{TYPES['normal']}:0:ab", "wait:20", "p:186:129", "fb", "a", "fb", "wait:1000", "a", "fb",
-                      "p:-107:168", "a", "fb", "p:160:168", "a", "fb", "wait:1000", "fb", arc=MENU_U8)
-        self.assertEqual(got, [["open:0", "focus:1"], [f"window_open:{PART_SYMBOLS}"], ["type:0"],
-                               ["focus:1", "page:1"], ["focus:1", f"window_close:{PART_SYMBOLS}"], []])
+    @each_keyboard
+    def test_feedback_of_the_windows_boards_and_tabs(self, arc):
+        """The full keyboards' buttons, a row each. The symbols window: More opens it (WINDOW_OPEN 4,
+        KBDUI_PART_SYMBOLS), its next page arrow is PAGE with the page now, a symbol TYPE (the Menu's SE 10), and its
+        close button WINDOW_CLOSE 4 (the Menu's SE 9, signwindow::LayoutByNW4R::onKey) with nothing else. The
+        keyboard switch is BOARD with the board now (2, the phone pad; 0, QWERTY), the phone pad's tab MODE with the
+        tab (2), the prediction switch PREDICT 1 (on). Every press of a phone pad tab is MODE with the tab now, the
+        lit tab's too (the Wii Menu's cellphonetype::LayoutByNW4R::onKey plays SE 13 on each); kbdui's + going round
+        Abc, abc, ABC is MODE the same way."""
+        normal = f"start:{TYPES['normal']}"
+        rows = {   # the tokens, the first "fb" compared, the feedback from there
+            "symbols window": ([f"{normal}:0:ab", "wait:20", "p:186:129", "fb", "a", "fb", "wait:1000", "a", "fb",
+                                "p:-107:168", "a", "fb", "p:160:168", "a", "fb", "wait:1000", "fb"], 0,
+                               [["open:0", "focus:1"], [f"window_open:{PART_SYMBOLS}"], ["type:0"],
+                                ["focus:1", "page:1"], ["focus:1", f"window_close:{PART_SYMBOLS}"], []]),
+            "board, tab and prediction": ([normal, "wait:20", "fb", "p:32:184", "a", "fb", "wait:1000", "p:-235:65",
+                                           "a", "fb", "p:-32:184", "a", "fb", "wait:1000", "p:239:-88", "a", "fb"], 1,
+                                          [["focus:1", f"board:{PHONE}"], ["focus:1", "mode:2"],
+                                           ["focus:1", f"board:{QWERTY}"], ["focus:1", "predict:1"]]),
+            "a tab every press": ([normal, "wait:20", "p:32:184", "a", "wait:1000", "p:-235:65", "fb", "a", "fb", "a",
+                                   "fb", "+", "fb", "+", "fb"], 1, [["mode:2"], ["mode:2"], ["mode:0"], ["mode:1"]]),
+        }
+        for row, (tokens, first, want) in rows.items():
+            with self.subTest(row):
+                self.assertEqual(self.fb(*tokens, arc=arc)[first:], want)
 
-    @REAL
-    def test_real_feedback_board_tab_and_prediction(self):
-        """The Wii's keyboard switch is BOARD with the board now (2, the phone pad; 0, QWERTY), the phone pad's tab
-        MODE with the tab (2), the prediction switch PREDICT 1 (on)."""
-        got = self.fb(f"start:{TYPES['normal']}", "wait:20", "fb", "p:32:184", "a", "fb", "wait:1000", "p:-235:65",
-                      "a", "fb", "p:-32:184", "a", "fb", "wait:1000", "p:239:-88", "a", "fb", arc=MENU_U8)
-        self.assertEqual(got[1:], [["focus:1", f"board:{PHONE}"], ["focus:1", "mode:2"], ["focus:1", f"board:{QWERTY}"],
-                                   ["focus:1", "predict:1"]])
-
-    @REAL
-    def test_real_feedback_phone_tab_is_always_mode(self):
-        """Every press of a phone pad tab is MODE with the tab now, the lit tab's too (the Wii Menu's
-        cellphonetype::LayoutByNW4R::onKey plays SE 13 on each); kbdui's + going round Abc, abc, ABC is MODE the
-        same way."""
-        got = self.fb(f"start:{TYPES['normal']}", "wait:20", "p:32:184", "a", "wait:1000", "p:-235:65", "fb", "a",
-                      "fb", "a", "fb", "+", "fb", "+", "fb", arc=MENU_U8)
-        self.assertEqual(got[1:], [["mode:2"], ["mode:2"], ["mode:0"], ["mode:1"]])
-
-    @REAL
-    def test_real_feedback_strip(self):
-        """The Wii's candidate strip: 2 turns prediction on (PREDICT 1); an arrow's press is SCROLL with its way (1
-        right, -1 left); a word picked is WORD."""
-        right = self.arrow_xy(self.LONG, "P_prdc_scrl_Rght")
-        left = self.arrow_xy(self.LONG, "P_prdc_scrl_Left", right, "a", "wait:300")
+    @each_keyboard
+    def test_feedback_strip(self, arc):
+        """The full keyboards' candidate strip: 2 turns prediction on (PREDICT 1); an arrow's press is SCROLL with its
+        way (1 right, -1 left); a word picked is WORD."""
+        right = self.arrow_xy(arc, self.LONG, "P_prdc_scrl_Rght")
+        left = self.arrow_xy(arc, self.LONG, "P_prdc_scrl_Left", right, "a", "wait:300")
         x, y = wii_kbdtest.STRIP_WORD_XY
         got = self.fb(f"start:{TYPES['normal']}", "wait:20", "fb", "2", "fb", "wait:1000", f"cands:{','.join(self.LONG)}",
                       "wait:20", right, "a", "fb", "wait:300", left, "a", "fb", "wait:300", f"p:{x}:{y}", "a", "fb",
-                      arc=MENU_U8)
+                      arc=arc)
         self.assertEqual(got[1:], [["predict:1"], ["focus:1", "scroll:1"], ["focus:1", "scroll:-1"], ["word:0"]])
 
-    @REAL
-    def test_real_feedback_word_at_the_limit(self):
+    @each_keyboard
+    def test_feedback_word_at_the_limit(self, arc):
         """A candidate picked into a field at its limit (sdk/kbd's kbd_pick): "th" and "them" at limit 4 is "them",
         the space after it refused; at limit 3 the word is cut to "the". Each is WORD then REFUSED 1."""
         x, y = wii_kbdtest.STRIP_WORD_XY
         for limit, text in ((4, "them"), (3, "the")):
             tokens = [f"start:{TYPES['normal']}:{limit}:th", "wait:20", "2", "wait:1000", "cands:them", "wait:20",
                       f"p:{x}:{y}", "fb", "a", "fb"]
-            self.assertEqual(self.fb(*tokens, arc=MENU_U8)[-1], ["word:0", "refused:1"], limit)
-            s = self.run_kbd(MENU_U8, *tokens)
+            self.assertEqual(self.fb(*tokens, arc=arc)[-1], ["word:0", "refused:1"], limit)
+            s = self.run_kbd(arc, *tokens)
             self.assertEqual((s[-1]["text"], s[-1]["cursor"]), (text, len(text)), limit)
 
     # ---- the caller's settings: the hint, suspend, presets and rules, the memo ----
@@ -2259,19 +2196,19 @@ class KbduiTest(unittest.TestCase):
         s = self.run_kbd(self.small, normal, "wait:20", "close", "wait:600")
         self.assertEqual((s[-1]["state"], s[-1]["focus"], s[-1]["modal"]), ("hidden_after", "-", -1))
 
-    @REAL
-    def test_real_hint_in_the_title(self):
-        """On the Wii's files the hint is the box's title text (T_title_text, the file's grey, over the text's place):
-        the letter box's from the start, cleared by a key; the number box's for a Wii number (its title group is at
-        alpha 0 in the file, drawn here as the Menu shows it), cleared by a digit."""
+    @each_keyboard
+    def test_hint_in_the_title(self, arc):
+        """On the full keyboards the hint is the box's title text (T_title_text, the file's grey, over the text's
+        place): the letter box's from the start, cleared by a key; the number box's for a Wii number (its title group is
+        at alpha 0 in the file, drawn here as the Menu shows it), cleared by a digit."""
         tokens = ["hint:Type here", f"start:{TYPES['normal']}", "wait:20"]
-        self.assertEqual(self.text_of_arc(MENU_U8, PART_TEXTBOX, "T_title_text", *tokens), "Type here")
-        self.assertEqual(self.text_of_arc(MENU_U8, PART_TEXTBOX, "T_title_text", *tokens, "a"), "")
+        self.assertEqual(self.text_of_arc(arc, PART_TEXTBOX, "T_title_text", *tokens), "Type here")
+        self.assertEqual(self.text_of_arc(arc, PART_TEXTBOX, "T_title_text", *tokens, "a"), "")
         start = ["hint:Wii Number", f"preset:{PRESETS['wii_number']}", "wait:20"]
-        title = [it for it in self.run_kbd(MENU_U8, *start, "scene")[-1]["scene"] if it["pane"] == "T_title_text"]
+        title = [it for it in self.run_kbd(arc, *start, "scene")[-1]["scene"] if it["pane"] == "T_title_text"]
         self.assertEqual([(it["part"], it["text"]) for it in title], [("bigbox", "Wii Number")])
         self.assertGreater(title[0]["alpha"], 0.9)
-        title = [it for it in self.run_kbd(MENU_U8, *start, *self.digits("1"), "scene")[-1]["scene"]
+        title = [it for it in self.run_kbd(arc, *start, *self.digits("1"), "scene")[-1]["scene"]
                  if it["pane"] == "T_title_text"]
         self.assertEqual([it["text"] for it in title], [""])
 
@@ -2300,23 +2237,23 @@ class KbduiTest(unittest.TestCase):
         self.assertEqual(s[4]["focus"], s[3]["focus"], "the pointer, unmoved, leaves it there")
         self.assertEqual(s[-1]["focus"], "P_key_13", "resumed: the first update points at once")
 
-    @REAL
-    def test_real_suspend_keeps_the_keyboard(self):
-        """On the Wii's files: the pointed key goes back to rest when the keyboard is suspended (the Menu's
+    @each_keyboard
+    def test_suspend_keeps_the_keyboard(self, arc):
+        """On the full keyboards: the pointed key goes back to rest when the keyboard is suspended (the Menu's
         sendRelease) and is pointed again at resume; suspended hidden, nothing is drawn, and resumed, all of it again;
         the board, the symbols page and the text stay as they were."""
         start = [f"start:{TYPES['normal']}", "wait:20"]
-        drawn = self.lines(MENU_U8, "scene", *start, "scene", "suspend:0", "scene", "suspend:1", "scene", "resume",
+        drawn = self.lines(arc, "scene", *start, "scene", "suspend:0", "scene", "suspend:1", "scene", "resume",
                            "scene")
         self.assertEqual(drawn[2], "0", "hidden")
         self.assertEqual({drawn[0], drawn[1], drawn[3]}, {drawn[0]}, "suspended but shown, and resumed: as before")
         self.assertGreater(int(drawn[0]), 0)
         k15 = f"st:{PART_QWERTY}:P_key_15"
-        got = self.real_states("wait:20", "p:-60:-15", "wait:300", k15, "suspend:0", k15, "wait:300", k15, "resume",
-                               k15, "wait:300", k15)
+        got = self.states(arc, "wait:20", "p:-60:-15", "wait:300", k15, "suspend:0", k15, "wait:300", k15, "resume",
+                          k15, "wait:300", k15)
         self.assertEqual([s for _, s in got], ["roll_over", "focus_out", "normal", "focus_in", "roll_over"])
-        s = self.real("p:-60:-15", "a", "p:186:129", "a", "wait:300", "p:-107:168", "a", "wait:300", "suspend:1",
-                      "a", "u", "wait:300", "resume", "wait:300")
+        s = self.normal(arc, "p:-60:-15", "a", "p:186:129", "a", "wait:300", "p:-107:168", "a", "wait:300", "suspend:1",
+                        "a", "u", "wait:300", "resume", "wait:300")
         before, after = s[9], s[-1]   # after the next arrow's press; after the resume
         self.assertEqual((before["board"], before["page"], before["text"]), (SYMBOLS, 1, "t"))
         for key in ("board", "page", "text", "focus", "modal"):
@@ -2335,19 +2272,19 @@ class KbduiTest(unittest.TestCase):
         self.assertEqual(self.lines(self.small, "strip", f"preset:{PRESETS['predict']}", "wait:20", "strip")[0][:5],
                          "count")
 
-    @REAL
-    def test_real_preset_mii_name_buttons(self):
-        """A Mii's name on the Wii's files: no Eng button on QWERTY nor the phone pad, no strip drawn; the board switch
-        and the symbols stay."""
+    @each_keyboard
+    def test_preset_mii_name_buttons(self, arc):
+        """A Mii's name on the full keyboards: no Eng button on QWERTY nor the phone pad, no strip drawn; the board
+        switch and the symbols stay."""
         mii = f"preset:{PRESETS['mii_name']}"
-        qwerty = self.nav(MENU_U8, mii, "wait:20")
-        phone = self.nav(MENU_U8, mii, "wait:20", "p:32:184", "a", "wait:300")
+        qwerty = self.nav(arc, mii, "wait:20")
+        phone = self.nav(arc, mii, "wait:20", "p:32:184", "a", "wait:300")
         self.assertNotIn("W_USEU_prdc_lang", qwerty)
         self.assertNotIn("W_prdcModeBT_EU", phone)
         for name in ("W_USEU_Chng_sign", "P_kyChng_CP", "P_kyChng_QWERTY"):
             self.assertIn(name, qwerty)
         self.assertIn("W_othersBT_EU", phone)
-        scene = self.run_kbd(MENU_U8, mii, "wait:20", "scene")[-1]["scene"]
+        scene = self.run_kbd(arc, mii, "wait:20", "scene")[-1]["scene"]
         self.assertNotIn("strip", {it["part"] for it in scene})
 
     def test_options_after_the_preset(self):
@@ -2372,22 +2309,22 @@ class KbduiTest(unittest.TestCase):
         self.assertEqual(self.lines(self.small, "strip", *forced, "strip"), ["-"])
         self.assertEqual(self.lines(self.small, "learned", *forced, *self.TYPE_QW_OK, "learned"), ["4"])
 
-    @REAL
-    def test_real_options_after_the_preset(self):
+    @each_keyboard
+    def test_secret_and_board_switch_options(self, arc):
         """secret masks a letter field's text and has no Eng button; the board switch off (QWERTY and the symbols
         alone) leaves out its buttons, the phone pad's place does nothing, and a memo on the phone pad opens QWERTY
         and stays."""
         secret = ["opt:secret=1", f"start:{TYPES['normal']}", "wait:20"]
-        self.assertEqual(self.text_of_arc(MENU_U8, PART_TEXTBOX, "T_2l_TextBox", *secret, "p:-60:-15", "a", "a"),
+        self.assertEqual(self.text_of_arc(arc, PART_TEXTBOX, "T_2l_TextBox", *secret, "p:-60:-15", "a", "a"),
                          "**")
-        self.assertNotIn("W_USEU_prdc_lang", self.nav(MENU_U8, *secret))
+        self.assertNotIn("W_USEU_prdc_lang", self.nav(arc, *secret))
         boards = ["opt:switch=0", "opt:first=-1", f"memo:-1:1:0:{PHONE}:0", f"start:{TYPES['normal']}", "wait:20"]
-        graph = self.nav(MENU_U8, *boards)
+        graph = self.nav(arc, *boards)
         self.assertFalse({"P_kyChng_CP", "P_kyChng_QWERTY"} & set(graph), "no board switch")
         self.assertIn("W_USEU_Chng_sign", graph)
-        s = self.run_kbd(MENU_U8, *boards, "p:32:184", "a")
+        s = self.run_kbd(arc, *boards, "p:32:184", "a")
         self.assertEqual([x["board"] for x in s], [QWERTY] * len(s))
-        self.assertEqual(self.lines(MENU_U8, "memo", *boards, "close", "memo"), [f"-1 1 0 {PHONE} 0"],
+        self.assertEqual(self.lines(arc, "memo", *boards, "close", "memo"), [f"-1 1 0 {PHONE} 0"],
                          "a field that cannot show the phone pad leaves the memo's board")
 
     def test_memo_opens_where_the_user_left_it(self):
@@ -2536,12 +2473,12 @@ class KbduiTest(unittest.TestCase):
 
     # ---- the real keyboard ----
 
-    def real(self, *tokens, wide=False):
-        return self.run_kbd(MENU_U8, f"start:{TYPES['normal']}", "wait:20", *tokens, wide=wide)
+    def normal(self, arc, *tokens, wide=False):
+        return self.run_kbd(arc, f"start:{TYPES['normal']}", "wait:20", *tokens, wide=wide)
 
-    def real_states(self, *tokens):
+    def states(self, arc, *tokens):
         """The "st:P:PANE" answers after the tokens on the Wii's files: [(pane, state)]."""
-        out = self.host("run", MENU_U8, f"start:{TYPES['normal']}", *tokens)
+        out = self.host("run", arc, f"start:{TYPES['normal']}", *tokens)
         return [tuple(line.split()[1:3]) for line in out.splitlines() if line.startswith("st ")]
 
     SHIFT, CAPS = f"st:{PART_QWERTY}:P_key_SHIFT", f"st:{PART_QWERTY}:P_key_CAPS"
@@ -2566,7 +2503,8 @@ class KbduiTest(unittest.TestCase):
         """The D-pad (no pointer) to Shift and A: Pushed (its white's blue 255 to 32), then the lit pointed rest
         (toggle-ON: blue 32, grown); the focus off it: toggleON_Focus-OUT, the lit rest (scale 1); back on it:
         toggleON_Focus-IN. A letter uses Shift up: a quiet off, toggle-OFF from the lit rest. A again on a lit Shift:
-        toggleON_Pushed (its own key: off), then Roll-over."""
+        toggleON_Pushed (its own key: off), then Roll-over.
+        The Wii's file only: the looks are its Shift and Caps animations' (the stand-in has none)."""
         sh = self.SHIFT
         got = self.toggle_looks("d", "d", "wait:200", "a", sh, "wait:400", sh, "scene", "u", sh, "wait:300", sh,
                                 "scene", "d", sh, "wait:300", sh, "u", "u", "wait:300", "a", sh, "wait:300", sh, "scene")
@@ -2577,7 +2515,7 @@ class KbduiTest(unittest.TestCase):
                                ("P_key_SHIFT", "on_focus_in"), ("P_key_SHIFT", "toggle_on"),
                                ("P_key_SHIFT", "toggle_off"), ("P_key_SHIFT", "normal"),
                                ("look", "P_key_SHIFT", 255, 94.0, "00000000")])
-        s = self.real("d", "d", "wait:200", "a", "wait:400", "u", "u", "wait:300", "a", "a")
+        s = self.normal(MENU_U8, "d", "d", "wait:200", "a", "wait:400", "u", "u", "wait:300", "a", "a")
         self.assertEqual([(x["layer"], x["text"]) for x in s[-2:]], [(0, "Q"), (0, "Qq")])
         # A again on a lit Shift: off by its own key
         got = self.toggle_looks("d", "d", "wait:200", "a", "wait:400", "a", sh, "wait:400", sh, "scene")
@@ -2587,7 +2525,8 @@ class KbduiTest(unittest.TestCase):
     @REAL
     def test_real_shift_and_caps_turn_each_other_off(self):
         """The Wii Menu's onKey: Shift turns a lit Caps off, Caps a lit Shift, quietly (toggle-OFF from the lit rest,
-        not toggleON_Pushed: not its own key); Shift after Caps gives one capital, then small letters."""
+        not toggleON_Pushed: not its own key); Shift after Caps gives one capital, then small letters.
+        The Wii's file only: the looks are its Shift and Caps animations' (the stand-in has none)."""
         cp, sh = self.CAPS, self.SHIFT
         quiet = ["toggle_off", "normal"]
         got = self.toggle_looks("d", "wait:200", "a", "wait:400", "d", "wait:300", cp, "a", cp, "wait:400", cp,
@@ -2598,13 +2537,14 @@ class KbduiTest(unittest.TestCase):
                                 "scene")
         self.assertEqual(got, [("P_key_SHIFT", "on_normal")] + [("P_key_SHIFT", s) for s in quiet] +
                          [("look", "P_key_SHIFT", 255, 94.0, "00000000")])
-        s = self.real("d", "wait:200", "a", "wait:400", "d", "a", "u", "u", "a", "a")
+        s = self.normal(MENU_U8, "d", "wait:200", "a", "wait:400", "d", "a", "u", "u", "a", "a")
         self.assertEqual([(x["layer"], x["text"]) for x in s[-2:]], [(0, "Q"), (0, "Qq")])
 
     @REAL
     def test_real_shift_used_up_while_it_shrinks(self):
         """A letter typed while the lit Shift's toggleON_Focus-OUT still plays: that animation plays on (the Menu's
-        state 9 with its lit flag cleared) and ends at the unlit rest."""
+        state 9 with its lit flag cleared) and ends at the unlit rest.
+        The Wii's file only: the looks are its Shift and Caps animations' (the stand-in has none)."""
         sh = self.SHIFT
         got = self.toggle_looks("d", "d", "wait:200", "a", "wait:400", "u", "u", "a", sh, "wait:300", sh, "scene")
         self.assertEqual(got, [("P_key_SHIFT", "on_focus_out_off"), ("P_key_SHIFT", "normal"),
@@ -2613,49 +2553,51 @@ class KbduiTest(unittest.TestCase):
     @REAL
     def test_real_caps_stays_lit(self):
         """Caps by the D-pad and A stays lit while letters are typed (capitals), across the symbols window (a new
-        board: it settles lit at rest), and its own key puts it out; A held on Caps presses it once."""
+        board: it settles lit at rest), and its own key puts it out; A held on Caps presses it once.
+        The Wii's file only: the looks are its Shift and Caps animations' (the stand-in has none)."""
         cp = self.CAPS
         got = self.toggle_looks("d", "wait:200", "a", "wait:400", "u", "a", "a", "wait:300", cp, "scene",
                                 "p:186:129", "a", "wait:1000", "p:160:168", "a", "wait:1000", cp, "scene",
                                 look="P_key_CAPS")
         self.assertEqual(got, [("P_key_CAPS", "on_normal"), ("look", "P_key_CAPS", 32, 84.0, "00000000"),
                                ("P_key_CAPS", "on_normal"), ("look", "P_key_CAPS", 32, 84.0, "00000000")])
-        s = self.real("d", "wait:200", "a", "wait:400", "u", "a", "a", "d", "a")
+        s = self.normal(MENU_U8, "d", "wait:200", "a", "wait:400", "u", "a", "a", "d", "a")
         self.assertEqual([x["text"] for x in s[-4:]], ["Q", "QQ", "QQ", "QQ"])
         self.assertEqual(s[-1]["layer"], 0, "Caps off")
         got = self.toggle_looks("d", "wait:200", "down:a", "wait:1000", "wait:400", "up:a", cp)
         self.assertEqual(got, [("P_key_CAPS", "toggle_on")])
 
-    @REAL
-    def test_real_pane_states(self):
-        """The machine on the Wii's files and clock: Focus-IN (5 frames) ends in Roll-over; the D-pad's move is out
-        for one key and in for the next; Pushed ends in Roll-over; Cancel takes the focused key out (Focus-OUT), and
-        there it stays: the disappear runs no pane's animation (the Menu's DisappearMemoState)."""
+    @each_keyboard
+    def test_pane_states(self, arc):
+        """The machine on the full keyboards, by the Wii's frames: Focus-IN (5 frames) ends in Roll-over; the D-pad's
+        move is out for one key and in for the next; Pushed ends in Roll-over; Cancel takes the focused key out
+        (Focus-OUT), and there it stays: the disappear runs no pane's animation (the Menu's DisappearMemoState)."""
         k11, k12 = f"st:{PART_QWERTY}:P_key_11", f"st:{PART_QWERTY}:P_key_12"
-        got = self.real_states(k11, "wait:200", k11, "r", k11, k12, "wait:300", k11, k12, "a", k12, "wait:400", k12,
-                               "close", k12, "wait:300", k12)
+        got = self.states(arc, k11, "wait:200", k11, "r", k11, k12, "wait:300", k11, k12, "a", k12, "wait:400", k12,
+                          "close", k12, "wait:300", k12)
         self.assertEqual([s for _, s in got], ["focus_in", "roll_over", "focus_out", "focus_in", "normal", "roll_over",
                                                "pushed", "roll_over", "focus_out", "focus_out"])
         # The phone pad's tabs are toggles: a press lights one (Pushed, then lit), the lit one goes off, and the
         # pointer leaving the lit tab leaves it lit.
         t0, t2 = "st:3:W_ChngTag_00", "st:3:W_ChngTag_02"
-        got = self.real_states("wait:20", "p:32:184", "a", "wait:1000", t0, "p:-235:65", t2, "a", t2, t0, "wait:1000",
-                               t2, t0, "p:-235:118", "wait:500", t2)
+        got = self.states(arc, "wait:20", "p:32:184", "a", "wait:1000", t0, "p:-235:65", t2, "a", t2, t0, "wait:1000",
+                          t2, t0, "p:-235:118", "wait:500", t2)
         self.assertEqual([s for _, s in got], ["toggle_on", "focus_in", "pushed", "toggle_off", "toggle_on", "normal",
                                                "toggle_on"])
 
     @REAL
     def test_real_steering_targets_do_what_the_wii_test_expects(self):
         """The panes tests/wii/wii_kbdtest.py steers to, by their places in its docstrings, and what A on each does;
-        at 4:3 and at 16:9 alike, since the pointer is in the plane and the hit panes follow the widescreen rule."""
+        at 4:3 and at 16:9 alike, since the pointer is in the plane and the hit panes follow the widescreen rule.
+        The Wii's file only: the Wii test steers on it."""
         want = [("W_USEU_Chng_sign", "board", 1), ("P_SGNkey_close", "board", 0), ("P_kyChng_CP", "board", 2),
                 ("W_ChngTag_02", "mode", 2), ("W_ChngTag_03", "mode", 3), ("W_ChngTag_00", "mode", 0),
                 ("W_othersBT_EU", "board", 1), ("P_SGNkey_next", "page", 1), ("P_SGNkey_close", "board", 2),
                 ("P_kyChng_QWERTY", "board", 0), ("W_USEU_prdc_lang", "modal", PART_DICT)]
         for wide in (False, True):
-            s = self.real("p:186:129", "a", "wait:1000", "p:160:168", "a", "p:32:184", "a", "p:-235:65", "a",
-                          "p:-235:118", "a", "p:-235:-41", "a", "p:123:118", "a", "wait:1000", "p:-107:168", "a",
-                          "p:160:168", "a", "p:-32:184", "a", "p:-187:130", "a", wide=wide)
+            s = self.normal(MENU_U8, "p:186:129", "a", "wait:1000", "p:160:168", "a", "p:32:184", "a", "p:-235:65", "a",
+                            "p:-235:118", "a", "p:-235:-41", "a", "p:123:118", "a", "wait:1000", "p:-107:168", "a",
+                            "p:160:168", "a", "p:-32:184", "a", "p:-187:130", "a", wide=wide)
             presses = [x for x in s if x["token"] == "a"]
             points = [x for x in s if x["token"].startswith("p:")]
             self.assertEqual(len(points), len(want))
@@ -2663,18 +2605,18 @@ class KbduiTest(unittest.TestCase):
                 self.assertEqual(at["focus"], name, (wide, at["token"]))
                 self.assertEqual(pressed[field], value, (wide, name))
 
-    @REAL
-    def test_real_ok_learns_the_word(self):
-        """The Wii test's last step on the Wii's files: LEARN_WORD typed on QWERTY and A on the toolbar's OK (at
+    @each_keyboard
+    def test_ok_learns_the_word(self, arc):
+        """The Wii test's last step on the full keyboards: LEARN_WORD typed on QWERTY and A on the toolbar's OK (at
         OK_XY) closes the keyboard as OK and learns the word OK ends (the learned words go from four to five)."""
         taps = [t for ch in _W.LEARN_WORD for t in ("p:%d:%d" % _W.key_xy(ch), "a")]
         ok = "p:%d:%d" % _W.OK_XY
         for wide in (False, True):
-            s = self.real(*taps, ok, "a", wide=wide)
+            s = self.normal(arc, *taps, ok, "a", wide=wide)
             self.assertEqual(s[-3]["text"], _W.LEARN_WORD, wide)
             self.assertEqual(s[-2]["focus"], _W.OK_BUTTON, wide)
             self.assertEqual((s[-1]["state"], s[-1]["ok"]), ("disappearing", 1), wide)
-        self.assertEqual(self.lines(MENU_U8, "learned", f"start:{TYPES['normal']}", "wait:20", *taps, ok, "a",
+        self.assertEqual(self.lines(arc, "learned", f"start:{TYPES['normal']}", "wait:20", *taps, ok, "a",
                                     "learned"), ["5"])
 
     # ---- the D-pad on the real keyboard (ku_focus_step) ----
@@ -2689,26 +2631,26 @@ class KbduiTest(unittest.TestCase):
         "symbols": ("p:186:129", "a", "wait:1000"),
     }
 
-    def real_nav(self, board, wide, kind="normal"):
+    def board_nav(self, arc, board, wide, kind="normal"):
         """The nav graph of a board of the normal keyboard (or another preset's), and the focus it shows the board
         with."""
         tokens = [f"start:{TYPES[kind]}", "wait:20", *self.BOARDS[board]]
-        return self.nav(MENU_U8, *tokens, wide=wide), self.real(*tokens[2:], wide=wide)[-1]["focus"]
+        return self.nav(arc, *tokens, wide=wide), self.normal(arc, *tokens[2:], wide=wide)[-1]["focus"]
 
-    @REAL
-    def test_real_dpad_from_the_abc_tab_goes_to_the_keys(self):
+    @each_keyboard
+    def test_dpad_from_the_abc_tab_goes_to_the_keys(self, arc):
         """The phone pad's Abc tab (W_ChngTag_00, centre -247, -41) and right: the 1 (W_CPkey_00, -109, -41) in
         its row, not the strip's word over the tab's right end (lrwii at 16:9 went to T_prdc_Text_01, -236, -88, by
         its centre 11 right and 47 up). Up goes to the word over it, and the word's right is the next word."""
         for wide in (False, True):
-            graph, _ = self.real_nav("phone, words", wide)
+            graph, _ = self.board_nav(arc, "phone, words", wide)
             tab = graph["W_ChngTag_00"]
             self.assertEqual((tab["r"], tab["l"], tab["u"]), ("W_CPkey_00", None, "T_prdc_Text_00"), wide)
             self.assertEqual(graph["T_prdc_Text_00"]["r"], "T_prdc_Text_01", wide)
             self.assertEqual(graph["T_prdc_Text_01"]["d"], "W_ChngTag_00", wide)
 
-    @REAL
-    def test_real_dpad_wide_keys(self):
+    @each_keyboard
+    def test_dpad_wide_keys(self, arc):
         """The wide keys by their rectangles: Space under the bottom letters, between [ ] and ' (its row), over the
         board switch; a letter beside Space goes on along its own row; Shift and Caps start their rows (the row
         before's right wraps to them); the toolbar's Back and OK under Eng and More, and along their row. A letter's
@@ -2724,36 +2666,36 @@ class KbduiTest(unittest.TestCase):
             "P_BT_confirm": {"u": "W_USEU_Chng_sign", "l": "P_kyChng_CP", "r": None},
         }
         for wide in (False, True):
-            graph, _ = self.real_nav("qwerty", wide, kind="letter")
+            graph, _ = self.board_nav(arc, "qwerty", wide, kind="letter")
             for name, moves in want.items():
                 for d, to in moves.items():
                     self.assertEqual(graph[name][d], to, (wide, name, d))
 
-    @REAL
-    def test_real_dpad_reaches_every_button(self):
+    @each_keyboard
+    def test_dpad_reaches_every_button(self, arc):
         """From the focus each board opens on, the D-pad alone reaches every button, at 4:3 and 16:9; the number
         entry and the dictionary dialog too."""
         for wide in (False, True):
             for board in self.BOARDS:
-                graph, first = self.real_nav(board, wide)
+                graph, first = self.board_nav(arc, board, wide)
                 self.assert_reaches_all(graph, first, (board, wide))
-            graph = self.nav(MENU_U8, f"start:{TYPES['numeric']}", "wait:20", wide=wide)
+            graph = self.nav(arc, f"start:{TYPES['numeric']}", "wait:20", wide=wide)
             self.assertEqual(len(graph), 13)
             self.assert_reaches_all(graph, "W_CPkey_01", ("numeric", wide))
             for dicts, first in ((f"0:{US_ALL}:-1", "P_PRDC_US_US"), (f"1:{EU_ALL}:-1", "P_PRDC_EU_UK")):
-                graph = self.nav(MENU_U8, f"dicts:{dicts}", f"start:{TYPES['normal']}", "wait:20",
+                graph = self.nav(arc, f"dicts:{dicts}", f"start:{TYPES['normal']}", "wait:20",
                                  f"p:{REAL_ENG_XY[0]}:{REAL_ENG_XY[1]}", "a", "wait:1000", wide=wide)
                 self.assert_reaches_all(graph, first, (dicts, wide))
 
-    @REAL
-    def test_real_dpad_stays_in_a_modal_part(self):
+    @each_keyboard
+    def test_dpad_stays_in_a_modal_part(self, arc):
         """The symbols window and the dictionary dialog keep the focus: their buttons are the only ones, and no
         move from any of them leaves (a step to another part would need its button)."""
         for wide in (False, True):
-            graph, _ = self.real_nav("symbols", wide)
+            graph, _ = self.board_nav(arc, "symbols", wide)
             self.assertEqual(({b["part"] for b in graph.values()}, len(graph)), ({PART_SYMBOLS}, 23), wide)
             self.assert_reaches_all(graph, "P_SGNkey_00", wide)
-            graph = self.nav(MENU_U8, f"dicts:1:{EU_ALL}:-1", f"start:{TYPES['normal']}", "wait:20",
+            graph = self.nav(arc, f"dicts:1:{EU_ALL}:-1", f"start:{TYPES['normal']}", "wait:20",
                              f"p:{REAL_ENG_XY[0]}:{REAL_ENG_XY[1]}", "a", "wait:1000", wide=wide)
             self.assertEqual(({b["part"] for b in graph.values()}, len(graph)), ({PART_DICT}, 6), wide)
             self.assert_reaches_all(graph, "P_PRDC_EU_UK", wide)
@@ -2794,7 +2736,7 @@ class KbduiTest(unittest.TestCase):
         """tests/wii/wii_kbdtest.py's steer() (steer_key's choice of D-pad way, the same tries) reaches each button
         it steers to from every button of that screen within STEER_STEPS, at 4:3 and 16:9: a Wii run then never
         gives up on a steer whatever the focus it starts from. The dictionary dialog with English and French only
-        (the word lists a card may hold), and with all three."""
+        (the word lists a card may hold), and with all three. The Wii's file only: the Wii test steers on it."""
         for wide in (False, True):
             for scene, (kind, tokens, targets) in self.STEER_SCENES.items():
                 for dicts in ((0b011, US_ALL) if targets == "dict" else (US_ALL,)):
@@ -2811,18 +2753,18 @@ class KbduiTest(unittest.TestCase):
     def widths(self, scene):
         return {it["pane"]: it["rect"] for it in scene}
 
-    @REAL
-    def test_real_widescreen_keeps_the_flagged_panes_width(self):
+    @each_keyboard
+    def test_widescreen_keeps_the_flagged_panes_width(self, arc):
         """At 16:9 the panes the files flag (location adjust) are NARROW as wide in the plane as at 4:3, and keep
         their centres: the letters on the keys, the toolbar's plates and labels, the text box; the key plates, the
         toolbar's back and the background are as wide at both. The dictionary dialog's title and captions too."""
         rects = {}
         for wide in (False, True):
-            s = self.real("scene", wide=wide)
+            s = self.normal(arc, "scene", wide=wide)
             rects[wide] = self.widths(s[-1]["scene"])
             fill = s[-1]["scene"][0]
             self.assertEqual((fill["fill"], fill["rect"]), (1, (-304.0, -228.0, 608.0, 456.0)), "the whole plane")
-            d = self.dialog("scene", dicts=f"0:{US_ALL}:-1", arc=MENU_U8, wait=400, wide=wide)
+            d = self.dialog("scene", dicts=f"0:{US_ALL}:-1", arc=arc, wait=400, wide=wide)
             rects[wide].update(self.widths([it for it in d[1]["scene"] if it["part"] == "dict"]))
         narrow = ["T_key_11", "T_key_SPACE", "T_USEU_prdc_lang", "P_BT_cancel", "P_BT_confirm", "T_BT_cancel",
                   "T_BT_confirm", "W_TextBox_00", "T_PRDC_title", "T_PRDC_US_US", "T_PRDC_US_Fre"]
@@ -2840,8 +2782,8 @@ class KbduiTest(unittest.TestCase):
             self.assertAlmostEqual(r16[0] + r16[2] / 2, r4[0] + r4[2] / 2 + shift, delta=0.5, msg=f"{name}: the centre")
         self.assertAlmostEqual(rects[True]["P_BT_cancel"][2], 172 * NARROW, 1, "the toolbar's plates: the file's 172")
 
-    @REAL
-    def test_real_widescreen_hit_panes(self):
+    @each_keyboard
+    def test_widescreen_hit_panes(self, arc):
         """The pointer tests the hit panes after the rule: the toolbar's Back (B_BT_cancel, 172 wide in the file,
         adjusted) takes a point 75 right of its centre at 4:3 but not at 16:9, and its centre at both; a key's plate
         (not adjusted) takes the same points at both. A point off the picture is no pointer: the focus stays."""
@@ -2849,31 +2791,31 @@ class KbduiTest(unittest.TestCase):
         for wide in (False, True):
             # t's plate, then right of Back's centre (a miss leaves the focus on t), Back's centre, t's plate at
             # its centre and 8 right of it, then off the picture to the right and the left.
-            s = self.real("p:-60:-15", f"p:{quit_x + 75}:{quit_y}", f"p:{quit_x}:{quit_y}", "p:-60:-15", "p:-52:-15",
-                          "p:400:0", "p:-310:0", wide=wide)[2:]   # from the first point
+            s = self.normal(arc, "p:-60:-15", f"p:{quit_x + 75}:{quit_y}", f"p:{quit_x}:{quit_y}", "p:-60:-15",
+                            "p:-52:-15", "p:400:0", "p:-310:0", wide=wide)[2:]   # from the first point
             self.assertEqual([x["focus"] for x in s],
                              ["P_key_15", "P_key_15" if wide else "P_BT_cancel", "P_BT_cancel"] + ["P_key_15"] * 4,
                              wide)
 
-    @REAL
-    def test_real_symbols_window_is_modal(self):
+    @each_keyboard
+    def test_symbols_window_is_modal(self, arc):
         """Over the phone pad too: only the window's 20 keys, its arrows and Close (until 2026-11-27 the phone
         pad's keys stayed buttons under it, unlike the QWERTY board's)."""
         for board in ("p:186:129", "p:32:184 a p:123:118"):
-            s = self.real(*board.split(), "a", "wait:1000")
+            s = self.normal(arc, *board.split(), "a", "wait:1000")
             self.assertEqual((s[-1]["board"], s[-1]["buttons"]), (1, 23), board)
             self.assertEqual(s[-1]["focus"], "P_SGNkey_00")
 
-    @REAL
-    def test_real_phone_pad_keeps_its_labels_under_the_symbols_window(self):
+    @each_keyboard
+    def test_phone_pad_keeps_its_labels_under_the_symbols_window(self, arc):
         """The phone pad under the symbols window still reads ".,?@", "ABC", ... (until kbd 0.3.0 its labels came
         from the board shown, the window's symbols)."""
         start = [f"start:{TYPES['normal']}", "wait:20", "p:32:184", "a", "p:123:118", "a", "wait:1000"]
-        self.assertEqual([self.text_of_arc(MENU_U8, PART_PHONE, f"T_CPkey_{i:02d}", *start) for i in range(3)],
+        self.assertEqual([self.text_of_arc(arc, PART_PHONE, f"T_CPkey_{i:02d}", *start) for i in range(3)],
                          [".,?@", "ABC", "DEF"])
 
-    @REAL
-    def test_real_drawing_order(self):
+    @each_keyboard
+    def test_drawing_order(self, arc):
         """The toolbar's back panes reach behind the keys, so the toolbar is drawn before the board; the symbols
         window over everything (lrwii, 2026-11-27)."""
         def parts(scene):
@@ -2883,18 +2825,18 @@ class KbduiTest(unittest.TestCase):
                     out.append(it["part"])
             return out
 
-        s = self.real("scene")
+        s = self.normal(arc, "scene")
         self.assertEqual(parts(s[-1]["scene"]), ["bg", "textbox", "toolbar", "qwerty", "strip"])
         self.assertTrue(s[-1]["scene"][0]["fill"])
-        s = self.real("p:186:129", "a", "wait:1000", "scene")
+        s = self.normal(arc, "p:186:129", "a", "wait:1000", "scene")
         self.assertEqual(parts(s[-1]["scene"]), ["bg", "textbox", "toolbar", "qwerty", "strip", "symbols"])
 
-    @REAL
-    def test_real_lit_tab_is_white(self):
+    @each_keyboard
+    def test_lit_tab_is_white(self, arc):
         """The lit tab settles to toggle-ON: white (251, 254, 254) and slid 12 towards the keys (x -8 against the
         others' -20 from N_KeyChange_all); the others the teal (144, 220, 232) of fs_VK_cellPhone_a_normal (the
         recording's white Abc tab; lrwii, .runs/lytgx_seams/keyboard_phone.png)."""
-        s = self.real("p:32:184", "a", "wait:1000", "scene", "p:-235:65", "a", "wait:1000", "scene")
+        s = self.normal(arc, "p:32:184", "a", "wait:1000", "scene", "p:-235:65", "a", "wait:1000", "scene")
         for step, lit in ((s[-4], 0), (s[-1], 2)):   # "scene" adds no step: its items go on the step before
             tabs = {it["pane"]: it for it in step["scene"] if it["pane"].startswith("W_ChngTag_")}
             self.assertEqual(len(tabs), 4)
@@ -2907,11 +2849,11 @@ class KbduiTest(unittest.TestCase):
             self.assertEqual(tabs[f"W_ChngTag_{lit:02d}"]["rect"][0] - tabs[f"W_ChngTag_{(lit + 1) % 4:02d}"]["rect"][0],
                              12.0)
 
-    @REAL
-    def test_real_strip_words_and_caret(self):
+    @each_keyboard
+    def test_strip_words_and_caret(self, arc):
         """Prediction on (2), then t and h: the learned words on one line from the text area's left, the first red,
         the others slate; the right arrow is a button; the red caret after "th"."""
-        s = self.real("2", "p:-60:-15", "a", "p:48:20", "a", "wait:1000", "scene")
+        s = self.normal(arc, "2", "p:-60:-15", "a", "p:48:20", "a", "wait:1000", "scene")
         last = s[-1]
         self.assertEqual((last["text"], last["predict"]), ("th", 1))
         self.assertEqual(last["cands"][:4], ["the", "then", "they", "there"], "kbd_predict: shorter words first")
@@ -2929,7 +2871,7 @@ class KbduiTest(unittest.TestCase):
         # 4:3, 10 at 16:9) less the box's extra. At 16:9 the words keep their width on the screen (NARROW in the
         # plane) and the margin is the area's own, in its frame that stretches with the window.
         for wide, k, margin in ((False, 1.0, 20.0), (True, NARROW, 10.0)):
-            last = self.real("2", "p:-60:-15", "a", "p:48:20", "a", "wait:1000", "scene", wide=wide)[-1]
+            last = self.normal(arc, "2", "p:-60:-15", "a", "p:48:20", "a", "wait:1000", "scene", wide=wide)[-1]
             words = [it for it in last["scene"] if it["pane"].startswith("T_prdc_Text_") and it["text"]]
             for w in words:
                 self.assertAlmostEqual(w["rect"][2], (10 * len(w["text"]) + 4) * k, 1, (wide, w["text"]))
@@ -2937,11 +2879,11 @@ class KbduiTest(unittest.TestCase):
                 self.assertAlmostEqual(b["rect"][0] - (a["rect"][0] + a["rect"][2]), margin - 4 * k, 1, wide)
         # the four fit the area: no arrow, so pointing at the right one's place (B_prdc_scrl_Rght with the strip's
         # Predict-ON pose, 34 up from the file's place) leaves the focus where it was
-        s = self.real("2", "p:-60:-15", "a", "p:48:20", "a", "wait:1000", "p:180:-88", "strip")
+        s = self.normal(arc, "2", "p:-60:-15", "a", "p:48:20", "a", "wait:1000", "p:180:-88", "strip")
         self.assertEqual(s[-1]["focus"], "P_key_26")
         self.assertEqual((s[-1]["strip"]["left"], s[-1]["strip"]["right"]), (0, 0))
         # a longer list: the right arrow shows there
-        s = self.real("2", "wait:1000", f"cands:{','.join(self.LONG)}", "wait:20", "p:180:-88")
+        s = self.normal(arc, "2", "wait:1000", f"cands:{','.join(self.LONG)}", "wait:20", "p:180:-88")
         self.assertEqual(s[-1]["focus"], "P_prdc_scrl_Rght")
 
     # ---- the candidate strip's line, pages and scrolling (the Menu's UITextArea) ----
@@ -2952,15 +2894,16 @@ class KbduiTest(unittest.TestCase):
     # Eight of 25: one whole word a page (the next starts at 270, cut), seven scrolls to the end.
     LONGER = [c * 25 for c in "abcdefgh"]
 
-    def strip_run(self, words, *tokens, wide=False):
+    def strip_run(self, arc, words, *tokens, wide=False):
         """Prediction on, the strip faded in, the candidates `words`; then the tokens. The steps from the one that
         shows the list (with its "strip") on."""
-        return self.real("2", "wait:1000", f"cands:{','.join(words)}", "wait:20", "strip", *tokens, wide=wide)[4:]
+        return self.normal(arc, "2", "wait:1000", f"cands:{','.join(words)}", "wait:20", "strip", *tokens,
+                           wide=wide)[4:]
 
-    def arrow_xy(self, words, name, *tokens, wide=False):
+    def arrow_xy(self, arc, words, name, *tokens, wide=False):
         """The pointer token for the centre of a strip arrow (its rectangle in the plane) with these words, after
         the tokens."""
-        graph = self.nav(MENU_U8, f"start:{TYPES['normal']}", "wait:20", "2", "wait:1000",
+        graph = self.nav(arc, f"start:{TYPES['normal']}", "wait:20", "2", "wait:1000",
                          f"cands:{','.join(words)}", "wait:20", *tokens, wide=wide)
         x, y, w, h = graph[name]["rect"]
         return f"p:{x + w / 2:.1f}:{y + h / 2:.1f}"
@@ -2994,27 +2937,27 @@ class KbduiTest(unittest.TestCase):
         self.assertEqual((p[0]["next"], p[0]["line"]), (1, (0, 0, 0)))
         self.assertEqual((p[1]["prev"], p[2]["prev"]), (0, 1), "the 500 does not fit beside the 50 before 2")
 
-    @REAL
-    def test_real_strip_arrows_show_only_when_there_is_more(self):
+    @each_keyboard
+    def test_strip_arrows_show_only_when_there_is_more(self, arc):
         """The first page shows no left arrow; a page cut at the right shows the right one; the last page no right
         one. The arrows change when a scroll ends, not while it runs (updateDisplay at the end)."""
-        right = self.arrow_xy(self.LONG, "P_prdc_scrl_Rght")
-        s = self.strip_run(self.LONG, right, "a", "strip", "wait:300", "strip")
+        right = self.arrow_xy(arc, self.LONG, "P_prdc_scrl_Rght")
+        s = self.strip_run(arc, self.LONG, right, "a", "strip", "wait:300", "strip")
         first, during, after = s[0]["strip"], s[-2]["strip"], s[-1]["strip"]
         self.assertEqual((first["first"], first["last"], first["whole"], first["left"], first["right"]), (0, 3, 2, 0, 1))
         self.assertEqual((during["scrolling"], during["left"]), (1, 0), "the left arrow waits for the end")
         self.assertEqual((after["first"], after["scrolling"], after["left"], after["right"]), (3, 0, 1, 1))
         # the last page: no right arrow, and its focus goes to the last word, so the D-pad stays in the strip
-        s = self.strip_run(self.LONG, right, "a", "wait:300", "a", "wait:300", "strip")
+        s = self.strip_run(arc, self.LONG, right, "a", "wait:300", "a", "wait:300", "strip")
         last = s[-1]["strip"]
         self.assertEqual((last["first"], last["last"], last["whole"], last["left"], last["right"]), (6, 7, 7, 1, 0))
         self.assertEqual(s[-1]["focus"], "T_prdc_Text_07")
         # every word fits: no arrow
-        s = self.strip_run(["ab", "cd", "ef"])
+        s = self.strip_run(arc, ["ab", "cd", "ef"])
         self.assertEqual((s[-1]["strip"]["left"], s[-1]["strip"]["right"]), (0, 0))
 
-    @REAL
-    def test_real_strip_scroll_takes_15_frames(self):
+    @each_keyboard
+    def test_strip_scroll_takes_15_frames(self, arc):
         """A press on the right arrow slides the line a page (three words, 3 x 120) to the left over 15 frames, eased
         by the smoothstep 3u^2 - 2u^3 (util::Animation::getValue, 4.3U 0x8141F30C: hermiteInterporation with both
         slopes 0, the text box scroll's curve), then the next page is at rest. The left arrow goes back the same
@@ -3023,9 +2966,9 @@ class KbduiTest(unittest.TestCase):
             u = frames / 15
             return u * u * (3 - 2 * u)
 
-        right = self.arrow_xy(self.LONG, "P_prdc_scrl_Rght")
+        right = self.arrow_xy(arc, self.LONG, "P_prdc_scrl_Rght")
         # the press at T; then updates at T + 120 (7.2 frames), T + 240 (14.4) and T + 260 (15.6)
-        s = self.strip_run(self.LONG, right, "a", "wait:100", "strip", "wait:100", "strip", "wait:0", "strip")
+        s = self.strip_run(arc, self.LONG, right, "a", "wait:100", "strip", "wait:100", "strip", "wait:0", "strip")
         mid, late, done = (x["strip"] for x in s[-3:])
         self.assertEqual((mid["scrolling"], mid["first"]), (1, 0))
         self.assertAlmostEqual(mid["offset"], -360 * ease(7.2), 1)
@@ -3033,104 +2976,104 @@ class KbduiTest(unittest.TestCase):
         self.assertAlmostEqual(late["offset"], -360 * ease(14.4), 1)
         self.assertEqual((done["scrolling"], done["first"], done["offset"]), (0, 3, 0.0))
         # back: the left arrow's page ends at the right one's start
-        left = self.arrow_xy(self.LONG, "P_prdc_scrl_Left", right, "a", "wait:300")
-        s = self.strip_run(self.LONG, right, "a", "wait:300", left, "a", "wait:100", "strip", "wait:200", "strip")
+        left = self.arrow_xy(arc, self.LONG, "P_prdc_scrl_Left", right, "a", "wait:300")
+        s = self.strip_run(arc, self.LONG, right, "a", "wait:300", left, "a", "wait:100", "strip", "wait:200", "strip")
         self.assertEqual(s[-4]["focus"], "P_prdc_scrl_Left")
         self.assertAlmostEqual(s[-2]["strip"]["offset"], 360 * ease(7.2), 1)
         self.assertEqual((s[-1]["strip"]["first"], s[-1]["strip"]["left"]), (0, 0))
         # the words slide in the area: mid-scroll the first word is partly out at the left, still cut to the area
-        s = self.strip_run(self.LONG, right, "a", "wait:20", "scene")   # 2.4 frames: offset -24.7
+        s = self.strip_run(arc, self.LONG, right, "a", "wait:20", "scene")   # 2.4 frames: offset -24.7
         words = {it["pane"]: it for it in s[-1]["scene"] if it["pane"].startswith("T_prdc_Text_")}
         area = words["T_prdc_Text_01"]["clip"]
         self.assertLess(words["T_prdc_Text_00"]["rect"][0], area[0])
         self.assertTrue(all(w["clip"] == area for w in words.values()), "every word in the area while it scrolls")
 
-    @REAL
-    def test_real_strip_pages_follow_the_aspect(self):
+    @each_keyboard
+    def test_strip_pages_follow_the_aspect(self, arc):
         """At 16:9 the words keep their width on the screen (608 / 832 of it in the area's frame) and the margin is
         10, so a page holds more of them: four whole and the fifth cut, against three and the fourth at 4:3."""
         for wide, want in ((False, (0, 3, 2)), (True, (0, 4, 3))):
-            st = self.strip_run(self.LONG, wide=wide)[0]["strip"]
+            st = self.strip_run(arc, self.LONG, wide=wide)[0]["strip"]
             self.assertEqual((st["first"], st["last"], st["whole"]), want, wide)
 
-    @REAL
-    def test_real_strip_ignores_presses_while_it_scrolls(self):
+    @each_keyboard
+    def test_strip_ignores_presses_while_it_scrolls(self, arc):
         """While the line scrolls, A on an arrow and the 2 button do nothing (the Menu's isInScroll)."""
-        right = self.arrow_xy(self.LONG, "P_prdc_scrl_Rght")
-        s = self.strip_run(self.LONG, right, "a", "a", "2", "wait:300", "strip")
+        right = self.arrow_xy(arc, self.LONG, "P_prdc_scrl_Rght")
+        s = self.strip_run(arc, self.LONG, right, "a", "a", "2", "wait:300", "strip")
         self.assertEqual((s[-1]["strip"]["first"], s[-1]["predict"]), (3, 1))
 
-    @REAL
-    def test_real_strip_holding_a_repeats(self):
+    @each_keyboard
+    def test_strip_holding_a_repeats(self, arc):
         """A held on the right arrow scrolls on: each time a scroll has ended, on a frame whose pointed time (from
         the press) is not a multiple of 20 (UIButton::onGUIEvent as decompiled). One word a page here: the press at
         T scrolls; holding from T + 20, the next scrolls start at frames 14, 29 and 44 of the hold, each when the one
         before has run its 15; at frame 59 the pointed time is 60 frames, so the fourth waits a frame, to 60. Without
         the hold nothing repeats, and A held on a word does nothing."""
-        right = self.arrow_xy(self.LONGER, "P_prdc_scrl_Rght")
-        s = self.strip_run(self.LONGER, right, "a", "hold:1100", "wait:300", "strip")
+        right = self.arrow_xy(arc, self.LONGER, "P_prdc_scrl_Rght")
+        s = self.strip_run(arc, self.LONGER, right, "a", "hold:1100", "wait:300", "strip")
         self.assertEqual(s[-2]["hold"], {"frames": 66, "starts": [14, 29, 44, 60]})
         self.assertEqual(s[-1]["strip"]["first"], 5)
-        s = self.strip_run(self.LONGER, right, "a", "wait:1100", "strip")
+        s = self.strip_run(arc, self.LONGER, right, "a", "wait:1100", "strip")
         self.assertEqual(s[-1]["strip"]["first"], 1, "a press is one page")
         x, y = wii_kbdtest.STRIP_WORD_XY
-        s = self.strip_run(self.LONGER, f"p:{x}:{y}", "hold:500", "strip")
+        s = self.strip_run(arc, self.LONGER, f"p:{x}:{y}", "hold:500", "strip")
         self.assertEqual(s[-1]["focus"], "T_prdc_Text_00")
         self.assertEqual((s[-1]["hold"]["starts"], s[-1]["strip"]["first"]), ([], 0))
 
-    @REAL
-    def test_real_strip_word_only_inside_the_text_area(self):
+    @each_keyboard
+    def test_strip_word_only_inside_the_text_area(self, arc):
         """A word is pointed only inside the text area (the Menu's mbOnTextArea): the fourth word, cut by the area's
         right edge, is pointed on its part inside and not on its part past the edge; the D-pad sees it cut too."""
-        s = self.strip_run(self.LONG, "scene")
+        s = self.strip_run(arc, self.LONG, "scene")
         words = {it["pane"]: it for it in s[-1]["scene"] if it["pane"].startswith("T_prdc_Text_")}
         area = words["T_prdc_Text_00"]["clip"]
         x, y, w, h = words["T_prdc_Text_03"]["rect"]
         edge = area[0] + area[2]
         self.assertTrue(x < edge < x + w, "the fourth word crosses the area's right edge")
         inside, outside = f"p:{(x + edge) / 2:.1f}:{y + h / 2:.1f}", f"p:{edge + 5:.1f}:{y + h / 2:.1f}"
-        s = self.strip_run(self.LONG, "p:-60:-15", outside, inside, outside)
+        s = self.strip_run(arc, self.LONG, "p:-60:-15", outside, inside, outside)
         self.assertEqual([t["focus"] for t in s[-4:]], ["P_key_15", "P_key_15", "T_prdc_Text_03", "T_prdc_Text_03"])
-        graph = self.nav(MENU_U8, f"start:{TYPES['normal']}", "wait:20", "2", "wait:1000",
+        graph = self.nav(arc, f"start:{TYPES['normal']}", "wait:20", "2", "wait:1000",
                          f"cands:{','.join(self.LONG)}", "wait:20")
         gx, _, gw, _ = graph["T_prdc_Text_03"]["rect"]
         self.assertAlmostEqual(gx + gw, edge, 1, "the D-pad's rectangle ends at the area's edge")
         self.assertNotIn("T_prdc_Text_04", graph, "a word past the area is no button")
 
-    @REAL
-    def test_real_strip_space_mark_only_for_a_leading_space(self):
+    @each_keyboard
+    def test_strip_space_mark_only_for_a_leading_space(self, arc):
         """A candidate's leading space is drawn as the font's space mark U+E057; a space inside a word stays."""
-        s = self.strip_run([" lead", "in side", "plain"], "scene")
+        s = self.strip_run(arc, [" lead", "in side", "plain"], "scene")
         texts = [it["text"] for it in s[-1]["scene"] if it["pane"].startswith("T_prdc_Text_")]
         self.assertEqual(texts, ["lead", "in side", "plain"])
 
-    @REAL
-    def test_real_pointed_panes_drawn_last(self):
+    @each_keyboard
+    def test_pointed_panes_drawn_last(self, arc):
         """The Menu's draw on top (lytgx's lg_draw_last): the pointed key and its label come after the rest of the
         board, so as it grows it covers its neighbours, and the key pointed before stays over the others while it
         shrinks; closing the keyboard and a new start put every key back in its place."""
         def board_tail(step, n):
             return [it["pane"] for it in step["scene"] if it["part"] == "qwerty"][-n:]
 
-        s = self.real("scene", "r", "scene", "close", "scene")
+        s = self.normal(arc, "scene", "r", "scene", "close", "scene")
         first, second = s[1]["focus"], s[2]["focus"]
         self.assertNotEqual(first, second)
         self.assertEqual(board_tail(s[1], 2), [first, "T" + first[1:]])
         self.assertEqual(board_tail(s[2], 4), [first, "T" + first[1:], second, "T" + second[1:]])
         self.assertEqual(s[3]["state"], "disappearing")
         self.assertNotIn(second, board_tail(s[3], 4), "closing: nothing drawn on top")
-        s = self.run_kbd(MENU_U8, f"start:{TYPES['normal']}", "wait:20", "r", "close", "wait:2000", "stop",
+        s = self.run_kbd(arc, f"start:{TYPES['normal']}", "wait:20", "r", "close", "wait:2000", "stop",
                          f"start:{TYPES['normal']}", "wait:20", "scene")
         self.assertEqual(board_tail(s[-1], 2), [s[-1]["focus"], "T" + s[-1]["focus"][1:]], "only the new focus")
 
-    @REAL
-    def test_real_strip_words_clipped_to_the_text_area(self):
+    @each_keyboard
+    def test_strip_words_clipped_to_the_text_area(self, arc):
         """The strip's words are drawn inside the text area across (UITextArea::Draw's scissor), whole picture high;
         the pointed word is drawn after the others, inside only the area's right edge, so it grows over the window
         to its left and never under the arrows."""
         typed = ("2", "p:-60:-15", "a", "p:48:20", "a", "wait:1000")
         for wide in (False, True):
-            words = [it for it in self.real(*typed, "scene", wide=wide)[-1]["scene"]
+            words = [it for it in self.normal(arc, *typed, "scene", wide=wide)[-1]["scene"]
                      if it["pane"].startswith("T_prdc_Text_") and it["text"]]
             self.assertGreater(len(words), 1)
             area = words[0]["clip"]
@@ -3144,7 +3087,7 @@ class KbduiTest(unittest.TestCase):
             # point at the second word: drawn last in the strip, its clip from the picture's left to the area's right
             w = words[1]
             x, y = w["rect"][0] + w["rect"][2] / 2, w["rect"][1] + w["rect"][3] / 2
-            last = self.real(*typed, f"p:{x:.1f}:{y:.1f}", "wait:200", "scene", wide=wide)[-1]
+            last = self.normal(arc, *typed, f"p:{x:.1f}:{y:.1f}", "wait:200", "scene", wide=wide)[-1]
             self.assertEqual(last["focus"], w["pane"])
             strip = [it for it in last["scene"] if it["part"] == "strip"]
             self.assertEqual(strip[-1]["pane"], w["pane"])
@@ -3158,7 +3101,8 @@ class KbduiTest(unittest.TestCase):
         """On the Wii's files, as the US Menu shows it (recording 2026-11-27, 261.5-262 s): the window (552 x 280,
         its middle 63.5 below the layout's) over everything, "Dictionary", English / Français / Español; English in
         use, lit (the white's blue 64: lime) at 1.07; the toggle Français focused pale (blue 160), Español at rest
-        (240); the EU group hidden. Picking Français labels Eng "Fra"; B leaves English."""
+        (240); the EU group hidden. Picking Français labels Eng "Fra"; B leaves English.
+        The Wii's file only: the colours are its PRDC animations' (test_dict_* check the logic)."""
         # wait:200 after the fade in: English (in use) plays Pushed when the fade ends, then is lit (ToggleOn)
         # (and wait:20 at the end: Eng's Roll-over starts in the update that ends its Focus-IN)
         s = self.dialog("wait:200", "scene", "r", "wait:200", "scene", "a", "wait:400", "wait:1000", "wait:20",
@@ -3187,10 +3131,11 @@ class KbduiTest(unittest.TestCase):
         s = self.dialog("b", "wait:400", dicts=f"0:{US_ALL}:-1", arc=MENU_U8, wait=400)
         self.assertEqual((s[-1]["modal"], s[-1]["dict"]), (-1, 0))
 
-    @REAL
-    def test_real_every_part_opens_and_settles(self):
-        # Roll-over starts in the update that ends Focus-IN, so it settles one update later
-        s = self.real("wait:2000", "wait:20")
+    @each_keyboard
+    def test_every_part_opens_and_settles(self, arc):
+        """Every part opens and every animation ends, the focus on q (Roll-over starts in the update that ends
+        Focus-IN, so it settles one update later)."""
+        s = self.normal(arc, "wait:2000", "wait:20")
         self.assertEqual(s[-1]["running"], 0, "every animation ends")
         self.assertEqual((s[-1]["focus"], s[-1]["ch"]), ("P_key_11", "q"))
 
@@ -3199,20 +3144,20 @@ class KbduiTest(unittest.TestCase):
     def test_cost_per_frame(self):
         """What a scripted session costs per update (kbdui_host's count): lg_find, lg_relayout, refresh, the text
         box's wraps and the texts lytgx allocates, for typing (A on the focus, 20 times), a D-pad sweep, a text box
-        scroll by its down arrow (A, then 15 frames) and, on the Wii's files, a strip page by its right arrow, and the
-        sweep again under a row limit with refuse_past_limit ("refuse": each command counts the rows first). The
-        figures are printed (the clean-up's plan compares them before and after; the Wii's own time per frame is
-        kbdtest's status, "cost"); checked only that the box lays a text out once (a key wraps at most once, a move or
-        a scroll never) and that a key refreshes the keyboard once."""
-        arcs = [("small", self.boxed)] + ([("wii", MENU_U8)] if MENU_U8 and os.path.exists(MENU_U8) else [])
-        for name, arc in arcs:
+        scroll by its down arrow (A, then 15 frames) and, on the full keyboards, a strip page by its right arrow, and
+        the sweep again under a row limit with refuse_past_limit ("refuse": each command counts the rows first). With
+        KBDUI_COST=1 the figures are printed (the clean-up's plan compares them before and after; the Wii's own time
+        per frame is kbdtest's status, "cost"); checked only that the box lays a text out once (a key wraps at most
+        once, a move or a scroll never) and that a key refreshes the keyboard once."""
+        show = os.environ.get("KBDUI_COST")
+        for name, arc in [("small", self.boxed)] + self.keyboards():
             start = ["advance:fake", f"start:{TYPES['normal']}:0:{self.FIVE}", "wait:20"]
             graph = self.nav(arc, *start, *["a"] * 20)
             x, y, w, h = graph["P_txtScrll_UP"]["rect"]   # the caret on the last row: the window can go up
             up = f"p:{x + w / 2:.1f}:{y + h / 2:.1f}"
             sweep = ["r"] * 10 + ["d"] * 3 + ["l"] * 10 + ["u"] * 3
             segs = [("type", ["a"] * 20), ("sweep", sweep), ("box scroll", [up, "a", "hold:250"])]
-            if name == "wii":
+            if arc != self.boxed:
                 graph = self.nav(arc, *start, "2", "wait:1000", f"cands:{','.join(self.LONG)}", "wait:20")
                 x, y, w, h = graph["P_prdc_scrl_Rght"]["rect"]
                 segs.append(("strip page", [f"p:{x + w / 2:.1f}:{y + h / 2:.1f}", "a", "hold:250"]))
@@ -3227,7 +3172,8 @@ class KbduiTest(unittest.TestCase):
                        (line.split() for line in self.host("run", arc, *start[:1], "opt:rows=9", "opt:refuse=1",
                                                            *start[1:], "count", *sweep, "count").splitlines()
                         if line.startswith("count"))][1:]
-            print(f"\n{name}: per update   find relayout refresh wrap alloc")
+            if show:
+                print(f"\n{name}: per update   find relayout refresh wrap alloc")
             for (label, _), c in zip(segs, counts[1:]):
                 if label == "-":
                     continue
@@ -3235,8 +3181,9 @@ class KbduiTest(unittest.TestCase):
                 self.assertLessEqual(c["wrap"], c["updates"] if label == "type" else 0, label)
                 if label == "type":   # the key's change and the box's calc: one refresh
                     self.assertLessEqual(c["refresh"], c["updates"], label)
-                print(f"  {label:<11} {c['updates']:3} " +
-                      " ".join(f"{c[k] / c['updates']:7.1f}" for k in ("find", "relayout", "refresh", "wrap", "alloc")))
+                if show:
+                    print(f"  {label:<11} {c['updates']:3} " + " ".join(
+                        f"{c[k] / c['updates']:7.1f}" for k in ("find", "relayout", "refresh", "wrap", "alloc")))
 
 
 if __name__ == "__main__":
