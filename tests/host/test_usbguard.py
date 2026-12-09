@@ -11,8 +11,13 @@ pull or a free, fail, return late or give up as d2x rc3 does (-101). The
 on_wait it passes pulls, replugs, frees or gives up at set times. warn_ms is
 200 ms here, the replug wait without AHBPROT 300 ms, the settle 100 ms and d2x's
 give-up 250 ms (1500 and 6500 ms on a Wii; the build overrides them with -D).
-Lower time bounds are exact; upper ones leave room for a loaded PC."""
+Lower time bounds are exact; upper ones leave room for a loaded PC.
 
+Each run takes up to about a second of real time, mostly asleep, so every
+run in RUNS starts at once in setUpClass and the tests read the stored
+output: the file takes as long as its longest run."""
+
+import concurrent.futures
 import pathlib
 import subprocess
 import sys
@@ -25,23 +30,50 @@ import hostcc  # noqa: E402
 
 WARN = 200
 
+# Every usbguard_host command line a test reads (run_host joins its
+# arguments with spaces to find one).
+RUNS = [
+    "poll=1000 fns=ok", "fns=fail", "fns=late", "fns=slowfail,ok", "nodrive fns=slowfail,ok",
+    "fns=block,ok act=pull@400,replug@600", "fns=blockok act=pull@300,replug@600", "nodrive fns=late",
+    "fns=block,block act=pull@300,replug@400,pull@800", "noaccess fns=block,ok act=pull@400",
+    "fns=block act=free@300 after=pull", "fns=blockok act=free@300", "other after=free2",
+    "fns=block act=free@300", "noaccess fns=block act=free@300,giveup@500",
+    "fns=block,ok act=giveup@300 after=release", "fns=block repeat=5 act=giveup@100",
+    "fns=d2x,ok act=pull@500,replug@700", "nodrive fns=d2x", "fns=d2x act=free@500",
+    "noaccess fns=d2x", "noaccess fns=d2xfast", "poll=1000 fns=d2xfast,ok", "nowait replug=300 fns=d2x,ok",
+    "fns=block,ok act=pull@300,giveup@500", "fns=d2x,ok act=giveup@600",
+    "fns=block,ok act=pull@300,replugother@600", "other fns=block,ok act=pull@300,giveup@1000",
+    "other fns=d2x,ok act=pull@500,replug@700", "other fns=block,ok act=pull@300,replug@700",
+    "other fns=block act=free@300", "reload fns=blockok act=free@300", "reload fns=block,ok act=free@300",
+    "mount fns=ok", "mount fns=fail", "mount nofat fns=ok", "mount nodrive fns=d2x",
+    "mount fns=d2x,ok act=pull@500,replug@600", "mount warn=400 fns=d2x,ok act=pull@500,replug@600",
+    "mount fns=block,ok act=pull@300,replug@500",
+]
+
 
 @hostcc.requires_cc
 class UsbguardTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.exe = hostcc.build("usbguard_host", ["-std=c99", "-O2", "-Wall", "-Wextra", "-Werror",
-                                                 "-D_CRT_SECURE_NO_WARNINGS", "-DUSBGUARD_NO_OGC",
-                                                 "-DUSBGUARD_SETTLE_MS=100", "-DUSBGUARD_D2X_GIVEUP_MS=250",
-                                                 "-I", root / "sdk/usbguard",
-                                                 "-I", root / "tests/host/usbguard_host/include",
-                                                 root / "tests/host/usbguard_host/main.c",
-                                                 root / "sdk/usbguard/usbguard.c",
-                                                 *([] if sys.platform == "win32" else ["-lpthread"])])
+        exe = hostcc.build("usbguard_host", ["-std=c99", "-O2", "-Wall", "-Wextra", "-Werror",
+                                             "-D_CRT_SECURE_NO_WARNINGS", "-DUSBGUARD_NO_OGC",
+                                             "-DUSBGUARD_SETTLE_MS=100", "-DUSBGUARD_D2X_GIVEUP_MS=250",
+                                             "-I", root / "sdk/usbguard",
+                                             "-I", root / "tests/host/usbguard_host/include",
+                                             root / "tests/host/usbguard_host/main.c",
+                                             root / "sdk/usbguard/usbguard.c",
+                                             *([] if sys.platform == "win32" else ["-lpthread"])])
+
+        def run(line):
+            return subprocess.run([str(exe), *line.split()], capture_output=True, text=True, timeout=30)
+
+        with concurrent.futures.ThreadPoolExecutor(len(RUNS)) as pool:
+            cls.out = dict(zip(RUNS, pool.map(run, RUNS)))
 
     def run_host(self, *args):
-        out = subprocess.run([str(self.exe), *args], capture_output=True, text=True,
-                             timeout=30)
+        line = " ".join(args)
+        self.assertIn(line, self.out, "add this command line to RUNS")
+        out = self.out[line]
         lines = out.stdout.split("\n")[:-1]
         self.assertEqual(out.returncode, 0, "\n".join(lines))
         # Without AHBPROT no register but HW_AHBPROT is read or written.

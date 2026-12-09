@@ -37,6 +37,17 @@ class FakeHBC:
         self.sock.bind(("127.0.0.1", 0))
         self.sock.listen(8)
         self.port = self.sock.getsockname()[1]
+        self.lock = threading.Lock()
+        self.reset()
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def reset(self):
+        """Every field back to a new HBC 1.2.0 with an empty card (each test
+        starts here)."""
+        with self.lock:
+            self._reset()
+
+    def _reset(self):
         self.files = {}
         self.mtimes = {}       # path -> the fake Wii's file time
         self.clock = 0         # the fake Wii's clock minus the PC's (HBCS "time")
@@ -74,8 +85,7 @@ class FakeHBC:
         self.card_extra = []     # op H lines added to every reply (a file new on the card)
         self.hash_limit = None   # op H lists this many files, then "! truncated"
         self.mii_faces = (0, b"sd:/wiimenu: saved faces, bodies, pointers, keyboard, font")  # HBCM's reply
-        self.lock = threading.Lock()
-        threading.Thread(target=self.serve, daemon=True).start()
+        self.uptime_ms = None    # HBCS "uptime_ms" (1.16.1); None as an older HBC
 
     def serve(self):
         while True:
@@ -205,7 +215,7 @@ class FakeHBC:
                 st.update(proto=6, upload=self.upload)
             if self.card_hash:
                 st["proto"] = 10
-            if getattr(self, "uptime_ms", None) is not None:
+            if self.uptime_ms is not None:
                 st["uptime_ms"] = self.uptime_ms
             if self.agent:
                 st = {"agent": True, "version": "1.5.0", "proto": 3, "log": self.log,
@@ -427,28 +437,8 @@ class HBCToolTest(unittest.TestCase):
         hbc.PORT = cls.fake.port
 
     def setUp(self):
-        self.fake.truncate = False
-        self.fake.tree_delete = False
-        self.fake.rm_depth = 16
-        self.fake.rm_fail_after = None
+        self.fake.reset()
         hbc._no_tree_delete.clear()
-        self.fake.agent = False
-        self.fake.agent_uptime_ms = 1000
-        self.fake.crash = None
-        self.fake.lastlog = None
-        self.fake.exits = 0
-        self.fake.next_result = None
-        self.fake.keep_result = False
-        self.fake.reset_upload = False
-        self.fake.upload = None
-        self.fake.no_rename = False
-        self.fake.version = "1.2.0"
-        self.fake.attrs = {}
-        self.fake.full = set()
-        self.fake.card_hash = False
-        self.fake.card = {}
-        self.fake.card_extra = []
-        self.fake.hash_limit = None
         hbc._proto.clear()
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -652,9 +642,14 @@ class HBCToolTest(unittest.TestCase):
         # counter is back at 0, so the verdict never comes (60 s for send).
         self.fake.next_result = {"result": "launched", "error": None, "text": ""}
         self.fake.keep_result = True
-        start = time.monotonic()
-        self.cli("send", "--no-wait", str(app), "arg1")
-        self.assertLess(time.monotonic() - start, hbc.NO_WAIT_SECONDS + 4)
+        # It looks for the verdict for NO_WAIT_SECONDS (a short one here),
+        # then gives up quietly: not at once, and not for send's 60 s.
+        with mock.patch.object(hbc, "NO_WAIT_SECONDS", 0.5):
+            start = time.monotonic()
+            self.cli("send", "--no-wait", str(app), "arg1")
+            took = time.monotonic() - start
+        self.assertGreaterEqual(took, 0.5)
+        self.assertLess(took, 0.5 + 4)
         self.assertEqual(self.fake.uploads[-1][1], b"app.dol\0arg1\0\0")
 
     def test_send_sees_a_new_hbc_by_its_uptime(self):

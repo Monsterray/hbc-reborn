@@ -8,6 +8,7 @@ import pathlib
 import subprocess
 import sys
 import unittest
+from unittest import mock
 
 root = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(root / "tests" / "lib"))
@@ -45,28 +46,41 @@ class StateTests(unittest.TestCase):
         self.assertFalse(rc.is_present({}, "sd"))
 
 
+OUTSIDE = "refusing: this attended test runs only as a bench job (wiibench.py add --wii devwii ...)"
+
+
 class WiiTestGuard(unittest.TestCase):
-    def run_script(self, ip, job):
+    def main(self, ip, job):
+        """wii_replug.main() with only these bench variables set; reaching
+        the Wii fails the test instead of asking it anything."""
         env = {k: v for k, v in os.environ.items()
                if k not in ("WII_BENCH_IP", "WII_BENCH_JOB", "HBC_WII")}
         if ip:
             env["WII_BENCH_IP"] = ip
         if job:
             env["WII_BENCH_JOB"] = "test"
-        return subprocess.run([sys.executable, str(root / "tests/wii/wii_replug.py")], env=env,
-                              capture_output=True, text=True, timeout=30)
+        with mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(wii_replug.hbc, "status", side_effect=AssertionError("asked the Wii")), \
+                self.assertRaises(SystemExit) as refused:
+            wii_replug.main()
+        return refused.exception.code
+
+    def test_the_script_refuses_on_its_own(self):
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("WII_BENCH_IP", "WII_BENCH_JOB", "HBC_WII")}
+        res = subprocess.run([sys.executable, str(root / "tests/wii/wii_replug.py")], env=env,
+                             capture_output=True, text=True, timeout=30)
+        self.assertEqual((res.returncode, res.stdout, res.stderr), (1, "", OUTSIDE + "\n"))
 
     def test_refuses_outside_the_bench(self):
         for ip in (None, "192.0.2.1"):
-            res = self.run_script(ip, job=False)
-            self.assertEqual(res.returncode, 1, ip)
-            self.assertIn("refusing", res.stderr)
+            self.assertEqual(self.main(ip, job=False), OUTSIDE, ip)
 
     def test_refuses_production_wiis(self):
+        self.assertTrue(wii_replug.PRODUCTION)
         for ip in sorted(wii_replug.PRODUCTION):
-            res = self.run_script(ip, job=True)
-            self.assertEqual(res.returncode, 1, ip)
-            self.assertIn("refusing", res.stderr)
+            self.assertEqual(self.main(ip, job=True),
+                             f"refusing: {ip} is a production Wii; this test pulls its drives")
 
 
 if __name__ == "__main__":

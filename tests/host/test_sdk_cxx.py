@@ -5,6 +5,7 @@ as C++ with warnings as errors, against the host tests' stub libogc headers: a C
 The C++ partner of the C compiler the host tests use (clang++ for clang,
 g++ for gcc), or $CXX; skipped without one."""
 
+import concurrent.futures
 import pathlib
 import sys
 import unittest
@@ -30,15 +31,18 @@ SOURCES = {
 class SdkCxxTest(unittest.TestCase):
     def test_headers_compile_as_cxx(self):
         src = hostcc.sources("sdk_cxx", {name + ".cpp": text for name, text in SOURCES.items()})
-        for name in SOURCES:
+        includes = [f"-I{root / d}" for d in ("sdk/hbc_agent", "sdk/hbc_netlog", "sdk/mboard", "sdk/mii",
+                                              "sdk/slotled", "sdk/usbguard", "sdk/wiifmt", "sdk/wiispk",
+                                              "tests/host/netlog_host/include",
+                                              "tests/host/usbguard_host/include")]
+        with concurrent.futures.ThreadPoolExecutor(len(SOURCES)) as pool:
+            builds = {name: pool.submit(hostcc.build, f"sdk_cxx_{name}",
+                                        ["-Wall", "-Wextra", "-Werror", *includes, src / (name + ".cpp")],
+                                        kind="syntax", cxx=True)
+                      for name in SOURCES}
+        for name, build in builds.items():
             with self.subTest(name=name):
-                hostcc.build(f"sdk_cxx_{name}", [
-                    "-Wall", "-Wextra", "-Werror",
-                    *(f"-I{root / d}" for d in ("sdk/hbc_agent", "sdk/hbc_netlog", "sdk/mboard", "sdk/mii", "sdk/slotled",
-                                                "sdk/usbguard", "sdk/wiifmt", "sdk/wiispk",
-                                                "tests/host/netlog_host/include",
-                                                "tests/host/usbguard_host/include")),
-                    src / (name + ".cpp")], kind="syntax", cxx=True)
+                build.result()  # a failed build raises with the compiler's messages
 
 
 if __name__ == "__main__":

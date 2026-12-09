@@ -4,6 +4,7 @@
 Run from the repository root with: python -m unittest tests.test_pywii
 """
 
+import concurrent.futures
 import hashlib
 import os
 import pathlib
@@ -202,12 +203,14 @@ class ToolUsageTest(unittest.TestCase):
     def test_tools_compile_and_show_usage(self):
         tools = sorted(TOOLS.glob("*.py"))
         self.assertTrue(tools)
+        # Every tool at once: each is a Python start-up and a usage line.
+        with concurrent.futures.ThreadPoolExecutor(8) as pool:
+            runs = list(pool.map(lambda tool: run_tool(tool.name), tools))
         with tempfile.TemporaryDirectory() as tmp:
-            for tool in tools:
+            for tool, res in zip(tools, runs):
                 with self.subTest(tool=tool.name):
                     py_compile.compile(str(tool), cfile=os.path.join(tmp, tool.name + "c"),
                                        doraise=True)
-                    res = run_tool(tool.name)
                     out = res.stdout + res.stderr
                     self.assertNotIn("Traceback", out)
                     self.assertIn("usage", out.lower())

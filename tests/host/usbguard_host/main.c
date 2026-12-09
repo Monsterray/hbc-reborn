@@ -123,7 +123,8 @@ void usbguard_host_write32(uint32_t addr, uint32_t value)
 // ---- The fake calls -----------------------------------------------------
 
 static char fns[16][12];
-static int fn_count, fn_calls;
+static int fn_count;
+static volatile int fn_calls;	// counted on the workers
 
 static const char *next_kind(void)
 {
@@ -197,6 +198,7 @@ static void pull(void)
 }
 
 static int last_phase = -1;
+static int calls_before;	// fn_calls when this call began
 static const char *phase_names[] = { "WAITING", "STUCK", "REPLUG" };
 
 static bool on_wait(uint32_t ms, usbguard_phase phase, void *ctx)
@@ -215,6 +217,11 @@ static bool on_wait(uint32_t ms, usbguard_phase phase, void *ctx)
 	}
 	for (i = 0; i < act_count; i++) {
 		if (acts[i].done || now < acts[i].at)
+			continue;
+		// Give up only once this call's worker is in its fn: on a loaded PC
+		// the thread can start later than the first poll, and a worker
+		// that never got to run its fn is not one that is stuck.
+		if (!strcmp(acts[i].what, "giveup") && fn_calls == calls_before)
 			continue;
 		acts[i].done = 1;
 		say("act %s %u\n", acts[i].what, now);
@@ -322,6 +329,7 @@ int main(int argc, char **argv)
 		int32_t r;
 
 		last_phase = -1;
+		calls_before = fn_calls;
 		for (int j = 0; j < act_count; j++)
 			if (!strcmp(acts[j].what, "giveup"))
 				acts[j].done = 0;

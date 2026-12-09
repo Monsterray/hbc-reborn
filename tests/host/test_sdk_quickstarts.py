@@ -6,6 +6,7 @@ with -Wall -Werror (unused names allowed). The other SDKs' quick starts are
 fragments with "..." and the app's own names, and are not checked. Skipped
 without devkitPPC (it runs in CI's devkitPPC job)."""
 
+import concurrent.futures
 import os
 import pathlib
 import re
@@ -75,16 +76,20 @@ class QuickStartCompileTest(unittest.TestCase):
     def test_quick_starts_compile(self):
         include = libogc_include()
         with tempfile.TemporaryDirectory() as tmp:
-            for sdk in CHECKED:
-                with self.subTest(sdk=sdk):
-                    src = pathlib.Path(tmp, sdk + "_quick_start.c")
-                    src.write_text(translation_unit(root / "sdk" / sdk / "README.md"))
-                    r = subprocess.run(
-                        [GCC, "-fsyntax-only", "-DGEKKO", "-mrvl", "-mcpu=750", "-meabi", "-mhard-float",
-                         "-Wall", "-Wno-unused", "-Werror",
-                         *(f"-I{root / 'sdk' / d}" for d in CHECKED), f"-I{include}", str(src)],
-                        capture_output=True, text=True, env=dict(os.environ, TMP=tmp, TEMP=tmp, TMPDIR=tmp))
-                    self.assertEqual(r.returncode, 0, f"{sdk}'s quick start:\n{r.stderr}")
+            def check(sdk):
+                src = pathlib.Path(tmp, sdk + "_quick_start.c")
+                src.write_text(translation_unit(root / "sdk" / sdk / "README.md"))
+                return subprocess.run(
+                    [GCC, "-fsyntax-only", "-DGEKKO", "-mrvl", "-mcpu=750", "-meabi", "-mhard-float",
+                     "-Wall", "-Wno-unused", "-Werror",
+                     *(f"-I{root / 'sdk' / d}" for d in CHECKED), f"-I{include}", str(src)],
+                    capture_output=True, text=True, env=dict(os.environ, TMP=tmp, TEMP=tmp, TMPDIR=tmp))
+
+            with concurrent.futures.ThreadPoolExecutor(len(CHECKED)) as pool:
+                runs = list(pool.map(check, CHECKED))
+        for sdk, r in zip(CHECKED, runs):
+            with self.subTest(sdk=sdk):
+                self.assertEqual(r.returncode, 0, f"{sdk}'s quick start:\n{r.stderr}")
 
 
 if __name__ == "__main__":

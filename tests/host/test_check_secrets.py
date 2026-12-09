@@ -17,26 +17,52 @@ ZEROS = "0" * 40
 PEM = "-----" + "BEGIN RSA PRIV" + "ATE KEY-----"
 TOKEN = "gh" + "p_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
 
+# The test repositories' git, the tool and the hook see no system or user
+# configuration (no signing, hooks or line-ending rules of this PC) and
+# commit as one made-up person.
+ENV = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
+           GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
+           GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
 
-@unittest.skipUnless(shutil.which("git"), "needs git")
-class CheckSecrets(unittest.TestCase):
+
+def git(repo, *args):
+    r = subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, env=ENV)
+    if r.returncode:
+        raise AssertionError(f"git {' '.join(args)}: {r.stderr}")
+    return r.stdout
+
+
+class RepoCase(unittest.TestCase):
+    """Each test works in its own copy of a repository with one commit of
+    FILES on develop, built once per class."""
+    FILES = {}
+
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.template = pathlib.Path(tmp.name) / "repo"
+        cls.template.mkdir()
+        git(cls.template, "init", "-q", "-b", "develop")
+        for rel, data in cls.FILES.items():
+            (cls.template / rel).write_bytes(data)
+        git(cls.template, "add", "-A")
+        git(cls.template, "commit", "-q", "-m", "base")
+        cls.base = git(cls.template, "rev-parse", "HEAD").strip()
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.repo = pathlib.Path(self.tmp.name) / "repo"
-        self.repo.mkdir()
-        self.git("init", "-q", "-b", "develop")
-        self.git("config", "user.email", "t@example.invalid")
-        self.git("config", "user.name", "t")
-        self.git("config", "commit.gpgsign", "false")
-        self.write("README.md", b"hello\n")
-        self.commit("base")
-        self.base = self.git("rev-parse", "HEAD").strip()
+        shutil.copytree(self.template, self.repo)
 
-    def git(self, *args, **kw):
-        r = subprocess.run(["git", *args], cwd=self.repo, capture_output=True, text=True, **kw)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        return r.stdout
+    def git(self, *args):
+        return git(self.repo, *args)
+
+
+@unittest.skipUnless(shutil.which("git"), "needs git")
+class CheckSecrets(RepoCase):
+    FILES = {"README.md": b"hello\n"}
 
     def write(self, rel, data):
         p = self.repo / rel
@@ -47,10 +73,9 @@ class CheckSecrets(unittest.TestCase):
         self.git("add", "-A", "-f")
         self.git("commit", "-q", "-m", msg)
 
-    def run_tool(self, *args, cwd=None):
-        env = dict(os.environ, GIT_CONFIG_NOSYSTEM="1")
-        r = subprocess.run([sys.executable, str(TOOL), *args], cwd=cwd or self.repo,
-                           capture_output=True, text=True, env=env)
+    def run_tool(self, *args):
+        r = subprocess.run([sys.executable, str(TOOL), *args], cwd=self.repo,
+                           capture_output=True, text=True, env=ENV)
         return r.returncode, r.stdout, r.stderr
 
     def check(self, *extra):
@@ -187,27 +212,14 @@ class CheckSecrets(unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which("git") and shutil.which("sh"), "needs git and sh")
-class PrePushHook(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.repo = pathlib.Path(self.tmp.name) / "repo"
-        self.repo.mkdir()
-        self.git("init", "-q", "-b", "develop")
-        self.git("config", "user.email", "t@example.invalid")
-        self.git("config", "user.name", "t")
-        self.git("config", "commit.gpgsign", "false")
-        (self.repo / "a.txt").write_text("a\n")
-        self.git("add", "-A")
-        self.git("commit", "-q", "-m", "base")
-        self.base = self.git("rev-parse", "HEAD").strip()
-        # a remote-tracking ref, as after a clone
-        self.git("update-ref", "refs/remotes/origin/develop", self.base)
+class PrePushHook(RepoCase):
+    FILES = {"a.txt": b"a\n"}
 
-    def git(self, *args):
-        r = subprocess.run(["git", *args], cwd=self.repo, capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        return r.stdout
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        # a remote-tracking ref, as after a clone
+        git(cls.template, "update-ref", "refs/remotes/origin/develop", cls.base)
 
     def commit_file(self, name, data):
         (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
@@ -217,7 +229,7 @@ class PrePushHook(unittest.TestCase):
         return self.git("rev-parse", "HEAD").strip()
 
     def hook(self, lines):
-        env = dict(os.environ, PYTHON=sys.executable)
+        env = dict(ENV, PYTHON=sys.executable)
         return subprocess.run(["sh", str(HOOK), "origin", "https://example.invalid/x.git"],
                               cwd=self.repo, input=lines, capture_output=True, text=True, env=env)
 
