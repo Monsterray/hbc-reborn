@@ -1152,6 +1152,17 @@ int mii_anim_cues(const mii_body *body, int anim, float from, float to, const mi
 	return out && n > max ? max : n;
 }
 
+float mii_anim_cues_from(int last_anim, float last_frame, int anim, float frame, float step) {
+	/* A new animation, or one begun again (its frame fell back: a one-shot
+	 * restarted, or a loop the app started over; mii_anim_frame never wraps
+	 * a loop): a step before this frame, as if the last frame were there.
+	 * Moving the last frame a lap back instead would give last time round's
+	 * cues again. */
+	if (anim != last_anim || frame < last_frame)
+		return frame - step;
+	return last_frame;
+}
+
 /* The face's random steps: a seeded LCG, so a seed gives the same face. */
 static float face_rand(mii_face *face, float max) {
 	face->seed = face->seed * 1664525u + 1013904223u;

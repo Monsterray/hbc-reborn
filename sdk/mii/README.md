@@ -11,7 +11,7 @@
 | **Needs AHBPROT** | No ([below](#what-needs-ahbprot)) |
 | **Since** | HBC 1.10.11 (drawing: 1.10.21) |
 
-Version 2.0.1 (`MII_VERSION`, the data part), drawing 2.1.0
+Version 2.0.1 (`MII_VERSION`, the data part), drawing 2.1.1
 (`MIIDRAW_VERSION`), in HBC 1.16.6; [Versions](#versions) has the history.
 
 **Contents:** [What it does](#what-it-does) · [Quick start](#quick-start) ·
@@ -321,7 +321,7 @@ Declared in `miidraw.h`. Described under [Drawing Miis](#drawing-miis-miidraw).
 | `mii_body_anim(&body, name)`, `mii_anim_frame` | Animations by name, and their frame. |
 | `mii_fade_weight(seconds)`, `mii_fade_smooth(seconds, length)` | The cross-fade's weight: the Mii Channel's 10 frames in a straight line, or eased over a length you choose. |
 | `mii_anim_rate(&body, anim, speed, slow_run)`, `mii_anim_speed(height)` | How fast the Mii Channel plays an animation, and its speed for a Mii's height. |
-| `mii_anim_cues(&body, anim, from, to, out, max)` | The frames the Mii Channel acts on that an animation passed: steps, thuds, effects. |
+| `mii_anim_cues(&body, anim, from, to, out, max)`, `mii_anim_cues_from(last_anim, last_frame, anim, frame, step)` | The frames the Mii Channel acts on that an animation passed: steps, thuds, effects; and where each frame's window starts. |
 | `mii_anim_face(&body, anim)`, `mii_face_mode`, `mii_face_step` | The face as the Mii Channel moves it: blinking, talking, eyes shut. |
 | `mii_body_make_lods`, `mii_body_lod_for`, `mii_pixels_tall` | Coarser levels for Miis far off, and the choice of level. |
 | `mii_view`, `mii_draw` | A camera that frames the Mii; draw it into your scene. |
@@ -533,7 +533,12 @@ stands still.
   (`MII_CUE_STEP`), the body hitting the ground (`MII_CUE_GROUND`), an
   effect to start (`MII_CUE_EFFECT`, its name in `effect`). A looping
   animation's cues come again each time round, so pass frames as they
-  count on, not wrapped.
+  count on, not wrapped. In place of `last_frame`, pass
+  `mii_anim_cues_from(last_anim, last_frame, anim, pose.frame, step)`
+  (2.1.1; `step`, the frames since the last call): the last frame while
+  the animation goes on, a step before this one for a new animation or one
+  begun again (its frame fell back), so a cue at frame 0 comes and none
+  from before the restart comes again.
 - **Loop or once.** Each `mii_anim` says which it is (`loop`, from the file:
   `bodyWait`, `bodyWalk`, `bodyRun`, `bodyTalk`, `bodyTalk_01` and
   `bodyCatnap_00` go round; the rest play once). `mii_anim_frame(&body,
@@ -888,7 +893,7 @@ outside those files.
 | Part | Version | History |
 | --- | --- | --- |
 | `mii.h`, `mii.c` (`MII_VERSION`) | 2.0.1 | First shipped with HBC 1.10.11 ([CHANGELOG.md](../../CHANGELOG.md)) and proven on a real Wii Remote in 1.10.12; `MII_VERSION` began at 1.1.0 with the 1.10.13 audit. See below. |
-| `miidraw.h` and the drawing files (`MIIDRAW_VERSION`) | 2.1.0 | See below. |
+| `miidraw.h` and the drawing files (`MIIDRAW_VERSION`) | 2.1.1 | See below. |
 
 The two parts have their own version numbers. "sdk/mii 2.0" in the
 changelog (HBC 1.11.2 and 1.11.3) is the name of a plan for the drawing
@@ -952,6 +957,9 @@ The drawing code first shipped with HBC 1.10.21. Its history, from
   `mii_face_mode`, `mii_face_step` and `mii_anim_face` blink and talk as it
   does, in place of `mii_anim_expression` and its faces by eye;
   `mii_body.empty` marks its Empty bodies.
+- **2.1.1** (HBC 1.16.6): `mii_anim_cues_from` gives where each frame's
+  `mii_anim_cues` starts; a loop the app begins again starts over like a
+  one-shot, so last time round's cues do not come again.
 
 ## Docs and tests
 

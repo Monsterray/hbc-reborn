@@ -264,6 +264,20 @@ static int anim_timing(void) {
 		   mii_anim_cues(&body, walk, 13, 13.5f, NULL, 0), mii_anim_cues(&body, walk, 12, 13, NULL, 0),
 		   mii_anim_cues(&body, walk, 12, 13.01f, NULL, 0), i, cs[0]->frame, cs[1]->frame, n,
 		   mii_anim_cues(&body, walk, 0, from, NULL, 0));
+	/* mii_anim_cues_from: Run (40 frames, a loop) going on from 30; begun
+	 * again by the app, its frame back to 2.64 a frame later (from a frame
+	 * before it: no cue; 59eac4e's lap back, from 30 - 40, gave last time
+	 * round's step at 35); bodyTalk new at frame 0.5 (its mark at 0 comes);
+	 * bodyGreeting, a one-shot, begun again. */
+	from = mii_anim_cues_from(run, 30, run, 2.64f, 1);
+	to = mii_anim_cues_from(run, 75, 1 + mii_body_anim(&body, "bodyTalk"), 0.5f, 1);
+	printf("cues from: on %.2f, run again %.2f with %d cues (lap back %d), new Talk %.2f with %d, "
+		   "Greeting again %.2f\n",
+		   mii_anim_cues_from(run, 30, run, 31, 1), from, mii_anim_cues(&body, run, from, 2.64f, NULL, 0),
+		   mii_anim_cues(&body, run, 30 - 40, 2.64f, NULL, 0), to,
+		   mii_anim_cues(&body, 1 + mii_body_anim(&body, "bodyTalk"), to, 0.5f, NULL, 0),
+		   mii_anim_cues_from(1 + mii_body_anim(&body, "bodyGreeting"), 90,
+							  1 + mii_body_anim(&body, "bodyGreeting"), 1, 1));
 
 	/* The face mode for each animation, and on an Empty body. */
 	printf("face modes:");

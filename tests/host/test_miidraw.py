@@ -560,6 +560,35 @@ class MiiDrawTest(unittest.TestCase):
                      "cue edges: at 13 1, before 13 0, to 13 1, out of 2 2 (13 33), stepped 20 of 20"):
             self.assertIn(line + "\n", out)
 
+    def test_anim_cues_from_a_restart(self):
+        # mii_anim_cues_from (drawing 2.1.1), the start of each frame's cue
+        # window: the last frame while the animation goes on; a frame
+        # before this one when it is new or begun again. mii_anim_frame
+        # never wraps a loop, so a loop's frame falls back only when the
+        # app starts it over: 59eac4e moved the last frame a lap back then
+        # (avatar.c), which gave bodyRun's step at 35 again, a stray
+        # Nc_run_smoke01 (2026-12-08 audit F1). A cue at a new animation's
+        # first frame (bodyTalk's mark at 0) still comes.
+        out = self.anim_lines()
+        self.assertIn("cues from: on 30.00, run again 1.64 with 0 cues (lap back 1), new Talk -0.50 with 1, "
+                      "Greeting again 0.00\n", out)
+
+    def test_avatar_cue_window(self):
+        # HBC's avatar (channel/channelapp/source/avatar.c) has no host
+        # harness: it needs GX and the Wii's files. What a read of its source
+        # can check: each frame's cues start where mii_anim_cues_from says,
+        # with no lap back of its own (audit F1); it plays at the channel's
+        # rates for a Mii on its own and its height; the face mode comes
+        # from mii_anim_face. What only a look at the screen shows is in
+        # docs/review.md's open items.
+        src = (root / "channel" / "channelapp" / "source" / "avatar.c").read_text(encoding="utf-8")
+        self.assertRegex(src, r"from = mii_anim_cues_from\(cue\.last_anim, cue\.last_f, p->anim, p->frame, dt \* 60\);")
+        self.assertRegex(src, r"mii_anim_cues\(&body, p->anim, from, p->frame, cs, 8\)")
+        self.assertNotRegex(src, r"last_f\s*-=")
+        self.assertIn("mii_anim_rate(&body, anim, anim_speed, 1)", src)
+        self.assertIn("anim_speed = mii_anim_speed(m.height);", src)
+        self.assertIn("mii_face_mode(&face, mii_anim_face(&body, p->anim));", src)
+
     def test_anim_face_modes(self):
         # mii_anim_face, as the channel sets the face for each action:
         # talking (3) for both talks, eyes shut (4) asleep and through the

@@ -429,7 +429,7 @@ static void play_fx(const char *name, float at[3][4], bool on_head) {
 // (zzz, talk, the sneeze: following it) or on the ground (smoke), as
 // mii_fx_place puts them. dt in seconds.
 static void effects(const mii_pose *p, float dt) {
-	float at[3][4], head[3][4];
+	float at[3][4], head[3][4], from;
 	const mii_cue *cs[8];
 	const char *name;
 	int i, n;
@@ -463,18 +463,11 @@ static void effects(const mii_pose *p, float dt) {
 			++fx_played;
 		}
 		cue.talk_frames = !strcmp(name, "bodyTalk") ? 200 : 0;   // bodyTalk: a balloon at once
-		cue.last_f = p->frame - dt * 60;   // as a frame before: a cue at frame 0 starts now
-	} else if (p->frame < cue.last_f) {
-		// The frame fell back. mii_anim_frame gives a looping animation's
-		// frames unwrapped, and a one-shot's up to its end, so this is a
-		// frame source that wrapped (a loop's frames counted modulo its
-		// length): its last frame a lap back. A one-shot back at its start
-		// began again.
-		if (body.anim[p->anim - 1].loop)
-			cue.last_f -= body.anim[p->anim - 1].frames;
-		else
-			cue.last_f = p->frame - dt * 60;
 	}
+	// Where this frame's cues start: the last frame, or a frame before this
+	// one for a new animation or one the PC began again (its frame fell
+	// back), so a cue at frame 0 comes now and none from before comes again.
+	from = mii_anim_cues_from(cue.last_anim, cue.last_f, p->anim, p->frame, dt * 60);
 	if (!strncmp(name, "bodyTalk", 8)) {
 		cue.talk_frames += dt * 60;
 		if (cue.talk_frames >= 200 || (cue.talk_frames > 100 && rnd() < 0.01f * dt * 60)) {
@@ -482,7 +475,7 @@ static void effects(const mii_pose *p, float dt) {
 			play_fx("Nc_talk01", head, true);
 		}
 	}
-	n = mii_anim_cues(&body, p->anim, cue.last_f, p->frame, cs, 8);
+	n = mii_anim_cues(&body, p->anim, from, p->frame, cs, 8);
 	for (i = 0; i < n; ++i) {
 		bool on_head = !strcmp(cs[i]->anim, "bodysnart_01");
 
