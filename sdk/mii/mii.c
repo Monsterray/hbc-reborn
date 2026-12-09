@@ -812,7 +812,8 @@ int mii_hidden_get(const mii_db *db, int index, mii *m) {
 	memset(raw, 0, sizeof(raw));
 	memcpy(raw, h, 0x36);
 	mii_unpack(raw, m);
-	return MII_OK;
+	/* As RFLiLoadCachedHiddenData: a Mii the Wii would refuse is broken. */
+	return mii_check(m, NULL) == MII_OK ? MII_OK : MII_E_FORMAT;
 }
 
 static void dirty(mii_db *db, int i) {

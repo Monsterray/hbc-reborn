@@ -208,7 +208,7 @@ emptied; read its fields only through these calls.
 | `int mii_db_isolated(db)` | 1 if the Mii Channel's mingling is off for the whole Wii ("isolation"). RFL then stores Miis put on a Remote as local only; do the same. |
 | `int mii_hidden_count(db)` | How many hidden Miis. |
 | `int mii_hidden_first(db)`, `int mii_hidden_next(db, index)` | Walk the hidden database oldest first: `for (i = mii_hidden_first(db); i >= 0; i = mii_hidden_next(db, i))`. Both return -1 at the end. An index stays the Mii's until it is removed. |
-| `int mii_hidden_get(db, index, m)` | A hidden Mii. Hidden Miis keep no birthday, favourite or creator's name. |
+| `int mii_hidden_get(db, index, m)` | A hidden Mii. Hidden Miis keep no birthday, favourite or creator's name. `MII_E_FORMAT` if the data and its table name different Miis, or the Mii fails `mii_check` (RFL calls it broken). |
 | `int mii_hidden_find(db, id)` | The index holding that creation ID. |
 | `int mii_hidden_put(db, m)` | Adds or updates a copy, as RFL does: in its own place if there, else in a free one, else in place of the oldest. Returns the index. `MII_E_INVALID` if it fails `mii_check`, has a temporary ID or is local only; `MII_E_EXISTS` if it is in the 100 slots, or is one of this Wii's own (`db->home`) already there, which RFL never updates. Isolation is not checked: the Wii Menu refuses a Mii that comes on a letter while `mii_db_isolated` (RFLiNWC24Msg2HiddenAsync), so do the same for Miis from letters. |
 | `int mii_hidden_remove(db, index)` | Removes a hidden Mii. |

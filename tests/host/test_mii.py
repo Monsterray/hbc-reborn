@@ -538,6 +538,17 @@ class MiiLibrary(unittest.TestCase):
         lines, _ = self.db(f, "hget", 0)
         self.assertEqual(lines[:2], ["attach 0", f"hget {E_FORMAT} "])
 
+    def test_hidden_data_the_wii_would_refuse(self):
+        # RFLiLoadCachedHiddenData runs RFLiCheckValidInfo on the Mii it
+        # reads and calls one that fails broken: eyebrow Y 2 (under 3).
+        a = mii_with(1)
+        lines, f = self.db(empty_db(), "hput", a.hex())
+        bad = encode(a, brow_y=2)
+        for i in range(2, 0x36):                               # not in the CRC
+            f[HDATA + i] = bad[i]
+        lines, _ = self.db(f, "hget", 0)
+        self.assertEqual(lines[:2], ["attach 0", f"hget {E_FORMAT} "])
+
     def test_removing_the_hidden_tail(self):
         lines, f = self.db(empty_db(), "hput", mii_with(1).hex(), "hput", mii_with(2).hex(),
                            "hput", mii_with(3).hex(), "hrm", 2, "hlist")
