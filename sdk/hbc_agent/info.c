@@ -111,8 +111,18 @@ static void system_page(ov_page *pg) {
 	char model[24] = "", code[8] = "", serno[16] = "";
 	u32 id = 0, boot2 = 0, size = 0, pvr = mfpvr();
 	s32 lang = CONF_GetLanguage(), region = CONF_GetRegion();
-	bool wiiu = agent_vwii();   // without AHBPROT a vWii shows as a Wii here
+	bool menu_read = false;
+	u16 menu = 0;
 
+	if (ES_GetStoredTMDSize(0x0000000100000002ULL, &size) >= 0 && size >= 0x1e0 && size < 0x4000) {
+		u8 *tmd = memalign(32, (size + 31) & ~31);
+
+		if (tmd && ES_GetStoredTMD(0x0000000100000002ULL, (signed_blob *) tmd, size) >= 0) {
+			menu = tmd[0x1dc] << 8 | tmd[0x1dd];
+			menu_read = true;
+		}
+		free(tmd);
+	}
 	if (nand_read("/title/00000001/00000002/data/setting.txt", buf, 256) == 256) {
 		u32 key = 0x73b5dbfa, i;
 
@@ -125,7 +135,8 @@ static void system_page(ov_page *pg) {
 		setting((char *) buf, "CODE", code, sizeof(code));
 		setting((char *) buf, "SERNO", serno, sizeof(serno));
 	}
-	if (wiiu)
+	// Without AHBPROT agent_vwii() is false: the vWii Menu's version names it.
+	if (agent_console_vwii(agent_vwii(), menu))
 		row(pg, "Console", "Wii U, in Wii mode%s%s", model[0] ? " " : "", model);
 	else
 		row(pg, "Console", "Wii %s", model[0] ? model : "(model unknown)");
@@ -134,17 +145,11 @@ static void system_page(ov_page *pg) {
 		row(pg, "Serial", "%s%s", code, serno);
 	if (ES_GetDeviceID(&id) >= 0)
 		row(pg, "Console ID", "%u (%08x)", (unsigned) id, (unsigned) id);
-	if (ES_GetStoredTMDSize(0x0000000100000002ULL, &size) >= 0 && size >= 0x1e0 && size < 0x4000) {
-		u8 *tmd = memalign(32, (size + 31) & ~31);
+	if (menu_read) {
+		const char *name = menu_name(menu);
 
-		if (tmd && ES_GetStoredTMD(0x0000000100000002ULL, (signed_blob *) tmd, size) >= 0) {
-			u16 v = tmd[0x1dc] << 8 | tmd[0x1dd];
-			const char *name = menu_name(v);
-
-			row(pg, "Wii Menu", "%s%sv%u%s", name ? name : "", name ? " (" : "", v,
-				name ? ")" : "");
-		}
-		free(tmd);
+		row(pg, "Wii Menu", "%s%sv%u%s", name ? name : "", name ? " (" : "", menu,
+			name ? ")" : "");
 	}
 	row(pg, "IOS", "IOS%d v%d, AHBPROT %s", IOS_GetVersion(), IOS_GetRevision(),
 		agent_ahbprot_open() ? "open" : "closed");

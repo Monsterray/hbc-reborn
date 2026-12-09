@@ -288,10 +288,30 @@ static void jsonend(void) {
 	}
 }
 
+/* DEV > Info's Console row (Q52): a vWii is a Wii U in Wii mode by
+ * HW_CHIPREVID, or with AHBPROT closed (chip false) by its Wii Menu's
+ * version, 608-610. A Wii's Menu versions, the Wii mini's and an unread
+ * one (0) leave it a Wii. */
+static void console(void) {
+	static const unsigned vwii[] = { 608, 609, 610 };
+	static const unsigned wii[] = { 0, 513, 514, 518, 512, 481, 607, 611, 4609, 4610 };
+	size_t i;
+
+	for (i = 0; i < sizeof(vwii) / sizeof(vwii[0]); ++i) {
+		CHECK(agent_console_vwii(0, vwii[i]), "Wii Menu v%u, AHBPROT closed: shown as a Wii", vwii[i]);
+		CHECK(agent_console_vwii(1, vwii[i]), "Wii Menu v%u, chip says vWii: a Wii", vwii[i]);
+	}
+	for (i = 0; i < sizeof(wii) / sizeof(wii[0]); ++i) {
+		CHECK(!agent_console_vwii(0, wii[i]), "Wii Menu v%u: shown as a Wii U", wii[i]);
+		CHECK(agent_console_vwii(1, wii[i]), "chip says vWii, Wii Menu v%u: a Wii", wii[i]);
+	}
+}
+
 static const struct {
 	const char *name;
 	void (*run)(void);
 } tests[] = {
+	{ "console", console },
 	{ "jsonend", jsonend },
 	{ "logcopy", logcopy },
 	{ "stick", stick },

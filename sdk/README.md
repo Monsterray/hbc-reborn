@@ -11,7 +11,7 @@ API, and exactly what the library changes on the Wii.
 | SDK | Version | What it gives your app | Licence | Changes on the Wii |
 | --- | --- | --- | --- | --- |
 | [hbc_netlog](hbc_netlog/README.md) | 2.0.2 | Your app's `printf` output on the PC, through `tools/hbc.py log` | Public domain | Nothing lasting: a TCP connection to the PC while the app runs |
-| [hbc_agent](hbc_agent/README.md) | 1.1.4 | HBC's tools inside your running app: files, status, restart, crash reports, a HOME overlay, the app's last output kept in MEM2 for `hbc.py lastlog` | **GPL v2+** | Listens on TCP 4299 while the app runs; writes files only when the PC asks |
+| [hbc_agent](hbc_agent/README.md) | 1.1.5 | HBC's tools inside your running app: files, status, restart, crash reports, a HOME overlay, the app's last output kept in MEM2 for `hbc.py lastlog` | **GPL v2+** | Listens on TCP 4299 while the app runs; writes files only when the PC asks |
 | [wiispk](wiispk/README.md) | 1.2.1 | Clean Wii Remote speaker sound, and any PCM WAV file as the speaker's 6 kHz sound | zlib | Nothing saved; the remote's Bluetooth link stays in sniff mode once set, as the Wii's own software leaves it |
 | [slotled](slotled/README.md) | 1.1.3 | The disc-slot light: levels, effects, IOS patterns, the saved setting | zlib | Only the light, except `slotled_save_level`, which writes one byte of SYSCONF |
 | [mboard](mboard/README.md) | 1.0.1 | Message Board posts, mail to other Wiis, the address book, the play history | Public domain | Writes the WiiConnect24 mail boxes and address book on the NAND; the play history needs AHBPROT |
@@ -34,7 +34,7 @@ details.
 
 | SDK | Needs AHBPROT for | Without it |
 | --- | --- | --- |
-| hbc_agent | The way out's last reset (`HW_RESETS`) for a wedged IOS; naming a Wii U in DEV > Info | STM's reset or the reload stub; a vWii shows as a Wii |
+| hbc_agent | The way out's last reset (`HW_RESETS`) for a wedged IOS | STM's reset or the reload stub |
 | mboard | The play history (`mboard_log_play`) | `MBOARD_E_NO_AHBPROT` |
 | usbguard | Seeing pulls and replugs on the EHCI ports, `usbguard_free`, `usbguard_check` | The replug is waited for by time; no software unplug |
 | slotled, hbc_netlog, wiispk, mii, wiifmt, lytgx, kbdui | Nothing | |

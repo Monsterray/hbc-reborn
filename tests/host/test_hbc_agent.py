@@ -154,6 +154,15 @@ class PortableTest(unittest.TestCase):
         slot past 1."""
         self.run_host("menu")
 
+    def test_console(self):
+        """DEV > Info names a vWii a Wii U in Wii mode with AHBPROT closed
+        too, by its Wii Menu version (608-610), not only by HW_CHIPREVID
+        (Q52); a Wii's or Wii mini's Menu version leaves it a Wii. The
+        Console row asks agent_console_vwii, not agent_vwii alone."""
+        self.run_host("console")
+        self.assertIn('if (agent_console_vwii(agent_vwii(), menu))\n\t\trow(pg, "Console", "Wii U',
+                      (AGENT / "info.c").read_text())
+
 
 class MkfontTest(unittest.TestCase):
     """mkfont.py stops when a glyph's value does not fit its ov_glyph field

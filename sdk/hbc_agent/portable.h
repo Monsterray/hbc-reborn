@@ -54,6 +54,14 @@ static inline void agent_button_press(volatile unsigned *button, unsigned which)
 		*button = which;
 }
 
+/* DEV > Info's Console row: a Wii U in Wii mode when HW_CHIPREVID says so
+ * (chip, which needs AHBPROT and is false without it), or when the Wii
+ * Menu's installed version (its TMD's title version, 0 when unread) is the
+ * vWii's 4.3J, 4.3U or 4.3E (608-610), which no Wii has. */
+static inline int agent_console_vwii(int chip, unsigned menu) {
+	return chip || (menu >= 608 && menu <= 610);
+}
+
 /* A slot menu's item count as the overlay takes it: 0 to 12. */
 #define AGENT_MENU_ITEMS 12
 static inline int agent_menu_count(int count) {

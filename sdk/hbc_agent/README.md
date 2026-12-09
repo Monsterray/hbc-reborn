@@ -10,7 +10,7 @@
 | **Changes on the Wii** | Nothing lasting, but it opens TCP port 4299 (see [below](#what-it-changes-on-the-wii)) |
 | **Since** | HBC 1.5.0 |
 
-Version 1.1.4 (`HBC_AGENT_VERSION_MAJOR`, `_MINOR`, `_PATCH`; HBCS
+Version 1.1.5 (`HBC_AGENT_VERSION_MAJOR`, `_MINOR`, `_PATCH`; HBCS
 `agent_version`). 1.0.0, the first numbered agent (HBC 1.16.5), replaces
 `HBC_AGENT_HAS_STOP` and `HBC_AGENT_HAS_PUSH_KEYS`: test
 `#ifdef HBC_AGENT_VERSION_MAJOR` instead, as every numbered agent has both
@@ -41,7 +41,9 @@ would not fit at its last whole member, with `"truncated":true`, so it
 still parses. 1.1.4 (HBC 1.16.5) presses a slot menu's item through one
 helper (no change an app sees), and `mkfont.py` stops when a glyph's value
 does not fit its `ov_glyph` field; the cost table says the overlay keeps
-60 fps only while no remote points at the screen.
+60 fps only while no remote points at the screen. 1.1.5 (HBC 1.16.6) names
+a vWii a Wii U in DEV > Info with AHBPROT closed too, by its Wii Menu
+version.
 
 **Contents:** [What it does](#what-it-does) · [Quick start](#quick-start) ·
 [Add it to your app](#add-it-to-your-app) · [API](#api) ·
@@ -149,7 +151,7 @@ reloads keeps it). The agent reads no Hollywood register (`0x0d8xxxxx`) but
 | --- | --- | --- |
 | [The way out](#the-way-out), step 4 | A system reset through `HW_RESETS` when IOS is wedged (not on a vWii) | Skipped: STM's reset while IOS still acks, else the reload stub, which may wait for good |
 | `hbc.py status`: `ahbprot`, `safety.way_out.hw_reset` | `true` (`hw_reset` `false` on a vWii) | `false` |
-| DEV > Info > System: Console | Names a Wii U in Wii mode | A vWii shows as a Wii (the Wii Menu row still names a vWii version) |
+| DEV > Info > System: Console | Names a Wii U in Wii mode (`HW_CHIPREVID`) | Names a Wii U in Wii mode by its Wii Menu version (v608-610, the vWii's 4.3J, U and E) |
 | Everything else | Works | Works |
 
 ## API

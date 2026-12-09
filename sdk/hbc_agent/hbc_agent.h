@@ -51,9 +51,9 @@
  * cover them.
  *
  * AHBPROT (meta.xml <ahb_access/>) is needed only for the way out's last
- * reset (HW_RESETS, step 4 of "The way out" below) and to tell a Wii U in
- * DEV > Info. Without it everything else works; the way out stops at STM's
- * reset or the stub, and a vWii shows as a Wii. README.md, "What needs
+ * reset (HW_RESETS, step 4 of "The way out" below). Without it everything
+ * else works; the way out stops at STM's reset or the stub, and DEV > Info
+ * tells a Wii U by its Wii Menu version instead. README.md, "What needs
  * AHBPROT".
  *
  * The thread runs below the app's main thread, so it never takes frame time
@@ -105,7 +105,7 @@
  * marked new calls. HBCS "agent_version" reports it. */
 #define HBC_AGENT_VERSION_MAJOR 1
 #define HBC_AGENT_VERSION_MINOR 1
-#define HBC_AGENT_VERSION_PATCH 4
+#define HBC_AGENT_VERSION_PATCH 5
 
 #ifndef HBC_AGENT_LAYOUT_ONLY
 
