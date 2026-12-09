@@ -80,6 +80,7 @@ int main(void) {
 	mii m;
 	char name[MII_NAME_UTF8_MAX];
 	int r, back = 0, expression = MII_EXPR_NORMAL, anim;
+	float aspect;
 	u64 start;
 
 	VIDEO_Init();
@@ -113,6 +114,10 @@ int main(void) {
 	VIDEO_WaitVSync();
 
 	gx_init();
+	// mii_view's aspect is the shape on the TV, not in pixels: the Wii
+	// spreads the whole framebuffer over the screen, 16:9 or 4:3 as the Wii
+	// is set, so a 16:9 Wii draws each pixel a third wider than a 4:3 one.
+	aspect = CONF_GetAspectRatio() == CONF_ASPECT_16_9 ? 16.0f / 9 : 4.0f / 3;
 	start = gettime();
 	for (;;) {
 		u32 down = buttons();
@@ -131,9 +136,10 @@ int main(void) {
 		pose.anim = anim;
 		pose.frame = mii_anim_frame(&body, anim, secs, NULL);
 		pose.shadow = model.body != NULL;
-		// The camera that frames the Mii in this viewport, then the Mii.
+		// The camera that frames the Mii in this viewport (the whole
+		// screen), then the Mii.
 		GX_SetViewport(0, 0, mode->fbWidth, mode->efbHeight, 0, 1);
-		mii_view(&model, &pose, (float) mode->fbWidth / mode->efbHeight, 0.05f, proj, view);
+		mii_view(&model, &pose, aspect, 0.05f, proj, view);
 		GX_LoadProjectionMtx(proj, GX_PERSPECTIVE);
 		mii_draw(&model, &pose, view, NULL);
 		GX_CopyDisp(xfb[back], GX_TRUE);

@@ -3,7 +3,8 @@ MIIDRAW_VERSION in miidraw.h) agree with README.md's Version line and
 sdk/README.md's table; the README's link line is the one
 examples/minimal links with (examples/draw adds only -lfat); and
 examples/draw builds all four .c files, which drawing needs on the Wii;
-no doc calls the old drawing plan "sdk/mii 2.0" as if it were the release."""
+examples/draw and the Quick start give mii_view the TV's aspect (the Wii's
+16:9 or 4:3 setting), not the framebuffer's pixel ratio; no doc calls the old drawing plan "sdk/mii 2.0" as if it were the release."""
 
 import pathlib
 import re
@@ -50,6 +51,24 @@ class MiiSdkTest(unittest.TestCase):
         sources = make_var(MII / "examples/draw/Makefile", "SOURCES")
         self.assertEqual(sorted(s.split("/")[-1] for s in sources if s.startswith("$(MII)")),
                          ["mii.c", "miibody.c", "miidraw.c", "miifx.c"])
+
+    def test_mii_view_gets_the_tv_aspect(self):
+        # Issue #50: examples/draw passed the framebuffer's fbWidth /
+        # efbHeight (4:3) as mii_view's aspect, which is the shape on the TV,
+        # so on a 16:9 Wii the Mii was a third too wide. The example and the
+        # README's Quick start (apps copy both) read the Wii's setting and
+        # pass no pixel ratio.
+        readme = (MII / "README.md").read_text()
+        quick = readme[readme.index("## Quick start"):readme.index("## Add it to your app")]
+        pixels = re.compile(r"(fbWidth|\bw)\s*/\s*(\(float\)\s*)?[\w>.-]*?(efbHeight|\bh)\b")
+        for name, text in (("examples/draw/main.c", (MII / "examples/draw/main.c").read_text()),
+                           ("README.md's Quick start", quick)):
+            calls = re.findall(r"mii_view\(\s*[^,]+,\s*[^,]+,\s*([^,]+),", text)
+            self.assertTrue(calls, name)
+            for aspect in calls:
+                self.assertNotRegex(aspect, pixels, f"{name}: mii_view's aspect is the TV's, not the pixels'")
+            self.assertIn("CONF_GetAspectRatio()", text, name)
+            self.assertIn("CONF_ASPECT_16_9", text, name)
 
     def test_old_plan_is_not_the_release(self):
         # 2026-12-08 audit, finding 4: the old drawing plan was called

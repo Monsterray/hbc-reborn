@@ -706,7 +706,13 @@ void mii_model_bounds(const mii_model *model, int head_only, float *top, float *
 /* A camera for drawing the Mii straight into your frame: the projection and
  * view that frame the whole Mii (or the head, for head_only) in a viewport
  * whose width over height on the TV is `aspect`, with `margin` around it.
- * Its near and far planes fit the Mii, so all of the viewport's depth range
+ * `aspect` is the shape on the TV, not in pixels: the Wii spreads the whole
+ * framebuffer over a 4:3 or a 16:9 screen, as CONF_GetAspectRatio() says.
+ * For a viewport of w x h pixels in an fbWidth x efbHeight framebuffer,
+ *     aspect = screen * w * efbHeight / (h * fbWidth),
+ * with screen 16/9.0 on a 16:9 Wii and 4/3.0 on a 4:3 one (the whole
+ * screen: aspect = screen). Pass w / h and a 16:9 Wii draws the Mii a third
+ * too wide. Its near and far planes fit the Mii, so all of the viewport's depth range
  * goes to it. Give it a wide range: the face's layers (mask, nose line,
  * glasses) sit just in front of the faceline, and with a sliver of the Z
  * buffer they break up on a real Wii (Dolphin hides it; HBC 1.11.1). Set

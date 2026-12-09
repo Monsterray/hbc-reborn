@@ -148,9 +148,13 @@ int load_mii(void) {
     return MII_OK;
 }
 
-// Each frame, in your 3D pass: the Mii in a viewport, framed by mii_view.
-// mii_draw changes GX state: set yours again after.
-void draw_mii(int x, int y, int w, int h, float seconds) {
+// Each frame, in your 3D pass: the Mii in a viewport of w x h pixels,
+// framed by mii_view. mii_draw changes GX state: set yours again after.
+void draw_mii(const GXRModeObj *rmode, int x, int y, int w, int h, float seconds) {
+    // mii_view's aspect is the viewport's shape on the TV, not w / h:
+    // see "Ways to draw it" below.
+    float screen = CONF_GetAspectRatio() == CONF_ASPECT_16_9 ? 16.0f / 9 : 4.0f / 3;
+    float aspect = screen * w * rmode->efbHeight / ((float) h * rmode->fbWidth);
     mii_pose pose = { 0 };
     Mtx44 proj;
     Mtx view;
@@ -159,7 +163,7 @@ void draw_mii(int x, int y, int w, int h, float seconds) {
     pose.frame = mii_anim_frame(&body, anim, seconds, NULL);
     pose.expression = MII_EXPR_SMILE;
     GX_SetViewport(x, y, w, h, 0, 1);
-    mii_view(&model, &pose, (float) w / h, 0.04f, proj, view);
+    mii_view(&model, &pose, aspect, 0.04f, proj, view);
     GX_LoadProjectionMtx(proj, GX_PERSPECTIVE);
     mii_draw(&model, &pose, view, NULL);
 }
@@ -480,7 +484,12 @@ whole program, and [Quick start](#quick-start) the calls.
 - **`mii_draw()`, each frame,** with a projection and camera: your own (the
   Mii in your 3D scene, placed by `place`), or `mii_view()`'s, which frame
   the Mii in a viewport of the aspect you pass (set your viewport there
-  first). Give the Mii a wide depth range: its face's layers break up on a
+  first). That aspect is the viewport's width over height on the TV, not in
+  pixels: the Wii spreads the whole framebuffer over a 4:3 or a 16:9 screen
+  (`CONF_GetAspectRatio()`), so the whole screen is 16/9 on a 16:9 Wii and
+  4/3 on a 4:3 one, whatever the framebuffer's size. Pass the pixels' `w / h`
+  and a 16:9 Wii draws the Mii a third too wide. [miidraw.h](miidraw.h) has
+  the formula for part of the screen. Give the Mii a wide depth range: its face's layers break up on a
   real Wii in a thin one (Dolphin hides it). HBC's avatar does this: the
   whole range in front of its slot, then its rectangle's depth put back.
 - **`mii_capture()`** into a texture with alpha, framed whole (or the head:
