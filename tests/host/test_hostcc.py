@@ -94,6 +94,8 @@ class HostccTest(unittest.TestCase):
     def test_asan_reports_an_overflow(self):
         """In C, and in C++ (its probe a C++ program): the C++ partner of a C
         compiler with ASan (same folder) must have it too."""
+        if hostcc.NO_ASAN:
+            self.skipTest("HBC_TEST_NO_ASAN=1")
         cc_dir = pathlib.Path(shutil.which(hostcc.CC) or hostcc.CC).resolve().parent
         for cxx, name, text in ((False, "overflow.c", OVERFLOW), (True, "overflow.cpp", OVERFLOW_CXX)):
             with self.subTest("C++" if cxx else "C"):

@@ -23,7 +23,10 @@ asan=True builds with AddressSanitizer when the compiler has it. The probe
 (once per compiler, kept in the cache) builds a program with a heap overflow,
 in C or (cxx=True) C++, and checks that ASan reports it; on Windows it puts clang's runtime folder on
 PATH for the programs the tests start. Where ASan cannot run, the program is
-built without it and one line on stderr says so.
+built without it and one line on stderr says so. HBC_TEST_NO_ASAN=1 builds
+without it everywhere: gcc 12's ASan (libasan before gcc 13, clang before 18)
+can spin in a DEADLYSIGNAL loop on a kernel with 32-bit mmap ASLR
+(vm.mmap_rnd_bits=32: WSL 6.18, newer Ubuntu), now and then, not every run.
 """
 import atexit
 import hashlib
@@ -39,10 +42,11 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 NO_CACHE = os.environ.get("HBC_TEST_NO_CACHE") == "1"
+NO_ASAN = os.environ.get("HBC_TEST_NO_ASAN") == "1"
 ENV_KEYS = ("CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "LIBRARY_PATH", "INCLUDE", "LIB")
 EXE = ".exe" if sys.platform == "win32" else ""
 SUFFIX = {"exe": EXE, "shared": ".dll" if sys.platform == "win32" else ".so", "object": ".o", "syntax": ".ok"}
-VERSION = 1  # bump when the key's recipe changes
+VERSION = 2  # bump when the key's recipe or the build command changes
 
 
 def _usable(path):
@@ -143,21 +147,25 @@ _info = {}
 
 def _compiler(cc, lang="c"):
     """{"id", "version", "asan", "asan_reason", "runtime"} for cc compiling
-    lang ("c" or "c++"), from the cache when the compiler file has not changed."""
+    lang ("c" or "c++"), from the cache when the compiler file and name have not changed.
+    Under HBC_TEST_NO_ASAN=1 nothing is probed: {"id", "version"}, not kept."""
     if (cc, lang) in _info:
         return _info[cc, lang]
     path = pathlib.Path(shutil.which(cc) or cc).resolve()
     st = path.stat()
-    ident = _sha(path, st.st_size, st.st_mtime_ns, *([lang] if lang != "c" else []))   # C's notes kept
+    # The name it is run by too: clang and clang++ are one file, two drivers.
+    ident = _sha(path, pathlib.Path(cc).name, st.st_size, st.st_mtime_ns, lang)
     note = build_dir() / f"cc-{ident[:24]}.json"
     try:
         info = json.loads(note.read_text())
         os.utime(note)
     except (OSError, ValueError):
-        info = {"id": ident, "version": subprocess.run([str(path), "--version"], capture_output=True,
+        # Run it by its own name: clang++ resolves to the clang binary, which links C++ as C.
+        info = {"id": ident, "version": subprocess.run([cc, "--version"], capture_output=True,
                                                          text=True).stdout}
-        info.update(_probe_asan(str(path), lang))
-        _put(note, json.dumps(info, indent=1).encode())
+        if not NO_ASAN:
+            info.update(_probe_asan(cc, lang))
+            _put(note, json.dumps(info, indent=1).encode())
     _info[cc, lang] = info
     return info
 
@@ -181,12 +189,19 @@ def _probe_asan(cc, lang):
         r = subprocess.run([cc, "-fsanitize=address", "-g", "-O0", str(src), "-o", str(exe)],
                            capture_output=True, text=True, env=env)
         if r.returncode:
+            # The linker's own line ("cannot find -lstdc++"), not only the driver's "linker command failed".
+            lines = r.stderr.strip().splitlines() or ["?"]
+            why = [x for x in lines if "cannot find" in x or "undefined reference" in x or "error" in x.lower()]
             return {"asan": False, "asan_reason": "the compiler cannot build with -fsanitize=address: "
-                    + (r.stderr.strip().splitlines() or ["?"])[-1], "runtime": runtime}
+                    + " / ".join(dict.fromkeys(why[:2] + lines[-1:])), "runtime": runtime}
         if runtime:
             env["PATH"] = runtime + os.pathsep + env.get("PATH", "")
-        clean = subprocess.run([str(exe)], capture_output=True, text=True, env=env, timeout=60)
-        bad = subprocess.run([str(exe), "x"], capture_output=True, text=True, env=env, timeout=60)
+        try:
+            clean = subprocess.run([str(exe)], capture_output=True, text=True, env=env, timeout=60)
+            bad = subprocess.run([str(exe), "x"], capture_output=True, text=True, env=env, timeout=60)
+        except subprocess.TimeoutExpired:   # the DEADLYSIGNAL loop (module docstring): kept as no ASan
+            return {"asan": False, "asan_reason": "an ASan program hangs (vm.mmap_rnd_bits above 28?)",
+                    "runtime": runtime}
     if clean.returncode or "AddressSanitizer" in clean.stderr:
         return {"asan": False, "asan_reason": f"an ASan program does not run (exit {clean.returncode:#x})",
                 "runtime": runtime}
@@ -201,6 +216,8 @@ _said = set()
 def asan_available(cxx=False):
     """True when programs built with asan=True (and cxx) really run under
     ASan (and, on Windows, puts the runtime on this process's PATH for them)."""
+    if NO_ASAN:
+        return False
     info = _compiler(CXX if cxx else CC, "c++" if cxx else "c")
     if info["asan"] and info.get("runtime") and info["runtime"] not in os.environ.get("PATH", ""):
         os.environ["PATH"] = info["runtime"] + os.pathsep + os.environ.get("PATH", "")
@@ -319,7 +336,7 @@ _built = {}  # one lookup per build per process
 def _build(cc, name, args, kind, asan, cxx):
     info = _compiler(cc, "c++" if cxx else "c")
     sanitize = bool(asan) and asan_available(cxx)
-    if asan and not sanitize and (cc, name) not in _said:
+    if asan and not sanitize and not NO_ASAN and (cc, name) not in _said:
         _said.add((cc, name))
         print(f"hostcc: {name} built WITHOUT AddressSanitizer: {info['asan_reason']} ({cc})", file=sys.stderr)
     args = [str(a) for a in args]
@@ -346,7 +363,9 @@ def _build(cc, name, args, kind, asan, cxx):
     key = _content_key(base, deps) if deps else _sha(base, time.time_ns(), os.getpid())
     target = out_dir / f"{name}-{key[:24]}{SUFFIX[kind]}"
     tmp = target.with_name(f"{target.stem}.tmp-{os.getpid()}-{os.urandom(4).hex()}{SUFFIX[kind]}")
-    cmd = [cc, *extra, *mode, *args] + ([] if kind == "syntax" else ["-o", str(tmp)])
+    # libm is apart from libc on Linux (only an ASan build pulled it in by itself); macOS takes -lm too.
+    libm = ["-lm"] if kind in ("exe", "shared") and sys.platform != "win32" else []
+    cmd = [cc, *extra, *mode, *args, *libm] + ([] if kind == "syntax" else ["-o", str(tmp)])
     r = subprocess.run(cmd, capture_output=True, text=True, env=env)
     if r.returncode:
         tmp.unlink(missing_ok=True)

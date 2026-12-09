@@ -55,7 +55,9 @@ RUNS = [
 class UsbguardTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        # -std=c99 hides glibc's usleep and clock_gettime; _DEFAULT_SOURCE shows them again.
         exe = hostcc.build("usbguard_host", ["-std=c99", "-O2", "-Wall", "-Wextra", "-Werror",
+                                             "-D_DEFAULT_SOURCE",
                                              "-D_CRT_SECURE_NO_WARNINGS", "-DUSBGUARD_NO_OGC",
                                              "-DUSBGUARD_SETTLE_MS=100", "-DUSBGUARD_D2X_GIVEUP_MS=250",
                                              "-I", root / "sdk/usbguard",

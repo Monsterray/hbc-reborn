@@ -51,6 +51,26 @@ static void *load(const char *path, size_t *n) {
 	return d;
 }
 
+/* The files the options load live as long as the program; freed at exit, so
+   LeakSanitizer (on Linux) has nothing to report. */
+static void *kept[2 + KBD_EXTRA_MAX];
+static size_t nkept;
+
+static void free_kept(void) {
+	while (nkept)
+		free(kept[--nkept]);
+}
+
+static void *load_kept(const char *path, size_t *n) {
+	void *d = load(path, n);
+
+	if (nkept == sizeof(kept) / sizeof(kept[0]))
+		exit(2);
+	if (!nkept)
+		atexit(free_kept);
+	return kept[nkept++] = d;
+}
+
 typedef struct {
 	kbd_dict dict;
 	kbd_words extra[KBD_EXTRA_MAX];
@@ -82,13 +102,13 @@ static int options(setup *s, int argc, char **argv, int i) {
 		void *d;
 
 		if (!strcmp(o, "--dict") && v) {
-			d = load(v, &n);
+			d = load_kept(v, &n);
 			printf("dict %d\n", kbd_dict_open(&s->dict, d, n));
 			if (s->dict.words.letters)
 				s->lx.dict = &s->dict;
 			++i;
 		} else if (!strcmp(o, "--extra") && v && s->lx.extras < KBD_EXTRA_MAX) {
-			d = load(v, &n);
+			d = load_kept(v, &n);
 			if (kbd_words_open(&s->extra[s->lx.extras], d, n) == KBD_OK) {
 				s->lx.extra[s->lx.extras] = &s->extra[s->lx.extras];
 				++s->lx.extras;

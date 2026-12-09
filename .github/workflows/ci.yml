@@ -78,7 +78,11 @@ jobs:
           make -C channel/title PYTHON="$PWD/.venv/bin/python" 00000000 00000001 retail/tmd
           .venv/bin/python pywii/pywii-tools/tmdinfo.py channel/title/retail/tmd channel/title/retail/certs
 
+      # The image's gcc 12 has an ASan that can hang on a kernel with 32-bit mmap ASLR
+      # (tests/lib/hostcc.py); the host job's clang runs the tests under ASan.
       - name: Tests
+        env:
+          HBC_TEST_NO_ASAN: 1
         run: |
           .venv/bin/python tests/host/release_version.py
           tests/host/stub_layout.sh

@@ -28,12 +28,14 @@ static int test_atexit(void (*fn)(void)) {
 }
 #define atexit test_atexit
 
+#include "hbc_netlog.h"
+
 #ifdef NETLOG_TEST_AGENT
 // The agent's "Log to PC" switch (hbc_agent.h); without the agent it is absent.
+// Defined after the header: defined before it, gcc knows its address is never
+// null and -Waddress fails the header's weak-symbol check.
 volatile int hbc_agent_log_muted;
 #endif
-
-#include "hbc_netlog.h"
 
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); exit(1); } } while (0)
 

@@ -105,7 +105,7 @@ test's own docstring: edit the docstring, then run the script.
 | [`usbguard_host/`](host/usbguard_host/) | sdk/usbguard on a PC (tests/host/test_usbguard.py drives it): fake EHCI registers, fake calls that block, fail or return late, and scripted pulls, replugs and frees from on_wait. |
 | [`way_out_host/`](host/way_out_host/) | sdk/hbc_agent/way_out.c on a PC, against a model of the Wii's IPC registers and of IOS answering, or not: each scenario checks which way out the agent takes and what it notes. |
 | [`wiifmt_host/`](host/wiifmt_host/) | wiifmt_host - sdk/wiifmt on a PC, for tests/host/test_wiifmt.py and for looking at the Wii's files. |
-| [`wiipax_section_bounds.c`](host/wiipax_section_bounds.c) | define main wiipax_tool_main include "../wiipax/client/main.c" undef main |
+| [`wiipax_section_bounds.c`](host/wiipax_section_bounds.c) | define main wiipax_tool_main include "../../wiipax/client/main.c" undef main |
 | [`wiispk_host/`](host/wiispk_host/) | Host test for sdk/wiispk: the WAV reader, resampler, encoder and timer tick. |
 
 ## dolphin/: Dolphin, in a throwaway profile
