@@ -161,15 +161,22 @@ measured on a Wii yet.
   18,225-pixel sprite walk. It counts work, not time; a fix for P1 or P2
   changes its expected numbers.
 
-Measurement to take: HBCS `"overlay"` `dim_us`, `draw_us` and `max_us` on a
-bench Wii with a Wii Remote held pointing at the screen for the whole opening,
-against the same opening without pointing (needs someone at the Wii; written
-up as an attended step for Monty on 2026-12-08, not run yet). Trigger:
-an overlay report of dropped frames or stutter while pointing, or the next
-change to `ov_changed`, `ov_dim_copy` or `ov_sprite_at`. Fix P1 first, then
-P2, each with the measurement before and after; then give
-`wii_overlay_speed.py` its budget. The agent README's cost table says the
-60 fps holds only without a pointer until then.
+- **Measured on devwii (2026-12-09, a test DOL at HBC 1.16.7+25.g1200e65,
+  three openings each; jobs 20261209-132047-00f643 and -132534-b39036).**
+  No pointer: 20-21 frames drawn per opening, `avg_us` 7,209-7,306,
+  `max_us` 7,593-9,126, `dim_us` ~5,790, `draw_us` ~930. Monty holding a
+  Wii Remote at the screen: every frame drawn (211 of ~252 loops),
+  `avg_us` 9,414-10,459, `max_us` 10,565-12,603, `dim_us` ~5,790, `draw_us`
+  3,087-4,122 (P2's sprite walk is the ~3 ms difference). `slow_loops` 0 and
+  `loop_max_us` 16,685 (the vsync) in every run: the overlay holds 60 fps
+  with a pointer, with about 4 ms to spare at its worst.
+
+So P1 and P2 cost time but drop no frames. Trigger: an overlay report of
+dropped frames or stutter, a change that adds drawing to the overlay (the
+4 ms margin), or the next change to `ov_changed`, `ov_dim_copy` or
+`ov_sprite_at`. Then fix P1 first, then P2, each with `wii_overlay_speed.py`
+before and after (pointing and not), and give it a budget of `max_us` <
+16,667.
 
 ### Tests and checks the 1.16.5 hbc_agent clean-up left
 
