@@ -837,7 +837,9 @@ The drawing code first shipped with HBC 1.10.21. Its history, from
 - [docs/mii/README.md](../../docs/mii/README.md): the Mii data, the database, the hidden
   database, a Remote's Miis, the creation ID and the CRCs, each with its
   source, and the proof on a Wii.
-- [docs/plans/mii-sdk-2.md](../../docs/plans/mii-sdk-2.md): the plan for sdk/mii 2.0.
+- [docs/plans/mii-sdk-2.md](../../docs/plans/mii-sdk-2.md): an old plan for a
+  larger drawing rewrite, once called "sdk/mii 2.0"; partly done, the rest
+  never started, and not the 2.0.0 above.
 - [docs/mii/rendering.md](../../docs/mii/rendering.md):
   the sources for the drawing.
 - [sdk/mboard](../mboard): Message Board letters with a Mii as the icon.

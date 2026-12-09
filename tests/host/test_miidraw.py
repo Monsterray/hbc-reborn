@@ -504,7 +504,7 @@ class MiiDrawTest(unittest.TestCase):
             # vertex finite and near the body (the GPU is fed them as they
             # are). Not every animation: bodySlap_03 throws the body 2737
             # units.
-            # The GPU's way (sdk/mii 2.0): every vertex through its bone's
+            # The GPU's way (docs/plans/mii-sdk-2.md, step 1): every vertex through its bone's
             # palette matrix lands where CPU skinning puts it; its normal
             # points within 7 degrees (the GPU leaves out the scale's
             # inverse; exact at middle height and build); every primitive

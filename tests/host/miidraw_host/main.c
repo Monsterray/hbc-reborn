@@ -884,7 +884,7 @@ int main(int argc, char **argv) {
 			return 0;
 		}
 		if (getenv("MII_PALETTE")) {
-			/* The GPU's way (sdk/mii 2.0): each vertex through its bone's
+			/* The GPU's way (docs/plans/mii-sdk-2.md, step 1): each vertex through its bone's
 			 * palette matrices, against the CPU reference, mii_body_skin.
 			 * Positions must match; normals point the same way (the GPU's
 			 * leave out the scale's inverse). And every primitive of every

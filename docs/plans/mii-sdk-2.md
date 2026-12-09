@@ -1,10 +1,17 @@
-# sdk/mii 2.0: drawing a Mii the standard way
+# The standard-drawing plan for sdk/mii (old, partly done)
 
-The plan for sdk/mii 2.0.0. It makes the right way to draw a Mii the easy
-way, for every app (WiiStation first). Status: steps 1 and 1b are done and
-shipped as the 1.x releases (HBC 1.11.3 to 1.12.5, sdk/mii 1.5.0); steps 2
-to 6, the 2.0 API, are not started. Begun on branch `mii-sdk-2` from HBC
-1.11.1; the work since is on master.
+**Not the sdk/mii 2.0.0 release.** This is an older plan for a larger
+rewrite of the Mii drawing API. It was called "sdk/mii 2.0" when it was
+written (HBC 1.11.2, October 2026), before the version numbers reached
+2.0.0. The 2.0.0 of `mii.h` and `miidraw.h` (HBC 1.16.5) is a different
+change: the 2026-12-08 clean-up (sdk/mii/README.md, "Versions").
+
+It makes the right way to draw a Mii the easy way, for every app
+(WiiStation first). Status: steps 1 and 1b are done and shipped as the
+drawing versions 1.1.0 to 1.5.1 (HBC 1.11.3 to 1.12.5); steps 2 to 6, the
+new drawing API, were never started. Begun on branch `mii-sdk-2` from HBC
+1.11.1; the work since is on master. Where the text below says "2.0", it
+means this plan, not a version number.
 
 ## What "standard" means here
 
@@ -26,9 +33,9 @@ from NW4R's model drawing:
 - **Icons offscreen, once.** `RFLMakeIcon` uses a tight camera (near 500,
   far 700) and draws the translucent pass twice so the copied alpha is right.
 
-## Where 1.1.x differs, and what 2.0 does
+## Where 1.1.x differs, and what the plan does
 
-| | 1.1.x | 2.0 |
+| | 1.1.x | The plan |
 |---|---|---|
 | Body | CPU skinning (0.8 ms), 54 KB of vertices through the FIFO a frame | the MDL0's own display lists, matrix palette on the GPU: about 1 KB a frame, no per-vertex CPU work. CPU skinning stays as the host tests' reference (done: HBC 1.11.3) |
 | Passes | `mii_draw` does both | `mii_draw_opa` and `mii_draw_xlu`; `mii_draw` = both, in order |
@@ -113,8 +120,9 @@ HBC will offer both modes, with a setting.
    - FIFO bytes and CPU time per Mii per frame, recorded.
    - Both render modes run for 5 minutes on the bench Wii.
 5. **HBC moved onto it**, with a setting for the avatar's render mode.
-   Docs; `MIIDRAW_VERSION` 2.0.0; HBC 1.12.0.
-6. **WiiStation** integrates against 2.0, not 1.1.
+   Docs; a new major `MIIDRAW_VERSION` (the plan said 2.0.0, which the
+   2026-12-08 clean-up has since taken).
+6. **WiiStation** integrates against the new API.
 
 ## Not changing
 

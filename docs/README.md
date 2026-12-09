@@ -34,7 +34,7 @@ Every document in hbc-reborn, by who it is for. Start with the
 | [tools/README.md](../tools/README.md) | Every tool and what it does; one-off research scripts in [tools/research/](../tools/research/README.md) |
 | [tests/README.md](../tests/README.md) | Every test, by where it runs, with what it covers |
 | [tools/wiki.py](../tools/wiki.py) | Builds the GitHub wiki from the README, these guides and the SDK READMEs; edit the files here, never the wiki |
-| [plans/](plans/) | Plans in progress: [the November 2026 reorganization](plans/2026-11-reorg.md), [sdk/mii 2.0](plans/mii-sdk-2.md), [sdk/wc24](plans/wc24.md) |
+| [plans/](plans/) | Plans in progress: [the November 2026 reorganization](plans/2026-11-reorg.md), [sdk/mii's standard drawing (old, partly done; not the 2.0.0 release)](plans/mii-sdk-2.md), [sdk/wc24](plans/wc24.md) |
 
 ## Research
 

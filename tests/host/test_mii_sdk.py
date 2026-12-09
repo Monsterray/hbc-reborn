@@ -2,7 +2,8 @@
 MIIDRAW_VERSION in miidraw.h) agree with README.md's Version line and
 sdk/README.md's table; the README's link line is the one
 examples/minimal links with (examples/draw adds only -lfat); and
-examples/draw builds all four .c files, which drawing needs on the Wii."""
+examples/draw builds all four .c files, which drawing needs on the Wii;
+no doc calls the old drawing plan "sdk/mii 2.0" as if it were the release."""
 
 import pathlib
 import re
@@ -49,6 +50,18 @@ class MiiSdkTest(unittest.TestCase):
         sources = make_var(MII / "examples/draw/Makefile", "SOURCES")
         self.assertEqual(sorted(s.split("/")[-1] for s in sources if s.startswith("$(MII)")),
                          ["mii.c", "miibody.c", "miidraw.c", "miifx.c"])
+
+    def test_old_plan_is_not_the_release(self):
+        # 2026-12-08 audit, finding 4: the old drawing plan was called
+        # "sdk/mii 2.0" while the 2.0.0 release is a different change. No
+        # doc may call the plan "sdk/mii 2.0" as if it were a version.
+        plan = (root / "docs/plans/mii-sdk-2.md").read_text()
+        self.assertNotRegex(plan.splitlines()[0], r"2\.0")
+        self.assertIn("Not the sdk/mii 2.0.0 release", plan)
+        for doc in (MII / "README.md", root / "docs/README.md"):
+            for link in re.findall(r"\[([^\]]*)\]\([^)]*mii-sdk-2\.md\)[^\n]*", doc.read_text()):
+                self.assertNotRegex(link, r"sdk/mii 2\.0$", doc)
+            self.assertNotRegex(doc.read_text(), r"the plan for sdk/mii 2\.0", doc)
 
 
 if __name__ == "__main__":
