@@ -2,7 +2,8 @@
 // text are hex on the command line (Windows hands argv over in its own code
 // page). Each command prints one line per result.
 //   mii_host fields MII          every field as name=value, then pack=MII again
-//   mii_host check MII [F=N]...  the result code and why (favorite=, local_only=, kind=)
+//   mii_host check MII [F=N]... [MII [F=N]...]...  each Mii's result code and why, a line
+//                                each (F=N: favorite=, local_only=, kind= on the Mii before)
 //   mii_host default SEX         a Mii
 //   mii_host random SEX AGE SEED N   N Miis, each with its check result
 //   mii_host name UTF8           units kept, and the name read back as UTF-8
@@ -283,19 +284,24 @@ int main(int argc, char **argv) {
 	if (!strcmp(cmd, "check") && argc >= 3) {
 		int k;
 
-		mii_arg(argv[2], &m);
-		/* favorite=N, local_only=N, kind=N: values a packed Mii cannot hold */
-		for (k = 3; k < argc; ++k) {
+		for (k = 2; k < argc; ++k) {
 			unsigned v = 0;
+
+			/* favorite=N, local_only=N, kind=N: values a packed Mii cannot
+			 * hold, set on the Mii before them */
 			if (sscanf(argv[k], "favorite=%u", &v) == 1)
 				m.favorite = (uint8_t) v;
 			else if (sscanf(argv[k], "local_only=%u", &v) == 1)
 				m.local_only = (uint8_t) v;
 			else if (sscanf(argv[k], "kind=%u", &v) == 1)
 				m.kind = (uint8_t) v;
+			else
+				mii_arg(argv[k], &m);
+			if (k + 1 == argc || !strchr(argv[k + 1], '=')) {
+				print_check(&m);
+				printf("\n");
+			}
 		}
-		print_check(&m);
-		printf("\n");
 		return 0;
 	}
 	if (!strcmp(cmd, "default") && argc == 3) {

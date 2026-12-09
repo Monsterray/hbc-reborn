@@ -1,8 +1,10 @@
 """The Message Board library (sdk/mboard) on PC images.
 
-Play history: the same sessions as tests/host/test_cdblog.py must give the same
-bytes as the reference the Wii Menu accepted (tools/msgboard/cdb_log.py);
-without AHBPROT mboard_log_play has its own result, MBOARD_E_NO_AHBPROT.
+Play history: HBC's play log writer (mboard_play_vff(), built into HBC's
+playtime.c) must give, session by session on an empty cdb.vff, the same
+bytes as the reference the Wii Menu accepted (tools/msgboard/cdb_log.py),
+and the day's text the Wii Menu shows; without AHBPROT mboard_log_play has
+its own result, MBOARD_E_NO_AHBPROT.
 
 Receive box: a post must leave what the SDK's NWC24CommitMsg() leaves for a
 game's message to its own Wii (docs/mboard/README.md), checked here with a FAT
@@ -33,13 +35,50 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 root = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(root / "tests" / "lib"))
 import testenv  # noqa: E402,F401  tools/ and every test layer on sys.path
 import hostcc  # noqa: E402
-import test_cdblog  # noqa: E402
+from msgboard import cdb_log as ref  # noqa: E402  the play log the Wii Menu accepted in Dolphin
+
+WIIID = bytes.fromhex("0123456789abcdef")
+
+
+def empty_vff():
+    """cdb.vff as the Wii Menu leaves it empty (docs/mboard/play-log.md): only cdb.conf."""
+    img = bytearray(0x01400000)
+    img[0:16] = bytes.fromhex("564646 20 feff 0100 01400000 00200000".replace(" ", ""))
+    for fat in (ref.FAT1, ref.FAT2):
+        img[fat:fat + 6] = bytes.fromhex("f0ffffffffff")  # media, reserved, cluster 2: cdb.conf
+    lfn = bytearray(32)
+    name = "cdb.conf".encode("utf-16-le") + b"\0\0" + b"\xff" * 8
+    lfn[0], lfn[11], lfn[13] = 0x41, 0x0f, 0x83
+    lfn[1:11], lfn[14:26], lfn[28:32] = name[0:10], name[10:22], name[22:26]
+    img[ref.ROOT:ref.ROOT + 32] = lfn
+    conf = bytearray(32)
+    conf[0:11] = b"CDB~1   CON"
+    conf[13] = 1
+    struct.pack_into("<HI", conf, 26, 2, 4)
+    img[ref.ROOT + 32:ref.ROOT + 64] = conf
+    return img
+
+
+SESSIONS = [  # name, id, start, end, now
+    ("Homebrew Channel", "OHBC", "2026-10-01T09:00:00", "2026-10-01T09:12:30", "2026-10-01T09:12:31"),
+    ("Wii64", "HBWII6", "2026-10-01T09:12:40", "2026-10-01T10:05:00", "2026-10-01T10:05:02"),
+    ("Homebrew Channel", "OHBC", "2026-10-01T10:05:02", "2026-10-01T10:06:10", "2026-10-01T10:06:11"),
+] + [(f"App number {i:02d} with a long name", f"HBA{i:03d}", "2026-10-01T11:00:00",
+      f"2026-10-01T11:{i:02d}:00", f"2026-10-01T11:{i:02d}:01") for i in range(1, 12)] + [
+    ("Homebrew Channel", "OHBC", "2026-10-02T08:00:00", "2026-10-02T08:30:00", "2026-10-02T08:30:01"),
+]
+
+
+def tm(t):
+    return time.strptime(t, "%Y-%m-%dT%H:%M:%S")
+
 
 BOX_SIZE = 0x700000
 CTL_SIZE = 0x8000
@@ -472,29 +511,37 @@ class MboardTest(unittest.TestCase):
     # ---- Play history -----------------------------------------------------
 
     def test_play_same_bytes_as_the_reference(self):
-        ref = test_cdblog.ref
         img_c = self.dir / "cdb.vff"
-        img_c.write_bytes(test_cdblog.empty_vff())
-        img_py = test_cdblog.empty_vff()
+        img_c.write_bytes(empty_vff())
+        img_py = empty_vff()
         codes = []
-        for name, tid, start, end, now in test_cdblog.SESSIONS:
-            codes.append(self.host("play", img_c, name, tid, start, end, now,
-                                   test_cdblog.WIIID.hex()))
+        for name, tid, start, end, now in SESSIONS:
+            codes.append(self.host("play", img_c, name, tid, start, end, now, WIIID.hex()))
             try:
-                ref.log(img_py, name, tid, test_cdblog.tm(start), test_cdblog.tm(end),
-                        test_cdblog.tm(now), test_cdblog.WIIID)
+                ref.log(img_py, name, tid, tm(start), tm(end), tm(now), WIIID)
             except SystemExit:
                 pass
             self.assertEqual(bytes(img_py), img_c.read_bytes(), f"after {name}")
-        self.assertEqual(codes[:3], [2, 0, 1])
-        self.assertEqual(codes[3:11], [0] * 8)
-        self.assertEqual(codes[11:14], [1] * 3)
-        self.assertEqual(codes[14], 2)
+        # Created, added, combined (HBC twice on one day), then apps 1-8
+        # bring the day to the Wii Menu's 10 titles, so apps 9-11 go to
+        # its "other" time (combined); then a new day.
+        self.assertEqual(codes, [2, 0, 1] + [0] * 8 + [1] * 3 + [2])
+        # The first day's message, as the Wii Menu would show it.
+        msg, _ = self.day_message(img_c)
+        data = img_c.read_bytes()
+        self.assertEqual(struct.unpack_from(">I", data, msg + 0x74)[0], 10)
+        text = data[msg + 0x548:msg + 0x2000].decode("utf-16-be", "replace").split("\0")
+        apps = "".join(f"App number {i:02d} with a \nlong name\n     00:{i:02d}\n\n" for i in range(1, 9))
+        self.assertEqual(text[:2], ["Today's Accomplishments",
+                                    "Today's Play History\n\nHomebrew Channel\n     00:13\n\n"   # 12.5 + 1.1 min
+                                    "Wii64\n     00:52\n\n" + apps +
+                                    "Other\n     00:30\n\n"   # apps 9-11: 9 + 10 + 11 min
+                                    "Total Play Time\n     02:11"])
 
     def day_message(self, img):
         """The first playtimelog message in a cdb image: (its offset, its list's)."""
         data = img.read_bytes()
-        msg = data.index(b"CDBFILE\x02", test_cdblog.ref.DATA)
+        msg = data.index(b"CDBFILE\x02", ref.DATA)
         return msg, msg + 0x400 + struct.unpack_from(">I", data, msg + 0x52c)[0]
 
     def test_play_eleventh_title_goes_to_the_others_time(self):
@@ -503,10 +550,10 @@ class MboardTest(unittest.TestCase):
         library wrote titles 11 and 12 over that total and the sent-letter
         log, and refused the 13th with E_FULL."""
         img = self.dir / "cdb_11.vff"
-        img.write_bytes(test_cdblog.empty_vff())
+        img.write_bytes(empty_vff())
         day = "2026-10-01T%02d:%02d:00"
         codes = [self.host("play", img, f"App {i}", f"APP{i:02d}", day % (10, 0), day % (10, i + 1),
-                           day % (10, i + 1), test_cdblog.WIIID.hex()) for i in range(12)]
+                           day % (10, i + 1), WIIID.hex()) for i in range(12)]
         self.assertEqual(codes, [2] + [0] * 9 + [1, 1])
         data = img.read_bytes()
         msg, lst = self.day_message(img)
@@ -520,19 +567,19 @@ class MboardTest(unittest.TestCase):
         and at most 23:59, and totals those; its log() files a clock past
         2035 under 2035-12-31. Before 1.0.0: 00:00, 25:00, and /2040."""
         img = self.dir / "cdb_clamp.vff"
-        img.write_bytes(test_cdblog.empty_vff())
+        img.write_bytes(empty_vff())
         self.assertEqual(self.host("play", img, "Long", "LONG", "2026-10-01T00:00:00", "2026-10-02T01:00:00",
-                                   "2026-10-02T01:00:01", test_cdblog.WIIID.hex()), 2)
+                                   "2026-10-02T01:00:01", WIIID.hex()), 2)
         self.assertEqual(self.host("play", img, "Short", "SHORT", "2026-10-02T01:10:00", "2026-10-02T01:10:30",
-                                   "2026-10-02T01:10:31", test_cdblog.WIIID.hex()), 0)
+                                   "2026-10-02T01:10:31", WIIID.hex()), 0)
         msg, _ = self.day_message(img)
         text = img.read_bytes()[msg + 0x548:msg + 0x900].decode("utf-16-be", "replace")
         for line in ("Long\n     23:59", "Short\n     00:01", "Total Play Time\n     24:00"):
             self.assertIn(line, text)
-        img.write_bytes(test_cdblog.empty_vff())
+        img.write_bytes(empty_vff())
         self.assertEqual(self.host("play", img, "Late", "LATE", "2040-05-06T11:00:00", "2040-05-06T12:00:00",
-                                   "2040-05-06T12:00:01", test_cdblog.WIIID.hex()), 2)
-        v, d = test_cdblog.ref.Vff(bytearray(img.read_bytes())), 0
+                                   "2040-05-06T12:00:01", WIIID.hex()), 2)
+        v, d = ref.Vff(bytearray(img.read_bytes())), 0
         for name in (b"2035", b"11", b"31", b"12", b"00"):
             off = v.find(d, name.ljust(11))
             self.assertIsNotNone(off, name)
@@ -543,17 +590,17 @@ class MboardTest(unittest.TestCase):
         +4 and its sent-letter log (+0x560 to +0x667). Before 1.0.0 build()
         zeroed them."""
         img = self.dir / "cdb_sent.vff"
-        img.write_bytes(test_cdblog.empty_vff())
-        name, tid, start, end, now = test_cdblog.SESSIONS[0]
-        self.assertEqual(self.host("play", img, name, tid, start, end, now, test_cdblog.WIIID.hex()), 2)
+        img.write_bytes(empty_vff())
+        name, tid, start, end, now = SESSIONS[0]
+        self.assertEqual(self.host("play", img, name, tid, start, end, now, WIIID.hex()), 2)
         data = bytearray(img.read_bytes())
         _, lst = self.day_message(img)
         menu = {4: b"\x00\x00\x00\x07", 0x560: b"\x01" + "Mum".encode("utf-16-be"), 0x664: b"\x00\x00\x00\x02"}
         for at, b in menu.items():
             data[lst + at:lst + at + len(b)] = b
         img.write_bytes(data)
-        name, tid, start, end, now = test_cdblog.SESSIONS[1]
-        self.assertEqual(self.host("play", img, name, tid, start, end, now, test_cdblog.WIIID.hex()), 0)
+        name, tid, start, end, now = SESSIONS[1]
+        self.assertEqual(self.host("play", img, name, tid, start, end, now, WIIID.hex()), 0)
         data = img.read_bytes()
         _, lst = self.day_message(img)
         for at, b in menu.items():
@@ -563,31 +610,31 @@ class MboardTest(unittest.TestCase):
         """A session that ends before it starts is the caller's mistake:
         E_ARG (before 1.0.0, E_FORMAT, which says the file is bad)."""
         img = self.dir / "cdb_arg.vff"
-        img.write_bytes(test_cdblog.empty_vff())
+        img.write_bytes(empty_vff())
         self.assertEqual(self.host("play", img, "Wii64", "HBWII6", "2026-10-01T10:00:00",
                                    "2026-10-01T09:00:00", "2026-10-01T10:00:01",
-                                   test_cdblog.WIIID.hex()), E_ARG)
-        self.assertEqual(img.read_bytes(), test_cdblog.empty_vff())
+                                   WIIID.hex()), E_ARG)
+        self.assertEqual(img.read_bytes(), empty_vff())
 
     def test_play_damaged_list_offset(self):
         """A day's message whose list offset (0x52c) points outside the file
         is refused with E_FORMAT and nothing is written. 0xFFFFFBF8 + 0x400
         wraps to 0xFFFFFFF8, and before 1.0.0 the size check passed and the
         list was read 4 GiB past the buffer."""
-        name, tid, start, end, now = test_cdblog.SESSIONS[0]
+        name, tid, start, end, now = SESSIONS[0]
         for bad in (0xFFFFFBF8, 0xFFFFFC00, 0x2000):
             with self.subTest(offset=hex(bad)):
                 img = self.dir / "cdb_bad.vff"
-                img.write_bytes(test_cdblog.empty_vff())
+                img.write_bytes(empty_vff())
                 self.assertEqual(self.host("play", img, name, tid, start, end, now,
-                                           test_cdblog.WIIID.hex()), 2)
+                                           WIIID.hex()), 2)
                 data = bytearray(img.read_bytes())
-                msg = data.index(b"CDBFILE\x02", test_cdblog.ref.DATA)
+                msg = data.index(b"CDBFILE\x02", ref.DATA)
                 self.assertEqual(data[msg + 0x14:msg + 0x20], b"playtimelog\0")
                 struct.pack_into(">I", data, msg + 0x52c, bad)
                 img.write_bytes(data)
                 self.assertEqual(self.host("play", img, name, tid, start, end, now,
-                                           test_cdblog.WIIID.hex()), E_FORMAT)
+                                           WIIID.hex()), E_FORMAT)
                 self.assertEqual(img.read_bytes(), bytes(data))
 
     def test_hbc_playlog_state_from_1_16_6_is_refused(self):
@@ -614,9 +661,10 @@ class MboardTest(unittest.TestCase):
         self.assertNotEqual(new, old)
         self.assertNotEqual(magic, 0x4842504C)   # 'HBPL', the 1.16.6 magic
 
-    def run_host(self, *args):
-        return subprocess.run([str(self.exe), *map(str, args)], check=True, capture_output=True,
-                              text=True).stdout.split()
+    def run_host(self, *args, sep=None):
+        """The host's output split at sep (None: any white space)."""
+        out = subprocess.run([str(self.exe), *map(str, args)], check=True, capture_output=True, text=True).stdout
+        return out.rstrip("\n").split(sep)
 
     def test_play_console_id_from_the_mac(self):
         """Issue #41: a new day's message is headed by the console ID the Wii
@@ -629,12 +677,12 @@ class MboardTest(unittest.TestCase):
         mac = bytes.fromhex("0017ab123456")
         want = hashlib.sha1(mac + b"uyy").digest()[:8]
         self.assertEqual(self.run_host("wiiid", mac.hex()), [want.hex()])
-        self.assertEqual(test_cdblog.ref.wiiid_of_mac(mac), want)
+        self.assertEqual(ref.wiiid_of_mac(mac), want)
         img = self.dir / "cdb_id.vff"
-        img.write_bytes(test_cdblog.empty_vff())
-        name, tid, start, end, now = test_cdblog.SESSIONS[0]
+        img.write_bytes(empty_vff())
+        name, tid, start, end, now = SESSIONS[0]
         self.assertEqual(self.host("play", img, name, tid, start, end, now), E_ARG)
-        self.assertEqual(img.read_bytes(), test_cdblog.empty_vff())
+        self.assertEqual(img.read_bytes(), empty_vff())
         self.assertEqual(self.host("play", img, name, tid, start, end, now, want.hex()), 2)
         msg, _ = self.day_message(img)
         self.assertEqual(img.read_bytes()[msg + 8:msg + 16], want)
@@ -676,7 +724,6 @@ class MboardTest(unittest.TestCase):
         flows on into it; each line is cut at 21 units, never in half a
         surrogate pair. Before 2.0.0 the name was one line of up to 40 units.
         The C writer and cdb_log.py make the same bytes."""
-        ref = test_cdblog.ref
         cases = [("Super Mario Galaxy 2 Deluxe Ed", "Super Mario Galaxy 2 \nDeluxe Ed"),
                  ("A\nB", "A\nB"),
                  ("Short", "Short"),
@@ -686,13 +733,13 @@ class MboardTest(unittest.TestCase):
         for name, shown in cases:
             with self.subTest(name=name):
                 img = self.dir / "cdb_name.vff"
-                img.write_bytes(test_cdblog.empty_vff())
-                py = test_cdblog.empty_vff()
-                _, tid, start, end, now = test_cdblog.SESSIONS[0]
+                img.write_bytes(empty_vff())
+                py = empty_vff()
+                _, tid, start, end, now = SESSIONS[0]
                 self.assertEqual(self.host("play", img, "hex:" + name.encode().hex(), tid, start, end, now,
-                                           test_cdblog.WIIID.hex()), 2)
-                ref.log(py, name, tid, test_cdblog.tm(start), test_cdblog.tm(end), test_cdblog.tm(now),
-                        test_cdblog.WIIID)
+                                           WIIID.hex()), 2)
+                ref.log(py, name, tid, tm(start), tm(end), tm(now),
+                        WIIID)
                 self.assertEqual(img.read_bytes(), bytes(py))
                 msg, lst = self.day_message(img)
                 data = img.read_bytes()
@@ -948,9 +995,7 @@ class MboardTest(unittest.TestCase):
             with self.subTest(name=name, id=id_):
                 res, counts, _ = self.wii(None, "log", name, id_, 60, ahbprot=0)
                 self.assertEqual((res, counts["read32"]), (E_ARG, 0))
-        text = subprocess.run([str(self.exe), "strerror", "-11"], check=True,
-                              capture_output=True, text=True).stdout
-        self.assertIn("<ahb_access/>", text)
+        self.assertEqual(self.run_host("strerror", -11, sep="\n"), ["needs AHBPROT (<ahb_access/> in meta.xml)"])
 
     def kd_requests(self, trace):
         return [int(t[2]) for t in trace if t[0] == "ioctl" and t[1] == "/dev/net/kd/request"]
@@ -1004,7 +1049,7 @@ class MboardTest(unittest.TestCase):
                                          ("a long file", dat + bytes(8), mac, from_mac),
                                          ("no file", None, mac, from_mac), ("neither", None, None, None)]:
             with self.subTest(label):
-                files = {NAND_CDB: test_cdblog.empty_vff()}
+                files = {NAND_CDB: empty_vff()}
                 if wiiid is not None:
                     files[NAND_WIIID] = wiiid
                 nand = self.nand("nand_log", files)
@@ -1014,11 +1059,11 @@ class MboardTest(unittest.TestCase):
                 self.assertEqual((nand / NAND_WIIID[1:]).exists(), wiiid is not None)   # never written
                 if want is None:
                     self.assertEqual(res, E_IO)
-                    self.assertEqual(cdb.read_bytes(), test_cdblog.empty_vff())
+                    self.assertEqual(cdb.read_bytes(), empty_vff())
                     self.assertNotIn(NAND_CDB, [t[1] for t in trace if t[0] == "open"])
                     continue
                 img = self.dir / "cdb_pc.vff"
-                img.write_bytes(test_cdblog.empty_vff())
+                img.write_bytes(empty_vff())
                 r = subprocess.run([str(self.exe), "play", img, "WiiStation", "SLES12", start, LOCAL, LOCAL,
                                     want.hex()], check=True, capture_output=True, text=True)
                 pc = r.stderr.split()   # reads N writes N
@@ -1077,12 +1122,13 @@ class MboardTest(unittest.TestCase):
     def test_strerror_names_what_happened(self):
         """MBOARD_OK is "done" for every call, not "posted"; E_ARG is any bad
         argument, not only text or an ID. HBC's play log prints these."""
-        def name(code):
-            return subprocess.run([str(self.exe), "strerror", str(code)], check=True,
-                                  capture_output=True, text=True).stdout.strip()
-        self.assertEqual((name(0), name(E_ARG)), ("done", "bad argument"))
-        self.assertEqual(len({name(c) for c in range(-11, 4)}), 15)   # one name each
-        self.assertEqual(name(-12), "unknown error")
+        codes = range(-12, 5)   # MBOARD_E_NO_AHBPROT (-11) to MBOARD_QUEUED (3), and one past each end
+        names = dict(zip(codes, self.run_host("strerror", *codes, sep="\n")))
+        self.assertEqual((names[0], names[E_ARG]), ("done", "bad argument"))
+        known = [names[c] for c in range(-11, 4)]
+        self.assertEqual(len(set(known)), 15, known)   # one name each
+        self.assertNotIn("unknown error", known)
+        self.assertEqual((names[-12], names[4]), ("unknown error", "unknown error"))
 
     def test_refusals_change_nothing(self):
         def ctl_with(**kw):

@@ -3,14 +3,14 @@
 //
 //   mboard_host play IMAGE NAME ID START END NOW [WIIID-HEX]
 //     NAME: "hex:" and hex UTF-8, or plain ASCII (mboard_play_name).
-//     Times are local, YYYY-MM-DDTHH:MM:SS (tests/host/test_cdblog.py, and HBC's
-//     play log, which is this writer).
+//     Times are local, YYYY-MM-DDTHH:MM:SS (HBC's play log, which is this writer).
 //   mboard_host post CTL MBX WII-NUMBER DOMAIN APPID-HEX GROUP-HEX UTC LOCAL TITLE BODY [OPT...]
 //     UTC and LOCAL as above; TITLE and BODY as hex UTF-8. OPT: face=FILE
 //     jpeg=FILE board=FILE reply=1 delay=HOURS date=YYYY-MM-DD (mboard_msg);
 //     to=WII-NUMBER: to another Wii, CTL and MBX being the send box;
 //     isolated=1: mboard_env.isolated.
 //     CTL is written back only when the post succeeds, as mboard_post() does.
+//   mboard_host strerror CODE...   mboard_strerror's text, a line each
 // Prints the result code; play and post print "reads N writes N" (the
 // mboard_io calls made, each an IOS call or more on the Wii) on stderr.
 
@@ -299,7 +299,10 @@ int main(int argc, char **argv) {
 	if (argc > 2 && (!strcmp(argv[1], "wiiid") || !strcmp(argv[1], "number")))
 		return small(argc, argv);
 	if (argc > 2 && !strcmp(argv[1], "strerror")) {
-		puts(mboard_strerror(atoi(argv[2])));
+		int i;
+
+		for (i = 2; i < argc; ++i)
+			puts(mboard_strerror(atoi(argv[i])));
 		return 0;
 	}
 	fprintf(stderr, "usage: mboard_host play|post|friends|wiiid|number|strerror ...\n");

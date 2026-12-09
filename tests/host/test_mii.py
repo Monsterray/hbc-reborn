@@ -190,9 +190,13 @@ class MiiLibrary(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stderr)
         return out.stdout.splitlines()
 
+    def checks(self, raws):
+        """mii_check's (code, why) for each Mii, in one run."""
+        return [(int(code), why) for code, why in
+                (line.split(" ", 1) for line in self.host("check", *(r.hex() for r in raws)))]
+
     def check(self, raw):
-        code, why = self.host("check", raw.hex())[0].split(" ", 1)
-        return int(code), why
+        return self.checks([raw])[0]
 
     # ---- a Mii -------------------------------------------------------------
 
@@ -213,29 +217,33 @@ class MiiLibrary(unittest.TestCase):
 
     def test_each_limit(self):
         base = test_mii()
+        cases = []   # (what is changed, the Mii, (code, why) wanted)
         for name, top, what in LIMITS:
             bits = next(b for _, fs in WORDS for n, b in fs if n == name)
-            self.assertEqual(self.check(encode(base, **{name: top}))[0], OK, name)
+            cases.append(((name, top), encode(base, **{name: top}), (OK, "-")))
             if top + 1 < 1 << bits:
-                self.assertEqual(self.check(encode(base, **{name: top + 1})),
-                                 (E_INVALID, f"{what} above {top}"), name)
-        self.assertEqual(self.check(encode(base, brow_y=2)), (E_INVALID, "eyebrow Y below 3"))
-        self.assertEqual(self.check(encode(base, brow_y=3))[0], OK)
-        for h in (128, 129, 255):
-            self.assertEqual(self.check(encode(base, height=h))[0], OK if h <= 128 else E_INVALID)
-            self.assertEqual(self.check(encode(base, build=h))[0], OK if h <= 128 else E_INVALID)
+                cases.append(((name, top + 1), encode(base, **{name: top + 1}), (E_INVALID, f"{what} above {top}")))
+        cases.append((("brow_y", 2), encode(base, brow_y=2), (E_INVALID, "eyebrow Y below 3")))
+        cases.append((("brow_y", 3), encode(base, brow_y=3), (OK, "-")))
+        for k, what in (("height", "height"), ("build", "build")):
+            for h in (128, 129, 255):
+                cases.append(((k, h), encode(base, **{k: h}), (OK, "-") if h <= 128 else (E_INVALID, f"{what} above 128")))
+        got = self.checks([raw for _, raw, _ in cases])
+        self.assertEqual(list(zip((c for c, _, _ in cases), got)), [(c, want) for c, _, want in cases])
 
     def test_birthday_name_and_id(self):
         base = test_mii()
-        for (m, d), ok in {(0, 0): True, (2, 29): True, (2, 30): False, (4, 31): False, (12, 31): True,
-                           (0, 5): False, (5, 0): False, (13, 1): False}.items():
-            self.assertEqual(self.check(encode(base, birth_month=m, birth_day=d))[0], OK if ok else E_INVALID,
-                             (m, d))
-        self.assertEqual(self.check(encode(base, name="")), (E_INVALID, "no name"))
-        self.assertEqual(self.check(encode(base, id=bytes(8))), (E_INVALID, "no creation ID (mii_make_id)"))
         special = encode(base, id=bytes.fromhex("0000000500000001"))
-        self.assertEqual(self.check(special)[0], E_INVALID)
-        self.assertEqual(self.check(encode(special, local_only=1))[0], OK)
+        cases = [(encode(base, birth_month=m, birth_day=d), want) for (m, d), want in
+                 {(0, 0): (OK, "-"), (2, 29): (OK, "-"), (12, 31): (OK, "-"),
+                  (2, 30): (E_INVALID, "not a real birthday"), (4, 31): (E_INVALID, "not a real birthday"),
+                  (0, 5): (E_INVALID, "not a real birthday"), (5, 0): (E_INVALID, "not a real birthday"),
+                  (13, 1): (E_INVALID, "not a real birthday")}.items()]
+        cases += [(encode(base, name=""), (E_INVALID, "no name")),
+                  (encode(base, id=bytes(8)), (E_INVALID, "no creation ID (mii_make_id)")),
+                  (special, (E_INVALID, "a special creation ID on a Mii that is not local only")),
+                  (encode(special, local_only=1), (OK, "-"))]
+        self.assertEqual(self.checks([raw for raw, _ in cases]), [want for _, want in cases])
 
     def test_check_of_no_mii(self):
         # 2026-12-08 audit B2: *why kept whatever it held before.

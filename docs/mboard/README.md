@@ -509,8 +509,8 @@ profile's), checked by tracing it in Dolphin:
 - **The same file, the Address Book:** add, set and remove, byte for byte as
   the SDK writes them, and the refusals.
 - **The play history:** the same sessions are compared with
-  `tools/msgboard/cdb_log.py` byte for byte (`tests/host/test_cdblog.py`, and
-  `tests/host/test_mboard.py`).
+  `tools/msgboard/cdb_log.py` byte for byte, and the day's text exactly
+  (`tests/host/test_mboard.py`).
 - **`tests/host/test_stationery.py`:** reads each stationery encoder back with a
   decoder of its own, and builds all five themes.
 
