@@ -373,6 +373,43 @@ static int anim_timing(void) {
 	mii_face_mode(&face, MII_FACE_NORMAL);
 	printf("blink at 2 frames a step: %d blinks in 3000 steps; eyes shut %d, normal %d, null %d\n", runs, n,
 		   mii_face_step(&face, 1), mii_face_step(NULL, 1));
+
+	/* The face's constants, each on its own: where 2000 blinks and talks
+	 * start (whole frames, lowest and highest), the mouth at phase 67.99
+	 * and 68 (a step of 0 frames moves nothing), and where 2000 talks past
+	 * 75 go back to (0, 60 or anything else). */
+	{
+		float lo[2] = { 1e9f, 1e9f }, hi[2] = { -1e9f, -1e9f };
+		int to0 = 0, to60 = 0, other = 0, m, shut_at, open_at;
+
+		memset(&face, 0, sizeof(face));
+		face.seed = 1;
+		for (f = 0; f < 4000; ++f) {
+			m = f & 1;
+			face.mode = MII_FACE_NORMAL;
+			mii_face_mode(&face, m ? MII_FACE_TALKING : MII_FACE_BLINKING);
+			if (face.phase < lo[m]) lo[m] = face.phase;
+			if (face.phase > hi[m]) hi[m] = face.phase;
+		}
+		face.mode = MII_FACE_TALKING;
+		face.phase = 67.99f;
+		shut_at = mii_face_step(&face, 0);
+		face.phase = 68;
+		open_at = mii_face_step(&face, 0);
+		for (f = 0; f < 2000; ++f) {
+			face.phase = 75.5f;
+			mii_face_step(&face, 0);
+			if (face.phase == 0)
+				++to0;
+			else if (face.phase == 60)
+				++to60;
+			else
+				++other;
+		}
+		printf("face starts: blink %d to %d, talk %d to %d; mouth at 67.99 %d, at 68 %d; "
+			   "talk back to 0 %d, 60 %d, other %d\n", (int) floorf(lo[0]), (int) floorf(hi[0]),
+			   (int) floorf(lo[1]), (int) floorf(hi[1]), shut_at, open_at, to0, to60, other);
+	}
 	return 0;
 }
 

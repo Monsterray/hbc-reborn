@@ -623,6 +623,20 @@ class MiiDrawTest(unittest.TestCase):
         m = re.search(r"blink at 2 frames a step: (\d+) blinks in 3000 steps; eyes shut 5, normal 0, null 0\n", out)
         self.assertTrue(m and 17 <= int(m.group(1)) <= 22, out)
 
+    def test_anim_face_constants(self):
+        # The constants the cadence above does not pin (2026-12-08 audit
+        # F4: each of these mutations passed it), one at a time: blinking
+        # starts anywhere below 250, talking at 60 to 65 (60 + up to 5),
+        # the mouth opens at 68 (Normal 0 at 67.99, OpenMouth 6 at 68), and
+        # past 75 talk goes back to 60, or to 0 about 1 time in 5.
+        out = self.anim_lines()
+        m = re.search(r"face starts: blink 0 to 249, talk 60 to 64; mouth at 67\.99 0, at 68 6; "
+                      r"talk back to 0 (\d+), 60 (\d+), other 0\n", out)
+        self.assertTrue(m, out)
+        to0, to60 = int(m.group(1)), int(m.group(2))
+        self.assertEqual(to0 + to60, 2000, m.group(0))
+        self.assertTrue(300 < to0 < 500, m.group(0))
+
     def test_art_read(self):
         # mii_art_read, the one reader under mii_res_load, mii_body_load and
         # mii_fx_load: the whole file; no file MII_E_NO_FILE (-15), an empty
