@@ -1,5 +1,5 @@
-/* Just enough of libogc 3 (tuxedo) for sdk/hbc_agent's agent.c, overlay.c and
- * sysmenu.c to build on a PC (tests/host/hbc_agent_host/ogc_test.c). Every
+/* Just enough of libogc 3 (tuxedo) for sdk/hbc_agent's agent.c, overlay.c,
+ * sysmenu.c and info.c to build on a PC (tests/host/hbc_agent_host/ogc_test.c). Every
  * header these files include from libogc is a one-line file in this folder
  * that includes this one. ogc_stub.c defines the functions: most do nothing
  * and return 0; the few a test steers or checks say so there. */
@@ -256,6 +256,46 @@ typedef struct {
 enum { STD_IN, STD_OUT, STD_ERR, STD_MAX = 16 };
 extern const devoptab_t *devoptab_list[STD_MAX];
 int FindDevice(const char *name);
+
+/* info.c (DEV > Info, HBCH): the System page's sources answer from stub_state
+ * (ogc_host.h); the rest answer "nothing there". */
+#define TB_CORE_CLOCK 729000000u
+u32 mfpvr(void);
+#define VI_NON_INTERLACE 1
+#define VI_PROGRESSIVE 2
+#define VI_PAL 1
+#define CONF_VIDEO_PAL 1
+#define CONF_VIDEO_MPAL 2
+typedef struct { u8 num_registered; } conf_pads;
+s32 CONF_GetLanguage(void);
+s32 CONF_GetRegion(void);
+s32 CONF_GetVideo(void);
+s32 CONF_GetSoundMode(void);
+s32 CONF_GetProgressiveScan(void);
+s32 CONF_GetEuRGB60(void);
+s32 CONF_GetPadDevices(conf_pads *pads);
+u32 VIDEO_HaveComponentCable(void);
+typedef u32 signed_blob;
+s32 ES_GetStoredTMDSize(u64 title, u32 *size);
+s32 ES_GetStoredTMD(u64 title, signed_blob *tmd, u32 size);
+s32 ES_GetDeviceID(u32 *id);
+s32 ES_GetBoot2Version(u32 *version);
+#define ISFS_OPEN_READ 1
+s32 ISFS_Initialize(void);
+s32 ISFS_Open(const char *path, u8 mode);
+s32 ISFS_Read(s32 fd, void *buf, u32 len);
+s32 ISFS_Close(s32 fd);
+s32 ISFS_GetStats(void *stats);
+s32 CARD_ProbeEx(s32 chan, s32 *mbits, s32 *sector);
+#define USB_CLASS_HID 3
+typedef struct { s32 device_id; u16 vid, pid; u32 token; } usb_device_entry;
+s32 USB_Initialize(void);
+s32 USB_GetDeviceList(usb_device_entry *list, u8 size, u8 cls, u8 *found);
+#define IPC_OPEN_NONE 0
+typedef struct { void *data; u32 len; } ioctlv;
+s32 IOS_Open(const char *path, u32 mode);
+s32 IOS_Ioctlv(s32 fd, s32 cmd, s32 in, s32 out, ioctlv *v);
+s32 net_get_mac_address(void *mac);
 
 /* malloc.h: newlib's memalign and mallinfo, on the PC's heap (its size_t is
  * 32 bits on the Wii, so the fields are too) */

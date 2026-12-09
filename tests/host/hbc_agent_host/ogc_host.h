@@ -39,6 +39,9 @@ typedef struct {
 	u64 now;                  /* the time base */
 	u32 arena2_hi;
 	u32 prii_at_reset, prii_at_leave;   /* Priiloader's word (0x8132fffb) at those calls */
+	u16 menu;                 /* the Wii Menu's TMD version (ES_GetStoredTMD); 0: no TMD */
+	char model[16];           /* setting.txt's MODEL (ISFS_Read); "": no setting.txt */
+	bool vwii;                /* agent_vwii(): HW_CHIPREVID read, and a Wii U's */
 } stub_state;
 extern stub_state stub;
 void stub_reset(void);

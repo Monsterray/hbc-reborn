@@ -200,7 +200,7 @@ void safety_on_death(void) {}
 bool safety_stack_hit(u32 exid, u32 dsisr, u32 dar) { (void) exid; (void) dsisr; (void) dar; return false; }
 int safety_json(char *buf, int size) { (void) buf; (void) size; return 0; }
 bool agent_ahbprot_open(void) { return false; }
-bool agent_vwii(void) { return false; }
+bool agent_vwii(void) { return stub.vwii; }   /* HW_CHIPREVID says a Wii U */
 /* Priiloader's word as sysmenu.h's hbc_leave() stores it, big-endian and
  * unaligned. */
 static u32 prii_word(void) {
@@ -249,3 +249,70 @@ void wiispk_stop(int chan) { (void) chan; stub_call("wiispk_stop"); }
 void wiispk_off(int chan) { (void) chan; }
 void wiispk_shutdown(void) {}
 void wiispk_get_stats(int chan, wiispk_stats *out) { (void) chan; memset(out, 0, sizeof(*out)); }
+
+/* ---- what info.c reads (info_tu.c) ---- */
+
+u32 mfpvr(void) { return 0x00087102; }   /* Broadway */
+s32 CONF_GetLanguage(void) { return 1; }
+s32 CONF_GetRegion(void) { return 1; }
+s32 CONF_GetVideo(void) { return 0; }
+s32 CONF_GetSoundMode(void) { return 1; }
+s32 CONF_GetProgressiveScan(void) { return 0; }
+s32 CONF_GetEuRGB60(void) { return 0; }
+s32 CONF_GetPadDevices(conf_pads *pads) { pads->num_registered = 2; return 0; }
+u32 VIDEO_HaveComponentCable(void) { return 0; }
+
+/* The Wii Menu's TMD, its version at 0x1dc, when stub.menu is set. */
+s32 ES_GetStoredTMDSize(u64 title, u32 *size) {
+	(void) title;
+	*size = 0x208;
+	return stub.menu ? 0 : -106;
+}
+s32 ES_GetStoredTMD(u64 title, signed_blob *tmd, u32 size) {
+	u8 *p = (u8 *) tmd;
+
+	(void) title;
+	memset(p, 0, size);
+	p[0x1dc] = stub.menu >> 8;
+	p[0x1dd] = stub.menu & 0xff;
+	return stub.menu ? 0 : -106;
+}
+s32 ES_GetDeviceID(u32 *id) { *id = 0x0403ac68; return 0; }
+s32 ES_GetBoot2Version(u32 *version) { *version = 4; return 0; }
+
+/* setting.txt, as the Wii keeps it (each byte XORed with a rotating key),
+ * holding MODEL=stub.model when that is set; no other NAND file. */
+s32 ISFS_Initialize(void) { return 0; }
+s32 ISFS_Open(const char *path, u8 mode) {
+	(void) mode;
+	return stub.model[0] && !strcmp(path, "/title/00000001/00000002/data/setting.txt") ? 3 : -106;
+}
+s32 ISFS_Read(s32 fd, void *buf, u32 len) {
+	u8 *p = buf;
+	u32 key = 0x73b5dbfa, i;
+
+	if (fd != 3 || len < 256)
+		return -101;
+	memset(p, 0, 256);
+	snprintf((char *) p, 256, "AREA=USA\r\nMODEL=%s\r\nSERNO=123456789\r\n", stub.model);
+	for (i = 0; i < 256; ++i) {
+		p[i] ^= key & 0xff;
+		key = (key << 1) | (key >> 31);
+	}
+	return 256;
+}
+s32 ISFS_Close(s32 fd) { (void) fd; return 0; }
+s32 ISFS_GetStats(void *stats) { (void) stats; return -1; }
+s32 CARD_ProbeEx(s32 chan, s32 *mbits, s32 *sector) { (void) chan; (void) mbits; (void) sector; return -3; }
+s32 USB_Initialize(void) { return 0; }
+s32 USB_GetDeviceList(usb_device_entry *list, u8 size, u8 cls, u8 *found) {
+	(void) list; (void) size; (void) cls;
+	*found = 0;
+	return 0;
+}
+s32 IOS_Open(const char *path, u32 mode) { (void) path; (void) mode; return -6; }
+s32 IOS_Ioctlv(s32 fd, s32 cmd, s32 in, s32 out, ioctlv *v) {
+	(void) fd; (void) cmd; (void) in; (void) out; (void) v;
+	return -6;
+}
+s32 net_get_mac_address(void *mac) { (void) mac; return -1; }

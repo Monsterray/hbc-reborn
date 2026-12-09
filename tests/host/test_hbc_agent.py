@@ -6,10 +6,11 @@ README's link line is the one examples/minimal links with. And the agent's
 libogc-free code (portable.h, portable.c) built on the PC by
 tests/host/hbc_agent_host/test.c: the thread list's priorities match
 libogc2's own mapping, agent_jcat stops at its buffer's end, and HBCL's
-header line fits its 64 bytes with any app name. And agent.c, overlay.c and
-sysmenu.c built on the PC against a libogc stub by
+header line fits its 64 bytes with any app name. And agent.c, overlay.c,
+sysmenu.c and info.c built on the PC against a libogc stub by
 tests/host/hbc_agent_host/ogc_test.c, with the Wii's memory mapped at its
-real addresses: no monitor before init; an Exit whose reset comes back
+real addresses: HBCS and HBCH parse in every buffer size; DEV > Info's
+Console row; no monitor before init; an Exit whose reset comes back
 leaves through the way out; a Find whose chime fails says so; closing ends
 a calibration; poll() sets every ov_ext field; and what a pointer costs the
 overlay (P1/P2, counted). No reply in sdk/hbc_agent is built with an
@@ -143,15 +144,6 @@ class PortableTest(unittest.TestCase):
         slot past 1."""
         self.run_host("menu")
 
-    def test_console(self):
-        """DEV > Info names a vWii a Wii U in Wii mode with AHBPROT closed
-        too, by its Wii Menu version (608-610), not only by HW_CHIPREVID
-        (Q52); a Wii's or Wii mini's Menu version leaves it a Wii. The
-        Console row asks agent_console_vwii, not agent_vwii alone."""
-        self.run_host("console")
-        self.assertIn('if (agent_console_vwii(agent_vwii(), menu))\n\t\trow(pg, "Console", "Wii U',
-                      (AGENT / "info.c").read_text())
-
 
 def ext_fields():
     """The fields of ov_ext (ov_ui.h), in order."""
@@ -177,7 +169,7 @@ def build_ogc_host():
         "-Wno-missing-field-initializers",
         "-D_CRT_SECURE_NO_WARNINGS", "-I", host / "ogc", "-I", host, "-I", AGENT,
         "-I", root / "channel/channelapp/source", "-I", gen,
-        *(host / f for f in ("ogc_test.c", "ogc_stub.c", "wiimem.c", "agent_tu.c", "overlay_tu.c", "draw_tu.c")),
+        *(host / f for f in ("ogc_test.c", "ogc_stub.c", "wiimem.c", "agent_tu.c", "overlay_tu.c", "draw_tu.c", "info_tu.c")),
         *(AGENT / f for f in ("ov_ui.c", "portable.c", "sysmenu.c")),
         *([] if sys.platform == "win32" else ["-lm"])])
 
@@ -208,6 +200,66 @@ class OgcHostTest(unittest.TestCase):
         hang_s before init set it, once, for good. A fatal then still writes
         the crash block and exits; after init, alive starts the monitor once."""
         self.run_host("monitor")
+
+    def test_status(self):
+        """HBCS (agent.c's status_json, with overlay.c's members) in every
+        buffer size from 1 byte to past the whole reply: nothing written past
+        the buffer; below AGENT_JSON_TAIL (19) an empty string; above, JSON
+        that holds the whole reply's first members in order, and
+        "truncated":true exactly when members are missing (Q82)."""
+        whole = self.every_size("status", vary={"time"})
+        keys = list(whole)
+        self.assertEqual((keys[:3], keys[-1]), (["agent", "version", "agent_version"], "tcp_last_failure"))
+        self.assertEqual((whole["app"], whole["app_version"], whole["last"]["bytes"]), ("status ?app?", "1.2", 1234))
+
+    def test_info(self):
+        """HBCH (info.c's agent_info_json) in every buffer size, as
+        test_status: whole pages only, "truncated":true when one is missing,
+        and a quote or backslash in a value made an apostrophe or slash."""
+        whole = self.every_size("info")
+        self.assertEqual(list(whole), ["System", "Video", "Storage", "USB", "Network"])
+        self.assertEqual(whole["System"]["Console"], "Wii RVL-001('x/)")
+
+    def test_console(self):
+        """DEV > Info's Console row (info.c's System page) names a vWii a Wii
+        U in Wii mode by HW_CHIPREVID, or with AHBPROT closed (chip unread) by
+        its Wii Menu's version, 608-610 (Q52); other Menu versions, the Wii
+        mini's and an unread one (0) leave it a Wii."""
+        got = [line[8:] for line in self.run_host("console").splitlines() if line.startswith("CONSOLE ")]
+        named = {481: "4.2U", 512: "4.3J", 513: "4.3U", 514: "4.3E", 518: "4.3K", 608: "4.3J (vWii)",
+                 609: "4.3U (vWii)", 610: "4.3E (vWii)", 4609: "4.3U (Wii mini)", 4610: "4.3E (Wii mini)"}
+        want = []
+        for chip in (0, 1):
+            for menu in (0, 481, 512, 513, 514, 518, 607, 608, 609, 610, 611, 4609, 4610):
+                console = "Wii U, in Wii mode " if chip or 608 <= menu <= 610 else "Wii "
+                row = "(no row)" if not menu else f"{named[menu]} (v{menu})" if menu in named else f"v{menu}"
+                want.append(f"{chip} {menu} | {console}RVL-001(USA) | {row}")
+        self.assertEqual(got, want)
+
+    def every_size(self, name, vary=()):
+        """The scenario's "JSON size text" lines, from size 1 up: below 19
+        (AGENT_JSON_TAIL) empty; then JSON whose members are the whole
+        reply's first ones, equal to them (but those in vary). It is cut,
+        with "truncated":true, exactly when the whole would not leave the
+        marker's room (agent_json_end: n < size - 19 - 1), so every reply
+        missing a member says so. Returns the whole."""
+        replies = [(int(size), text) for size, text in
+                   (line[5:].split(" ", 1) for line in self.run_host(name).splitlines() if line.startswith("JSON "))]
+        self.assertEqual([s for s, _ in replies], list(range(1, len(replies) + 1)))
+        whole = json.loads(replies[-1][1])
+        self.assertNotIn("truncated", whole)
+        n = len(replies[-1][1])
+        for size, text in replies:
+            if size < 19:
+                self.assertEqual(text, "", f"size {size}")
+                continue
+            reply = json.loads(text)
+            cut = reply.pop("truncated", False)
+            self.assertEqual(list(reply), list(whole)[:len(reply)], f"size {size}: not the whole's first members")
+            for k in reply.keys() - set(vary):
+                self.assertEqual(reply[k], whole[k], f"size {size}: {k}")
+            self.assertIs(cut, size <= n + 20, f"size {size}: {text}")
+        return whole
 
     def test_exit(self):
         """An Exit to the System Menu, Restart or Power off whose hbc_leave()
@@ -287,13 +339,6 @@ class SourceTest(unittest.TestCase):
                 self.fail(f"{path.name}:{line}: {m.group(0)}")
         handler = (AGENT / "agent.c").read_text()
         self.assertIn("agent_hbcl_header(reply,", handler)
-        # HBCS and HBCH end with agent_json_end: cut, they still parse.
-        for name, fn in (("agent.c", "static int status_json("), ("info.c", "s32 agent_info_json(")):
-            text = (AGENT / name).read_text()
-            body = text[text.index(fn):]
-            body = body[:body.index("\n}\n")]
-            self.assertIn("return agent_json_end(buf, n, size, mark);", body, name)
-            self.assertNotRegex(body, r"agent_jcat\(buf, &n, size,", f"{name}: a part past the marker's room")
 
     def test_preview_shot_toast(self):
         """overlay_preview shows the Shot toast the Wii shows: the saved

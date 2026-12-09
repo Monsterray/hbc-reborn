@@ -1,4 +1,4 @@
-/* sdk/hbc_agent's libogc-bound code (agent.c, overlay.c, sysmenu.c) on the PC
+/* sdk/hbc_agent's libogc-bound code (agent.c, overlay.c, sysmenu.c, info.c) on the PC
  * against the libogc stub (ogc/ogc_stub.h, ogc_stub.c): one scenario per run,
  * named by the first argument. Prints "PASS name" when every check passed.
  * Exit 3 with "SKIP" where the PC cannot map the Wii's memory. Built and run
@@ -12,6 +12,9 @@
 int failures;
 
 void test_monitor(void);    // agent_tu.c
+void test_status(void);
+void test_console(void);    // info_tu.c
+void test_info(void);
 void test_exit(void);       // overlay_tu.c
 void test_find(void);
 void test_calclose(void);
@@ -22,7 +25,7 @@ static const struct {
 	const char *name;
 	void (*fn)(void);
 } tests[] = {
-	{ "monitor", test_monitor }, { "exit", test_exit }, { "find", test_find },
+	{ "monitor", test_monitor }, { "status", test_status }, { "console", test_console }, { "info", test_info }, { "exit", test_exit }, { "find", test_find },
 	{ "calclose", test_calclose }, { "ext", test_ext }, { "cost", test_cost },
 };
 
@@ -41,6 +44,6 @@ int main(int argc, char **argv) {
 			printf(failures ? "FAILED %s\n" : "PASS %s\n", argv[1]);
 			return failures != 0;
 		}
-	printf("usage: %s monitor|exit|find|calclose|ext|cost\n", argv[0]);
+	printf("usage: %s monitor|status|console|info|exit|find|calclose|ext|cost\n", argv[0]);
 	return 2;
 }
