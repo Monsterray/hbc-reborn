@@ -234,7 +234,7 @@ int main(int argc, char **argv) {
 			ios_arg = line[1];
 		}
 		fclose(f);
-		fatUnmount("sd");
+		fatUnmount("sd:");
 	}
 	ios = ios_arg && *ios_arg ? atoi(ios_arg) : 249;
 	r = IOS_ReloadIOS(ios);
@@ -254,6 +254,6 @@ int main(int argc, char **argv) {
 	say("%s\n", ok ? "done" : "failed");
 	if (report)
 		fclose(report);
-	fatUnmount("sd");
+	fatUnmount("sd:");
 	return ok ? 0 : 1;
 }

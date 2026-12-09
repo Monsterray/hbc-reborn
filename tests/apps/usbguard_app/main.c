@@ -133,7 +133,7 @@ static void write_report(void)
 		fclose(f);
 		printf("report: sd:/usbguard_test/result.txt\n");
 	}
-	fatUnmount("sd");
+	fatUnmount("sd:");
 }
 
 int main(int argc, char **argv)
@@ -183,7 +183,7 @@ int main(int argc, char **argv)
 		if (d)
 			closedir(d);
 		say("usb:/ has %d entries\n", n);
-		fatUnmount("usb");
+		fatUnmount("usb:");
 	}
 	state("after the mount");
 
