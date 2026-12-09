@@ -11,7 +11,7 @@
 | **Needs AHBPROT** | No ([below](#what-needs-ahbprot)) |
 | **Since** | HBC 1.10.11 (drawing: 1.10.21) |
 
-Version 2.0.1 (`MII_VERSION`, the data part), drawing 2.0.0
+Version 2.0.1 (`MII_VERSION`, the data part), drawing 2.0.1
 (`MIIDRAW_VERSION`), in HBC 1.16.5; [Versions](#versions) has the history.
 
 **Contents:** [What it does](#what-it-does) · [Quick start](#quick-start) ·
@@ -788,7 +788,7 @@ outside those files.
 | Part | Version | History |
 | --- | --- | --- |
 | `mii.h`, `mii.c` (`MII_VERSION`) | 2.0.1 | First shipped with HBC 1.10.11 ([CHANGELOG.md](../../CHANGELOG.md)) and proven on a real Wii Remote in 1.10.12; `MII_VERSION` began at 1.1.0 with the 1.10.13 audit. See below. |
-| `miidraw.h` and the drawing files (`MIIDRAW_VERSION`) | 2.0.0 | See below. |
+| `miidraw.h` and the drawing files (`MIIDRAW_VERSION`) | 2.0.1 | See below. |
 
 The two parts have their own version numbers. "sdk/mii 2.0" in the
 changelog (HBC 1.11.2 and 1.11.3) is the name of a plan for the drawing
@@ -835,6 +835,10 @@ The drawing code first shipped with HBC 1.10.21. Its history, from
   `mii_art_read`, the one whole-file reader; `mii_draw` sends your TEV
   stage 1's order back after the head's display lists; `mii_anim_frame`
   takes a NULL body.
+- **2.0.1** (HBC 1.16.5): `miidraw.h` in the order an app calls it: the face
+  models, a Mii built and its GPU faces, the body, posing, drawing, icons,
+  effects; `mii_body` and `mii_fx_state` are struct tags, declared before
+  the model and the icons.
 
 ## Docs and tests
 
