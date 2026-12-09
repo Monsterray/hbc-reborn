@@ -89,6 +89,73 @@ def resource(cut=None):
     return data[:cut] if cut else data
 
 
+def group(entries, base):
+    """A BRRES index group at absolute offset base: (name, absolute data
+    offset) pairs; returns its bytes and where its names go (after it)."""
+    size = 8 + 16 * (len(entries) + 1)
+    names, out = b"", bytearray(struct.pack(">II", size, len(entries)) + bytes(16))
+    for name, at in entries:
+        out += struct.pack(">HHIII", 0, 0, 0, size + len(names), (at - base) & 0xFFFFFFFF)
+        names += name.encode() + b"\0"
+    return bytes(out) + names
+
+
+def body():
+    """A tiny body in the Mii Channel's layout (no Nintendo data): one bone,
+    "head", and two objects, the shirt and the trousers, one triangle each,
+    as miibody.c reads them (a v9 MDL0 in a BRRES)."""
+    m = 0x100                                      # the MDL0
+    parts, at = {}, m + 0x40
+
+    def put(name, data):
+        nonlocal at
+        parts[name] = at
+        blob[at:at + len(data)] = data
+        at += (len(data) + 15) & ~15
+    blob = bytearray(0x1000)
+    bone = bytearray(0x60)
+    struct.pack_into(">II", bone, 0x0C, 0, 0)      # index 0, matrix id 0
+    struct.pack_into(">9f", bone, 0x20, 1, 1, 1, 0, 0, 0, 0, 0, 0)
+    put("bone", bone)
+    tri = struct.pack(">9f", 0, 0, 0, 10, 0, 0, 0, 10, 0)
+    for name in ("shirt", "pants"):
+        arr = bytearray(0x20) + tri
+        struct.pack_into(">IIBBH", arr, 0x14, 1, 4, 0, 12, 3)   # positions, F32, stride 12, 3 of them
+        struct.pack_into(">I", arr, 8, 0x20)
+        put(name, arr)
+    nrm = bytearray(0x20) + struct.pack(">9f", 0, 0, 1, 0, 0, 1, 0, 0, 1)
+    struct.pack_into(">IIBBH", nrm, 0x14, 0, 4, 0, 12, 3)
+    struct.pack_into(">I", nrm, 8, 0x20)
+    put("nrm", nrm)
+    # A palette load (matrix 0 into slot 0), then one triangle: a matrix
+    # index, a u8 position and a u8 normal per vertex.
+    dl = bytes([0x20, 0, 0, 0xB0, 0, 0x90, 0, 3, 0, 0, 0, 0, 1, 1, 0, 2, 2])
+    for i in range(2):
+        obj = bytearray(0x50) + dl
+        struct.pack_into(">iII", obj, 8, -1, 1 | 2 << 9 | 2 << 11, 0)   # skinned; VCD: matrix, u8 pos, u8 nrm
+        struct.pack_into(">II", obj, 0x28, len(dl), 0x50 - 0x24)
+        struct.pack_into(">hh", obj, 0x48, i, 0)
+        put(f"obj{i}", obj)
+    groups = {"bones": [("head", parts["bone"])], "verts": [("shirt", parts["shirt"]), ("pants", parts["pants"])],
+              "norms": [("n", parts["nrm"])], "objects": [("shirt", parts["obj0"]), ("pants", parts["obj1"])]}
+    sec = {}
+    for name, entries in groups.items():
+        sec[name] = at
+        put(name, group(entries, at))
+    blob[m:m + 4] = b"MDL0"
+    struct.pack_into(">I", blob, m + 8, 9)
+    for i, name in ((1, "bones"), (2, "verts"), (3, "norms"), (8, "objects")):
+        struct.pack_into(">I", blob, m + 0x10 + 4 * i, sec[name] - m)
+    folder = at
+    put("folder", group([("body", m)], folder))
+    blob[0:4] = b"bres"
+    struct.pack_into(">HH", blob, 4, 0xFEFF, 0)
+    struct.pack_into(">H", blob, 0x0C, 0x10)
+    blob[0x10:0x14] = b"root"
+    blob[0x18:0x18 + 0xE0] = group([("3DModels(NW4R)", folder)], 0x18).ljust(0xE0, b"\0")
+    return bytes(blob[:at])
+
+
 def read_rgba(path):
     data = path.read_bytes()
     head, body = data.split(b"\n", 1)
@@ -297,6 +364,16 @@ class MiiDrawTest(unittest.TestCase):
             self.assertEqual(r.returncode, 1, r.stdout)
             self.assertIn("body: ", r.stdout)
 
+    def test_body_attach_refers_to_the_callers_copy(self):
+        # 2026-12-08 Q55: mii_body_attach refers to the caller's buffer, as
+        # mii_res_attach does, and mii_body_free leaves it (it free()d it,
+        # here a static buffer: the host crashed).
+        path = self.dir / "tiny.brres"
+        path.write_bytes(body())
+        r = subprocess.run([str(self.exe), "--attach", str(path)], capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.stdout.splitlines(), ["attach 0: 1 bones, 2 objects, 1 + 1 triangles", "after free: intact"])
+
     def fuzz(self, body, n, seed):
         r = subprocess.run([str(self.exe), "--fuzz", str(body), str(n), str(seed)],
                            capture_output=True, text=True, timeout=600)
@@ -309,9 +386,11 @@ class MiiDrawTest(unittest.TestCase):
         # the user's own maleBody.brres with MII_REAL_BODIES; MII_FUZZ_N runs
         # more by hand (a long run: MII_FUZZ_N=200000, and build miidraw_host
         # with -fsanitize=address to see reads a crash would not show).
+        # Always: the synthetic body, which reaches the model parser.
         seed = self.dir / "seed.brres"
-        seed.write_bytes(b"bres\xfe\xff\0\0\0\0\x10\0\0\x10\0\x01" + bytes(range(256)) * 4)
-        self.fuzz(seed, 200, 1)
+        seed.write_bytes(body())
+        out = self.fuzz(seed, 2000, 1)
+        self.assertNotIn(" 0 attached", out, "some mutations still attach")
         if not os.environ.get("MII_REAL_BODIES"):
             self.skipTest("set MII_REAL_BODIES for the user's own body")
         n = int(os.environ.get("MII_FUZZ_N", "300"))

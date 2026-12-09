@@ -212,8 +212,9 @@ typedef struct {
 /* A loaded body. Read-only to the app once loaded: drawing writes only its
  * pose memo (below). */
 typedef struct {
-	uint8_t *data;         /* the file, kept: animation keys point into it */
+	const uint8_t *data;   /* the file, kept: animation keys point into it */
 	uint32_t size;
+	uint8_t owned;         /* mii_body_load allocated data */
 	int nbones;
 	mii_bone bone[MII_BODY_BONES];
 	int head, chest;       /* bone indexes */
@@ -253,10 +254,9 @@ typedef struct {
 	mii_body_lod lod[MII_BODY_LODS];
 } mii_body;
 
-/* Checks and parses a copy in memory. On success it is taken over and
- * mii_body_free free()s it, so it must come from malloc or memalign; on
- * failure the caller still owns it. */
-int mii_body_attach(mii_body *body, void *data, size_t size);
+/* Checks and parses a copy in memory and refers to it, like mii_res_attach:
+ * keep it alive until mii_body_free, which does not free it. */
+int mii_body_attach(mii_body *body, const void *data, size_t size);
 /* Reads one (path NULL: the male body). MII_E_NO_FILE without it. */
 int mii_body_load(mii_body *body, const char *path);
 void mii_body_free(mii_body *body);

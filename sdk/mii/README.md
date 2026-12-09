@@ -243,7 +243,7 @@ Declared in `miidraw.h`. Described under [Drawing Miis](#drawing-miis-miidraw).
 | `mii_model_build(&res, &m, &opts, &model)` | The same with `mii_model_opts` (face size, expressions, cache, levels, GPU faces); `opts` NULL: 128 px, every expression. |
 | `mii_model_set_mask_size`, `mii_model_make_faces`, `mii_model_free`, `mii_mesh_free` | Resize a model's faces, draw its pending GPU faces, free it. |
 | `mii_cache_new`, `mii_cache_free`, `mii_cache_stats` | One cache shared by a crowd. |
-| `mii_body_load(&body, path)`, `mii_body_attach`, `mii_body_free`, `mii_model_set_body` | The Wii's own body (`maleBody.brres`, `femaleBody.brres`) under a model. |
+| `mii_body_load(&body, path)`, `mii_body_attach`, `mii_body_free`, `mii_model_set_body` | The Wii's own body (`maleBody.brres`, `femaleBody.brres`) under a model. `mii_body_attach` refers to your copy, like `mii_res_attach`: keep it until `mii_body_free`, which leaves it. |
 | `mii_body_anim(&body, name)`, `mii_anim_frame`, `mii_anim_expression`, `mii_fade_weight` | Animations by name, their frame and face, cross-fade weight. |
 | `mii_body_make_lods`, `mii_body_lod_for`, `mii_pixels_tall` | Coarser levels for Miis far off, and the choice of level. |
 | `mii_view`, `mii_draw` | A camera that frames the Mii; draw it into your scene. |

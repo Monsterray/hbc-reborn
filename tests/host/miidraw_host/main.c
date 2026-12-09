@@ -17,7 +17,11 @@
  *
  *   miidraw_host --fuzz BODY N SEED
  *
- * attaches N seeded mutations of a body (see fuzz below). */
+ * attaches N seeded mutations of a body (see fuzz below), and
+ *
+ *   miidraw_host --attach BODY
+ *
+ * attaches one from the caller's buffer and frees it (see attach). */
 
 #include <float.h>
 #include <math.h>
@@ -126,12 +130,35 @@ static int fuzz(const char *path, long n, uint32_t seed) {
 		if (mii_body_attach(&body, d, (size_t) len) == MII_OK) {
 			++attached;
 			mii_body_free(&body);
-		} else {
-			free(d);
 		}
+		free(d);
 	}
 	printf("fuzz: %ld cases, %ld attached\n", n, attached);
 	free(orig);
+	return 0;
+}
+
+/* miidraw_host --attach BODY: attaches a body kept in a static buffer, frees
+ * it, and says whether the buffer is as it was (mii_body_attach refers to the
+ * caller's copy and mii_body_free leaves it). */
+static int attach(const char *path) {
+	static uint8_t data[1 << 16];
+	static uint8_t copy[sizeof(data)];
+	mii_body body;
+	size_t size;
+	FILE *f = fopen(path, "rb");
+	int r;
+
+	if (!f)
+		return 2;
+	size = fread(data, 1, sizeof(data), f);
+	fclose(f);
+	memcpy(copy, data, size);
+	r = mii_body_attach(&body, data, size);
+	printf("attach %d: %d bones, %d objects, %d + %d triangles\n", r, body.nbones, body.nobjs,
+		   body.ntris[0], body.ntris[1]);
+	mii_body_free(&body);
+	printf("after free: %s\n", memcmp(copy, data, size) ? "changed" : "intact");
 	return 0;
 }
 
@@ -146,6 +173,8 @@ int main(int argc, char **argv) {
 
 	if (argc == 5 && !strcmp(argv[1], "--fuzz"))
 		return fuzz(argv[2], atol(argv[3]), (uint32_t) strtoul(argv[4], NULL, 0));
+	if (argc == 3 && !strcmp(argv[1], "--attach"))
+		return attach(argv[2]);
 	if (argc != 3 && argc != 5 && !(argc == 8 && !strcmp(argv[2], "-d"))) {
 		fprintf(stderr, "usage: miidraw_host RES [DB SLOT | -d SEX HEIGHT BUILD FAV] OUTDIR\n");
 		return 2;

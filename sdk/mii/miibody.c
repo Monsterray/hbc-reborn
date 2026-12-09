@@ -762,7 +762,8 @@ void mii_body_free(mii_body *body) {
 
 	if (!body)
 		return;
-	free(body->data);
+	if (body->owned)
+		free((void *) body->data);
 	free(body->vbone);
 	free(body->vpos);
 	free(body->vnrm);
@@ -786,7 +787,7 @@ void mii_body_free(mii_body *body) {
 	memset(body, 0, sizeof(*body));
 }
 
-int mii_body_attach(mii_body *body, void *data, size_t size) {
+int mii_body_attach(mii_body *body, const void *data, size_t size) {
 	buf b;
 	int nf, i, j, r = MII_E_FORMAT, model = 0;
 	uint32_t root;
@@ -795,9 +796,9 @@ int mii_body_attach(mii_body *body, void *data, size_t size) {
 	if (!body || !data)
 		return MII_E_ARG;
 	memset(body, 0, sizeof(*body));
-	body->data = data;
+	body->data = (const uint8_t *) data;
 	body->size = (uint32_t) size;
-	b.d = data;
+	b.d = body->data;
 	b.size = (uint32_t) size;
 	b.bad = 0;
 	body->shadow = -1;
@@ -879,7 +880,6 @@ int mii_body_attach(mii_body *body, void *data, size_t size) {
 	body->wait_anim = mii_body_anim(body, "bodyWait");
 	return MII_OK;
 fail:
-	body->data = NULL;   /* the caller keeps its data on failure */
 	mii_body_free(body);
 	return r;
 }
@@ -914,6 +914,8 @@ int mii_body_load(mii_body *body, const char *path) {
 	r = mii_body_attach(body, data, size);
 	if (r < 0)
 		free(data);
+	else
+		body->owned = 1;
 	return r;
 }
 
