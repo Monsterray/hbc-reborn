@@ -601,6 +601,16 @@ class WiifmtTest(unittest.TestCase):
         packed = self.put("a.lz", lz11(arc.read_bytes()))
         self.assertEqual(self.run_host("u8", packed).splitlines(), listing)
 
+    def test_u8_find_paths(self):
+        """wf_u8_find tells files of one name apart by their folders (it compares the folders only for a file of
+        the right name since 0.2.0, one walk instead of one per entry)."""
+        arc = self.put("same.arc", u8({"x/b.tpl": b"1", "y/b.tpl": b"22", "b.tpl": b"333", "y/z/b.tpl": b"4444"}))
+        out = self.dir / "got"
+        for path, size in (("x/b.tpl", 1), ("y/b.tpl", 2), ("./b.tpl", 3), ("Y/Z/B.TPL", 4)):
+            self.assertEqual(self.run_host("u8get", arc, path, out).strip(), str(size), path)
+        for path in ("z/b.tpl", "y/b.tpl/", "x", "y/z", "x/y/b.tpl"):
+            self.assertIn(f"error u8get {E_NOTFOUND}", self.run_host("u8get", arc, path, out, ok=False), path)
+
     def check_tex(self, name, w, h, fmt, data, want, palette=None):
         path = self.put(name, tpl([(w, h, fmt, data) + ((palette,) if palette else ())]))
         out = self.dir / (name + ".rgba")

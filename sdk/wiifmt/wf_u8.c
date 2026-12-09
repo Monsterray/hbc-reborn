@@ -135,33 +135,50 @@ int wf_u8_next(const wf_u8 *a, uint32_t *at, wf_u8_entry *e) {
 	return WF_OK;
 }
 
-static int same_path(const char *a, const char *b) {
-	while (*a && *b) {
-		if (tolower((unsigned char) *a) != tolower((unsigned char) *b))
+/* a's first n characters are b's, case aside (stops at the first that differs). */
+static int same(const char *a, const char *b, size_t n) {
+	while (n--)
+		if (tolower((unsigned char) *a++) != tolower((unsigned char) *b++))
 			return 0;
-		++a;
-		++b;
-	}
-	return !*a && !*b;
+	return 1;
 }
 
+/* One walk: the open folders on a stack, as wf_u8_next rebuilds them, and
+ * the path compared only for a file of the right name. */
 int wf_u8_find(const wf_u8 *a, const char *path, const uint8_t **data, uint32_t *size) {
-	uint32_t at = 1;
-	wf_u8_entry e;
-	int r;
+	uint32_t ends[32], dirs[32], depth = 0, i, k;
+	const char *base;
 
 	while (path[0] == '/' || (path[0] == '.' && path[1] == '/'))
 		path += path[0] == '/' ? 1 : 2;
-	while ((r = wf_u8_next(a, &at, &e)) == WF_OK) {
-		const char *p = e.path;
+	base = strrchr(path, '/') ? strrchr(path, '/') + 1 : path;
+	ends[0] = a->count;
+	for (i = 1; i < a->count; ++i) {
+		const uint8_t *n = node(a, i);
+		const char *s = name_of(a, i), *p = path;
 
-		while (p[0] == '.' && p[1] == '/')
-			p += 2;
-		if (!e.is_dir && same_path(p, path)) {
-			*data = e.data;
-			*size = e.size;
-			return WF_OK;
+		while (depth && i >= ends[depth])
+			--depth;
+		if (!s)
+			return WF_E_SHORT;
+		if (n[0] == 1) {
+			if (depth < 31) {
+				ends[++depth] = be32(n + 8);
+				dirs[depth] = i;
+			}
+			continue;
 		}
+		if (!same(s, base, strlen(base) + 1))
+			continue;
+		for (k = 1; k <= depth && p; ++k) {
+			const char *dir = name_of(a, dirs[k]);
+			size_t len = strlen(dir);
+
+			if (!skip_name(dir))
+				p = same(p, dir, len) && p[len] == '/' ? p + len + 1 : NULL;
+		}
+		if (p == base)
+			return file_of(a, i, data, size);
 	}
-	return r == WF_E_NOTFOUND ? WF_E_NOTFOUND : r;
+	return WF_E_NOTFOUND;
 }
