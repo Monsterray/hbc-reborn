@@ -15,7 +15,7 @@ The writer is `mboard_play_vff()` ([the Message Board guide](README.md)).
 | Offset | Size | Field |
 | --- | --- | --- |
 | 0x00 | 4 | checksum: the sum of the 31 words that follow |
-| 0x04 | 84 | title name, UTF-16BE, NUL-padded |
+| 0x04 | 84 | title name, UTF-16BE: two lines of 21 units, each NUL-padded (line 2 at 0x2e) |
 | 0x58 | 8 | start, in ticks |
 | 0x60 | 8 | last seen, in ticks |
 | 0x68 | 6 | title ID as ASCII (a disc ID, or a channel's four letters) |
@@ -54,7 +54,7 @@ Big-endian; offsets from the start of the file:
 | Offset | Size | Field |
 | --- | --- | --- |
 | 0x000 | 8 | `CDBFILE`, version 2 |
-| 0x008 | 8 | the first 8 bytes of `data/nocopy/cdbwiiid.dat` (per console) |
+| 0x008 | 8 | the console ID: the first 8 bytes of `data/nocopy/cdbwiiid.dat`, SHA-1 of the wireless MAC and `"uyy"` ([below](#the-console-id)) |
 | 0x010 | 4+12 | type length 12, **little-endian** unlike every other field, then `playtimelog\0` |
 | 0x070 | 4 | message number: `/cdb.conf` (4 bytes) holds the last one used |
 | 0x074 | 4 | number of titles in the list |
@@ -89,7 +89,8 @@ The text is generated from the list (English shown):
     Today's Accomplishments
     Today's Play History
 
-    <name>
+    <name, line 1>
+    <name, line 2, when it has text>
          hh:mm
 
     ...
@@ -102,7 +103,23 @@ least 00:01 and at most 23:59, the "other" line (titles past the 10th) at
 least 00:01, and the total is the sum of the lines shown. The Wii Menu's
 `log()` files a clock past 2035 under 2035-12-31 (and one before 2000
 under 2000-01-01, which ticks since 2000 cannot give); the writer does the
-same.
+same. A name's second line (record +0x2e) is shown, on a line of its own,
+only when its first unit is not 0. `mboard_play_name()` fills the two lines
+from UTF-8: a `\n` starts line 2, a longer name flows on into it, and each
+line is cut at 21 units, never in half a surrogate pair (before sdk/mboard
+2.0.0 a name was one line of up to 40 units, which the Wii Menu showed cut).
+
+## The console ID
+
+The Wii Menu's `CDBInitHashedMacAddr` (4.3U 0x8148fd3c) reads
+`data/nocopy/cdbwiiid.dat` and uses it only when it is exactly 0x28 bytes
+(else it deletes it). Without it, it takes the wireless MAC
+(`NCDGetWirelessMacAddress`), hashes the MAC's 6 bytes and `"uyy"` with
+SHA-1, and writes the 20-byte digest and 20 zero bytes as the file. Its first
+8 bytes head every `cdb.vff` message. The writer follows the same rule
+(`mboard_wiiid()`) and never writes the file itself; before 2.0.0 it took the
+ID from a message already in `cdb.vff`, so a Wii whose `cdb.vff` was empty
+had no play log.
 
 ## What HBC logs
 
@@ -120,7 +137,8 @@ half, since 1.10.9; it was HBC's own `cdblog.c` before):
   `hbc.py send` sends the folder of an `apps/NAME/boot.dol`, the file's
   name, or `--name`), the file it was sent as when that is a `.dol`/`.elf`,
   else "Wiiload". An app's arguments (a ROM, an option) are never its name. The launch is kept in HBC's data folder
-  (`playlog.bin`). When the Wii Menu runs in between (the app went there, or
+  (`playlog.bin`; 1.16.7's is a new layout, so a launch a 1.16.6 HBC left
+  pending is not logged). When the Wii Menu runs in between (the app went there, or
   the Wii was switched off), the app's end is unknown and it is not logged.
 - A title already in the day's message gets a longer line (the Wii Menu
   itself lists every session), so the 10 lines of a day are 10 titles. An

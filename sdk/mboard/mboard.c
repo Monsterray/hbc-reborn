@@ -86,6 +86,52 @@ static uint32_t crc32(const uint8_t *p, uint32_t n) {
 	return ~c;
 }
 
+static uint32_t rol(uint32_t x, int n) {
+	return x << n | x >> (32 - n);
+}
+
+/* SHA-1 of fewer than 56 bytes: one block. */
+static void sha1_short(const uint8_t *msg, uint32_t n, uint8_t out[20]) {
+	uint32_t h[5] = { 0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0 };
+	uint32_t w[80], a, b, c, d, e, f, k, t;
+	uint8_t block[64];
+	int i;
+
+	memset(block, 0, sizeof(block));
+	memcpy(block, msg, n);
+	block[n] = 0x80;
+	put32(block + 60, n * 8);
+	for (i = 0; i < 80; ++i)
+		w[i] = i < 16 ? get32(block + 4 * i) : rol(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
+	a = h[0], b = h[1], c = h[2], d = h[3], e = h[4];
+	for (i = 0; i < 80; ++i) {
+		if (i < 20)
+			f = (b & c) | (~b & d), k = 0x5a827999;
+		else if (i < 40)
+			f = b ^ c ^ d, k = 0x6ed9eba1;
+		else if (i < 60)
+			f = (b & c) | (b & d) | (c & d), k = 0x8f1bbcdc;
+		else
+			f = b ^ c ^ d, k = 0xca62c1d6;
+		t = rol(a, 5) + f + e + k + w[i];
+		e = d, d = c, c = rol(b, 30), b = a, a = t;
+	}
+	h[0] += a, h[1] += b, h[2] += c, h[3] += d, h[4] += e;
+	for (i = 0; i < 5; ++i)
+		put32(out + 4 * i, h[i]);
+}
+
+/* The Wii Menu's CDBInitHashedMacAddr(): cdbwiiid.dat is the SHA-1 of the
+ * wireless MAC and "uyy", then 20 zero bytes; its first 8 are the ID. */
+void mboard_wiiid(const uint8_t mac[6], uint8_t wiiid[8]) {
+	uint8_t in[9], digest[20];
+
+	memcpy(in, mac, 6);
+	memcpy(in + 6, "uyy", 3);
+	sha1_short(in, sizeof(in), digest);
+	memcpy(wiiid, digest, 8);
+}
+
 /* ---- VFF: the Wii's FAT volume in a NAND file --------------------------
  * A 0x20-byte header, two FATs, a 0x1000-byte root directory, then 512-byte
  * clusters from cluster 2. FAT16 for the big volumes (cdb.vff,
@@ -579,7 +625,7 @@ static uint32_t build(uint8_t *out, const uint8_t *header, const uint8_t *list, 
 	text t;
 	uint64_t total = 0, newest = 0, other = get64(list + OTHER);
 	uint32_t list_at, i;
-	int k;
+	int k, line;
 
 	memset(out, 0, MSG_MAX);
 	memcpy(out, header, TEXT_AT);
@@ -595,11 +641,15 @@ static uint32_t build(uint8_t *out, const uint8_t *header, const uint8_t *list, 
 
 		if (k)
 			put_ascii(&t, "\n\n");
-		for (i = 0; i < 40; ++i) {
-			uint16_t u = (uint16_t) (r[4 + 2 * i] << 8 | r[5 + 2 * i]);
-			if (!u)
+		/* The name's two lines; the second only when it has text. */
+		for (line = 0; line < 2; ++line) {
+			const uint8_t *n = r + 4 + 2 * MBOARD_PLAY_LINE * line;
+			if (line && !(n[0] | n[1]))
 				break;
-			put_unit(&t, u);
+			if (line)
+				put_ascii(&t, "\n");
+			for (i = 0; i < MBOARD_PLAY_LINE && (n[2 * i] | n[2 * i + 1]); ++i)
+				put_unit(&t, (uint16_t) (n[2 * i] << 8 | n[2 * i + 1]));
 		}
 		put_ascii(&t, "\n     ");
 		put_hhmm(&t, minutes(l - b, 1));
@@ -694,24 +744,9 @@ static uint32_t find_day(vff *v, const civil *c) {
 	return found;
 }
 
-static int scan_wiiid(vff *v, uint8_t *id) {
-	uint8_t head[16];
-	uint16_t c;
-
-	for (c = 2; c < v->nclusters && !v->err; ++c) {
-		if (!fat_get(v, c) || rd(v, at(v, c), head, 16))
-			continue;
-		if (!memcmp(head, "CDBFILE\x02", 8)) {
-			memcpy(id, head + 8, 8);
-			return 0;
-		}
-	}
-	return -1;
-}
-
 static int play_add(vff *v, const mboard_session *s, uint64_t now, const uint8_t *wiiid,
 					uint8_t *msg, uint8_t *out) {
-	uint8_t name84[84], lst[LIST_SIZE], rec[128], id[8];
+	uint8_t name84[84], lst[LIST_SIZE], rec[128];
 	civil end = to_civil(s->end);
 	stamp st = fat_stamp(now);
 	/* A clock past 2035 logs on 2035-12-31, as the Wii Menu's log() does. */
@@ -725,11 +760,8 @@ static int play_add(vff *v, const mboard_session *s, uint64_t now, const uint8_t
 	uint16_t dir;
 	int count, i, res;
 
-	memset(name84, 0, sizeof(name84));
-	for (i = 0; i < 40 && s->name[i]; ++i) {
-		name84[2 * i] = s->name[i] >> 8;
-		name84[2 * i + 1] = (uint8_t) s->name[i];
-	}
+	for (i = 0; i < MBOARD_PLAY_NAME; ++i)
+		put16(name84 + 2 * i, s->name[i]);
 	record(rec, name84, s->id, s->start, s->end);
 
 	foff = find_day(v, &end);
@@ -780,10 +812,6 @@ static int play_add(vff *v, const mboard_session *s, uint64_t now, const uint8_t
 	if (!conf || read_file(v, conf, msg, &size) || size < 4)
 		return v->err ? v->err : MBOARD_E_FORMAT;
 	number = get32(msg) + 1;
-	if (wiiid)
-		memcpy(id, wiiid, 8);
-	else if (scan_wiiid(v, id))
-		return v->err ? v->err : MBOARD_E_FORMAT;
 
 	dir = 0;
 	num83(n11, end.y, 4);
@@ -817,7 +845,7 @@ static int play_add(vff *v, const mboard_session *s, uint64_t now, const uint8_t
 	if (free_slots(v, dir, 1, &where))
 		return v->err;
 	put_entry(v, where, n11, 0x20, 0, 0, st);
-	new_header(msg, id, number);
+	new_header(msg, wiiid, number);
 	memset(lst, 0, LIST_SIZE);
 	memcpy(lst, "03_0", 4);
 	put_title(lst, 0, rec);
@@ -834,7 +862,7 @@ int mboard_play_vff(const mboard_io *cdb, const mboard_session *s, uint64_t now,
 	vff v;
 	int res;
 
-	if (s->end < s->start)
+	if (s->end < s->start || !wiiid)
 		return MBOARD_E_ARG;
 	if (vff_open(&v, cdb, CDB_SIZE)) {
 		vff_close(&v);
@@ -1306,7 +1334,7 @@ static int box_commit(uint8_t *ctl, const mboard_io *mbx, const mboard_env *env,
 	static uint16_t title[MBOARD_TITLE_MAX], body[MBOARD_BODY_MAX];
 	uint32_t num, cap, next_id, free_at, next_free, free_space, msg_id, minutes, len, off, oldest;
 	uint32_t room, flags;
-	uint8_t *e, *msg;
+	uint8_t *e, *msg, face[MBOARD_FACE_SIZE];
 	offsets o;
 	parts p;
 	buf b;
@@ -1315,6 +1343,16 @@ static int box_commit(uint8_t *ctl, const mboard_io *mbx, const mboard_env *env,
 
 	if ((res = check_msg(m, &p, title, body)) < 0)
 		return res;
+	/* RFLiSetOfficial2NWC24Msg(), as the Wii Menu sends a letter: the Mii
+	 * goes as no one's favourite, and as "don't mingle" when this Wii's
+	 * Miis do not mingle. */
+	if (p.face && k == &SEND_BOX) {
+		memcpy(face, p.face, MBOARD_FACE_SIZE);
+		face[1] &= 0xfe;
+		if (env->isolated)
+			face[0x21] |= 4;
+		p.face = face;
+	}
 	if (!env->wii_number || env->wii_number > 9999999999999999ull || !env->domain ||
 			env->domain[0] != '@' || strlen(env->domain) > 63)
 		return MBOARD_E_NO_ID;
@@ -1455,7 +1493,7 @@ int mboard_post_box(uint8_t *ctl, const mboard_io *mbx, const mboard_env *env,
 int mboard_send_box(uint8_t *ctl, const mboard_io *mbx, const mboard_env *env, uint64_t to,
 					const mboard_msg *msg) {
 	/* To this Wii itself, the SDK would loop it back: use mboard_post_box. */
-	if (to == env->wii_number)
+	if (to == env->wii_number || !mboard_wii_number_ok(to))
 		return MBOARD_E_ARG;
 	return box_commit(ctl, mbx, env, to, msg, &SEND_BOX);
 }
@@ -1509,6 +1547,33 @@ int mboard_book_parse(const uint8_t *fl, mboard_friend *out, int max) {
 	return n;
 }
 
+/* NWC24CheckUserId() (the Wii Menu 4.3U at 0x814adfac): undo the number's
+ * scrambling (getUnScrambleId), and what is left is a multiple of the
+ * polynomial 0x635. Its other rule, about a development console's own
+ * number, does not apply to a retail Wii. */
+int mboard_wii_number_ok(uint64_t number) {
+	static const uint8_t inv[16] = { 13, 5, 9, 7, 0, 15, 10, 2, 12, 3, 14, 1, 8, 6, 11, 4 };
+	static const uint8_t moved[6] = { 1, 5, 0, 4, 2, 3 };  /* where byte i went */
+	const uint64_t m53 = (1ull << 53) - 1;
+	uint64_t x, y;
+	int i;
+
+	if (!number || number > 9999999999999999ull)
+		return 0;
+	x = (number ^ 0x5e5e5e5e5e5eull) & m53;
+	x = x >> 1 | (x & 1) << 52;                      /* a rotate left by 1, undone */
+	y = x & ~0xffffffffffffull;
+	for (i = 0; i < 6; ++i) {                        /* bytes moved, nibbles swapped */
+		uint8_t b = (uint8_t) (x >> 8 * moved[i]);
+		y |= (uint64_t) (inv[b >> 4] << 4 | inv[b & 15]) << 8 * i;
+	}
+	x = ((y << 10 | y >> 43) & m53) ^ 0xb3b3b3b3b3b3ull;  /* a rotate right by 10 */
+	for (i = 0; i <= 42; ++i)
+		if (x >> (52 - i) & 1)
+			x ^= 0x635ull << (42 - i);
+	return !x;
+}
+
 static int nick_ok(const uint16_t *nick, int len) {
 	return nick && len >= 1 && len <= MBOARD_NICK_MAX;
 }
@@ -1528,7 +1593,7 @@ int mboard_book_add(uint8_t *fl, uint64_t number, const uint16_t *nick, int nick
 
 	if (!fl_ok(fl))
 		return MBOARD_E_FORMAT;
-	if (!number || number > 9999999999999999ull || !nick_ok(nick, nick_len) ||
+	if (!mboard_wii_number_ok(number) || !nick_ok(nick, nick_len) ||
 			(mii_id && !creation_id(mii_id)))
 		return MBOARD_E_ARG;
 	for (slot = 0; slot < MBOARD_FRIENDS; ++slot)
@@ -1587,6 +1652,28 @@ int mboard_book_remove(uint8_t *fl, int slot) {
 }
 
 /* ---- Text ------------------------------------------------------------------ */
+
+/* At most max of the n units at s, never ending on half a surrogate pair. */
+static int fit(const uint16_t *s, int n, int max) {
+	if (n <= max)
+		return n;
+	return (s[max - 1] & 0xfc00) == 0xd800 ? max - 1 : max;
+}
+
+int mboard_play_name(uint16_t name[MBOARD_PLAY_NAME], const char *utf8) {
+	uint16_t t[2 * MBOARD_PLAY_NAME + 2];
+	int n = mboard_utf16(t, (int) (sizeof(t) / sizeof(t[0])), utf8), nl, one, two, rest;
+
+	memset(name, 0, MBOARD_PLAY_NAME * sizeof(*name));
+	for (nl = 0; nl < n && t[nl] != '\n'; ++nl)
+		;
+	one = fit(t, nl, MBOARD_PLAY_LINE);
+	rest = nl < n ? nl + 1 : one;   /* after the '\n', or on from where line 1 stops */
+	two = fit(t + rest, n - rest, MBOARD_PLAY_LINE);
+	memcpy(name, t, (size_t) one * 2);
+	memcpy(name + MBOARD_PLAY_LINE, t + rest, (size_t) two * 2);
+	return one + two;
+}
 
 /* UTF-8 to UTF-16, at most max units; a bad sequence becomes U+FFFD. */
 int mboard_utf16(uint16_t *out, int max, const char *in) {
@@ -1657,6 +1744,7 @@ const char *mboard_strerror(int result) {
 #include <stdio.h>
 
 #include <gccore.h>
+#include <network.h>
 #include <ogc/conf.h>
 #include <ogc/lwp_watchdog.h>
 #include <ogc/machine/processor.h>
@@ -1795,6 +1883,7 @@ static void app_identity(u32 *app, u16 *group) {
 }
 
 static int commit(uint64_t to, const mboard_msg *msg);
+static int rfl_isolated(void);
 
 int mboard_post(const char *title_utf8, const char *body_utf8) {
 	mboard_msg m;
@@ -1830,6 +1919,7 @@ static int commit(uint64_t to, const mboard_msg *msg) {
 		return res;
 	env.domain = domain;
 	app_identity(&env.app_id, &env.group_id);
+	env.isolated = to && msg && msg->face ? rfl_isolated() : 0;
 	env.local = gettime();
 	env.utc = utc_now(env.local);
 
@@ -1907,6 +1997,21 @@ int mboard_mii(int slot, uint8_t face[MBOARD_FACE_SIZE]) {
 	return MBOARD_OK;
 }
 
+/* RFLiGetIsolation(): bit 31 of the database's word at 0x1CEC, set when the
+ * Mii Channel's mingling is off; a database it cannot read counts as set. */
+static int rfl_isolated(void) {
+	static u8 head[32] ATTRIBUTE_ALIGN(32), word[32] ATTRIBUTE_ALIGN(32);
+	s32 fd = IOS_Open(rfl_path, IPC_OPEN_READ);
+	int got;
+
+	if (fd < 0)
+		return 1;
+	got = IOS_Read(fd, head, 4) == 4 && !memcmp(head, "RNOD", 4) &&
+		  IOS_Seek(fd, 0x1CEC, SEEK_SET) == 0x1CEC && IOS_Read(fd, word, 4) == 4;
+	IOS_Close(fd);
+	return !got || get32(word) >> 31;
+}
+
 /* ---- IOS's NAND permission check -------------------------------------------
  * In IOS's FS module: `cmp r3, r1; beq allowed`. The patch makes the branch
  * unconditional (beq -> b) for the moment cdb.vff is written, then puts it
@@ -1952,13 +2057,14 @@ static int fs_permissions(int lifted) {
 }
 
 int mboard_log_play(const char *name_utf8, const char *id, uint32_t seconds) {
-	static u8 wiiid[32] ATTRIBUTE_ALIGN(32);
+	static u8 dat[0x40] ATTRIBUTE_ALIGN(32);
+	u8 mac[6];
 	mboard_session s;
 	mboard_io io;
 	size_t i, n;
-	int patched, have_id = 0, res;
+	int patched, res;
 	u64 now;
-	s32 fd;
+	s32 fd, got = 0;
 
 	if (!name_utf8 || !id || !(n = strlen(id)) || n > 6)
 		return MBOARD_E_ARG;
@@ -1969,7 +2075,7 @@ int mboard_log_play(const char *name_utf8, const char *id, uint32_t seconds) {
 			return MBOARD_E_ARG;
 		s.id[i] = c;
 	}
-	if (!mboard_utf16(s.name, 40, name_utf8))
+	if (!mboard_play_name(s.name, name_utf8))
 		return MBOARD_E_ARG;
 	if (!ahbprot_open())
 		return MBOARD_E_NO_AHBPROT;
@@ -1978,19 +2084,27 @@ int mboard_log_play(const char *name_utf8, const char *id, uint32_t seconds) {
 	s.start = now - (u64) seconds * MBOARD_TICKS_PER_SEC;
 
 	patched = fs_permissions(1);
+	/* The console ID as the Wii Menu takes it: cdbwiiid.dat when it is its
+	 * 0x28 bytes, else from the MAC (the Wii Menu then writes the file). */
 	fd = IOS_Open(wiiid_path, IPC_OPEN_READ);
 	if (fd >= 0) {
-		have_id = IOS_Read(fd, wiiid, sizeof(wiiid)) >= 8;
+		got = IOS_Read(fd, dat, sizeof(dat));
 		IOS_Close(fd);
 	}
-	fd = IOS_Open(cdb_path, IPC_OPEN_RW);
-	if (fd < 0) {
+	if (got != 0x28 && net_get_mac_address(mac) == 0) {
+		mboard_wiiid(mac, dat);
+		got = 0x28;
+	}
+	fd = got == 0x28 ? IOS_Open(cdb_path, IPC_OPEN_RW) : -1;
+	if (got != 0x28) {
+		res = MBOARD_E_IO;   /* no ID: no file, and no MAC */
+	} else if (fd < 0) {
 		res = nand_error(fd);
 	} else {
 		io.ctx = (void *) fd;
 		io.read = ios_read;
 		io.write = ios_write;
-		res = mboard_play_vff(&io, &s, now, have_id ? wiiid : NULL);
+		res = mboard_play_vff(&io, &s, now, dat);
 		IOS_Close(fd);
 	}
 	if (patched)

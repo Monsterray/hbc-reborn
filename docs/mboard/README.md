@@ -270,6 +270,9 @@ since KD reads and writes it too. The file-level cores are
 - **Adding** leaves the contact pending. KD sends the registration, and sets
   the confirmed bit when the other Wii's arrives.
 - **The address cannot change:** remove the contact and add it again.
+- **A Wii number** must pass the Wii Menu's `NWC24CheckUserId`
+  (`mboard_wii_number_ok`): a mistyped one is refused, for a contact and for
+  `mboard_send_msg` alike.
 - **A nickname** is 1-10 UTF-16 units: the Wii Menu's NWC24WriteFriendInfo
   refuses one with no NUL within 11 units. More is refused, not cut.
 - **Not done:**
@@ -446,7 +449,8 @@ A message to another Wii differs as "Sending to another Wii" says.
 | `/dev/net/kd/request` ioctl 3 (`RESUME_SCHEDULER`) | always, afterwards |
 | `/dev/net/kd/request` ioctl 0x0B (`SEND_MAIL_NOW`, 32 bytes out) | `mboard_send_msg`: upload the send box now; a negative result → `MBOARD_QUEUED` |
 | `/dev/net/kd/time` ioctl 24 (`GET_TIME_DIFFERENCE`) | UTC = this + the raw RTC (libogc's clock less SYSCONF's counter bias). Without it, or more than a day from the local clock, the local clock. |
-| ISFS open, read and write | `nwc24msg.cfg`, the two mailboxes, `nwc24fl.bin`; `cdb.vff` and `nocopy/cdbwiiid.dat` for the play history; `/shared2/menu/FaceLib/RFL_DB.dat` read for `mboard_mii` |
+| ISFS open, read and write | `nwc24msg.cfg`, the two mailboxes, `nwc24fl.bin`; `cdb.vff` and `nocopy/cdbwiiid.dat` (read only) for the play history; `/shared2/menu/FaceLib/RFL_DB.dat` read for `mboard_mii`, and its isolation bit for `mboard_send_msg` with a Mii |
+| `/dev/net/ncd/manage` (`net_get_mac_address`) | `mboard_log_play` without a 0x28-byte `cdbwiiid.dat`: the wireless MAC, for the console ID |
 | ES_GetTitleID, ISFS_GetAttr | the app ID and group ID: the running title, and its data folder's group |
 | IOS FS permission check, patched | `mboard_log_play` only, for the moment it writes `cdb.vff` (HBC's `playtime.c` patch) |
 

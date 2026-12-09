@@ -17,6 +17,7 @@
 #include <ogc/lwp_watchdog.h>
 #include <ogc/machine/processor.h>
 #include <malloc.h>
+#include <network.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -46,7 +47,10 @@ static char wiiid_path[] __attribute__((aligned(32))) =
 // No app session is logged as longer than this: the clock was likely changed.
 #define MAX_SESSION_TICKS (24 * 3600 * MBOARD_TICKS_PER_SEC)
 
-#define STATE_MAGIC 0x4842504c  // 'HBPL'
+// playlog.bin: a new layout gets a new magic. 'HBPL' (to 1.16.6) held a
+// 40-unit name, 120 bytes; 'HBP2' the two-line name, 128 bytes. state_get
+// refuses another size or magic (tests/host/test_mboard.py).
+#define STATE_MAGIC 0x48425032  // 'HBP2'
 
 typedef struct {
 	u32 magic;
@@ -55,7 +59,6 @@ typedef struct {
 	mboard_session app;
 } state;
 
-static void utf8_to_name(u16 *out, const char *s);
 static void folder_id(char *id, const char *dir);
 
 static lwp_t pt_thread = LWP_THREAD_NULL;
@@ -100,29 +103,38 @@ static int ios_write(void *ctx, u32 off, const void *buf, u32 len) {
 }
 
 static void log_session(const mboard_session *s) {
-	static u8 wiiid[32] ATTRIBUTE_ALIGN(32);
+	static u8 dat[0x40] ATTRIBUTE_ALIGN(32);
+	u8 mac[6];
 	mboard_io io;
-	bool have_id = false;
 	int patched, res;
-	s32 fd;
+	s32 fd, got = 0;
 
 	if (!nand_ahbprot() || !title_get_path()[0] || s->end <= s->start)
 		return;
 	patched = nand_unlock();
+	// The console ID as the Wii Menu takes it: cdbwiiid.dat when it is its
+	// 0x28 bytes, else from the wireless MAC (mboard_wiiid).
 	fd = IOS_Open(wiiid_path, IPC_OPEN_READ);
 	if (fd >= 0) {
-		have_id = IOS_Read(fd, wiiid, sizeof(wiiid)) >= 8;
+		got = IOS_Read(fd, dat, sizeof(dat));
 		IOS_Close(fd);
 	}
-	fd = IOS_Open(cdb_path, IPC_OPEN_RW);
-	if (fd < 0) {
+	if (got != 0x28 && net_get_mac_address(mac) == 0) {
+		mboard_wiiid(mac, dat);
+		got = 0x28;
+	}
+	fd = got == 0x28 ? IOS_Open(cdb_path, IPC_OPEN_RW) : -1;
+	if (got != 0x28) {
+		res = -1;
+		hlog("Play log: no console ID (no cdbwiiid.dat, no MAC)\n");
+	} else if (fd < 0) {
 		res = fd;
 		hlog("Play log: cannot open the Message Board (%d)\n", (int) fd);
 	} else {
 		io.ctx = (void *) fd;
 		io.read = ios_read;
 		io.write = ios_write;
-		res = mboard_play_vff(&io, s, gettime(), have_id ? wiiid : NULL);
+		res = mboard_play_vff(&io, s, gettime(), dat);
 		IOS_Close(fd);
 		hlog("Play log: %u min, %s\n", (unsigned) ((s->end - s->start) / MBOARD_TICKS_PER_SEC / 60),
 			 mboard_strerror(res));
@@ -226,7 +238,7 @@ static void *playtime_func(void *arg) {
 		st.app.end = hbc_boot;
 		// A Wiiload upload with the agent named itself in its kept log.
 		if (st.wiiload && devnet_lastlog_app()) {
-			utf8_to_name(st.app.name, devnet_lastlog_app());
+			mboard_play_name(st.app.name, devnet_lastlog_app());
 			folder_id(st.app.id, devnet_lastlog_app());
 		}
 		if (from_menu)
@@ -257,25 +269,6 @@ void playtime_wait(void) {
 
 // ---- Leaving HBC ----------------------------------------------------------
 
-static void utf8_to_name(u16 *out, const char *s) {
-	const u8 *p = (const u8 *) s;
-	int n = 0;
-
-	memset(out, 0, 40 * sizeof(u16));
-	while (*p && n < 40) {
-		u32 c = *p++;
-		if (c >= 0xc0 && c < 0xe0 && (*p & 0xc0) == 0x80)
-			c = (c & 0x1f) << 6 | (*p++ & 0x3f);
-		else if (c >= 0xe0 && c < 0xf0 && (p[0] & 0xc0) == 0x80 && (p[1] & 0xc0) == 0x80) {
-			c = (c & 0x0f) << 12 | (p[0] & 0x3f) << 6 | (p[1] & 0x3f);
-			p += 2;
-		} else if (c >= 0x80) {
-			c = '?';
-		}
-		out[n++] = (u16) c;
-	}
-}
-
 // A six-character ASCII ID from the app's folder: the Message Board shows
 // only the name, and HBC combines a day's sessions of the same name and ID.
 static void folder_id(char *id, const char *dir) {
@@ -303,7 +296,7 @@ void playtime_leave(const char *app_name, const char *app_dir) {
 	if (!nand_ahbprot() || !title_get_path()[0])
 		return;
 	memset(&hbc, 0, sizeof(hbc));
-	utf8_to_name(hbc.name, "Homebrew Channel");
+	mboard_play_name(hbc.name, "Homebrew Channel");
 	memcpy(hbc.id, &tid, 4);
 	hbc.start = session_start;
 	hbc.end = now;
@@ -313,7 +306,7 @@ void playtime_leave(const char *app_name, const char *app_dir) {
 		memset(&st, 0, sizeof(st));
 		st.magic = STATE_MAGIC;
 		st.pending = 1;
-		utf8_to_name(st.app.name, app_name);
+		mboard_play_name(st.app.name, app_name);
 		folder_id(st.app.id, app_dir);
 		st.wiiload = !app_dir || !app_dir[0];
 		st.app.start = gettime();

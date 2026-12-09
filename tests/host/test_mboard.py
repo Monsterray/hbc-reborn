@@ -18,7 +18,9 @@ import base64
 import datetime
 import email
 import email.policy
+import hashlib
 import os
+import random
 import pathlib
 import re
 import shutil
@@ -43,8 +45,54 @@ DATA = ROOT + 0x1000
 CL = 0x200
 NCLUSTERS = (BOX_SIZE - DATA) // CL + 2
 
+def make_wii_number(hollywood_id, counter=0, model=1, area=1):
+    """A Wii number as IOS's KD makes one (NWC24MakeUserID), following
+    Dolphin's version (Source/Core/Core/IOS/Network/KD/NetKDRequest.cpp):
+    model (1: RVL, a retail Wii), area (1: USA), the console's Hollywood ID
+    and a counter, made a multiple of the polynomial 0x635, then scrambled
+    (two XORs, two rotates, a nibble table and a byte order)."""
+    m53 = (1 << 53) - 1
+    plain = area << 50 | model << 47 | hollywood_id << 15 | counter << 10
+    rem = plain
+    for bit in range(52, 9, -1):
+        if rem >> bit & 1:
+            rem ^= 0x635 << (bit - 10)
+    x = (plain | rem) ^ 0xB3B3B3B3B3B3
+    x = x >> 10 | (x & 0x3FF) << 43                       # rotate right by 10, in 53 bits
+    nib = (4, 11, 7, 9, 15, 1, 13, 3, 12, 2, 6, 14, 8, 0, 10, 5)
+    out = x & ~0xFFFFFFFFFFFF
+    for i, dest in enumerate((1, 5, 0, 4, 2, 3)):         # byte i goes to byte dest
+        b = x >> 8 * i & 0xFF
+        out |= (nib[b >> 4] << 4 | nib[b & 15]) << 8 * dest
+    out &= m53
+    out = (out << 1 | out >> 52) & m53                    # rotate left by 1
+    number = (out ^ 0x5E5E5E5E5E5E) & m53
+    assert number <= 9999999999999999
+    return number
+
+
+def wii_number_ok(number):
+    """make_wii_number's steps undone, in reverse: what is left must be a
+    multiple of 0x635 (the Wii Menu's NWC24CheckUserId)."""
+    if not 0 < number <= 9999999999999999:
+        return False
+    m53 = (1 << 53) - 1
+    out = (number ^ 0x5E5E5E5E5E5E) & m53
+    out = out >> 1 | (out & 1) << 52                      # rotate right by 1
+    inv = {n: i for i, n in enumerate((4, 11, 7, 9, 15, 1, 13, 3, 12, 2, 6, 14, 8, 0, 10, 5))}
+    x = out & ~0xFFFFFFFFFFFF
+    for i, src in enumerate((1, 5, 0, 4, 2, 3)):          # byte i came back from byte src
+        b = out >> 8 * src & 0xFF
+        x |= (inv[b >> 4] << 4 | inv[b & 15]) << 8 * i
+    rem = ((x << 10 | x >> 43) & m53) ^ 0xB3B3B3B3B3B3    # rotate left by 10
+    for bit in range(52, 9, -1):
+        if rem >> bit & 1:
+            rem ^= 0x635 << (bit - 10)
+    return rem == 0
+
+
 WII = 1234567890123456
-OTHER = 6543210987654321                # another Wii, for the send box
+OTHER = make_wii_number(0x12345678, 3)  # another Wii, for the send box
 SEND_SIZE, SEND_CTL = 0x200000, 0x4000
 DOMAIN = "@wii.com"
 APP, GROUP = 0x4F484243, 0x3031  # 'OHBC', "01"
@@ -126,7 +174,8 @@ class Fat12:
         return sum(1 for c in range(2, self.n) if self.next(c) == 0)
 
 
-LRWII = 7000000000000001   # a made-up Wii number
+LRWII = make_wii_number(0x0BADF00D)   # a made-up Wii
+NEW = make_wii_number(0xCAFE, 1)       # one more, for refusals on other grounds
 
 
 def empty_fl():
@@ -267,6 +316,17 @@ FACE = bytes(range(0x18)) + bytes.fromhex("80aabbcc12345678") + bytes(range(0x20
 JPEG = b"\xff\xd8\xff\xe0" + bytes(range(256)) * 3 + b"\xff\xd9"   # 774 bytes
 # A U8 archive's start (Nintendo's board data: chjump.bin, letterhead.arc).
 BOARD = bytes.fromhex("55aa382d00000020") + bytes(171)          # 179 bytes
+
+
+def sent_face(face, isolated=False):
+    """A Mii as the Wii Menu sends it to another Wii (RFLiSetOfficial2NWC24Msg
+    at 0x814e93d0): its favourite bit (byte 1 bit 0) cleared, and its
+    local-only bit (byte 0x21 bit 2) set when this Wii's Miis do not mingle."""
+    f = bytearray(face)
+    f[1] &= 0xFE
+    if isolated:
+        f[0x21] |= 4
+    return bytes(f)
 
 
 def b64_lines(data, step):
@@ -412,7 +472,7 @@ class MboardTest(unittest.TestCase):
         self.assertEqual(self.host("play", img, "Long", "LONG", "2026-10-01T00:00:00", "2026-10-02T01:00:00",
                                    "2026-10-02T01:00:01", test_cdblog.WIIID.hex()), 2)
         self.assertEqual(self.host("play", img, "Short", "SHORT", "2026-10-02T01:10:00", "2026-10-02T01:10:30",
-                                   "2026-10-02T01:10:31"), 0)
+                                   "2026-10-02T01:10:31", test_cdblog.WIIID.hex()), 0)
         msg, _ = self.day_message(img)
         text = img.read_bytes()[msg + 0x548:msg + 0x900].decode("utf-16-be", "replace")
         for line in ("Long\n     23:59", "Short\n     00:01", "Total Play Time\n     24:00"):
@@ -441,7 +501,7 @@ class MboardTest(unittest.TestCase):
             data[lst + at:lst + at + len(b)] = b
         img.write_bytes(data)
         name, tid, start, end, now = test_cdblog.SESSIONS[1]
-        self.assertEqual(self.host("play", img, name, tid, start, end, now), 0)
+        self.assertEqual(self.host("play", img, name, tid, start, end, now, test_cdblog.WIIID.hex()), 0)
         data = img.read_bytes()
         _, lst = self.day_message(img)
         for at, b in menu.items():
@@ -453,7 +513,8 @@ class MboardTest(unittest.TestCase):
         img = self.dir / "cdb_arg.vff"
         img.write_bytes(test_cdblog.empty_vff())
         self.assertEqual(self.host("play", img, "Wii64", "HBWII6", "2026-10-01T10:00:00",
-                                   "2026-10-01T09:00:00", "2026-10-01T10:00:01"), E_ARG)
+                                   "2026-10-01T09:00:00", "2026-10-01T10:00:01",
+                                   test_cdblog.WIIID.hex()), E_ARG)
         self.assertEqual(img.read_bytes(), test_cdblog.empty_vff())
 
     def test_play_damaged_list_offset(self):
@@ -473,8 +534,120 @@ class MboardTest(unittest.TestCase):
                 self.assertEqual(data[msg + 0x14:msg + 0x20], b"playtimelog\0")
                 struct.pack_into(">I", data, msg + 0x52c, bad)
                 img.write_bytes(data)
-                self.assertEqual(self.host("play", img, name, tid, start, end, now), E_FORMAT)
+                self.assertEqual(self.host("play", img, name, tid, start, end, now,
+                                           test_cdblog.WIIID.hex()), E_FORMAT)
                 self.assertEqual(img.read_bytes(), bytes(data))
+
+    def test_hbc_playlog_state_from_1_16_6_is_refused(self):
+        """HBC keeps a launched app's mboard_session in its playlog.bin
+        (playtime.c's state). 2.0.0's two-line name made the session bigger;
+        a 1.16.6 file (magic 'HBPL', a 40-unit name) must not be read as the
+        new layout: state_get takes only its own size and magic. The struct
+        is compiled here as playtime.c has it, beside the 1.16.6 one."""
+        src = (root / "channel/channelapp/source/playtime.c").read_text()
+        struct_src = re.search(r"typedef struct \{.*?\} state;", src, re.S).group(0)
+        magic = int(re.search(r"#define STATE_MAGIC (0x[0-9a-fA-F]+)", src).group(1), 16)
+        self.assertIn("n == sizeof(*st) && st->magic == STATE_MAGIC", src)
+        c = self.dir / "state.c"
+        c.write_text("#include <stdio.h>\n#include \"mboard.h\"\ntypedef uint32_t u32;\n" + struct_src +
+                     "\ntypedef struct { uint16_t name[40]; char id[6]; uint64_t start, end; } old_session;\n"
+                     "typedef struct { u32 magic, pending, wiiload; old_session app; } old_state;\n"
+                     "int main(void) { printf(\"%u %u\\n\", (unsigned) sizeof(state), "
+                     "(unsigned) sizeof(old_state)); return 0; }\n")
+        exe = self.dir / "state"
+        subprocess.run([CC, "-std=c99", "-Wall", "-Werror", "-I", str(root / "sdk/mboard"), str(c),
+                        "-o", str(exe)], check=True)
+        new, old = map(int, subprocess.run([str(exe)], check=True, capture_output=True,
+                                           text=True).stdout.split())
+        self.assertEqual(old, 120)
+        self.assertNotEqual(new, old)
+        self.assertNotEqual(magic, 0x4842504C)   # 'HBPL', the 1.16.6 magic
+
+    def run_host(self, *args):
+        return subprocess.run([str(self.exe), *map(str, args)], check=True, capture_output=True,
+                              text=True).stdout.split()
+
+    def test_play_console_id_from_the_mac(self):
+        """Issue #41: a new day's message is headed by the console ID the Wii
+        Menu makes (CDBInitHashedMacAddr: SHA-1 of the wireless MAC and "uyy",
+        its first 8 bytes), so the play log works on an empty cdb.vff. Before
+        2.0.0 the ID came from a message already in the file, and an empty one
+        was E_FORMAT. No ID (NULL) is E_ARG, with nothing written.
+        MBOARD_WIIID_PAIR: a wiiid_pair.txt from tests/wii/wii_mboard.py's
+        `wiiid` step (a real Wii's MAC and the ID its cdb.vff messages carry)."""
+        mac = bytes.fromhex("0017ab123456")
+        want = hashlib.sha1(mac + b"uyy").digest()[:8]
+        self.assertEqual(self.run_host("wiiid", mac.hex()), [want.hex()])
+        self.assertEqual(test_cdblog.ref.wiiid_of_mac(mac), want)
+        img = self.dir / "cdb_id.vff"
+        img.write_bytes(test_cdblog.empty_vff())
+        name, tid, start, end, now = test_cdblog.SESSIONS[0]
+        self.assertEqual(self.host("play", img, name, tid, start, end, now), E_ARG)
+        self.assertEqual(img.read_bytes(), test_cdblog.empty_vff())
+        self.assertEqual(self.host("play", img, name, tid, start, end, now, want.hex()), 2)
+        msg, _ = self.day_message(img)
+        self.assertEqual(img.read_bytes()[msg + 8:msg + 16], want)
+        pair = os.environ.get("MBOARD_WIIID_PAIR")
+        if pair:   # never printed: a MAC and a console ID identify a Wii
+            got = dict(l.split(None, 1) for l in pathlib.Path(pair).read_text().splitlines() if l.strip())
+            self.assertTrue(self.run_host("wiiid", got["mac"]) == [got["wiiid"]],
+                            "the Wii's cdb.vff ID is not SHA-1(MAC + \"uyy\")")
+
+    def test_wii_number_check(self):
+        """Issue #42: a Wii number passes the Wii Menu's NWC24CheckUserId
+        (0x814adfac) when, unscrambled, it is a multiple of the polynomial
+        0x635. Numbers made as KD makes them pass, and of the 144 one-digit
+        typos of one only those Python's own inverse also passes. Before
+        2.0.0 only the range was checked. MBOARD_WII_NUMBERS: a file with
+        real addresses (w<16 digits>@...), each of which must pass."""
+        rng = random.Random(42)
+        made = [make_wii_number(rng.getrandbits(32), rng.getrandbits(5), model=rng.choice((1, 2)),
+                                area=rng.getrandbits(3)) for _ in range(200)]
+        self.assertEqual(self.run_host("number", *made), ["1"] * len(made))
+        self.assertTrue(all(map(wii_number_ok, made)))
+        typos = [int(s[:i] + d + s[i + 1:]) for s in [f"{OTHER:016d}"] for i in range(16)
+                 for d in "0123456789" if d != s[i]]
+        got = self.run_host("number", *typos)
+        self.assertEqual(got, [str(int(wii_number_ok(n))) for n in typos])
+        self.assertLess(got.count("1"), 3)
+        self.assertEqual(self.run_host("number", 0, 10 ** 16, OTHER + 1, NEW + 1), ["0"] * 4)
+        real = os.environ.get("MBOARD_WII_NUMBERS")
+        if real:   # never printed
+            numbers = re.findall(r"\bw(\d{16})@", pathlib.Path(real).read_text())
+            self.assertTrue(numbers)
+            self.assertTrue(self.run_host("number", *numbers) == ["1"] * len(numbers),
+                            "a real Wii number fails the check")
+
+    def test_play_name_on_two_lines(self):
+        """Issue #44: the Wii Menu keeps a title's name as two lines of 21
+        units (create_playlog_text 0x81340dec shows line 2, at name + 42
+        bytes, only when it has text). A '\\n' starts line 2; a longer name
+        flows on into it; each line is cut at 21 units, never in half a
+        surrogate pair. Before 2.0.0 the name was one line of up to 40 units.
+        The C writer and cdb_log.py make the same bytes."""
+        ref = test_cdblog.ref
+        cases = [("Super Mario Galaxy 2 Deluxe Ed", "Super Mario Galaxy 2 \nDeluxe Ed"),
+                 ("A\nB", "A\nB"),
+                 ("Short", "Short"),
+                 ("x" * 20 + "\U0001F600tail", "x" * 20 + "\n\U0001F600tail"),
+                 ("One\n" + "y" * 30, "One\n" + "y" * 21),
+                 ("z" * 50, "z" * 21 + "\n" + "z" * 21)]
+        for name, shown in cases:
+            with self.subTest(name=name):
+                img = self.dir / "cdb_name.vff"
+                img.write_bytes(test_cdblog.empty_vff())
+                py = test_cdblog.empty_vff()
+                _, tid, start, end, now = test_cdblog.SESSIONS[0]
+                self.assertEqual(self.host("play", img, "hex:" + name.encode().hex(), tid, start, end, now,
+                                           test_cdblog.WIIID.hex()), 2)
+                ref.log(py, name, tid, test_cdblog.tm(start), test_cdblog.tm(end), test_cdblog.tm(now),
+                        test_cdblog.WIIID)
+                self.assertEqual(img.read_bytes(), bytes(py))
+                msg, lst = self.day_message(img)
+                data = img.read_bytes()
+                self.assertEqual(ref.name_text(data[lst + 8 + 12:lst + 8 + 12 + 84]), shown)
+                text = data[msg + 0x548:msg + 0x700].decode("utf-16-be", "replace")
+                self.assertIn("History\n\n" + shown + "\n     00:12\n", text)
 
     # ---- Receive box ------------------------------------------------------
 
@@ -500,6 +673,8 @@ class MboardTest(unittest.TestCase):
             args.append("date=%04d-%02d-%02d" % opts["date"])
         if opts.get("to"):
             args.append(f"to={opts['to']}")
+        if opts.get("isolated"):
+            args.append("isolated=1")
         def utf8(text):   # bytes go as they are: UTF-8 that may be malformed
             return (text if isinstance(text, bytes) else text.encode()).hex()
         return self.host("post", c, m, wii, domain, f"{APP:08x}", f"{GROUP:04x}", utc, LOCAL,
@@ -869,7 +1044,8 @@ class MboardTest(unittest.TestCase):
         files = {e["long"]: e for e in fat.entries(mb["cluster"]) if e["attr"] == 0x20}
         self.assertEqual(sorted(files), ["s0000001.msg", "s0000002.msg"])
         sizes = []
-        for i, (body, o) in enumerate([("Hello from the bench\nWii.", opts), ("A second one.", {})], 1):
+        sent = dict(opts, face=sent_face(FACE))   # as the Wii Menu sends a Mii
+        for i, (body, o) in enumerate([("Hello from the bench\nWii.", sent), ("A second one.", {})], 1):
             want, minutes, at = expected_full(i, "WiiStation", body, to=OTHER, **o)
             self.assertEqual(fat.read(files[f"s{i:07d}.msg"]), want + bytes(-len(want) % 32))
             self.assertTrue(want.startswith(f"MAIL FROM: w{WII:016d}{DOMAIN}\r\nRCPT TO: "
@@ -901,6 +1077,26 @@ class MboardTest(unittest.TestCase):
         chain = fat.chain(files["s0000001.msg"]["cluster"])
         self.assertEqual(len(chain), -(-(sizes[0] + (-sizes[0] % 32)) // CL))
         self.assertEqual(fat.next(chain[-1]), 0xfff)
+
+    def test_sent_mii_as_the_menu_sends_it(self):
+        """Issue #45: a Mii sent to another Wii goes as the Wii Menu sends one
+        (RFLiSetOfficial2NWC24Msg 0x814e93d0): not a favourite (byte 1 bit 0
+        cleared), and local-only (byte 0x21 bit 2) when this Wii's Miis do not
+        mingle (mboard_env.isolated). A post to this Wii keeps the Mii as
+        given. Before 2.0.0 a sent Mii went as stored."""
+        self.assertEqual(FACE[1] & 1, 1)
+        self.assertEqual(FACE[0x21] & 4, 0)
+        ctl0, mbx0 = empty_send()
+        c, m = self.box(ctl0, mbx0, name="sendmii")
+        self.assertEqual(self.post(c, m, "WiiStation", "Mii.", to=OTHER, face=FACE, isolated=True), 0)
+        fat = Fat12(m.read_bytes())
+        mb = next(e for e in fat.entries(0) if e["short"] == b"MB         ")
+        f = next(e for e in fat.entries(mb["cluster"]) if e["attr"] == 0x20)
+        want, _, _ = expected_full(1, "WiiStation", "Mii.", to=OTHER, face=sent_face(FACE, isolated=True))
+        self.assertEqual(fat.read(f), want + bytes(-len(want) % 32))
+        c, m = self.box(name="postmii")
+        self.assertEqual(self.post(c, m, "WiiStation", "Mii.", face=FACE, isolated=True), 0)
+        self.check_full(c.read_bytes(), m.read_bytes(), 1, 1, "WiiStation", "Mii.", face=FACE)
 
     def test_send_refusals(self):
         ctl0, mbx0 = empty_send()
@@ -949,12 +1145,14 @@ class MboardTest(unittest.TestCase):
         before = f.read_bytes()
         for args, err in [(("add", OTHER, "Again".encode().hex()), E_ARG),          # already there
                           (("add", 10 ** 16, "Big".encode().hex()), E_ARG),
-                          (("add", 4444, "Twelve chars".encode().hex()), E_ARG),
-                          (("add", 4444, "Living room".encode().hex()), E_ARG),   # 11 units
+                          (("add", NEW, "Twelve chars".encode().hex()), E_ARG),
+                          (("add", NEW, "Living room".encode().hex()), E_ARG),   # 11 units
                           (("set", 0, "Living room".encode().hex()), E_ARG),
                           (("set", 5, "Nobody".encode().hex()), E_ARG),
                           # A Mii with no creation ID is no Mii (as for a post's face).
-                          (("add", 4444, "NoMii".encode().hex(), "00" * 8), E_ARG),
+                          (("add", NEW, "NoMii".encode().hex(), "00" * 8), E_ARG),
+                          # A mistyped number: NWC24CheckUserId refuses it.
+                          (("add", NEW + 1, "Typo".encode().hex()), E_ARG),
                           (("set", 0, "-", "00" * 8), E_ARG),
                           (("remove", 99), E_ARG)]:
             with self.subTest(args):
@@ -971,7 +1169,7 @@ class MboardTest(unittest.TestCase):
         for i in range(100):
             put_friend(full, i, 1000 + i, f"W{i}")
         f.write_bytes(full)
-        self.assertEqual(self.fl(f, "add", 5555, "Late".encode().hex())[0], E_FULL)
+        self.assertEqual(self.fl(f, "add", NEW, "Late".encode().hex())[0], E_FULL)
         f.write_bytes(b"XXXX" + empty_fl()[4:])
         self.assertEqual(self.fl(f, "list")[0], E_FORMAT)
 

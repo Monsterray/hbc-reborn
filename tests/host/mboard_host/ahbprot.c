@@ -96,6 +96,12 @@ s32 ES_GetTitleID(u64 *tid) {
 	return -1;
 }
 
+s32 net_get_mac_address(void *mac_buf) {
+	(void) mac_buf;
+	++calls_ios;
+	return -1;
+}
+
 s32 CONF_GetCounterBias(u32 *bias) {
 	(void) bias;
 	return -1;

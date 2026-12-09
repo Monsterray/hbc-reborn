@@ -41,7 +41,7 @@
 #ifndef MBOARD_H
 #define MBOARD_H
 
-#define MBOARD_VERSION "1.0.1"
+#define MBOARD_VERSION "2.0.0"
 
 #include <stdint.h>
 
@@ -113,8 +113,14 @@ int mboard_post_msg(const mboard_msg *msg);
 /* The same message to another Wii, by its 16-digit Wii number. MBOARD_OK when
  * KD took the upload request, MBOARD_QUEUED when it waits for KD's next round.
  * The other Wii files it when it next fetches mail, if each Wii has the other
- * in its Address Book. */
+ * in its Address Book. The Mii goes as the Wii Menu sends one: not a
+ * favourite, and "don't mingle" when this Wii's Miis do not mingle. */
 int mboard_send_msg(uint64_t to_wii_number, const mboard_msg *msg);
+
+/* 1 when a Wii number passes the Wii Menu's check (NWC24CheckUserId): a
+ * mistyped one fails it. mboard_send_msg and mboard_friend_add refuse one
+ * that fails (MBOARD_E_ARG). */
+int mboard_wii_number_ok(uint64_t wii_number);
 
 /* Slot 0-99 of this Wii's Mii database (/shared2/menu/FaceLib/RFL_DB.dat), for
  * mboard_msg.face or a contact's Mii. MBOARD_E_NO_MII for an empty slot. */
@@ -123,10 +129,11 @@ int mboard_mii(int slot, uint8_t face[MBOARD_FACE_SIZE]);
 /* ---- The play history ---------------------------------------------------------- */
 
 /* A line in today's "Today's Play History", ending now, as the Wii Menu logs a
- * disc. name: UTF-8, up to 40 UTF-16 units kept. id: 1-6 ASCII letters or
- * digits that tell titles apart (a disc's game ID, a channel's four letters);
- * lines with the same name and ID on one day are added together. Needs
- * AHBPROT: IOS's NAND permission check is lifted for the write and put back.
+ * disc. name: UTF-8, on two lines of up to 21 UTF-16 units as the Wii Menu
+ * shows a title's name (mboard_play_name). id: 1-6 ASCII letters or digits
+ * that tell titles apart (a disc's game ID, a channel's four letters); lines
+ * with the same name and ID on one day are added together. Needs AHBPROT:
+ * IOS's NAND permission check is lifted for the write and put back.
  * MBOARD_E_NO_AHBPROT without it. The Homebrew Channel's own play log is
  * this writer. */
 int mboard_log_play(const char *name_utf8, const char *id, uint32_t seconds);
@@ -191,6 +198,8 @@ typedef struct {
 	uint16_t group_id;       /* its maker code */
 	int64_t utc;             /* seconds since 1970-01-01, UTC */
 	uint64_t local;          /* MBOARD_TICKS_PER_SEC ticks, for file times */
+	int isolated;            /* the Mii database's isolation bit (mingling off):
+	                            a Mii sent to another Wii goes as "don't mingle" */
 } mboard_env;
 
 #define MBOARD_RECV_CTL_SIZE 0x8000u
@@ -202,19 +211,36 @@ int mboard_post_box(uint8_t *ctl, const mboard_io *mbx, const mboard_env *env,
 					const mboard_msg *msg);
 
 /* ctl: the whole wc24send.ctl (MBOARD_SEND_CTL_SIZE), mbx: wc24send.mbx; to:
- * another Wii's number (this Wii's own is MBOARD_E_ARG: post that instead). */
+ * another Wii's number (this Wii's own is MBOARD_E_ARG: post that instead; so
+ * is one that fails mboard_wii_number_ok). A face is sent as mboard_send_msg
+ * sends it, with env->isolated. */
 int mboard_send_box(uint8_t *ctl, const mboard_io *mbx, const mboard_env *env, uint64_t to,
 					const mboard_msg *msg);
 
+/* A title's name in the play history: two lines of MBOARD_PLAY_LINE units,
+ * each NUL-padded, the second shown only when it has text. */
+#define MBOARD_PLAY_LINE 21
+#define MBOARD_PLAY_NAME (2 * MBOARD_PLAY_LINE)
+
 typedef struct {
-	uint16_t name[40];  /* UTF-16, NUL-terminated unless all 40 are used */
+	uint16_t name[MBOARD_PLAY_NAME];  /* UTF-16: line 1 in 0-20, line 2 in 21-41 */
 	char id[6];         /* ASCII, NUL-padded */
 	uint64_t start, end;
 } mboard_session;
 
-/* cdb: the Wii Menu's cdb.vff. wiiid: the console's 8-byte ID
- * (data/nocopy/cdbwiiid.dat) for a new message; NULL takes it from a message
- * already in the file. */
+/* UTF-8 to a play-history name: a '\n' starts line 2; without one, a name
+ * longer than a line goes on into line 2. Each line is cut at 21 units (never
+ * in half a surrogate pair). Returns the units kept: 0 for an empty name. */
+int mboard_play_name(uint16_t name[MBOARD_PLAY_NAME], const char *utf8);
+
+/* The console's 8-byte ID that heads every cdb.vff message, as the Wii Menu
+ * makes data/nocopy/cdbwiiid.dat (its first 8 bytes) from the wireless MAC.
+ * mboard_log_play reads the file and falls back on this, as the Wii Menu does. */
+void mboard_wiiid(const uint8_t mac[6], uint8_t wiiid[8]);
+
+/* cdb: the Wii Menu's cdb.vff. wiiid: the console's 8-byte ID (the first 8
+ * bytes of cdbwiiid.dat, or mboard_wiiid), for a new message; NULL is
+ * MBOARD_E_ARG. */
 int mboard_play_vff(const mboard_io *cdb, const mboard_session *s, uint64_t now,
 					const uint8_t *wiiid);
 

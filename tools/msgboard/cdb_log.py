@@ -6,7 +6,7 @@ the day's message when there is none. HBC's C version follows this.
 
 Times are local, YYYY-MM-DDTHH:MM[:SS]; NOW (the clock at writing, default
 END) goes into the FAT and message timestamps."""
-import argparse, calendar, struct, sys, time, zlib
+import argparse, calendar, hashlib, struct, sys, time, zlib
 
 FAT1, FAT2, ROOT, ROOT_LEN, DATA, CL = 0x20, 0x14020, 0x28020, 0x1000, 0x29020, 0x200
 TICKS = 60750000
@@ -157,10 +157,34 @@ def short(name):
     return base.ljust(8).encode("ascii") + ext.ljust(3).encode("ascii")
 
 
-def record(name, tid, start, end):
+LINE = 21  # UTF-16 units: a name is two lines of this, as the Wii Menu keeps it
+
+
+def name84(name):
+    """The record's name field: two lines of 21 units, each NUL-padded. A
+    '\\n' starts line 2; without one a long name goes on into line 2."""
+    def units(s):
+        b = s.encode("utf-16-be")
+        return [b[i:i + 2] for i in range(0, len(b), 2)]
+
+    def fit(u):  # never half a surrogate pair at the cut
+        return u if len(u) <= LINE else u[:LINE - 1] if 0xd8 <= u[LINE - 1][0] <= 0xdb else u[:LINE]
+    one, nl, two = name.partition("\n")
+    one = fit(units(one))
+    two = fit(units(two) if nl else units(name)[len(one):])
+    return b"".join(one).ljust(2 * LINE, b"\0") + b"".join(two).ljust(2 * LINE, b"\0")
+
+
+def name_text(nm84):
+    """The name as the Wii Menu shows it (create_playlog_text): line 1, then
+    line 2 on its own line when it has text."""
+    one, two = (nm84[i:i + 2 * LINE].decode("utf-16-be").split("\0")[0] for i in (0, 2 * LINE))
+    return one + ("\n" + two if two else "")
+
+
+def record(nm84, tid, start, end):
     body = bytearray(128)
-    nm = name.encode("utf-16-be")[:80]
-    body[4:4 + len(nm)] = nm
+    body[4:4 + 84] = nm84
     struct.pack_into(">QQ", body, 0x58, start, end)
     body[0x68:0x68 + min(len(tid), 6)] = tid.encode("ascii")[:6]
     struct.pack_into(">I", body, 0, sum(struct.unpack(">31I", bytes(body[4:]))) & 0xffffffff)
@@ -184,9 +208,8 @@ def build(header, lst, count, now_ticks):
     lines, total, newest = [], 0, 0
     for i in range(count):
         e = lst[8 + i * 0x88:8 + (i + 1) * 0x88]
-        nm = e[12:12 + 80].decode("utf-16-be").split("\0")[0]
         b, l = struct.unpack_from(">QQ", e, 8 + 0x58)
-        lines.append(f"{nm}\n     {hhmm(minutes(l - b))}")
+        lines.append(f"{name_text(e[12:12 + 84])}\n     {hhmm(minutes(l - b))}")
         total += minutes(l - b)
         newest = max(newest, l)
     other = struct.unpack_from(">Q", lst, OTHER)[0]
@@ -222,7 +245,8 @@ def new_header(wiiid, number):
 
 def log(img, name, tid, start_tm, end_tm, now_tm, wiiid=None):
     v = Vff(img)
-    rec = struct.pack("<II", 1, 0) + record(name, tid, secs2000(start_tm) * TICKS, secs2000(end_tm) * TICKS)
+    rec = struct.pack("<II", 1, 0) + record(name84(name), tid, secs2000(start_tm) * TICKS,
+                                            secs2000(end_tm) * TICKS)
     stamp = fat_stamp(now_tm)
     now_ticks = secs2000(now_tm) * TICKS
     # The day's message: under /YYYY/MM-1/DD/*/*/HAEA_#1/LOG, type playtimelog.
@@ -275,9 +299,9 @@ def log(img, name, tid, start_tm, end_tm, now_tm, wiiid=None):
             if e[8 + 4:8 + 0x58] == rec[8 + 4:8 + 0x58] and e[8 + 0x68:8 + 0x6e] == rec[8 + 0x68:8 + 0x6e]:
                 b, l = struct.unpack_from(">QQ", e, 8 + 0x58)
                 rb, rl = struct.unpack_from(">QQ", rec, 8 + 0x58)
-                nm = e[8 + 4:8 + 0x58].decode("utf-16-be").split("\0")[0]
                 lst[8 + i * 0x88:8 + (i + 1) * 0x88] = struct.pack("<II", 1, 0) + record(
-                    nm, e[8 + 0x68:8 + 0x6e].split(b"\0")[0].decode(), b, b + (l - b) + (rl - rb))
+                    bytes(e[8 + 4:8 + 0x58]), e[8 + 0x68:8 + 0x6e].split(b"\0")[0].decode(), b,
+                    b + (l - b) + (rl - rb))
                 v.write_file(foff, build(data, lst, count, now_ticks), stamp)
                 return "combined with the title's line"
         rb, rl = struct.unpack_from(">QQ", rec, 8 + 0x58)
@@ -310,6 +334,12 @@ def log(img, name, tid, start_tm, end_tm, now_tm, wiiid=None):
     return f"created message {number}: {fname}"
 
 
+def wiiid_of_mac(mac):
+    """The console ID as the Wii Menu makes cdbwiiid.dat (CDBInitHashedMacAddr):
+    the SHA-1 of the wireless MAC and "uyy", its first 8 bytes."""
+    return hashlib.sha1(mac + b"uyy").digest()[:8]
+
+
 def wiiid_of(img):
     """The console ID from any message already in the image."""
     for c in range(2, (FAT2 - FAT1) // 2):
@@ -335,12 +365,15 @@ log is full); 2 bad usage (argparse's own).""")
     ap.add_argument("end", metavar="END", help="local time, YYYY-MM-DDTHH:MM[:SS]")
     ap.add_argument("now", metavar="NOW", nargs="?",
                     help="the clock at writing (default END)")
+    ap.add_argument("--mac", help="the Wii's wireless MAC (12 hex digits): the console ID "
+                    "for a new message, as the Wii Menu makes it (default: from a message already there)")
     args = ap.parse_args(argv)
     path = args.vff
     img = bytearray(open(path, "rb").read())
     start, end = parse(args.start), parse(args.end)
     now = parse(args.now) if args.now else end
-    print(log(img, args.name, args.titleid, start, end, now, wiiid_of(img)))
+    wiiid = wiiid_of_mac(bytes.fromhex(args.mac.replace(":", ""))) if args.mac else wiiid_of(img)
+    print(log(img, args.name, args.titleid, start, end, now, wiiid))
     open(path, "wb").write(img)
     return 0
 

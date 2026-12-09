@@ -16,7 +16,7 @@ Only sending needs the internet; only the play history needs AHBPROT. It
 writes the WiiConnect24 mail boxes, the Address Book and the Wii Menu's
 `cdb.vff` on the NAND, and never deletes anything already on the board
 ([below](#what-it-changes-on-the-wii)).
-Version 1.0.1 (`MBOARD_VERSION`): first shipped with HBC 1.10.9 and numbered
+Version 2.0.0 (`MBOARD_VERSION`): first shipped with HBC 1.10.9 and numbered
 at the 2026-12 audit; in HBC 1.16.5 the play history keeps the Wii Menu's 10
 titles, its "other" line and its sent-letter log, a receive box's folder holds
 all 255 messages, a shorter rewrite frees the rest of its chain, a damaged
@@ -24,6 +24,15 @@ file is refused, and nicknames stop at 10 units, as the Wii Menu has them.
 1.0.1 reads a folder to 1024 entries, so a message behind the entries of
 deleted ones is found, a byte 0xF5-0xFF in UTF-8 text is U+FFFD rather than
 the start of a character, and its quick start compiles as written.
+2.0.0 (HBC 1.16.7) does four things as the Wii Menu does them: the play
+history's console ID comes from the wireless MAC when `cdbwiiid.dat` is
+missing (`mboard_wiiid`), a title's name is two lines of 21 units
+(`mboard_play_name`), a Wii number must pass the Wii Menu's check
+(`mboard_wii_number_ok`), and a Mii sent to another Wii goes as no one's
+favourite and, when this Wii's Miis do not mingle, as local-only. API
+changes: `mboard_session.name` is `MBOARD_PLAY_NAME` (42) units in two
+lines; `mboard_play_vff` needs a `wiiid` (NULL is `MBOARD_E_ARG`);
+`mboard_env` has `isolated`.
 
 ## Quick start
 
@@ -130,7 +139,8 @@ WiiConnect24 service).
 | `int mboard_post(title_utf8, body_utf8)` | A message on this Wii's board, with no Reply button. A `\n` in the body starts a new line. |
 | `mboard_msg` | Everything a message can carry: [the message](#the-message). |
 | `int mboard_post_msg(&msg)` | A message on this Wii's board, with everything in `msg`. |
-| `int mboard_send_msg(to_wii_number, &msg)` | The same message to another Wii by its 16-digit Wii number. `MBOARD_OK` when KD took the upload request, `MBOARD_QUEUED` when it waits for KD's next round. The other Wii files it when it next fetches mail, if each Wii has the other in its Address Book. |
+| `int mboard_send_msg(to_wii_number, &msg)` | The same message to another Wii by its 16-digit Wii number. `MBOARD_OK` when KD took the upload request, `MBOARD_QUEUED` when it waits for KD's next round. The other Wii files it when it next fetches mail, if each Wii has the other in its Address Book. The Mii goes as the Wii Menu sends one: not a favourite, and local-only ("don't mingle") when this Wii's Miis do not mingle (the Mii database's isolation bit; a missing or unreadable database counts as isolated, as `RFLiGetIsolation` has it). A number that fails `mboard_wii_number_ok` is `MBOARD_E_ARG`. |
+| `int mboard_wii_number_ok(wii_number)` | 1 when a Wii number passes the Wii Menu's check (`NWC24CheckUserId`): unscrambled, it is a multiple of the polynomial 0x635, so a mistyped digit fails it (about 1 in 1000 typos still passes). 0 otherwise, and for 0 or more than 16 digits. |
 | `int mboard_mii(slot, face)` | Reads slot 0-99 of this Wii's Mii database (`/shared2/menu/FaceLib/RFL_DB.dat`) into `MBOARD_FACE_SIZE` bytes, for `mboard_msg.face` or a contact's Mii. `MBOARD_E_NO_MII` for an empty slot. |
 
 The limits are the Nintendo SDK's `NWC24SetMsgAttached()` ones.
@@ -157,7 +167,7 @@ examples.
 
 | Name | What it does |
 | --- | --- |
-| `int mboard_log_play(name_utf8, id, seconds)` | A line in today's "Today's Play History", ending now, as the Wii Menu logs a disc. `name`: UTF-8, up to 40 UTF-16 units kept. `id`: 1-6 ASCII letters or digits that tell titles apart (a disc's game ID, a channel's four letters); lines with the same name and ID on one day are added together. A line shows as 1 minute to 23:59. The day holds 10 titles, as the Wii Menu's; later ones add their time to its one "other" line (`MBOARD_COMBINED`). Needs AHBPROT. Returns `MBOARD_OK` (a new line today), `MBOARD_COMBINED` or `MBOARD_CREATED` (today's first line, a new message). |
+| `int mboard_log_play(name_utf8, id, seconds)` | A line in today's "Today's Play History", ending now, as the Wii Menu logs a disc. `name`: UTF-8, on two lines of up to 21 UTF-16 units, as the Wii Menu shows a title's name (`mboard_play_name`). `id`: 1-6 ASCII letters or digits that tell titles apart (a disc's game ID, a channel's four letters); lines with the same name and ID on one day are added together. A line shows as 1 minute to 23:59. The day holds 10 titles, as the Wii Menu's; later ones add their time to its one "other" line (`MBOARD_COMBINED`). Needs AHBPROT. Returns `MBOARD_OK` (a new line today), `MBOARD_COMBINED` or `MBOARD_CREATED` (today's first line, a new message). A new message is headed by the console's ID, as the Wii Menu takes it: `data/nocopy/cdbwiiid.dat` when it is its 0x28 bytes, else `mboard_wiiid` of the wireless MAC; `MBOARD_E_IO` when neither can be read. |
 
 ### The Address Book
 
@@ -171,7 +181,7 @@ reads and writes it too (`MBOARD_E_BUSY` when it cannot).
 | `MBOARD_NICK_MAX` | 10: a nickname's UTF-16 units at most; the Wii Menu wants a NUL within 11. |
 | `mboard_friend` | `slot` (0-99), `type` (1 a Wii, 2 an e-mail address), `confirmed` (both Wiis have registered each other), `wii_number`, `email` (cut at 63 bytes), `nick` (UTF-16, NUL-terminated), `mii_id` (the contact's Mii as its creation ID; 0 for none). |
 | `int mboard_friends(out, max)` | Every contact, up to `max`; returns how many. |
-| `int mboard_friend_add(wii_number, nick_utf8, mii)` | Adds a Wii as the Wii Menu does: pending until both Wiis have registered each other (KD sends the registration). `nick`: 1-`MBOARD_NICK_MAX` units (more is `MBOARD_E_ARG`, as the Wii Menu refuses it). `mii`: a Mii to show for it, or NULL. Returns the slot, `MBOARD_E_FULL`, or `MBOARD_E_ARG` (a number already there, or bad, or a Mii with no creation ID). |
+| `int mboard_friend_add(wii_number, nick_utf8, mii)` | Adds a Wii as the Wii Menu does: pending until both Wiis have registered each other (KD sends the registration). `nick`: 1-`MBOARD_NICK_MAX` units (more is `MBOARD_E_ARG`, as the Wii Menu refuses it). `mii`: a Mii to show for it, or NULL. Returns the slot, `MBOARD_E_FULL`, or `MBOARD_E_ARG` (a number already there, or one that fails `mboard_wii_number_ok`, or a Mii with no creation ID). |
 | `int mboard_friend_set(slot, nick_utf8, mii)` | Changes a contact's nickname and Mii (either NULL: keep it). The address cannot change: remove the contact and add it again. Returns the slot. |
 | `int mboard_friend_remove(slot)` | Removes a contact. |
 
@@ -187,12 +197,15 @@ and `tests/host/mboard_host` runs them on PC images).
 | `int mboard_utf16(out, max, utf8)` | UTF-8 to UTF-16, at most `max` units; a bad sequence becomes U+FFFD. Returns the units written. |
 | `MBOARD_TICKS_PER_SEC` | 60,750,000: libogc's `gettime()` ticks a second, counted from 2000-01-01, local time. |
 | `mboard_io` | `{ ctx, read, write }`: reads and writes a file by byte offset; each returns 0 on success. |
-| `mboard_env` | The Wii number and mail domain (`nwc24msg.cfg`: `"@rc24.xyz"` for WiiLink, `"@wii.com"`), the posting title's four letters and maker code, the UTC time in seconds since 1970 and the local time in ticks. |
+| `mboard_env` | The Wii number and mail domain (`nwc24msg.cfg`: `"@rc24.xyz"` for WiiLink, `"@wii.com"`), the posting title's four letters and maker code, the UTC time in seconds since 1970, the local time in ticks, and `isolated` (the Mii database's isolation bit, for a Mii sent to another Wii). |
 | `MBOARD_RECV_CTL_SIZE`, `MBOARD_SEND_CTL_SIZE` | 0x8000 and 0x4000: `wc24recv.ctl` and `wc24send.ctl`. |
 | `int mboard_post_box(ctl, &mbx, &env, &msg)` | Posts into a whole `wc24recv.ctl` (updated in place: write it back when the result is `MBOARD_OK`) and `wc24recv.mbx`. |
-| `int mboard_send_box(ctl, &mbx, &env, to, &msg)` | The same for `wc24send.ctl` and `wc24send.mbx`. This Wii's own number as `to` is `MBOARD_E_ARG`: post that instead. |
-| `mboard_session` | A play session: `name` (40 UTF-16 units), `id` (6 ASCII bytes, NUL-padded), `start` and `end` in ticks. |
-| `int mboard_play_vff(&cdb, &session, now, wiiid)` | Writes a play session into the Wii Menu's `cdb.vff`. `wiiid`: the console's 8-byte ID (`data/nocopy/cdbwiiid.dat`) for a new message; NULL takes it from a message already in the file. `MBOARD_E_ARG` when `end` is before `start`. |
+| `int mboard_send_box(ctl, &mbx, &env, to, &msg)` | The same for `wc24send.ctl` and `wc24send.mbx`. This Wii's own number as `to` is `MBOARD_E_ARG`: post that instead; so is one that fails `mboard_wii_number_ok`. A face is sent as `mboard_send_msg` sends it, with `env->isolated`. |
+| `MBOARD_PLAY_LINE`, `MBOARD_PLAY_NAME` | 21 and 42: a play-history name's line, and its two lines, in UTF-16 units. |
+| `mboard_session` | A play session: `name` (`MBOARD_PLAY_NAME` UTF-16 units: line 1 in 0-20, line 2 in 21-41, each NUL-padded), `id` (6 ASCII bytes, NUL-padded), `start` and `end` in ticks. |
+| `int mboard_play_name(name, utf8)` | UTF-8 to a session's `name`: a `\n` starts line 2; without one a name longer than a line goes on into line 2. Each line is cut at 21 units, never in half a surrogate pair. Returns the units kept (0: an empty name). |
+| `void mboard_wiiid(mac, wiiid)` | The console's 8-byte ID from its wireless MAC, as the Wii Menu makes `cdbwiiid.dat` (`CDBInitHashedMacAddr`): the first 8 bytes of SHA-1(MAC + `"uyy"`). |
+| `int mboard_play_vff(&cdb, &session, now, wiiid)` | Writes a play session into the Wii Menu's `cdb.vff`. `wiiid`: the console's 8-byte ID (the first 8 bytes of `data/nocopy/cdbwiiid.dat`, or `mboard_wiiid`) for a new message. `MBOARD_E_ARG` when `end` is before `start` or `wiiid` is NULL. |
 | `mboard_book_parse`, `_add`, `_set`, `_remove` | The Address Book on a whole `nwc24fl.bin` image, changed in place; write it back when the result is 0 or more. `mii_id`: a Mii's creation ID (8 bytes at RFLCharData 0x18), or NULL. |
 
 ### What it changes on the Wii
@@ -216,8 +229,7 @@ the Address Book.
   repaired, and nothing is deleted to make room (`MBOARD_E_FULL`).
 - A play history write cut off part way can leave that day's message half
   written ([below](#all-or-nothing)).
-- The address of an existing contact cannot change; a contact's Wii number
-  is checked for range only, not with the Wii Menu's check digits.
+- The address of an existing contact cannot change.
 
 ### Files and tests
 
@@ -257,11 +269,6 @@ Checked against the Wii Menu 4.3U with Ghidra (2026-12):
   0x20000), and the Wii Menu converts and shows it: proven on the bench Wii
   (docs/mboard/README.md, "Seen"). The Wii Menu's own letters send
   `image/x-wii-picture` (0x20001), and an empty body as one space.
-- **A Mii in a letter:** the Wii Menu clears the Mii's favourite bit, and
-  sets its local-only bit when isolated, before it sends it; `mboard_mii`
-  and `mboard_send_msg` send the Mii as stored. A 1.1.0 item.
-- **Play-history names:** the Wii Menu splits a long name into 2 lines of
-  21 units; mboard writes it as one line.
 - **The receive box's folder:** mboard reads and grows a folder to 1024
   entries (64 clusters). The Wii Menu has no such cap; it bounds `/mb` by
   message count (255 received, 127 to send). 255 messages of 2 entries (a
@@ -269,10 +276,35 @@ Checked against the Wii Menu 4.3U with Ghidra (2026-12):
   room for the deleted entries (0xe5) the VF library leaves before a live
   one. That each name takes exactly 2 is not yet checked on a real full
   `wc24recv.mbx`.
-- **Not done:** the Wii Menu makes `cdbwiiid.dat` itself (SHA-1 of the
-  wireless MAC and `"uyy"`); mboard reads it, and without it takes the ID
-  from a message already in `cdb.vff`. And it checks a friend's Wii number
-  with check digits (`NWC24CheckUserId`), where mboard checks the range.
+
+Done as the Wii Menu does it since 2.0.0 (checked the same way):
+
+- **The console ID** (`CDBInitHashedMacAddr` at 0x8148fd3c): the Wii Menu
+  reads `cdbwiiid.dat` and uses it only when it is exactly 0x28 bytes;
+  otherwise it hashes the wireless MAC and `"uyy"` with SHA-1 and writes the
+  20-byte digest and 20 zero bytes there. Every `cdb.vff` message carries
+  the digest's first 8 bytes at +8. mboard reads the file by the same rule
+  and falls back on the hash; it never writes the file (the Wii Menu does,
+  at its next start). Before 2.0.0 it took the ID from a message already in
+  `cdb.vff`, reading every used cluster, and an empty file had none.
+- **A Wii number** (`NWC24CheckUserId` at 0x814adfac): the number is
+  unscrambled (`getUnScrambleId`: an XOR, a rotate, a nibble table, a byte
+  order, a rotate and an XOR, in 53 bits), and what is left must be a
+  multiple of the polynomial 0x635. Its other refusal, a development
+  console's own number, does not apply to a retail Wii. IOS's KD makes the
+  numbers the same way (Dolphin's `NWC24MakeUserID`); tests make numbers so
+  and check real ones.
+- **Play-history names** (`create_playlog_text` at 0x81340dec): a record's
+  84-byte name field is two lines of 21 units, line 2 at +42 bytes, shown
+  on its own line when its first unit is not 0.
+- **A Mii in a letter** (`RFLiSetOfficial2NWC24Msg` at 0x814e93d0, called
+  when the Wii Menu sends a letter): the Mii's favourite bit (byte 1 bit 0)
+  is cleared, and its local-only bit (byte 0x21 bit 2) set when
+  `RFLiGetIsolation` says this Wii's Miis do not mingle (bit 31 of the
+  database's word at 0x1CEC; a missing or broken database counts as
+  isolated). mboard reads that bit itself, so it needs no other library;
+  [sdk/mii](../mii/README.md) names the same bits. A post to this Wii keeps
+  the Mii as given.
 
 ### Speed
 

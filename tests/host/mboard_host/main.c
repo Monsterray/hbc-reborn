@@ -1,11 +1,13 @@
 // Host driver for sdk/mboard/mboard.c's cores (tests/host/test_mboard.py):
 //   mboard_host play IMAGE NAME ID START END NOW [WIIID-HEX]
+//     NAME: "hex:" and hex UTF-8, or plain ASCII (mboard_play_name).
 //     Times are local, YYYY-MM-DDTHH:MM:SS (tests/host/test_cdblog.py, and HBC's
 //     play log, which is this writer).
 //   mboard_host post CTL MBX WII-NUMBER DOMAIN APPID-HEX GROUP-HEX UTC LOCAL TITLE BODY [OPT...]
 //     UTC and LOCAL as above; TITLE and BODY as hex UTF-8. OPT: face=FILE
 //     jpeg=FILE board=FILE reply=1 delay=HOURS date=YYYY-MM-DD (mboard_msg);
-//     to=WII-NUMBER: to another Wii, CTL and MBX being the send box.
+//     to=WII-NUMBER: to another Wii, CTL and MBX being the send box;
+//     isolated=1: mboard_env.isolated.
 //     CTL is written back only when the post succeeds, as mboard_post() does.
 // Prints the result code.
 
@@ -73,8 +75,10 @@ static int play(int argc, char **argv) {
 		return 2;
 	}
 	memset(&s, 0, sizeof(s));
-	for (i = 0; argv[3][i] && i < 40; ++i)
-		s.name[i] = (uint8_t) argv[3][i];
+	// NAME as hex UTF-8 when it starts "hex:" (a '\n' starts its second line).
+	if (!strncmp(argv[3], "hex:", 4))
+		unhex(argv[3] += 4);
+	mboard_play_name(s.name, argv[3]);
 	// The ID is NUL-padded, not NUL-terminated: up to all 6 bytes are used.
 	memcpy(s.id, argv[4], strlen(argv[4]) < sizeof(s.id) ? strlen(argv[4]) : sizeof(s.id));
 	s.start = ticks(argv[5]);
@@ -93,6 +97,26 @@ static int play(int argc, char **argv) {
 	res = mboard_play_vff(&io, &s, ticks(argv[7]), argc > 8 ? id : NULL);
 	fclose(f);
 	printf("%d\n", res);
+	return 0;
+}
+
+// mboard_host wiiid MAC-HEX: the console ID mboard_wiiid() makes, as hex.
+// mboard_host number N...: mboard_wii_number_ok() of each, as 0 or 1.
+static int small(int argc, char **argv) {
+	uint8_t mac[6], id[8];
+	int i;
+
+	if (!strcmp(argv[1], "wiiid") && argc == 3) {
+		for (i = 0; i < 6; ++i)
+			sscanf(argv[2] + 2 * i, "%2hhx", &mac[i]);
+		mboard_wiiid(mac, id);
+		for (i = 0; i < 8; ++i)
+			printf("%02x", id[i]);
+		printf("\n");
+		return 0;
+	}
+	for (i = 2; i < argc; ++i)
+		printf("%d\n", mboard_wii_number_ok(strtoull(argv[i], NULL, 10)));
 	return 0;
 }
 
@@ -169,6 +193,8 @@ static int post(int argc, char **argv) {
 			m.reply = atoi(argv[i] + 6);
 		} else if (!strncmp(argv[i], "delay=", 6)) {
 			m.delay_hours = atoi(argv[i] + 6);
+		} else if (!strncmp(argv[i], "isolated=", 9)) {
+			env.isolated = atoi(argv[i] + 9);
 		} else if (!strncmp(argv[i], "to=", 3)) {
 			/* read above */
 		} else if (sscanf(argv[i], "date=%d-%d-%d", &y, &mo, &d) == 3) {
@@ -261,10 +287,12 @@ int main(int argc, char **argv) {
 		return post(argc, argv);
 	if (argc > 1 && !strcmp(argv[1], "friends"))
 		return friends(argc, argv);
+	if (argc > 2 && (!strcmp(argv[1], "wiiid") || !strcmp(argv[1], "number")))
+		return small(argc, argv);
 	if (argc > 2 && !strcmp(argv[1], "strerror")) {
 		puts(mboard_strerror(atoi(argv[2])));
 		return 0;
 	}
-	fprintf(stderr, "usage: mboard_host play|post|friends|strerror ...\n");
+	fprintf(stderr, "usage: mboard_host play|post|friends|wiiid|number|strerror ...\n");
 	return 2;
 }
