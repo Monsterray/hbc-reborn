@@ -607,7 +607,7 @@ class LytgxTest(unittest.TestCase):
     @unittest.skipUnless(MENU_U8 and os.path.exists(MENU_U8), "LYTGX_MENU_U8 not set")
     def test_toolbar_back_is_under_the_keys(self):
         """The toolbar's back panes (alpha 180 and 216, blue) are 612x342 and 612x78 and reach up behind the
-        key block, so sdk/kbdui draws the toolbar before the board (test_kbdui.py, test_real_drawing_order);
+        key block, so sdk/kbdui draws the toolbar before the board (test_kbdui.py, test_drawing_order);
         drawn after it they cover the keys and wash their plates out to about 20% (found on lrwii, 2026-11-27)."""
         bar = {}
         for line in self.run_host("all", MENU_U8, "fs_VK_toolbar_a").splitlines():
@@ -640,7 +640,7 @@ class LytgxTest(unittest.TestCase):
         fs_VK_cellPhone_a_toggle-ON's last frame: white (251, 254, 254). Its neighbour fs_..._normal_toggle-ON
         slides the tab out too but keeps the teal (144, 220, 232) of the unlit ones: the keyboard test used that
         one and the lit tab stayed teal. Which file sdk/kbdui settles is checked in test_kbdui.py
-        (test_events_play_the_files_animations, test_real_lit_tab_is_white)."""
+        (test_events_play_the_files_animations, test_lit_tab_is_white)."""
         _, c0, c1, _, _ = self.shade("fs_VK_cellPhone_a", "W_ChngTag_00", "fs_VK_cellPhone_a_toggle-ON", 1, 20, 20)
         self.assertGreaterEqual(min(c1[:3]), 250)
         self.assertLessEqual(max(c0[:3]), 5)

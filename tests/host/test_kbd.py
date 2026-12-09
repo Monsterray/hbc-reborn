@@ -690,6 +690,20 @@ class KbdTest(unittest.TestCase):
         self.assertGreater(by[0], 0)
         self.assertEqual(lines[0], f"0 open 0 cands {by[0]} {by[1]} taps {taps}")
 
+    def test_blocked_list_to_the_last_byte(self):
+        """A blocked list whose last word ends on the dictionary's last byte opens and filters; the same file
+        with that word's length one byte longer is refused, KBD_E_SHORT (-2), not read one byte past the end."""
+        data = zsd(["good", "the"], blocked=["darn"])   # records 0, 1, 4: the blocked list ends the file
+        mark = len("zicorp20051208000112128")   # the last entry, zsd()'s watermark
+        self.assertEqual(data[-mark - 1], mark)
+        long = bytearray(data)
+        long[-mark - 1] += 1
+        got = []
+        for name, d in (("fits.zsd", data), ("long.zsd", bytes(long))):
+            (self.dir / name).write_bytes(d)
+            got.append(self.host("predict", "--dict", self.dir / name, "--blocked", stdin="=darn\n"))
+        self.assertEqual(got, ["dict 0\ndarn/1/3/0\n", "dict -2\n\n"])
+
     @unittest.skipUnless(os.environ.get("KBD_EZT"), "set KBD_EZT to a folder of .zsd files and words/")
     def test_real_dictionaries(self):
         ezt = pathlib.Path(os.environ["KBD_EZT"])

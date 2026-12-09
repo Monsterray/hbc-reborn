@@ -772,6 +772,17 @@ class WiifmtTest(unittest.TestCase):
         lyt[mat1 + 12:mat1 + 16] = struct.pack(">I", (0xFFFFFFE0 - mat1) & 0xFFFFFFFF)
         self.assertIn(f"error material {E_SHORT}", self.run_host("lyt", self.put("wrap.brlyt", bytes(lyt)), ok=False))
 
+    def test_layout_last_section_to_the_last_byte(self):
+        """A last section (pae1, 8 bytes) that ends on the file's last byte opens; the same file with that
+        section one byte longer is refused, WF_E_SHORT: its length runs past the end."""
+        lyt = bytearray(brlyt())
+        self.assertEqual(lyt[-8:], b"pae1" + struct.pack(">I", 8))
+        fits = self.run_host("lyt", self.put("fits.brlyt", bytes(lyt))).splitlines()
+        self.assertEqual(fits[0], "layout 8 608 456 textures 2 fonts 0 materials 1")
+        lyt[-4:] = struct.pack(">I", 9)
+        self.assertEqual(self.run_host("lyt", self.put("long.brlyt", bytes(lyt)), ok=False).strip(),
+                         f"error lyt {E_SHORT}")
+
     def test_animation(self):
         out = self.run_host("anim", self.put("a.brlan", brlan()), 0, 5, 10, 20, -4).splitlines()
         self.assertEqual(out[0], "anim frames 10 loop 1 textures 2 entries 2")
