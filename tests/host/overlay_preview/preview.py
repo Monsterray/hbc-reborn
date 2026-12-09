@@ -6,13 +6,15 @@ usage: python3 tests/host/overlay_preview/preview.py [OUTDIR]   (needs a C compi
 
 import os
 import pathlib
-import shutil
 import subprocess
 import sys
 
 from PIL import Image
 
 root = pathlib.Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(root / "tests" / "lib"))
+import hostcc  # noqa: E402
+
 W, H = 640, 480
 
 
@@ -35,13 +37,10 @@ def yuyv_to_image(data):
 def main():
     out = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else root / "tests/host/overlay_preview/out")
     out.mkdir(parents=True, exist_ok=True)
-    cc = os.environ.get("CC") or shutil.which("clang") or shutil.which("gcc") or shutil.which("cc")
-    exe = out / ("preview.exe" if os.name == "nt" else "preview")
     agent = root / "sdk/hbc_agent"
-    subprocess.run([cc, "-O2", "-Wall", "-Wextra", "-Werror", "-D_CRT_SECURE_NO_WARNINGS", "-I", str(agent),
-                    str(root / "tests/host/overlay_preview/preview.c"), str(agent / "ov_ui.c"),
-                    str(agent / "ov_draw.c"), "-o", str(exe)] + ([] if os.name == "nt" else ["-lm"]), check=True,
-                   env=dict(os.environ, TMP=str(out), TEMP=str(out), TMPDIR=str(out)))
+    exe = hostcc.build("preview", ["-O2", "-Wall", "-Wextra", "-Werror", "-D_CRT_SECURE_NO_WARNINGS", "-I", agent,
+                                   root / "tests/host/overlay_preview/preview.c", agent / "ov_ui.c",
+                                   agent / "ov_draw.c", *([] if os.name == "nt" else ["-lm"])])
     subprocess.run([str(exe), str(out)], check=True)
     shots = sorted(out.glob("*.yuyv"))
     images = []

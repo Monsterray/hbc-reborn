@@ -17,7 +17,6 @@ import os
 import pathlib
 import random
 import struct
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -25,10 +24,9 @@ import unittest
 root = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(root / "tests" / "lib"))
 import testenv  # noqa: E402,F401
-import test_cdblog  # noqa: E402
+import hostcc  # noqa: E402
 import test_wiifmt  # noqa: E402
 
-CC = test_cdblog.CC
 SDK = root / "sdk" / "lytgx"
 WIIFMT = root / "sdk" / "wiifmt"
 MENU_U8 = os.environ.get("LYTGX_MENU_U8")
@@ -58,22 +56,17 @@ FILE_ORDER = ["RootPane", "N_area", "N_box", "N_w0", "N_w1", "N_a", "N_b", "N_c"
               "N_kid"]
 
 
-@unittest.skipUnless(CC, "no C compiler")
+@hostcc.requires_cc
 class LytgxTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.dir = pathlib.Path(cls.tmp.name)
-        cls.exe = cls.dir / "lytgx_host"
-        srcs = [str(root / "tests/host/lytgx_host/main.c"), str(SDK / "lg_tree.c"), str(SDK / "lg_anim.c"),
-                str(root / "sdk/kbdui/ku_place.c"), str(root / "sdk/kbd/kbd_char.c")] + \
-            [str(p) for p in sorted(WIIFMT.glob("*.c"))]
-        base = [CC, "-std=c99", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-D_CRT_SECURE_NO_WARNINGS",
-                "-I", str(SDK), "-I", str(WIIFMT), *srcs, "-o", str(cls.exe)]
-        # AddressSanitizer only when the program it makes runs (see test_wiifmt).
-        asan = subprocess.run(base[:1] + ["-fsanitize=address"] + base[1:], capture_output=True).returncode == 0
-        if not asan or subprocess.run([str(cls.exe)], capture_output=True).returncode != 2:
-            subprocess.run(base, check=True)
+        srcs = [root / "tests/host/lytgx_host/main.c", SDK / "lg_tree.c", SDK / "lg_anim.c",
+                root / "sdk/kbdui/ku_place.c", root / "sdk/kbd/kbd_char.c", *sorted(WIIFMT.glob("*.c"))]
+        cls.exe = hostcc.build("lytgx_host", ["-std=c99", "-O1", "-g", "-Wall", "-Wextra", "-Werror",
+                                              "-D_CRT_SECURE_NO_WARNINGS", "-I", SDK, "-I", WIIFMT, *srcs],
+                               asan=True)
         cls.arc = cls.dir / "t.u8"
         cls.arc.write_bytes(test_wiifmt.u8({"arc/blyt/t.brlyt": test_wiifmt.brlyt(), "arc/anim/a.brlan": test_wiifmt.brlan(),
                                             "arc/blyt/order.brlyt": order_brlyt()}))
@@ -83,12 +76,7 @@ class LytgxTest(unittest.TestCase):
         cls.tmp.cleanup()
 
     def run_host(self, *args, ok=True):
-        r = subprocess.run([str(self.exe), *map(str, args)], capture_output=True, text=True, encoding="utf-8",
-                           errors="replace", timeout=60)
-        self.assertNotIn("AddressSanitizer", r.stderr)
-        if ok:
-            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        return r.stdout
+        return hostcc.run(self, [self.exe, *args], ok=ok, text=True, encoding="utf-8", errors="replace").stdout
 
     def test_world_rects(self):
         # root (centre, 10x10), P_pic at (5, -6) in file units (y up) -> (5, 6) here,
@@ -181,16 +169,14 @@ class LytgxTest(unittest.TestCase):
         self.assertEqual(rects("fs_VK_textBox_b", ["W_TextBox_00"], True)["W_TextBox_00"][2], 504.0)
 
     def test_text_and_override(self):
-        out = subprocess.run([str(self.exe), "text", str(self.arc), "t", "T_text"], capture_output=True, timeout=60)
+        out = hostcc.run(self, [self.exe, "text", self.arc, "t", "T_text"])
         self.assertEqual(out.stdout.decode("utf-8").strip(), "Hié")
         # UTF-8 in, the same code points out: 1, 2, 3 and 4 byte characters; a bad byte draws as U+FFFD (kbd refuses
         # it: test_kbd's test_utf8_rule)
         for raw, s in [(x.encode("utf-8"), x) for x in ("abc", "éü", "€→", "\U0001f600x")] + [(b"a\xffb", "a�b")]:
             path = self.dir / "text.txt"
             path.write_bytes(raw)
-            out = subprocess.run([str(self.exe), "text", str(self.arc), "t", "T_text", str(path)],
-                                 capture_output=True, timeout=60)
-            self.assertEqual(out.returncode, 0)
+            out = hostcc.run(self, [self.exe, "text", self.arc, "t", "T_text", path])
             self.assertEqual(out.stdout.decode("utf-8").strip(), s)
         # a pane that is not text has none
         self.assertEqual(self.run_host("text", self.arc, "t", "P_pic").strip(), "")

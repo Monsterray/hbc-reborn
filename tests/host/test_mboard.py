@@ -38,9 +38,9 @@ import unittest
 root = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(root / "tests" / "lib"))
 import testenv  # noqa: E402,F401  tools/ and every test layer on sys.path
+import hostcc  # noqa: E402
 import test_cdblog  # noqa: E402
 
-CC = test_cdblog.CC
 BOX_SIZE = 0x700000
 CTL_SIZE = 0x8000
 FAT1, FAT_LEN = 0x20, 0x7000
@@ -449,17 +449,16 @@ def expected_full(msg_id, title, body, face=None, jpeg=None, board=None, reply=F
     return out, minutes, {"start": start, "body": body_at, "text_len": text_len, "atts": spans}
 
 
-@unittest.skipUnless(CC, "no C compiler")
+@hostcc.requires_cc
 class MboardTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.dir = pathlib.Path(cls.tmp.name)
-        cls.exe = cls.dir / "mboard_host"
-        subprocess.run([CC, "-std=c99", "-O2", "-Wall", "-Wextra", "-Werror",
-                        "-D_CRT_SECURE_NO_WARNINGS", "-DMBOARD_NO_OGC",
-                        "-I", str(root / "sdk/mboard"), str(root / "tests/host/mboard_host/main.c"),
-                        str(root / "sdk/mboard/mboard.c"), "-o", str(cls.exe)], check=True)
+        cls.exe = hostcc.build("mboard_host", ["-std=c99", "-O2", "-Wall", "-Wextra", "-Werror",
+                                               "-D_CRT_SECURE_NO_WARNINGS", "-DMBOARD_NO_OGC",
+                                               "-I", root / "sdk/mboard", root / "tests/host/mboard_host/main.c",
+                                               root / "sdk/mboard/mboard.c"])
 
     @classmethod
     def tearDownClass(cls):
@@ -601,15 +600,14 @@ class MboardTest(unittest.TestCase):
         struct_src = re.search(r"typedef struct \{.*?\} state;", src, re.S).group(0)
         magic = int(re.search(r"#define STATE_MAGIC (0x[0-9a-fA-F]+)", src).group(1), 16)
         self.assertIn("n == sizeof(*st) && st->magic == STATE_MAGIC", src)
-        c = self.dir / "state.c"
-        c.write_text("#include <stdio.h>\n#include \"mboard.h\"\ntypedef uint32_t u32;\n" + struct_src +
-                     "\ntypedef struct { uint16_t name[40]; char id[6]; uint64_t start, end; } old_session;\n"
-                     "typedef struct { u32 magic, pending, wiiload; old_session app; } old_state;\n"
-                     "int main(void) { printf(\"%u %u\\n\", (unsigned) sizeof(state), "
-                     "(unsigned) sizeof(old_state)); return 0; }\n")
-        exe = self.dir / "state"
-        subprocess.run([CC, "-std=c99", "-Wall", "-Werror", "-I", str(root / "sdk/mboard"), str(c),
-                        "-o", str(exe)], check=True)
+        src = hostcc.sources("mboard_state", {"state.c": (
+            "#include <stdio.h>\n#include \"mboard.h\"\ntypedef uint32_t u32;\n" + struct_src +
+            "\ntypedef struct { uint16_t name[40]; char id[6]; uint64_t start, end; } old_session;\n"
+            "typedef struct { u32 magic, pending, wiiload; old_session app; } old_state;\n"
+            "int main(void) { printf(\"%u %u\\n\", (unsigned) sizeof(state), "
+            "(unsigned) sizeof(old_state)); return 0; }\n")})
+        exe = hostcc.build("mboard_state", ["-std=c99", "-Wall", "-Werror", "-I", root / "sdk/mboard",
+                                            src / "state.c"])
         new, old = map(int, subprocess.run([str(exe)], check=True, capture_output=True,
                                            text=True).stdout.split())
         self.assertEqual(old, 120)
@@ -917,14 +915,10 @@ class MboardTest(unittest.TestCase):
         """mboard.c without MBOARD_NO_OGC, built against a libogc stub whose
         IOS files are a folder's (tests/host/mboard_host/wii.c): (result,
         {call kind: count}, the IOS calls as [op, path, number])."""
-        exe = self.dir / "wii"
-        if not getattr(type(self), "wii_built", False):
-            subprocess.run([CC, "-std=c99", "-O2", "-Wall", "-Wextra", "-Werror", "-Wno-pointer-to-int-cast",
-                            "-Wno-int-to-pointer-cast", "-D_CRT_SECURE_NO_WARNINGS", "-D_DEFAULT_SOURCE",
-                            "-I", str(root / "sdk/mboard"), "-I", str(root / "tests/host/mboard_host/ogc_stub"),
-                            str(root / "sdk/mboard/mboard.c"), str(root / "tests/host/mboard_host/wii.c"),
-                            "-o", str(exe)], check=True)
-            type(self).wii_built = True
+        exe = hostcc.build("mboard_wii", ["-std=c99", "-O2", "-Wall", "-Wextra", "-Werror", "-Wno-pointer-to-int-cast",
+                                          "-Wno-int-to-pointer-cast", "-D_CRT_SECURE_NO_WARNINGS", "-D_DEFAULT_SOURCE",
+                                          "-I", root / "sdk/mboard", "-I", root / "tests/host/mboard_host/ogc_stub",
+                                          root / "sdk/mboard/mboard.c", root / "tests/host/mboard_host/wii.c"])
         r = subprocess.run([str(exe), str(nand) if nand else "-", str(ahbprot), mac.hex() if mac else "-",
                             str(NOW_SECS), *map(str, cmd)], capture_output=True, text=True)
         if r.returncode == 77:   # macOS keeps the low 4 GiB unmapped

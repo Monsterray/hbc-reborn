@@ -9,19 +9,15 @@ size from 1 byte, stays inside its buffer too (issue #49). What this cannot show
 tests/dolphin and tests/wii read through hbc.py status."""
 
 import json
-import os
 import pathlib
-import shutil
-import subprocess
 import sys
-import tempfile
 import unittest
 
 root = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(root / "tests" / "lib"))
 import testenv  # noqa: E402,F401
+import hostcc  # noqa: E402
 
-CC = os.environ.get("CC") or shutil.which("clang") or shutil.which("gcc") or shutil.which("cc")
 DEVNET = root / "channel/channelapp/source/devnet.c"
 AGENT = root / "sdk/hbc_agent"
 
@@ -35,34 +31,20 @@ def part(path, start, end_after):
     return text[text.index(start):text.index("\n}\n", text.index(end_after)) + 3]
 
 
-@unittest.skipUnless(CC, "no C compiler")
+@hostcc.requires_cc
 class StatusTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.tmp = tempfile.TemporaryDirectory()
-        tmp = cls.tmp.name
-        pathlib.Path(tmp, "devnet_status_part.c").write_bytes(
-            part(DEVNET, "static const char *device_names", "static s32 status_json(").encode())
-        pathlib.Path(tmp, "usbmsd_json_part.c").write_bytes(
-            part(USBMSD, "int usbmsd_json(", "int usbmsd_json(").encode())
-        cls.exe = pathlib.Path(tmp, "devnet_status.exe" if os.name == "nt" else "devnet_status")
-        env = dict(os.environ, TMP=tmp, TEMP=tmp, TMPDIR=tmp)
-        base = [CC, "-std=c99", "-O1", "-g", "-Wall", "-Werror", "-Wno-unused-variable",
-                "-Wno-unused-function", "-D_CRT_SECURE_NO_WARNINGS", "-I", tmp, "-I", str(AGENT),
-                str(root / "tests/host/devnet_status_host/test.c"), str(AGENT / "portable.c"),
-                "-o", str(cls.exe)]
-        asan = subprocess.run(base[:1] + ["-fsanitize=address"] + base[1:], capture_output=True,
-                              env=env).returncode == 0
-        if not asan or subprocess.run([str(cls.exe)], capture_output=True).returncode != 2:
-            subprocess.run(base, check=True, env=env)
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.tmp.cleanup()
+        parts = hostcc.sources("devnet_status", {
+            "devnet_status_part.c": part(DEVNET, "static const char *device_names", "static s32 status_json("),
+            "usbmsd_json_part.c": part(USBMSD, "int usbmsd_json(", "int usbmsd_json(")})
+        cls.exe = hostcc.build("devnet_status", [
+            "-std=c99", "-O1", "-g", "-Wall", "-Werror", "-Wno-unused-variable", "-Wno-unused-function",
+            "-D_CRT_SECURE_NO_WARNINGS", "-I", parts, "-I", AGENT,
+            root / "tests/host/devnet_status_host/test.c", AGENT / "portable.c"], asan=True)
 
     def replies(self, what):
-        run = subprocess.run([str(self.exe), what], capture_output=True, text=True, timeout=60)
-        self.assertNotIn("AddressSanitizer", run.stderr)
+        run = hostcc.run(self, [self.exe, what], ok=False, text=True)
         self.assertEqual(run.returncode, 0, run.stdout[-2000:] + run.stderr)
         self.assertIn(f"PASS {what}", run.stdout)
         for line in run.stdout.splitlines():

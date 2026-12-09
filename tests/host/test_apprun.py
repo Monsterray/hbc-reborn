@@ -4,12 +4,14 @@ import os
 import pathlib
 import re
 import shutil
-import subprocess
+import sys
 import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-CC = os.environ.get("CC") or shutil.which("clang") or shutil.which("gcc") or shutil.which("cc")
+sys.path.insert(0, str(ROOT / "tests" / "lib"))
+import hostcc  # noqa: E402
+
 NEW, UNCHANGED, UPDATED = range(3)
 
 
@@ -84,23 +86,17 @@ EXPORT int t_match(const char *root, const char *caption, const void *data, size
 """
 
 
-@unittest.skipUnless(CC, "no host C compiler")
+@hostcc.requires_cc
 class AppRunTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.build = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)  # Windows keeps the DLL open
-        b = pathlib.Path(cls.build.name)
-        (b / "compat.h").write_bytes(COMPAT.encode())
-        (b / "wrapper.c").write_bytes(WRAPPER.encode())
-        lib = b / ("apprun.dll" if os.name == "nt" else "apprun.so")
+        b = hostcc.sources("apprun", {"compat.h": COMPAT, "wrapper.c": WRAPPER})
         src = ROOT / "channel/channelapp/source"
-        cmd = [CC, "-shared", "-Wall", "-Wextra", "-Werror", "-D_CRT_SECURE_NO_WARNINGS",
-               "-D_CRT_NONSTDC_NO_WARNINGS", "-include", str(b / "compat.h"),
-               "-Drename=apprun_test_rename", "-Dfopen=apprun_test_fopen", "-I", str(src),
-               str(src / "apprun.c"), str(b / "wrapper.c"), "-o", str(lib)]
-        if os.name != "nt":
-            cmd.insert(2, "-fPIC")
-        subprocess.run(cmd, check=True)
+        lib = hostcc.build("apprun", [*([] if os.name == "nt" else ["-fPIC"]), "-Wall", "-Wextra", "-Werror",
+                                      "-D_CRT_SECURE_NO_WARNINGS", "-D_CRT_NONSTDC_NO_WARNINGS",
+                                      "-include", b / "compat.h", "-Drename=apprun_test_rename",
+                                      "-Dfopen=apprun_test_fopen", "-I", src, src / "apprun.c", b / "wrapper.c"],
+                           kind="shared")
         api = cls.api = ctypes.CDLL(str(lib))
         api.t_fail_commit.argtypes = [ctypes.c_int]
         api.t_hide_seen.argtypes = [ctypes.c_int]
@@ -112,10 +108,6 @@ class AppRunTest(unittest.TestCase):
         api.t_record.argtypes = [ctypes.c_char_p]
         api.t_match.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_size_t,
                                 ctypes.c_char_p, ctypes.c_size_t]
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.build.cleanup()
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

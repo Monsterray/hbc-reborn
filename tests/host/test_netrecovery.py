@@ -1,32 +1,26 @@
 """Exercise cleanup supervision independently of the wedged worker mutex."""
-import os
 import pathlib
-import shutil
 import subprocess
-import tempfile
+import sys
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-CC = os.environ.get("CC") or shutil.which("clang") or shutil.which("gcc") or shutil.which("cc")
+sys.path.insert(0, str(ROOT / "tests" / "lib"))
+import hostcc  # noqa: E402
 
 
-@unittest.skipUnless(CC, "no host C compiler")
+@hostcc.requires_cc
 class NetrecoveryTest(unittest.TestCase):
     def test_restart_escalation(self):
-        with tempfile.TemporaryDirectory() as directory:
-            tmp = pathlib.Path(directory)
-            (tmp / "ogc/machine").mkdir(parents=True)
-            (tmp / "ogc/machine/processor.h").write_text(
-                "#pragma once\n#include <stdint.h>\n"
-                "typedef uint32_t u32; typedef uint64_t u64;\n"
-                "#define _CPU_ISR_Disable(x) ((x)=0)\n"
-                "#define _CPU_ISR_Restore(x) ((void)(x))\n")
-            (tmp / "ogc/lwp_watchdog.h").write_text(
-                "#include <ogc/machine/processor.h>\nextern u64 now;\n"
-                "static inline u64 gettime(void) { return now; }\n"
-                "#define ticks_to_millisecs(t) (t)\n")
-            source = tmp / "check.c"
-            source.write_text(r'''
+        tmp = hostcc.sources("netrecovery", {
+            "ogc/machine/processor.h": "#pragma once\n#include <stdint.h>\n"
+                                       "typedef uint32_t u32; typedef uint64_t u64;\n"
+                                       "#define _CPU_ISR_Disable(x) ((x)=0)\n"
+                                       "#define _CPU_ISR_Restore(x) ((void)(x))\n",
+            "ogc/lwp_watchdog.h": "#include <ogc/machine/processor.h>\nextern u64 now;\n"
+                                  "static inline u64 gettime(void) { return now; }\n"
+                                  "#define ticks_to_millisecs(t) (t)\n",
+            "check.c": r'''
 #include <assert.h>
 #include <stdint.h>
 #include "netrecovery.h"
@@ -112,13 +106,11 @@ int main(void) {
     assert(netrecovery_take_hang());
     return 0;
 }
-''')
-            exe = tmp / "check"
-            subprocess.run([CC, "-std=c99", "-Wall", "-Wextra", "-Werror",
-                            "-I", str(tmp), "-I", str(ROOT / "channel/channelapp/source"),
-                            str(source), str(ROOT / "channel/channelapp/source/netrecovery.c"),
-                            "-o", str(exe)], check=True)
-            subprocess.run([str(exe)], check=True)
+'''})
+        exe = hostcc.build("netrecovery", ["-std=c99", "-Wall", "-Wextra", "-Werror",
+                                           "-I", tmp, "-I", ROOT / "channel/channelapp/source",
+                                           tmp / "check.c", ROOT / "channel/channelapp/source/netrecovery.c"])
+        subprocess.run([str(exe)], check=True)
 
 
 if __name__ == "__main__":

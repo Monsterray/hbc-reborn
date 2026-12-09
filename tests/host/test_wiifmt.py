@@ -28,9 +28,8 @@ import unittest
 root = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(root / "tests" / "lib"))
 import testenv  # noqa: E402,F401
-import test_cdblog  # noqa: E402
+import hostcc  # noqa: E402
 
-CC = test_cdblog.CC
 SDK = root / "sdk" / "wiifmt"
 E_FORMAT, E_SHORT, E_SPACE, E_NOTFOUND = -1, -2, -3, -4
 
@@ -540,22 +539,17 @@ SAMPLE = (b"The Wii's own formats, read in place. " * 40 + bytes(range(256)) * 3
           + bytes(300) + os.urandom(0) + b"end")
 
 
-@unittest.skipUnless(CC, "no C compiler")
+@hostcc.requires_cc
 class WiifmtTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.dir = pathlib.Path(cls.tmp.name)
-        cls.exe = cls.dir / "wiifmt_host"
-        base = [CC, "-std=c99", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-D_CRT_SECURE_NO_WARNINGS",
-                "-I", str(SDK), str(root / "tests/host/wiifmt_host/main.c"), *map(str, sorted(SDK.glob("*.c"))),
-                "-o", str(cls.exe)]
-        # AddressSanitizer catches any read outside a buffer. Not every compiler
-        # has it, and on Windows the build can link yet not start (its runtime
-        # DLL is not on PATH): use it only when the program it makes runs.
-        asan = subprocess.run(base[:1] + ["-fsanitize=address"] + base[1:], capture_output=True).returncode == 0
-        if not asan or subprocess.run([str(cls.exe)], capture_output=True).returncode != 2:
-            subprocess.run(base, check=True)
+        # AddressSanitizer catches any read outside a buffer (hostcc says so when it cannot run).
+        cls.exe = hostcc.build("wiifmt_host", ["-std=c99", "-O1", "-g", "-Wall", "-Wextra", "-Werror",
+                                               "-D_CRT_SECURE_NO_WARNINGS", "-I", SDK,
+                                               root / "tests/host/wiifmt_host/main.c", *sorted(SDK.glob("*.c"))],
+                               asan=True)
 
     @classmethod
     def tearDownClass(cls):
@@ -567,11 +561,7 @@ class WiifmtTest(unittest.TestCase):
         return p
 
     def run_host(self, *args, ok=True):
-        r = subprocess.run([str(self.exe), *map(str, args)], capture_output=True, text=True, timeout=60)
-        self.assertNotIn("AddressSanitizer", r.stderr)
-        if ok:
-            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        return r.stdout
+        return hostcc.run(self, [self.exe, *args], ok=ok, text=True).stdout
 
     def test_compressions(self):
         for name, enc, kind in (("lz10", lz10, 1), ("lz11", lz11, 2), ("yaz0", yaz0, 3), ("huff8", huff8, 4),

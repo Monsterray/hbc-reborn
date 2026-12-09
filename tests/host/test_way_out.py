@@ -20,30 +20,25 @@ C prints its number of checks, and every one must pass. What this cannot
 show: how a real IOS wedges, and what a reset does on a real Wii (see
 docs/devnet.md, "The way out")."""
 
-import os
 import pathlib
 import re
-import shutil
 import subprocess
-import tempfile
+import sys
 import unittest
 
 root = pathlib.Path(__file__).resolve().parents[2]
-CC = os.environ.get("CC") or shutil.which("clang") or shutil.which("gcc") or shutil.which("cc")
+sys.path.insert(0, str(root / "tests" / "lib"))
+import hostcc  # noqa: E402
 
 
-@unittest.skipUnless(CC, "no C compiler")
+@hostcc.requires_cc
 class WayOutTest(unittest.TestCase):
     def test_scenarios(self):
         host = root / "tests/host/way_out_host"
-        with tempfile.TemporaryDirectory() as tmp:
-            exe = pathlib.Path(tmp, "way_out_test.exe" if os.name == "nt" else "way_out_test")
-            subprocess.run([CC, "-O1", "-Wall", "-Werror", "-Wno-unused-function",
-                            "-Wno-initializer-overrides",   # WANT(): defaults, then the scenario's
-                            "-D_CRT_SECURE_NO_WARNINGS", "-I", str(host / "include"),
-                            str(host / "test.c"), "-o", str(exe)],
-                           check=True, env=dict(os.environ, TMP=tmp, TEMP=tmp, TMPDIR=tmp))
-            run = subprocess.run([str(exe)], capture_output=True, text=True, timeout=120)
+        exe = hostcc.build("way_out_test", ["-O1", "-Wall", "-Werror", "-Wno-unused-function",
+                                            "-Wno-initializer-overrides",   # WANT(): defaults, then the scenario's
+                                            "-D_CRT_SECURE_NO_WARNINGS", "-I", host / "include", host / "test.c"])
+        run = subprocess.run([str(exe)], capture_output=True, text=True, timeout=120)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         total = re.search(r"^(\d+) checks: all way-out scenarios passed$", run.stdout, re.M)
         self.assertTrue(total, run.stdout)

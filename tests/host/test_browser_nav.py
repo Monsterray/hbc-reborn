@@ -1,14 +1,13 @@
 """Page boundaries and held-key timing for the app picker."""
 
-import os
 import pathlib
-import shutil
 import subprocess
-import tempfile
+import sys
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-CC = os.environ.get("CC") or shutil.which("clang") or shutil.which("gcc") or shutil.which("cc")
+sys.path.insert(0, str(ROOT / "tests" / "lib"))
+import hostcc  # noqa: E402
 
 CHECK = r"""
 #include <assert.h>
@@ -66,17 +65,13 @@ int main(void) {
 """
 
 
-@unittest.skipUnless(CC, "no C compiler")
+@hostcc.requires_cc
 class BrowserNavigationTest(unittest.TestCase):
     def test_edges_and_repeat(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp = pathlib.Path(tmp)
-            (tmp / "check.c").write_text(CHECK)
-            exe = tmp / ("check.exe" if os.name == "nt" else "check")
-            subprocess.run([CC, "-std=c99", "-Wall", "-Wextra", "-Werror",
-                            "-I", str(ROOT / "channel/channelapp/source"),
-                            str(tmp / "check.c"), "-o", str(exe)], check=True)
-            subprocess.run([str(exe)], check=True)
+        src = hostcc.sources("browser_nav", {"check.c": CHECK})
+        exe = hostcc.build("browser_nav", ["-std=c99", "-Wall", "-Wextra", "-Werror",
+                                           "-I", ROOT / "channel/channelapp/source", src / "check.c"])
+        subprocess.run([str(exe)], check=True)
 
 
 if __name__ == "__main__":

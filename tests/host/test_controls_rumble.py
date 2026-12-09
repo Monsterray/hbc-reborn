@@ -16,27 +16,24 @@ start (controls_rumble_start, the next frame) goes to the motors picked."""
 import os
 import pathlib
 import re
-import shutil
 import subprocess
-import tempfile
+import sys
 import unittest
 
 root = pathlib.Path(__file__).resolve().parents[2]
-CC = os.environ.get("CC") or shutil.which("clang") or shutil.which("gcc") or shutil.which("cc")
+sys.path.insert(0, str(root / "tests" / "lib"))
+import hostcc  # noqa: E402
 
 
-@unittest.skipUnless(CC, "no C compiler")
+@hostcc.requires_cc
 class ControlsRumbleTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         host = root / "tests/host/controls_host"
-        with tempfile.TemporaryDirectory() as tmp:
-            exe = pathlib.Path(tmp, "controls.exe" if os.name == "nt" else "controls")
-            subprocess.run([CC, "-O1", "-Wall", "-Wextra", "-Werror", "-D_CRT_SECURE_NO_WARNINGS",
-                            "-D_USE_MATH_DEFINES", "-I", str(host / "include"), str(host / "test.c"),
-                            "-o", str(exe)] + ([] if os.name == "nt" else ["-lm"]),
-                           check=True, env=dict(os.environ, TMP=tmp, TEMP=tmp, TMPDIR=tmp))
-            out = subprocess.run([str(exe)], check=True, capture_output=True, text=True).stdout
+        exe = hostcc.build("controls", ["-O1", "-Wall", "-Wextra", "-Werror", "-D_CRT_SECURE_NO_WARNINGS",
+                                        "-D_USE_MATH_DEFINES", "-I", host / "include", host / "test.c",
+                                        *([] if os.name == "nt" else ["-lm"])])
+        out = subprocess.run([str(exe)], check=True, capture_output=True, text=True).stdout
         cls.cases = {name: (started, calls.split())
                      for name, started, calls in re.findall(r"^([\w-]+): (?:started=(\d) )?calls=(.*)$", out, re.M)}
 

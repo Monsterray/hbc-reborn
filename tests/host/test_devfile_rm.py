@@ -1,17 +1,16 @@
 """Compile the pattern matcher and protected-path check of HBCF op E."""
 
-import os
 import pathlib
-import shutil
 import subprocess
-import tempfile
+import sys
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-CC = os.environ.get("CC") or shutil.which("cc")
+sys.path.insert(0, str(ROOT / "tests" / "lib"))
+import hostcc  # noqa: E402
 
 
-@unittest.skipUnless(CC, "no host C compiler")
+@hostcc.requires_cc
 class DevfileRmTest(unittest.TestCase):
     def test_glob_and_protected_paths(self):
         source = r'''
@@ -67,15 +66,11 @@ int main(void) {
     return 0;
 }
 '''
-        with tempfile.TemporaryDirectory() as tmp:
-            src = pathlib.Path(tmp, "check.c")
-            exe = pathlib.Path(tmp, "check")
-            src.write_text(source)
-            subprocess.run([CC, "-std=c99", "-Wall", "-Werror", "-I",
-                            str(ROOT / "channel/channelapp/source"), "-o", str(exe), str(src)],
-                           check=True)
-            result = subprocess.run([str(exe)], capture_output=True, text=True)
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        src = hostcc.sources("devfile_rm", {"check.c": source})
+        exe = hostcc.build("devfile_rm", ["-std=c99", "-Wall", "-Werror", "-I", ROOT / "channel/channelapp/source",
+                                          src / "check.c"])
+        result = subprocess.run([str(exe)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
 if __name__ == "__main__":

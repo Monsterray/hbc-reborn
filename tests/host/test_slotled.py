@@ -19,9 +19,8 @@ import unittest
 root = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(root / "tests" / "lib"))
 import testenv  # noqa: E402,F401  tools/ and every test layer on sys.path
-import test_cdblog  # noqa: E402
+import hostcc  # noqa: E402
 
-CC = test_cdblog.CC
 E_ARG, E_FORMAT, E_TOO_LONG = -2, -5, -6
 
 
@@ -49,16 +48,15 @@ def entries(idl):
             (2, b"IPL.IDL", idl), (5, b"IPL.CB", b"\0\0\0\7")]
 
 
-@unittest.skipUnless(CC, "no C compiler")
+@hostcc.requires_cc
 class SlotledTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.dir = pathlib.Path(cls.tmp.name)
-        cls.exe = cls.dir / "slotled_host"
-        subprocess.run([CC, "-std=c99", "-O2", "-Wall", "-Wextra", "-Werror",
-                        "-D_CRT_SECURE_NO_WARNINGS", "-DSLOTLED_NO_OGC",
-                        str(root / "tests/host/slotled_host/main.c"), "-o", str(cls.exe)], check=True)
+        cls.exe = hostcc.build("slotled_host", ["-std=c99", "-O2", "-Wall", "-Wextra", "-Werror",
+                                                "-D_CRT_SECURE_NO_WARNINGS", "-DSLOTLED_NO_OGC",
+                                                root / "tests/host/slotled_host/main.c"])
 
     @classmethod
     def tearDownClass(cls):

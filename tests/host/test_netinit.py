@@ -1,33 +1,26 @@
 """Run the actual network wait against a busy/failed IOS and timed requests."""
-import os
 import pathlib
-import shutil
 import subprocess
-import tempfile
+import sys
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-CC = os.environ.get("CC") or shutil.which("clang") or shutil.which("gcc") or shutil.which("cc")
+sys.path.insert(0, str(ROOT / "tests" / "lib"))
+import hostcc  # noqa: E402
 
 
-@unittest.skipUnless(CC, "no host C compiler")
+@hostcc.requires_cc
 class NetinitTest(unittest.TestCase):
     def test_deadline_and_cancellation(self):
-        with tempfile.TemporaryDirectory() as directory:
-            tmp = pathlib.Path(directory)
-            (tmp / "ogc").mkdir()
-            (tmp / "gctypes.h").write_text(
-                "#pragma once\n#include <stdint.h>\ntypedef uint64_t u64; typedef int32_t s32;\n")
+        tmp = hostcc.sources("netinit", {
+            "gctypes.h": "#pragma once\n#include <stdint.h>\ntypedef uint64_t u64; typedef int32_t s32;\n",
             # The harness fakes usleep: a stub header, so no POSIX one is needed.
-            (tmp / "unistd.h").write_text(
-                "#pragma once\ntypedef unsigned useconds_t;\nint usleep(useconds_t us);\n")
-            (tmp / "network.h").write_text("#include <gctypes.h>\ns32 net_get_status(void);\n")
-            (tmp / "ogc/lwp_watchdog.h").write_text(
-                "#include <gctypes.h>\nextern u64 now;\n"
-                "static inline u64 gettime(void) { return now; }\n"
-                "#define ticks_to_millisecs(t) (t)\n")
-            harness = tmp / "check.c"
-            harness.write_text(r'''
+            "unistd.h": "#pragma once\ntypedef unsigned useconds_t;\nint usleep(useconds_t us);\n",
+            "network.h": "#include <gctypes.h>\ns32 net_get_status(void);\n",
+            "ogc/lwp_watchdog.h": "#include <gctypes.h>\nextern u64 now;\n"
+                                  "static inline u64 gettime(void) { return now; }\n"
+                                  "#define ticks_to_millisecs(t) (t)\n",
+            "check.c": r'''
 #include <assert.h>
 #include <errno.h>
 #include <unistd.h>
@@ -82,13 +75,11 @@ int main(void) {
     assert(now == 30000 && sleeps == 1);
     return 0;
 }
-''')
-            exe = tmp / "check"
-            subprocess.run([CC, "-std=gnu99", "-Wall", "-Wextra", "-Werror",
-                            "-I", str(tmp), "-I", str(ROOT / "channel/channelapp/source"),
-                            str(harness), str(ROOT / "channel/channelapp/source/netinit.c"),
-                            "-o", str(exe)], check=True)
-            subprocess.run([str(exe)], check=True)
+'''})
+        exe = hostcc.build("netinit", ["-std=gnu99", "-Wall", "-Wextra", "-Werror",
+                                       "-I", tmp, "-I", ROOT / "channel/channelapp/source",
+                                       tmp / "check.c", ROOT / "channel/channelapp/source/netinit.c"])
+        subprocess.run([str(exe)], check=True)
 
 
 if __name__ == "__main__":

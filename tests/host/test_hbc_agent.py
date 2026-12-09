@@ -17,18 +17,16 @@ unbounded `n += snprintf(`, and ov_draw.h has no drawing call nothing
 uses."""
 
 import json
-import os
 import pathlib
 import re
-import shutil
 import subprocess
 import sys
-import tempfile
 import unittest
 
 root = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(root / "tests" / "lib"))
 import testenv  # noqa: E402,F401
+import hostcc  # noqa: E402
 
 AGENT = root / "sdk/hbc_agent"
 
@@ -65,34 +63,20 @@ class VersionTest(unittest.TestCase):
         self.assertIn("-lm", libs.split())
 
 
-CC = os.environ.get("CC") or shutil.which("clang") or shutil.which("gcc") or shutil.which("cc")
-
-
-@unittest.skipUnless(CC, "no C compiler")
+@hostcc.requires_cc
 class PortableTest(unittest.TestCase):
     """portable.h/.c built on the PC (tests/host/hbc_agent_host/test.c),
     under AddressSanitizer where the compiler has it."""
 
     @classmethod
     def setUpClass(cls):
-        cls.tmp = tempfile.TemporaryDirectory()
-        cls.exe = pathlib.Path(cls.tmp.name, "hbc_agent_host")
-        env = dict(os.environ, TMP=cls.tmp.name, TEMP=cls.tmp.name, TMPDIR=cls.tmp.name)
-        base = [CC, "-std=c99", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-D_CRT_SECURE_NO_WARNINGS",
-                "-I", str(AGENT), str(root / "tests/host/hbc_agent_host/test.c"),
-                *map(str, AGENT.glob("portable.c")), "-o", str(cls.exe)]
-        asan = subprocess.run(base[:1] + ["-fsanitize=address"] + base[1:], capture_output=True, env=env).returncode == 0
-        if not asan or subprocess.run([str(cls.exe)], capture_output=True).returncode != 2:
-            subprocess.run(base, check=True, env=env)
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.tmp.cleanup()
+        cls.exe = hostcc.build("hbc_agent_host", ["-std=c99", "-O1", "-g", "-Wall", "-Wextra", "-Werror",
+                                                  "-D_CRT_SECURE_NO_WARNINGS", "-I", AGENT,
+                                                  root / "tests/host/hbc_agent_host/test.c", AGENT / "portable.c"],
+                               asan=True)
 
     def run_host(self, name):
-        r = subprocess.run([str(self.exe), name], capture_output=True, text=True, timeout=60)
-        self.assertNotIn("AddressSanitizer", r.stderr)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        r = hostcc.run(self, [self.exe, name], text=True)
         self.assertIn(f"PASS {name}", r.stdout)
 
     def test_prio(self):
@@ -142,8 +126,7 @@ class PortableTest(unittest.TestCase):
         """An HBCS or HBCH reply that does not fit its buffer ends at its last
         whole member with "truncated":true, so it still parses (Q82); one
         that fits is unchanged. Every buffer size from 19 to 159 bytes."""
-        r = subprocess.run([str(self.exe), "jsonend"], capture_output=True, text=True, timeout=60)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        r = hostcc.run(self, [self.exe, "jsonend"], text=True)
         seen = 0
         for line in r.stdout.splitlines():
             if line.startswith("JSON "):
@@ -180,34 +163,26 @@ def ext_fields():
             for d in decl.split(",")]
 
 
-def build_ogc_host(out_dir):
+def build_ogc_host():
     """Build tests/host/hbc_agent_host/ogc_test.c with agent.c, overlay.c,
     sysmenu.c, ov_ui.c, ov_draw.c and portable.c against the libogc stub;
     return the program's path. No AddressSanitizer: the harness maps the
     Wii's memory at 0x80000000-0xd3ffffff, where ASan keeps its shadow."""
     host = root / "tests/host/hbc_agent_host"
-    out = pathlib.Path(out_dir)
-    (out / "ext_fields.h").write_text(
-        "#define EXT_FIELDS(F) " + " ".join(f"F({f})" for f in ext_fields()) + "\n")
-    exe = out / "ogc_test"
-    env = dict(os.environ, TMP=str(out), TEMP=str(out), TMPDIR=str(out))
-    cmd = [CC, "-std=gnu11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter",
-           "-Wno-unused-function", "-Wno-pointer-to-int-cast", "-Wno-int-to-pointer-cast",
-           "-Wno-missing-field-initializers",
-           "-D_CRT_SECURE_NO_WARNINGS", "-I", str(host / "ogc"), "-I", str(host), "-I", str(AGENT),
-           "-I", str(root / "channel/channelapp/source"), "-I", str(out),
-           *(str(host / f) for f in ("ogc_test.c", "ogc_stub.c", "wiimem.c", "agent_tu.c",
-                                     "overlay_tu.c", "draw_tu.c")),
-           *(str(AGENT / f) for f in ("ov_ui.c", "portable.c", "sysmenu.c")), "-o", str(exe)]
-    if sys.platform != "win32":
-        cmd.append("-lm")
-    r = subprocess.run(cmd, capture_output=True, text=True, env=env)
-    if r.returncode:
-        raise AssertionError(r.stdout + r.stderr)
-    return exe
+    gen = hostcc.sources("ogc_test", {"ext_fields.h": "#define EXT_FIELDS(F) "
+                                      + " ".join(f"F({f})" for f in ext_fields()) + "\n"})
+    return hostcc.build("ogc_test", [
+        "-std=gnu11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter",
+        "-Wno-unused-function", "-Wno-pointer-to-int-cast", "-Wno-int-to-pointer-cast",
+        "-Wno-missing-field-initializers",
+        "-D_CRT_SECURE_NO_WARNINGS", "-I", host / "ogc", "-I", host, "-I", AGENT,
+        "-I", root / "channel/channelapp/source", "-I", gen,
+        *(host / f for f in ("ogc_test.c", "ogc_stub.c", "wiimem.c", "agent_tu.c", "overlay_tu.c", "draw_tu.c")),
+        *(AGENT / f for f in ("ov_ui.c", "portable.c", "sysmenu.c")),
+        *([] if sys.platform == "win32" else ["-lm"])])
 
 
-@unittest.skipUnless(CC, "no C compiler")
+@hostcc.requires_cc
 @unittest.skipIf(sys.platform == "darwin", "macOS keeps the low 4 GiB unmapped: no Wii memory map")
 class OgcHostTest(unittest.TestCase):
     """agent.c, overlay.c and sysmenu.c built on the PC against a small libogc
@@ -216,12 +191,7 @@ class OgcHostTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.tmp = tempfile.TemporaryDirectory()
-        cls.exe = build_ogc_host(cls.tmp.name)
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.tmp.cleanup()
+        cls.exe = build_ogc_host()
 
     def run_host(self, name):
         r = subprocess.run([str(self.exe), name], capture_output=True, text=True, timeout=60)

@@ -64,7 +64,6 @@ import os
 import pathlib
 import re
 import struct
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -72,11 +71,10 @@ import unittest
 root = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(root / "tests" / "lib"))
 import testenv  # noqa: E402,F401
-import test_cdblog  # noqa: E402
+import hostcc  # noqa: E402
 import test_wiifmt  # noqa: E402
 import wii_kbdtest  # noqa: E402
 
-CC = test_cdblog.CC
 SDK = root / "sdk"
 MENU_U8 = os.environ.get("LYTGX_MENU_U8")
 REAL = unittest.skipUnless(MENU_U8 and os.path.exists(MENU_U8), "LYTGX_MENU_U8 not set")
@@ -230,22 +228,17 @@ def small_keyboard(text_box=False, fades=False):
     return test_wiifmt.u8(files)
 
 
-@unittest.skipUnless(CC, "no C compiler")
+@hostcc.requires_cc
 class KbduiTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.dir = pathlib.Path(cls.tmp.name)
-        cls.exe = cls.dir / "kbdui_host"
-        srcs = [str(root / "tests/host/kbdui_host/main.c")] + [str(SDK / "kbdui" / f"{f}.c") for f in PURE] + \
-            [str(SDK / "lytgx" / "lg_tree.c"), str(SDK / "lytgx" / "lg_anim.c")] + \
-            [str(p) for p in sorted((SDK / "wiifmt").glob("*.c"))] + [str(p) for p in sorted((SDK / "kbd").glob("*.c"))]
-        base = [CC, "-std=c99", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-D_CRT_SECURE_NO_WARNINGS", *srcs,
-                "-o", str(cls.exe)]
-        # AddressSanitizer only when the program it makes runs (see test_wiifmt).
-        asan = subprocess.run(base[:1] + ["-fsanitize=address"] + base[1:], capture_output=True).returncode == 0
-        if not asan or subprocess.run([str(cls.exe)], capture_output=True).returncode != 2:
-            subprocess.run(base, check=True)
+        srcs = [root / "tests/host/kbdui_host/main.c", *(SDK / "kbdui" / f"{f}.c" for f in PURE),
+                SDK / "lytgx" / "lg_tree.c", SDK / "lytgx" / "lg_anim.c",
+                *sorted((SDK / "wiifmt").glob("*.c")), *sorted((SDK / "kbd").glob("*.c"))]
+        cls.exe = hostcc.build("kbdui_host", ["-std=c99", "-O1", "-g", "-Wall", "-Wextra", "-Werror",
+                                              "-D_CRT_SECURE_NO_WARNINGS", *srcs], asan=True)
         cls.small = cls.dir / "small.u8"
         cls.small.write_bytes(small_keyboard())
         cls.boxed = cls.dir / "boxed.u8"
@@ -256,11 +249,7 @@ class KbduiTest(unittest.TestCase):
         cls.tmp.cleanup()
 
     def host(self, *args):
-        r = subprocess.run([str(self.exe), *map(str, args)], capture_output=True, text=True, encoding="utf-8",
-                           errors="replace", timeout=60)
-        self.assertNotIn("AddressSanitizer", r.stderr)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        return r.stdout
+        return hostcc.run(self, [self.exe, *args], text=True, encoding="utf-8", errors="replace").stdout
 
     def run_kbd(self, arc, *tokens, wide=False):
         """kbdui_host run: a list of steps, each a dict of the state after a token; scenes under "scene". wide: a

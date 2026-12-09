@@ -8,15 +8,17 @@ cdb.vff (docs/mboard/play-log.md); a real one stays on the Wii."""
 import importlib.util
 import os
 import pathlib
-import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
 
 root = pathlib.Path(__file__).resolve().parents[2]
-CC = os.environ.get("CC") or shutil.which("clang") or shutil.which("gcc") or shutil.which("cc")
+sys.path.insert(0, str(root / "tests" / "lib"))
+import hostcc  # noqa: E402
+
 spec = importlib.util.spec_from_file_location("cdb_log", root / "tools/msgboard/cdb_log.py")
 ref = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ref)
@@ -56,17 +58,15 @@ def tm(t):
     return time.strptime(t, "%Y-%m-%dT%H:%M:%S")
 
 
-@unittest.skipUnless(CC, "no C compiler")
+@hostcc.requires_cc
 class CdbLogTest(unittest.TestCase):
     def test_same_bytes_as_the_reference(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = pathlib.Path(tmp)
-            exe = tmp / "mboard_host"
-            subprocess.run([CC, "-std=c99", "-O2", "-Wall", "-Wextra", "-Werror",
-                            "-D_CRT_SECURE_NO_WARNINGS", "-DMBOARD_NO_OGC",
-                            "-I", str(root / "sdk/mboard"), str(root / "tests/host/mboard_host/main.c"),
-                            str(root / "sdk/mboard/mboard.c"), "-o", str(exe)] +
-                           ([] if os.name == "nt" else ["-lm"]), check=True)
+            exe = hostcc.build("mboard_host", ["-std=c99", "-O2", "-Wall", "-Wextra", "-Werror",
+                                               "-D_CRT_SECURE_NO_WARNINGS", "-DMBOARD_NO_OGC",
+                                               "-I", root / "sdk/mboard", root / "tests/host/mboard_host/main.c",
+                                               root / "sdk/mboard/mboard.c", *([] if os.name == "nt" else ["-lm"])])
             img_c = tmp / "c.vff"
             img_c.write_bytes(empty_vff())
             img_py = empty_vff()

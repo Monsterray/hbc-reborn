@@ -23,10 +23,9 @@ import unittest
 root = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(root / "tests" / "lib"))
 import testenv  # noqa: E402,F401  tools/ and every test layer on sys.path
-import test_cdblog  # noqa: E402
+import hostcc  # noqa: E402
 from dolphin_mboard import test_mii  # noqa: E402
 
-CC = test_cdblog.CC
 OK, E_FORMAT, E_FULL, E_ARG, E_INVALID, E_EXISTS, E_EMPTY, E_CRC = 0, -2, -3, -5, -6, -7, -8, -9
 DB_FILE_SIZE, DB_SIZE, DB_CRC, NODES, HDATA = 0xBE6C0, 0x1F1E0, 0x1F1DE, 0x1D08, 0x1F1E0
 BLOCK = 0x2F0
@@ -173,16 +172,14 @@ def rfl_shuffle(a, r, add, mul):
 MIDDLE_LCG, EXCHANGE_LCG = (0x046AC055, 0x04F8BB63), (0x02ED47B1, 0x032ED8B7)
 
 
-@unittest.skipUnless(CC, "no C compiler")
+@hostcc.requires_cc
 class MiiLibrary(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.dir = pathlib.Path(tempfile.mkdtemp(prefix="mii-"))
-        cls.exe = cls.dir / "mii_host"
-        subprocess.run([CC, "-std=c99", "-O2", "-Wall", "-Wextra", "-Werror",
-                        "-D_CRT_SECURE_NO_WARNINGS", "-DMII_NO_OGC",
-                        "-I", str(root / "sdk/mii"), str(root / "tests/host/mii_host/main.c"),
-                        "-o", str(cls.exe)], check=True)
+        cls.exe = hostcc.build("mii_host", ["-std=c99", "-O2", "-Wall", "-Wextra", "-Werror",
+                                            "-D_CRT_SECURE_NO_WARNINGS", "-DMII_NO_OGC",
+                                            "-I", root / "sdk/mii", root / "tests/host/mii_host/main.c"])
 
     @classmethod
     def tearDownClass(cls):

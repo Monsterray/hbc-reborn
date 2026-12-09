@@ -7,15 +7,15 @@ say of a field's focus (a secret field's never its character, and its key only u
 keyboard), the text OK stores (cut whole characters), and the tabs' pages and the D-pad's moves between the boxes
 and the tabs. The playground itself is checked on a Wii with tests/wii/wii_kbdplay.py."""
 
-import os
 import pathlib
-import shutil
 import subprocess
-import tempfile
+import sys
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-CC = os.environ.get("CC") or shutil.which("clang") or shutil.which("gcc") or shutil.which("cc")
+sys.path.insert(0, str(ROOT / "tests" / "lib"))
+import hostcc  # noqa: E402
+
 SOURCE = ROOT / "channel/channelapp/source"
 
 CHECK = r"""
@@ -268,19 +268,16 @@ int main(void) {
 """
 
 
-@unittest.skipUnless(CC, "no C compiler")
+@hostcc.requires_cc
 class KeyboardPlaygroundFieldsTest(unittest.TestCase):
     def test_fields_masking_and_pages(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp = pathlib.Path(tmp)
-            (tmp / "check.c").write_text(CHECK, newline="\n")
-            exe = tmp / ("check.exe" if os.name == "nt" else "check")
-            subprocess.run([CC, "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", str(SOURCE),
-                            str(tmp / "check.c"), str(SOURCE / "kbdplay_fields.c"),
-                            str(ROOT / "sdk/kbdui/ku_config.c"), "-o", str(exe)], check=True)
-            r = subprocess.run([str(exe)], capture_output=True, text=True)
-            self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertEqual(r.stdout.strip(), "ok")
+        src = hostcc.sources("kbdplay_fields", {"check.c": CHECK})
+        exe = hostcc.build("kbdplay_fields", ["-std=c11", "-Wall", "-Wextra", "-Werror", "-I", SOURCE,
+                                              src / "check.c", SOURCE / "kbdplay_fields.c",
+                                              ROOT / "sdk/kbdui/ku_config.c"])
+        r = subprocess.run([str(exe)], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip(), "ok")
 
     def test_wired(self):
         """HOME > HBC lists it, the PC's HBCB y opens it, HBCS carries its status, and hbc.py sends y."""

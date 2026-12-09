@@ -21,16 +21,14 @@ import os
 import pathlib
 import subprocess
 import sys
-import tempfile
 import unittest
 
 root = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(root / "tests" / "lib"))
 import testenv  # noqa: E402,F401  tools/ and every test layer on sys.path
+import hostcc  # noqa: E402
 import mii_cues  # noqa: E402
-import test_cdblog  # noqa: E402
 
-CC = test_cdblog.CC
 MII = root / "sdk/mii"
 HOST = root / "tests/host/avatar_host"
 
@@ -62,21 +60,15 @@ def segments(out):
     return segs
 
 
-@unittest.skipUnless(CC, "no C compiler")
+@hostcc.requires_cc
 class AvatarTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.tmp = tempfile.TemporaryDirectory()
-        cls.exe = pathlib.Path(cls.tmp.name, "avatar_host.exe" if os.name == "nt" else "avatar_host")
-        subprocess.run([CC, "-std=gnu99", "-O1", "-Wall", "-Wextra", "-Werror", "-D_CRT_SECURE_NO_WARNINGS",
-                        "-D_USE_MATH_DEFINES", "-DMII_NO_OGC", "-I", str(HOST / "include"), "-I", str(MII),
-                        str(HOST / "main.c"), str(MII / "mii.c"), str(MII / "miidraw.c"), str(MII / "miibody.c"),
-                        str(MII / "miifx.c"), "-o", str(cls.exe)] + ([] if os.name == "nt" else ["-lm"]),
-                       check=True, env=dict(os.environ, TMP=cls.tmp.name, TEMP=cls.tmp.name))
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.tmp.cleanup()
+        cls.exe = hostcc.build("avatar_host", [
+            "-std=gnu99", "-O1", "-Wall", "-Wextra", "-Werror", "-D_CRT_SECURE_NO_WARNINGS",
+            "-D_USE_MATH_DEFINES", "-DMII_NO_OGC", "-I", HOST / "include", "-I", MII,
+            HOST / "main.c", MII / "mii.c", MII / "miidraw.c", MII / "miibody.c", MII / "miifx.c",
+            *([] if os.name == "nt" else ["-lm"])])
 
     def run_host(self, *args):
         r = subprocess.run([str(self.exe), *map(str, args)], capture_output=True, text=True, timeout=60)

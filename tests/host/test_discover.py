@@ -3,18 +3,17 @@ host: HBC and the agent answer only a 16-byte HBCU query with byte 4 zero,
 and never a datagram from port 4299, which is another console's reply. Two
 Wiis that answered replies kept answering each other (1.14 audit)."""
 
-import os
 import pathlib
-import shutil
 import subprocess
-import tempfile
+import sys
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-CC = os.environ.get("CC") or shutil.which("clang") or shutil.which("gcc") or shutil.which("cc")
+sys.path.insert(0, str(ROOT / "tests" / "lib"))
+import hostcc  # noqa: E402
 
 
-@unittest.skipUnless(CC, "no host C compiler")
+@hostcc.requires_cc
 class DiscoverTest(unittest.TestCase):
     def test_only_queries_are_answered(self):
         source = r'''
@@ -36,20 +35,15 @@ int main(void) {
     return 0;
 }
 '''
-        with tempfile.TemporaryDirectory() as directory:
-            tmp = pathlib.Path(directory)
-            (tmp / "gctypes.h").write_text(
-                "#pragma once\n#include <stdint.h>\n#include <stdbool.h>\n"
-                "typedef uint8_t u8; typedef uint16_t u16; typedef uint32_t u32;\n"
-                "typedef int32_t s32;\n")
-            src = tmp / "check.c"
-            exe = tmp / "check"
-            src.write_text(source)
-            subprocess.run([CC, "-std=c99", "-Wall", "-Werror", "-I", str(tmp),
-                            "-I", str(ROOT / "channel/channelapp/source"), "-o", str(exe), str(src)],
-                           check=True)
-            result = subprocess.run([str(exe)], capture_output=True, text=True)
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        tmp = hostcc.sources("discover", {
+            "gctypes.h": "#pragma once\n#include <stdint.h>\n#include <stdbool.h>\n"
+                         "typedef uint8_t u8; typedef uint16_t u16; typedef uint32_t u32;\n"
+                         "typedef int32_t s32;\n",
+            "check.c": source})
+        exe = hostcc.build("discover", ["-std=c99", "-Wall", "-Werror", "-I", tmp,
+                                        "-I", ROOT / "channel/channelapp/source", tmp / "check.c"])
+        result = subprocess.run([str(exe)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
 if __name__ == "__main__":

@@ -1,17 +1,16 @@
 """Compile the transfer label selector used by HBC and the in-app agent."""
 
-import os
 import pathlib
-import shutil
 import subprocess
-import tempfile
+import sys
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-CC = os.environ.get("CC") or shutil.which("clang") or shutil.which("gcc") or shutil.which("cc")
+sys.path.insert(0, str(ROOT / "tests" / "lib"))
+import hostcc  # noqa: E402
 
 
-@unittest.skipUnless(CC, "no host C compiler")
+@hostcc.requires_cc
 class TransferNameTest(unittest.TestCase):
     def test_app_paths_and_other_transfers(self):
         source = r'''
@@ -54,11 +53,7 @@ int main(void) {
     return 0;
 }
 '''
-        with tempfile.TemporaryDirectory() as tmp:
-            src = pathlib.Path(tmp, "transfer_name.c")
-            exe = pathlib.Path(tmp, "transfer_name.exe" if os.name == "nt" else "transfer_name")
-            src.write_text(source)
-            subprocess.run([CC, "-std=c99", "-Wall", "-Wextra", "-Werror",
-                            "-I", str(ROOT / "channel/channelapp/source"),
-                            str(src), "-o", str(exe)], check=True)
-            subprocess.run([str(exe)], check=True)
+        src = hostcc.sources("transfer_name", {"transfer_name.c": source})
+        exe = hostcc.build("transfer_name", ["-std=c99", "-Wall", "-Wextra", "-Werror",
+                                             "-I", ROOT / "channel/channelapp/source", src / "transfer_name.c"])
+        subprocess.run([str(exe)], check=True)

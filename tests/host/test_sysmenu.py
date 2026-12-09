@@ -10,34 +10,26 @@ steer the next boot."""
 import pathlib
 import subprocess
 import sys
-import tempfile
 import unittest
 
 root = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(root / "tests" / "lib"))
 import testenv  # noqa: E402,F401  tools/ and every test layer on sys.path
-import test_cdblog  # noqa: E402
+import hostcc  # noqa: E402
 
-CC = test_cdblog.CC
 SYSTEM_MENU, PRIILOADER_MENU, RESTART, POWER_OFF = range(4)
 DACO, PUNE, ABRA = 0x4461636F, 0x50756E65, 0x41627261
 
 
-@unittest.skipUnless(CC, "no C compiler")
+@hostcc.requires_cc
 class SysmenuTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.tmp = tempfile.TemporaryDirectory()
-        cls.exe = pathlib.Path(cls.tmp.name) / "sysmenu_host"
-        subprocess.run([CC, "-std=c99", "-O2", "-Wall", "-Wextra", "-Werror",
-                        "-D_CRT_SECURE_NO_WARNINGS", "-DSYSMENU_HOST",
-                        "-I", str(root / "sdk/hbc_agent"),
-                        str(root / "tests/host/sysmenu_host/main.c"),
-                        str(root / "sdk/hbc_agent/sysmenu.c"), "-o", str(cls.exe)], check=True)
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.tmp.cleanup()
+        cls.exe = hostcc.build("sysmenu_host", ["-std=c99", "-O2", "-Wall", "-Wextra", "-Werror",
+                                                "-D_CRT_SECURE_NO_WARNINGS", "-DSYSMENU_HOST",
+                                                "-I", root / "sdk/hbc_agent",
+                                                root / "tests/host/sysmenu_host/main.c",
+                                                root / "sdk/hbc_agent/sysmenu.c"])
 
     def run_host(self, *args):
         return subprocess.run([str(self.exe), *map(str, args)], check=True,

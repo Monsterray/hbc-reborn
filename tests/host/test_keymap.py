@@ -6,13 +6,14 @@ and every other key gives nothing."""
 import os
 import pathlib
 import re
-import shutil
 import subprocess
-import tempfile
+import sys
 import unittest
 
 root = pathlib.Path(__file__).resolve().parents[2]
-CC = os.environ.get("CC") or shutil.which("clang") or shutil.which("gcc") or shutil.which("cc")
+sys.path.insert(0, str(root / "tests" / "lib"))
+import hostcc  # noqa: E402
+
 HOST = root / "tests/host/keymap_host"
 
 B = {"2": 0x0001, "1": 0x0002, "B": 0x0004, "A": 0x0008, "MINUS": 0x0010, "HOME": 0x0080,
@@ -29,18 +30,12 @@ KEYS = {
 }
 
 
-@unittest.skipUnless(CC, "no C compiler")
+@hostcc.requires_cc
 class KeymapTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.tmp = tempfile.TemporaryDirectory()
-        cls.exe = pathlib.Path(cls.tmp.name, "keymap_test.exe" if os.name == "nt" else "keymap_test")
-        subprocess.run([CC, "-O2", "-Wall", "-Werror", "-D_CRT_SECURE_NO_WARNINGS",
-                        "-I", str(HOST / "include"), str(HOST / "test.c"), "-o", str(cls.exe)], check=True)
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.tmp.cleanup()
+        cls.exe = hostcc.build("keymap_test", ["-O2", "-Wall", "-Werror", "-D_CRT_SECURE_NO_WARNINGS",
+                                               "-I", HOST / "include", HOST / "test.c"])
 
     def buttons(self, *usages):
         out = subprocess.run([str(self.exe)] + [f"{u:x}" for u in usages],

@@ -1,15 +1,14 @@
 """The agent's Sideways remote (sdk/hbc_agent/sideways.h) on synthetic
 accelerometer reports: when a remote counts as sideways, and its D-pad turned."""
 
-import os
 import pathlib
-import shutil
 import subprocess
-import tempfile
+import sys
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-CC = os.environ.get("CC") or shutil.which("clang") or shutil.which("gcc") or shutil.which("cc")
+sys.path.insert(0, str(ROOT / "tests" / "lib"))
+import hostcc  # noqa: E402
 
 WPAD = """
 #include <stdint.h>
@@ -145,20 +144,13 @@ int main(void) {
 """
 
 
-@unittest.skipUnless(CC, "no C compiler")
+@hostcc.requires_cc
 class SidewaysRemoteTest(unittest.TestCase):
     def test_sideways(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp = pathlib.Path(tmp)
-            (tmp / "wiiuse").mkdir()
-            (tmp / "wiiuse/wpad.h").write_bytes(WPAD.encode())
-            (tmp / "check.c").write_bytes(CHECK.encode())
-            exe = tmp / ("check.exe" if os.name == "nt" else "check")
-            subprocess.run([CC, "-std=c99", "-Wall", "-Wextra", "-Werror",
-                            "-I", str(tmp), "-I", str(ROOT / "sdk/hbc_agent"),
-                            str(tmp / "check.c"), "-o", str(exe)], check=True,
-                           env=dict(os.environ, TMP=str(tmp), TEMP=str(tmp), TMPDIR=str(tmp)))
-            subprocess.run([str(exe)], check=True)
+        tmp = hostcc.sources("sideways_remote", {"wiiuse/wpad.h": WPAD, "check.c": CHECK})
+        exe = hostcc.build("sideways_remote", ["-std=c99", "-Wall", "-Wextra", "-Werror",
+                                               "-I", tmp, "-I", ROOT / "sdk/hbc_agent", tmp / "check.c"])
+        subprocess.run([str(exe)], check=True)
 
 
 if __name__ == "__main__":

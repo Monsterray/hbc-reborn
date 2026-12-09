@@ -28,11 +28,9 @@ sys.path.insert(0, str(root / "tests" / "lib"))
 import testenv  # noqa: E402,F401  tools/ and every test layer on sys.path
 import hbc  # noqa: E402
 import mii_cues  # noqa: E402
-import test_cdblog  # noqa: E402
+import hostcc  # noqa: E402
 import test_miifx  # noqa: E402
 import test_sdk_quickstarts  # noqa: E402
-
-CC = test_cdblog.CC
 
 # RFL's archives in order, with the file counts a Wii's copy has.
 ARCHIVES = [("beard", 4), ("eye", 50), ("eyebrow", 24), ("faceline", 8), ("facetex", 12),
@@ -206,19 +204,16 @@ def read_rgba(path):
     return w, h, body
 
 
-@unittest.skipUnless(CC, "no C compiler")
+@hostcc.requires_cc
 class MiiDrawTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.dir = pathlib.Path(cls.tmp.name)
-        cls.exe = cls.dir / ("miidraw_host.exe" if os.name == "nt" else "miidraw_host")
-        subprocess.run([CC, "-std=c99", "-O2", "-Wall", "-Wextra", "-Werror",
-                        "-D_CRT_SECURE_NO_WARNINGS", "-DMII_NO_OGC", "-I", str(root / "sdk/mii"),
-                        str(root / "sdk/mii/mii.c"), str(root / "sdk/mii/miidraw.c"), str(root / "sdk/mii/miibody.c"), str(root / "sdk/mii/miifx.c"),
-                        str(root / "tests/host/miidraw_host/main.c"), "-o", str(cls.exe)]
-                       + ([] if os.name == "nt" else ["-lm"]),
-                       check=True, env=dict(os.environ, TMP=cls.tmp.name, TEMP=cls.tmp.name))
+        cls.exe = hostcc.build("miidraw_host", [
+            "-std=c99", "-O2", "-Wall", "-Wextra", "-Werror", "-D_CRT_SECURE_NO_WARNINGS", "-DMII_NO_OGC",
+            "-I", root / "sdk/mii", *(root / "sdk/mii" / f for f in ("mii.c", "miidraw.c", "miibody.c", "miifx.c")),
+            root / "tests/host/miidraw_host/main.c", *([] if os.name == "nt" else ["-lm"])])
 
     @classmethod
     def tearDownClass(cls):
@@ -861,7 +856,7 @@ class WiiCameraTest(unittest.TestCase):
         self.assertIn("guLookAt", relocs)
 
 
-@unittest.skipUnless(CC, "no C compiler")
+@hostcc.requires_cc
 class MiiGXTest(unittest.TestCase):
     """sdk/mii's Wii drawing (miidraw.c, miibody.c, miifx.c built without
     -DMII_NO_OGC) against tests/host/miigx_host's recording GX: it keeps
@@ -875,18 +870,16 @@ class MiiGXTest(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.dir = pathlib.Path(cls.tmp.name)
-        cls.exe = cls.dir / ("miigx_host.exe" if os.name == "nt" else "miigx_host")
         host = root / "tests/host/miigx_host"
-        flags = [CC, "-std=gnu99", "-O2", "-Wall", "-Wextra", "-Werror", "-D_CRT_SECURE_NO_WARNINGS",
+        flags = ["-std=gnu99", "-O2", "-Wall", "-Wextra", "-Werror", "-D_CRT_SECURE_NO_WARNINGS",
                  "-D_USE_MATH_DEFINES"]
-        env = dict(os.environ, TMP=cls.tmp.name, TEMP=cls.tmp.name)
         # mii.c's Wii half (NAND, the MAC, the Remote) is not drawing: PC only.
-        subprocess.run(flags + ["-DMII_NO_OGC", "-I", str(root / "sdk/mii"), "-c", str(root / "sdk/mii/mii.c"),
-                                "-o", str(cls.dir / "mii.o")], check=True, env=env)
-        subprocess.run(flags + ["-I", str(host / "include"), "-I", str(host), "-I", str(root / "sdk/mii")]
-                       + [str(root / "sdk/mii" / f) for f in ("miidraw.c", "miibody.c", "miifx.c")]
-                       + [str(host / "gxrec.c"), str(host / "main.c"), str(cls.dir / "mii.o"), "-o", str(cls.exe)]
-                       + ([] if os.name == "nt" else ["-lm"]), check=True, env=env)
+        mii_o = hostcc.build("miigx_mii", flags + ["-DMII_NO_OGC", "-I", root / "sdk/mii", root / "sdk/mii/mii.c"],
+                             kind="object")
+        cls.exe = hostcc.build("miigx_host", flags + ["-I", host / "include", "-I", host, "-I", root / "sdk/mii"]
+                               + [root / "sdk/mii" / f for f in ("miidraw.c", "miibody.c", "miifx.c")]
+                               + [host / "gxrec.c", host / "main.c", mii_o]
+                               + ([] if os.name == "nt" else ["-lm"]))
         files = {"RFL_Res.dat": resource(), "body.brres": body(),
                  "t.breff": test_miifx.breff([("a", test_miifx.emitter())]), "t.breft": test_miifx.breft()}
         for name, data in files.items():

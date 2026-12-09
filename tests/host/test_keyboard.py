@@ -6,27 +6,25 @@ forgotten, a read IOS never gave back after shutdown is reported, and a
 shutdown during a device's set-up leaves no slot filled and no handle open.
 The USB worker thread (kbd_worker) runs on a host thread."""
 
-import os
 import pathlib
-import shutil
 import subprocess
-import tempfile
+import sys
 import unittest
 
 root = pathlib.Path(__file__).resolve().parents[2]
-CC = os.environ.get("CC") or shutil.which("clang") or shutil.which("gcc") or shutil.which("cc")
+sys.path.insert(0, str(root / "tests" / "lib"))
+import hostcc  # noqa: E402
+
 HOST = root / "tests/host/keyboard_host"
 
 
-@unittest.skipUnless(CC, "no C compiler")
+@hostcc.requires_cc
 class KeyboardTest(unittest.TestCase):
     def test_keyboard(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            exe = pathlib.Path(tmp, "keyboard_test.exe" if os.name == "nt" else "keyboard_test")
-            subprocess.run([CC, "-O2", "-Wall", "-Werror", "-D_CRT_SECURE_NO_WARNINGS",
-                            "-I", str(HOST / "include"), "-I", str(root / "tests/host/keymap_host/include"),
-                            str(HOST / "test.c"), "-o", str(exe)], check=True)
-            out = subprocess.run([str(exe)], capture_output=True, text=True)
+        exe = hostcc.build("keyboard_test", ["-O2", "-Wall", "-Werror", "-D_CRT_SECURE_NO_WARNINGS",
+                                             "-I", HOST / "include", "-I", root / "tests/host/keymap_host/include",
+                                             HOST / "test.c"])
+        out = subprocess.run([str(exe)], capture_output=True, text=True)
         lines = out.stdout.splitlines()
         self.assertTrue(lines, out.stderr)
         for line in lines:

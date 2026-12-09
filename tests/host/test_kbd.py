@@ -12,7 +12,6 @@ them (the word lists our Python reader made) to check every word of each."""
 import os
 import pathlib
 import random
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -20,9 +19,8 @@ import unittest
 root = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(root / "tests" / "lib"))
 import testenv  # noqa: E402,F401
-import test_cdblog  # noqa: E402
+import hostcc  # noqa: E402
 
-CC = test_cdblog.CC
 SDK = root / "sdk" / "kbd"
 EV_NONE, EV_CHANGED, EV_OK, EV_CANCEL = 0, 1, 2, 3
 
@@ -133,20 +131,16 @@ DICT = zsd(WORDS, suffixes=["'s", "'ll", ".com"], prefixes=["l'", "qu'"], blocke
                  7: "pqrs7", 8: "tuv8", 9: "wxyz9"})
 
 
-@unittest.skipUnless(CC, "no C compiler")
+@hostcc.requires_cc
 class KbdTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.dir = pathlib.Path(cls.tmp.name)
-        cls.exe = cls.dir / "kbd_host"
-        base = [CC, "-std=c99", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-D_CRT_SECURE_NO_WARNINGS",
-                "-I", str(SDK), str(root / "tests/host/kbd_host/main.c"), *map(str, sorted(SDK.glob("*.c"))),
-                "-o", str(cls.exe)]
-        # As in test_wiifmt: AddressSanitizer only where the program it makes runs.
-        asan = subprocess.run(base[:1] + ["-fsanitize=address"] + base[1:], capture_output=True).returncode == 0
-        if not asan or subprocess.run([str(cls.exe)], capture_output=True).returncode != 2:
-            subprocess.run(base, check=True)
+        cls.exe = hostcc.build("kbd_host", ["-std=c99", "-O1", "-g", "-Wall", "-Wextra", "-Werror",
+                                            "-D_CRT_SECURE_NO_WARNINGS", "-I", SDK,
+                                            root / "tests/host/kbd_host/main.c", *sorted(SDK.glob("*.c"))],
+                               asan=True)
         cls.zsd = cls.dir / "test.zsd"
         cls.zsd.write_bytes(DICT)
         cls.znd = cls.dir / "test.znd"
@@ -157,14 +151,8 @@ class KbdTest(unittest.TestCase):
         cls.tmp.cleanup()
 
     def host(self, *args, stdin="", ok=True, timeout=60):
-        r = subprocess.run([str(self.exe), *map(str, args)], input=stdin.encode("utf-8"),
-                           capture_output=True, timeout=timeout)
-        out = r.stdout.decode("utf-8").replace("\r\n", "\n")
-        err = r.stderr.decode("utf-8", "replace")
-        self.assertNotIn("AddressSanitizer", err)
-        if ok:
-            self.assertEqual(r.returncode, 0, out + err)
-        return out
+        r = hostcc.run(self, [self.exe, *args], input=stdin.encode("utf-8"), ok=ok, timeout=timeout)
+        return r.stdout.decode("utf-8").replace("\r\n", "\n")
 
     def predict(self, *queries, keys=False, extra=True, blocked=False, learned=None, max=8):
         args = ["predict", "--dict", self.zsd, "--max", max]

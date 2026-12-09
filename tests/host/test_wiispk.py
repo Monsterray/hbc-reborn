@@ -9,15 +9,16 @@ failed send."""
 import math
 import os
 import pathlib
-import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import unittest
 import wave
 
 root = pathlib.Path(__file__).resolve().parents[2]
-CC = os.environ.get("CC") or shutil.which("clang") or shutil.which("gcc") or shutil.which("cc")
+sys.path.insert(0, str(root / "tests" / "lib"))
+import hostcc  # noqa: E402
 
 
 def write_wav(path, seconds=1.5, rate=44100):
@@ -51,18 +52,16 @@ def tone(seconds=1.0, rate=44100):
     return [0.8 * math.sin(2 * math.pi * 1000 * i / rate) for i in range(int(seconds * rate))]
 
 
-@unittest.skipUnless(CC, "no C compiler")
+@hostcc.requires_cc
 class WiiSpkTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         host = root / "tests/host/wiispk_host"
         cls.tmp = tempfile.TemporaryDirectory()
-        tmp = cls.tmp.name
-        cls.exe = pathlib.Path(tmp, "wiispk_test.exe" if os.name == "nt" else "wiispk_test")
-        subprocess.run([CC, "-O2", "-Wall", "-Werror", "-D_CRT_SECURE_NO_WARNINGS",
-                        "-Wno-deprecated-declarations", "-Wno-unused-function", "-I", str(host / "include"),
-                        str(host / "test.c"), "-o", str(cls.exe)] + ([] if os.name == "nt" else ["-lm"]),
-                       check=True, env=dict(os.environ, TMP=tmp, TEMP=tmp, TMPDIR=tmp))
+        cls.exe = hostcc.build("wiispk_test", ["-O2", "-Wall", "-Werror", "-D_CRT_SECURE_NO_WARNINGS",
+                                               "-Wno-deprecated-declarations", "-Wno-unused-function",
+                                               "-I", host / "include", host / "test.c",
+                                               *([] if os.name == "nt" else ["-lm"])])
 
     @classmethod
     def tearDownClass(cls):

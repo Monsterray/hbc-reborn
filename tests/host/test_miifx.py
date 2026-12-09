@@ -24,9 +24,8 @@ import unittest
 root = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(root / "tests" / "lib"))
 import testenv  # noqa: E402,F401  tools/ and every test layer on sys.path
-import test_cdblog  # noqa: E402
+import hostcc  # noqa: E402
 
-CC = test_cdblog.CC
 
 REAL_NAMES = ["Nc_sneeze01", "Nc_talk01", "nc_talk01_b", "Nc_bodyslip01", "Nc_run_smoke01", "Nc_favor_pants01",
               "Nc_favor_pants01fm", "Nc_favor_pants02", "Nc_favor_pants02fm", "Nc_favor_on01", "Nc_change_parts01",
@@ -161,20 +160,18 @@ def births(frames, emitter=None):
     return [i for i, ps in enumerate(frames) for p in ps if p["age"] == 0 and emitter in (None, p["emitter"])]
 
 
-@unittest.skipUnless(CC, "no C compiler")
+@hostcc.requires_cc
 class MiiFxTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.dir = pathlib.Path(cls.tmp.name)
-        cls.exe = cls.dir / ("miifx_host.exe" if os.name == "nt" else "miifx_host")
-        subprocess.run([CC, "-std=c99", "-O2", "-Wall", "-Wextra", "-Werror",
-                        "-D_CRT_SECURE_NO_WARNINGS", "-DMII_NO_OGC", "-I", str(root / "sdk/mii"),
-                        str(root / "sdk/mii/mii.c"), str(root / "sdk/mii/miifx.c"),
-                        str(root / "sdk/mii/miidraw.c"),   # mii_art_read
-                        str(root / "tests/host/miifx_host/main.c"), "-o", str(cls.exe)]
-                       + ([] if os.name == "nt" else ["-lm"]),
-                       check=True, env=dict(os.environ, TMP=cls.tmp.name, TEMP=cls.tmp.name))
+        cls.exe = hostcc.build("miifx_host", ["-std=c99", "-O2", "-Wall", "-Wextra", "-Werror",
+                                              "-D_CRT_SECURE_NO_WARNINGS", "-DMII_NO_OGC", "-I", root / "sdk/mii",
+                                              root / "sdk/mii/mii.c", root / "sdk/mii/miifx.c",
+                                              root / "sdk/mii/miidraw.c",   # mii_art_read
+                                              root / "tests/host/miifx_host/main.c",
+                                              *([] if os.name == "nt" else ["-lm"])])
 
     @classmethod
     def tearDownClass(cls):

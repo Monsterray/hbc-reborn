@@ -4,25 +4,24 @@ overlay's scripted walk through every menu reaches each page and closes."""
 import os
 import pathlib
 import re
-import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
 root = pathlib.Path(__file__).resolve().parents[2]
-CC = os.environ.get("CC") or shutil.which("clang") or shutil.which("gcc") or shutil.which("cc")
+sys.path.insert(0, str(root / "tests" / "lib"))
+import hostcc  # noqa: E402
 
 
-@unittest.skipUnless(CC, "no C compiler")
+@hostcc.requires_cc
 class OverlayUITest(unittest.TestCase):
     def test_scripted_walk(self):
         agent = root / "sdk/hbc_agent"
+        exe = hostcc.build("preview", ["-O1", "-Wall", "-Wextra", "-Werror", "-D_CRT_SECURE_NO_WARNINGS",
+                                       "-I", agent, root / "tests/host/overlay_preview/preview.c",
+                                       agent / "ov_ui.c", agent / "ov_draw.c", *([] if os.name == "nt" else ["-lm"])])
         with tempfile.TemporaryDirectory() as tmp:
-            exe = pathlib.Path(tmp, "preview.exe" if os.name == "nt" else "preview")
-            subprocess.run([CC, "-O1", "-Wall", "-Wextra", "-Werror", "-D_CRT_SECURE_NO_WARNINGS",
-                            "-I", str(agent), str(root / "tests/host/overlay_preview/preview.c"),
-                            str(agent / "ov_ui.c"), str(agent / "ov_draw.c"), "-o", str(exe)] + ([] if os.name == "nt" else ["-lm"]),
-                           check=True, env=dict(os.environ, TMP=tmp, TEMP=tmp, TMPDIR=tmp))
             out = subprocess.run([str(exe), tmp], check=True, capture_output=True,
                                  text=True).stdout
         states = dict(re.findall(r"^(\d\d-[\w-]+): (menu .*)$", out, re.M))

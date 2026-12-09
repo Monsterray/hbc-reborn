@@ -16,36 +16,28 @@ Lower time bounds are exact; upper ones leave room for a loaded PC."""
 import pathlib
 import subprocess
 import sys
-import tempfile
 import unittest
 
 root = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(root / "tests" / "lib"))
 import testenv  # noqa: E402,F401  tools/ and every test layer on sys.path
-import test_cdblog  # noqa: E402
+import hostcc  # noqa: E402
 
-CC = test_cdblog.CC
 WARN = 200
 
 
-@unittest.skipUnless(CC, "no C compiler")
+@hostcc.requires_cc
 class UsbguardTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.tmp = tempfile.TemporaryDirectory()
-        cls.exe = pathlib.Path(cls.tmp.name) / "usbguard_host"
-        subprocess.run([CC, "-std=c99", "-O2", "-Wall", "-Wextra", "-Werror",
-                        "-D_CRT_SECURE_NO_WARNINGS", "-DUSBGUARD_NO_OGC",
-                        "-DUSBGUARD_SETTLE_MS=100", "-DUSBGUARD_D2X_GIVEUP_MS=250",
-                        "-I", str(root / "sdk/usbguard"),
-                        "-I", str(root / "tests/host/usbguard_host/include"),
-                        str(root / "tests/host/usbguard_host/main.c"),
-                        str(root / "sdk/usbguard/usbguard.c"), "-o", str(cls.exe)]
-                       + ([] if sys.platform == "win32" else ["-lpthread"]), check=True)
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.tmp.cleanup()
+        cls.exe = hostcc.build("usbguard_host", ["-std=c99", "-O2", "-Wall", "-Wextra", "-Werror",
+                                                 "-D_CRT_SECURE_NO_WARNINGS", "-DUSBGUARD_NO_OGC",
+                                                 "-DUSBGUARD_SETTLE_MS=100", "-DUSBGUARD_D2X_GIVEUP_MS=250",
+                                                 "-I", root / "sdk/usbguard",
+                                                 "-I", root / "tests/host/usbguard_host/include",
+                                                 root / "tests/host/usbguard_host/main.c",
+                                                 root / "sdk/usbguard/usbguard.c",
+                                                 *([] if sys.platform == "win32" else ["-lpthread"])])
 
     def run_host(self, *args):
         out = subprocess.run([str(self.exe), *args], capture_output=True, text=True,

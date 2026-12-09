@@ -5,27 +5,23 @@ stub's IPC wait (channel/channelapp/stub/ipc_wait.h: a limit, late replies
 taken). What this cannot show: the screen itself and a real IOS (docs/history/1.15.md,
 1.15.0)."""
 
-import os
 import pathlib
-import shutil
 import subprocess
-import tempfile
+import sys
 import unittest
 
 root = pathlib.Path(__file__).resolve().parents[2]
-CC = os.environ.get("CC") or shutil.which("clang") or shutil.which("gcc") or shutil.which("cc")
+sys.path.insert(0, str(root / "tests" / "lib"))
+import hostcc  # noqa: E402
 
 
-@unittest.skipUnless(CC, "no C compiler")
+@hostcc.requires_cc
 class PanicHostTest(unittest.TestCase):
     def test_logic(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            exe = pathlib.Path(tmp, "panic_test.exe" if os.name == "nt" else "panic_test")
-            subprocess.run([CC, "-O1", "-Wall", "-Werror", "-Wno-unused-function",
-                            "-D_CRT_SECURE_NO_WARNINGS", "-I", str(root / "tests/host/way_out_host/include"),
-                            str(root / "tests/host/panic_host/test.c"), "-o", str(exe)],
-                           check=True, env=dict(os.environ, TMP=tmp, TEMP=tmp, TMPDIR=tmp))
-            run = subprocess.run([str(exe)], capture_output=True, text=True, timeout=60)
+        exe = hostcc.build("panic_test", ["-O1", "-Wall", "-Werror", "-Wno-unused-function",
+                                          "-D_CRT_SECURE_NO_WARNINGS", "-I", root / "tests/host/way_out_host/include",
+                                          root / "tests/host/panic_host/test.c"])
+        run = subprocess.run([str(exe)], capture_output=True, text=True, timeout=60)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertIn("all panic scenarios passed", run.stdout)
 

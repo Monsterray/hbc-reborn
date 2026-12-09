@@ -14,16 +14,15 @@ KBDUI_APP_RUMBLE_MS (300) from the request, one at 300 ms, one per frame,
 and A stopping the motor at once; and the end of a keyboard (the motor
 stopped, the memo taken)."""
 
-import os
 import pathlib
 import re
-import shutil
 import subprocess
-import tempfile
+import sys
 import unittest
 
 root = pathlib.Path(__file__).resolve().parents[2]
-CC = os.environ.get("CC") or shutil.which("clang") or shutil.which("gcc") or shutil.which("cc")
+sys.path.insert(0, str(root / "tests" / "lib"))
+import hostcc  # noqa: E402
 
 # libogc's values (tests/host/controls_host's wpad.h and ogcsys.h) and kbdui's KBDUI_IN_*.
 IN = {"A": 0x1, "B": 0x2, "PLUS": 0x4, "MINUS": 0x8, "TWO": 0x10, "UP": 0x20, "DOWN": 0x40, "LEFT": 0x80,
@@ -37,17 +36,14 @@ GC = {0x0100: "A", 0x0200: "B", 0x0020: "PLUS", 0x0040: "MINUS", 0x0800: "TWO", 
       0x0004: "DOWN", 0x0001: "LEFT", 0x0002: "RIGHT"}   # not X, Z or START
 
 
-@unittest.skipUnless(CC, "no C compiler")
+@hostcc.requires_cc
 class KbduiAppTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        with tempfile.TemporaryDirectory() as tmp:
-            exe = pathlib.Path(tmp, "kbdui_app.exe" if os.name == "nt" else "kbdui_app")
-            subprocess.run([CC, "-O1", "-Wall", "-Wextra", "-Werror", "-D_CRT_SECURE_NO_WARNINGS",
-                            "-I", str(root / "tests/host/controls_host/include"),
-                            str(root / "tests/host/kbdui_app_host/test.c"), "-o", str(exe)],
-                           check=True, env=dict(os.environ, TMP=tmp, TEMP=tmp, TMPDIR=tmp))
-            out = subprocess.run([str(exe)], check=True, capture_output=True, text=True).stdout
+        exe = hostcc.build("kbdui_app", ["-O1", "-Wall", "-Wextra", "-Werror", "-D_CRT_SECURE_NO_WARNINGS",
+                                         "-I", root / "tests/host/controls_host/include",
+                                         root / "tests/host/kbdui_app_host/test.c"])
+        out = subprocess.run([str(exe)], check=True, capture_output=True, text=True).stdout
         cls.lines = dict(re.findall(r"^([\w -]+?): (.*)$", out, re.M))
 
     def frame(self, name):

@@ -2,25 +2,22 @@
 
 import os
 import pathlib
-import shutil
 import subprocess
-import tempfile
+import sys
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-CC = os.environ.get("CC") or shutil.which("clang") or shutil.which("gcc") or shutil.which("cc")
+sys.path.insert(0, str(ROOT / "tests" / "lib"))
+import hostcc  # noqa: E402
+
 SIZE = 24
 
 
-@unittest.skipUnless(CC, "no host C compiler")
+@hostcc.requires_cc
 class TransferArcTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.tmp = tempfile.TemporaryDirectory()
-        cls.addClassCleanup(cls.tmp.cleanup)
-        src = pathlib.Path(cls.tmp.name, "arc.c")
-        cls.exe = pathlib.Path(cls.tmp.name, "arc.exe" if os.name == "nt" else "arc")
-        src.write_text(r'''
+        src = hostcc.sources("transfer_arc", {"arc.c": r'''
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -87,10 +84,10 @@ int main(int argc, char **argv) {
         }
     return 0;
 }
-''')
-        subprocess.run([CC, "-std=c99", "-Wall", "-Wextra", "-Werror",
-                        "-I", str(ROOT / "channel/channelapp/source"),
-                        str(src), "-o", str(cls.exe)] + ([] if os.name == "nt" else ["-lm"]), check=True)
+'''}) / "arc.c"
+        cls.exe = hostcc.build("transfer_arc", ["-std=c99", "-Wall", "-Wextra", "-Werror",
+                                                "-I", ROOT / "channel/channelapp/source", src,
+                                                *([] if os.name == "nt" else ["-lm"])])
 
     def render(self, filled, start=0):
         pixels = subprocess.check_output([str(self.exe), str(filled), str(start)])
