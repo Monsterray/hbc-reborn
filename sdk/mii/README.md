@@ -11,8 +11,8 @@
 | **Needs AHBPROT** | No ([below](#what-needs-ahbprot)) |
 | **Since** | HBC 1.10.11 (drawing: 1.10.21) |
 
-Version 2.0.1 (`MII_VERSION`, the data part), drawing 2.0.1
-(`MIIDRAW_VERSION`), in HBC 1.16.5; [Versions](#versions) has the history.
+Version 2.0.1 (`MII_VERSION`, the data part), drawing 2.1.0
+(`MIIDRAW_VERSION`), in HBC 1.16.6; [Versions](#versions) has the history.
 
 **Contents:** [What it does](#what-it-does) · [Quick start](#quick-start) ·
 [Add it to your app](#add-it-to-your-app) · [Reference](#reference) ·
@@ -314,7 +314,11 @@ Declared in `miidraw.h`. Described under [Drawing Miis](#drawing-miis-miidraw).
 | `mii_model_set_mask_size`, `mii_model_make_faces`, `mii_model_free`, `mii_mesh_free` | Resize a model's faces, draw its pending GPU faces, free it. |
 | `mii_cache_new`, `mii_cache_free`, `mii_cache_stats` | One cache shared by a crowd. |
 | `mii_body_load(&body, path)`, `mii_body_attach`, `mii_body_free`, `mii_model_set_body` | The Wii's own body (`maleBody.brres`, `femaleBody.brres`) under a model. `mii_body_attach` refers to your copy, like `mii_res_attach`: keep it until `mii_body_free`, which leaves it. |
-| `mii_body_anim(&body, name)`, `mii_anim_frame`, `mii_anim_expression`, `mii_fade_weight` | Animations by name, their frame and face, cross-fade weight. |
+| `mii_body_anim(&body, name)`, `mii_anim_frame` | Animations by name, and their frame. |
+| `mii_fade_weight(seconds)`, `mii_fade_smooth(seconds, length)` | The cross-fade's weight: the Mii Channel's 10 frames in a straight line, or eased over a length you choose. |
+| `mii_anim_rate(&body, anim, speed, slow_run)`, `mii_anim_speed(height)` | How fast the Mii Channel plays an animation, and its speed for a Mii's height. |
+| `mii_anim_cues(&body, anim, from, to, out, max)` | The frames the Mii Channel acts on that an animation passed: steps, thuds, effects. |
+| `mii_anim_face(&body, anim)`, `mii_face_mode`, `mii_face_step` | The face as the Mii Channel moves it: blinking, talking, eyes shut. |
 | `mii_body_make_lods`, `mii_body_lod_for`, `mii_pixels_tall` | Coarser levels for Miis far off, and the choice of level. |
 | `mii_view`, `mii_draw` | A camera that frames the Mii; draw it into your scene. |
 | `mii_capture`, `mii_icon`, `mii_icon_fx` | Draw into a texture with alpha; a head icon (with effects). |
@@ -503,16 +507,32 @@ stands still.
 
 - **Cross-fade.** When you change animation, keep the one before in
   `pose.from_anim` / `from_frame` with
-  `pose.from_weight = mii_fade_weight(seconds_since, 0.4f)`. A looping
-  animation plays on as it fades; a finished one-shot (a wave) holds its
-  last frame, since frames wrap and it would otherwise fade toward its own
-  start.
+  `pose.from_weight = mii_fade_weight(seconds_since)`: as the Mii Channel
+  does, the one before gives way in a straight line over 10 frames (1/6 s),
+  1 at the change, 0.9 a frame later, 0 from the 10th frame (2.1.0; before,
+  a smoothstep over a length you gave, now `mii_fade_smooth(seconds,
+  length)`). A looping animation plays on as it fades; a finished one-shot
+  (a wave) holds its last frame, since frames wrap and it would otherwise
+  fade toward its own start.
+- **Speed and cues** (2.1.0). The Mii Channel walks and runs faster than
+  the file's 60 frames a second, and a tall Mii more slowly:
+  `pose.frame = seconds * 60 * mii_anim_rate(&body, anim,
+  mii_anim_speed(m.height), slow_run)` (`bodyWalk` 1.45 x speed, `bodyRun`
+  4.0 x speed for a crowd or 2.2 x speed with `slow_run`; the rest 1). Each
+  frame, `mii_anim_cues(&body, anim, last_frame, pose.frame, out, max)`
+  lists what the channel does at the frames just passed: a foot down
+  (`MII_CUE_STEP`), the body hitting the ground (`MII_CUE_GROUND`), an
+  effect to start (`MII_CUE_EFFECT`, its name in `effect`). A looping
+  animation's cues come again each time round, so pass frames as they
+  count on, not wrapped.
 - **Loop or once.** Each `mii_anim` says which it is (`loop`, from the file:
   `bodyWait`, `bodyWalk`, `bodyRun`, `bodyTalk`, `bodyTalk_01` and
   `bodyCatnap_00` go round; the rest play once). `mii_anim_frame(&body,
   anim, seconds, &done)` gives the frame for either: wrapped for a looping
   one, held at the end for a one-shot, with `done` set once it has ended.
-- **Height and build** scale each bone as Nintendo's later libraries do.
+- **Height and build** scale each bone with the formula of Nintendo's
+  later library (FFL), which the Mii Channel uses too (see
+  [Design notes](#design-notes)).
 - **Without the files** the model keeps a body of the library's own.
 
 ```c
@@ -541,13 +561,21 @@ Read from the body's own materials:
   a Mii carried above the ground, set `pose.shadow_drop` to the distance
   down to the ground; the shadow stays there and is smaller the higher the
   Mii is. `mii_body_shadow` gives its placement, for drawing it yourself.
-- **Faces.** `mii_anim_expression(&body, pose.anim, pose.frame, face)`
-  gives a face for the animation: eyes shut asleep (`bodyCatnap_00`), a
-  smile for `bodyGreeting`, surprise when flung or slipping, the mouth
-  going for `bodyTalk`. Where the animation calls for none, it returns
-  your `face`. The file does not say which face goes with which animation,
-  so these choices are the library's own (see
-  [For someone to add](#for-someone-to-add)).
+- **Faces** (2.1.0). The file does not say which face goes with which
+  animation; the Mii Channel's program does, and `mii_face` moves the face
+  as it does. Keep one `mii_face` per Mii (a `seed` of your own, so Miis
+  blink apart), and each frame call
+  `mii_face_mode(&face, mii_anim_face(&body, pose.anim))` and
+  `pose.expression = mii_face_step(&face, 1)`. It blinks about every 5
+  seconds, for about 5 frames; through `bodyTalk` and `bodyTalk_01` the
+  mouth opens and shuts about 4 times a second with a pause of about a
+  second 1 time in 5; the eyes stay shut asleep (`bodyCatnap_00`) and
+  through the sneeze (`bodysnart_00`, `_01`); every other animation
+  blinks, waking, slaps and slips too. The Mii Channel never smiles in the
+  plaza, nor shows anger, sorrow or surprise: only Normal, Blink and the
+  open mouth. Any other face is your app's choice (HBC's own Mii smiles now
+  and then, and looks surprised when held up). Before 2.1.0,
+  `mii_anim_expression` gave faces of the library's own, by eye.
 
 #### Effects (`miifx.c`)
 
@@ -687,7 +715,8 @@ mii_draw(&crowd[i], &pose, view, place);
   texture sees zeros there; drawing it works either way.
 - **On the PC.** With `-DMII_NO_OGC` everything but drawing builds
   (`tests/host/miidraw_host` writes a Mii's meshes as OBJ and its faces as RGBA;
-  with `MII_BODY`, a Wii body posed by `MII_ANIM` and `MII_FRAME`;
+  with `MII_BODY`, a Wii body posed by `MII_ANIM` and `MII_FRAME`; with
+  `--anim`, the Mii Channel's timing on a body without files;
   `tests/host/miifx_host` plays an effect and prints its particles).
 - **Files.** `miidraw.c` (faces, the built body, drawing), `miibody.c` (the
   Wii's bodies) and `miifx.c` (the effects) with `mii.c`, all four on the
@@ -722,6 +751,70 @@ mii_draw(&crowd[i], &pose, view, place);
   save one invalidate a Mii. Measure first: the GPU time of a 150-Mii
   crowd (`tests/apps/mii_app party`) with and without, on hardware (Dolphin
   does not time the GPU).
+- **The Mii Channel's timing is read from its program** (drawing 2.1.0).
+  The body files hold only the motion. What the channel does with it was
+  read from its main program (version 6) in Ghidra on 2026-12-08; the
+  addresses are in that program, and every constant was read from its
+  memory. The Wii Menu draws no 3D Mii at all, only 76 x 76 icons.
+  - Cross-fade: a switch (0x80015dd8) starts the new animation at weight 0
+    and each update (0x80016e38) adds 0.1 (0x803be484), clamped to 1, the
+    old one getting 1 minus that. Each frame (0x8001e448) the body updates
+    before the actions switch animation, so `n` frames after the switch
+    the old one's weight is 1 - 0.1 `n`: `mii_fade_weight`.
+  - Rates (set on a switch, 0x80022d40, and again 0x80022be4): `bodyWalk`
+    1.45 (0x803be478) x speed; `bodyRun` 4.0 (0x803be47c) or 2.2
+    (0x803be480) x speed, by the kind of Mii object (4.0 for kind 0, the
+    groups; 2.2 for kinds 1 and 2); `bodyWait` 1, 0 on an Empty body; the
+    rest 1. Speed (0x80022bd0) is 0.6 (0x803be474) over the body's height
+    scale.
+  - Body scale (0x8001e448, constants 0x803be318 to 0x803be32c): height
+    0.5 + 0.77 h / 128, width 0.4 + b (0.47 h / 128 + 0.4) / 128 +
+    0.23 h / 128 (h and b the Mii's height and build, 0 to 127): FFL's
+    formula. The channel uses it as it is; this library divides by a
+    middle Mii's (0.8325 and 0.885), so a middle Mii is the file's size.
+  - Cues (0x80022584): each fires when the last frame <= its frame < this
+    frame, the last frame 0 again on each switch. Steps: Walk 13 and 33,
+    Run 15 and 35 (the footstep sounds). `bodySlap_00` lands at 30, 59, 80
+    and 120 and `bodySlap_03` at 70, 98, 119 and 159 (the thuds), each but
+    the last with smoke a frame before (`Nc_slapsmoke01`, `01`, `02`);
+    `bodyGetDown` thuds at 1 and smokes at 5; `bodySlip_00` starts
+    `Nc_bodyslip01` at 27; `bodysnart_01` starts `Nc_sneeze01` at 13;
+    `bodyGreeting` 23 and `bodyTalk` 0 are frames the program waits for.
+  - Faces (mode 0x80006cc8, a frame 0x80006dfc, constants 0x803be040 to
+    0x803be068): the phase moves 0 to 2 a frame (a 64-bit LCG,
+    0x80019a88). Blinking: Blink from 295, back to 0 past 300, starting
+    anywhere below 250. Talking: the open mouth from 68, past 75 back to
+    60, or to 0 one time in 5, starting at 60 to 65. Asleep and sneezing:
+    Blink held. The Empty bodies get Normal in place of blinking. The
+    program sets only Normal, Blink and the open mouth.
+  - Talk balloon (`Nc_talk01`, scale 0.8): as `bodyTalk` starts
+    (0x80020704), then while talking a counter: past 100 frames 1 chance in
+    100 a frame, at 200 at the latest. Run smoke (`Nc_run_smoke01`): at
+    random while running (below).
+
+  Still open, not traced:
+
+  - How the body scale reaches the bones: the channel keeps it at Mii
+    object +0x64c (width) and +0x650 (height); its readers (a search for
+    the constant 0x64c) were not followed, so whether it scales each bone
+    as `mii_body_pose` does is unknown.
+  - Where effects go: 0x800297d0 places one by a translation only, no
+    turn (0x8014a40c, then 0x800295d8); the slap smoke at object +0x634
+    plus an offset at +0x7c4, the sneeze at the matrix at +0x6dc and the
+    balloon at +0x70c, both at scale 0.8. Which bone fills those was not
+    traced; `mii_fx_place` is this library's own.
+  - Run smoke: the channel puffs when its counter passes T and a random
+    number below T is 0, T = (a 16-bit setting at offset 6 of the object
+    the pointer at 0x803bd448 points to, + 50) / 2; the setting's value is
+    unknown. HBC puffs at each
+    `bodyRun` step instead.
+  - Which kind of Mii object walks the plaza: kind 0 comes from 0x80023258,
+    0x80055334 and 0x80040ecc (groups), kind 1 from 0x80010f2c (one Mii),
+    kind 2 from 0x8002548c. Which screen each is was not checked, so
+    `slow_run` is the app's choice.
+  - HBC's way out of the wave with the 10-frame fade (`test_miidraw.py`,
+    "held" under 2 units a frame) runs only with `MII_REAL_BODIES` and has
+    not been run since 2.1.0.
 
 ## Wii Menu behaviours not implemented
 
@@ -755,11 +848,12 @@ The SDK uses everything in the Mii Channel's body and effect files (1.5.0).
 These are the parts it does not have yet. Each one needs knowledge from
 outside those files.
 
-- **Height and build as the Wii does them.** Bones are scaled with the
-  formula of Nintendo's later Mii library, the Wii U's (FFL), because the
-  Wii's own formula is not in the data. It lives in the Mii Channel's
-  program, or in RFL as games use it. To check it: pose a tall, thin Mii
-  and a short, wide one in the Mii Channel in Dolphin, and compare with
+- **Height and build as the Wii applies them.** The Mii Channel's formula
+  is FFL's, the one `mii_body_pose` uses (2026-12-08, Design notes), but
+  the channel does not divide it by a middle Mii's, and how it puts the
+  scale on the bones was not traced. To check it: follow the readers of
+  its object's +0x64c and +0x650, or pose a tall, thin Mii and a short,
+  wide one in the Mii Channel in Dolphin and compare with
   `mii_body_pose`.
 - **Wii U and 3DS Miis.** `mii_import` takes only the Wii's 74- and 76-byte
   forms. The Wii U and 3DS store a Mii in 96 bytes (FFLStoreData, Ver3),
@@ -771,13 +865,10 @@ outside those files.
   light, a specular light on the hair, and textures in more formats. The
   Wii has none of these, so drawing a Wii U Mii as the Wii U does would
   need FFL's shader values (FFLShaderData) and a TEV version of them.
-- **The Mii Channel's faces and effects timing.** No file says which face
-  or effect goes with which frame of an animation. `mii_anim_expression`
-  and HBC's effect cues are this library's choices, by eye (HBC finds the
-  landings from the bones: dust where the lowest one comes down). The real ones
-  are in the Mii Channel's program, as is the matrix each effect is placed
-  by. Talk and the sneeze fit the head, run smoke the body's root, and zzz
-  neither exactly.
+- **Where the Mii Channel places its effects.** The frames are known
+  (2.1.0, `mii_anim_cues`); the matrices each effect is placed by are
+  not (Design notes). `mii_fx_place` puts talk and the sneeze on the head,
+  smoke on the ground; zzz fits neither exactly.
 - **pSphere14.** Nineteen animations move a node that the body does not
   have. It is the head bone's place in model space, baked in, and the
   effects on the head are placed by it: `mii_fx_place` uses the head bone,
@@ -788,7 +879,7 @@ outside those files.
 | Part | Version | History |
 | --- | --- | --- |
 | `mii.h`, `mii.c` (`MII_VERSION`) | 2.0.1 | First shipped with HBC 1.10.11 ([CHANGELOG.md](../../CHANGELOG.md)) and proven on a real Wii Remote in 1.10.12; `MII_VERSION` began at 1.1.0 with the 1.10.13 audit. See below. |
-| `miidraw.h` and the drawing files (`MIIDRAW_VERSION`) | 2.0.1 | See below. |
+| `miidraw.h` and the drawing files (`MIIDRAW_VERSION`) | 2.1.0 | See below. |
 
 The two parts have their own version numbers. "sdk/mii 2.0" in the
 changelog (HBC 1.11.2 and 1.11.3) is the name of a plan for the drawing
@@ -844,6 +935,14 @@ The drawing code first shipped with HBC 1.10.21. Its history, from
   PC `mii_view` writes the camera out; it agrees with libogc's
   `guPerspective` and `guLookAt` to a few float steps, not bit for bit, so
   the Wii build still calls libogc.
+- **2.1.0** (HBC 1.16.6): the Mii Channel's timing, read from its program:
+  `mii_fade_weight(seconds)` is its 10-frame straight-line cross-fade (the
+  eased one, with a length, is `mii_fade_smooth`); `mii_anim_rate` and
+  `mii_anim_speed` play Walk and Run at its speeds; `mii_anim_cues` gives
+  the frames it steps, lands and starts effects on; `mii_face`,
+  `mii_face_mode`, `mii_face_step` and `mii_anim_face` blink and talk as it
+  does, in place of `mii_anim_expression` and its faces by eye;
+  `mii_body.empty` marks its Empty bodies.
 
 ## Docs and tests
 

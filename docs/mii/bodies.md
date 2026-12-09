@@ -128,7 +128,7 @@ Repository: https://github.com/doldecomp/ogws, checked at commit `27fa94a`
 | Mario Kart Wii | Discrete S/M/L Mii drivers with outfits A/B/C × male/female = 18 character IDs (`MII_S_A_MALE` 0x18 … `MII_L_C_FEMALE` 0x29). Size class from height + build (section 2). Racing suit in the favourite colour (mariowiki). doldecomp/mkw `src/system/Mii.cpp` has no body code yet. | MelgMKW/Pulsar `GameSource/MarioKartWii/Mii/Mii.hpp` (`enum MiiBuild`), `GlobalFunctions.hpp` (`GetMiiCharacterId` 0x80831af4) |
 | Wii Sports Resort, Wii Fit, Wii Party | No useful decompilation was found (unicycleparrot2/-Wii-Sports-Resort-decompilation and Jaydenyahoo64/Wii-Fit-decomp have no code). Wii Fit sets body weight from the measured BMI (Wikipedia "Mii"). | GitHub search |
 | Smash Bros. Brawl, Animal Crossing: City Folk | Brawl has no Miis. City Folk uses Mii faces as masks only. *No body code was searched for.* | — |
-| Mii Channel (HACA) | **No decompilation or reverse engineering of its body code was found.** | GitHub and web search |
+| Mii Channel (HACA) | **No decompilation or reverse engineering of its body code was found.** (2026-12-08: read in Ghidra for sdk/mii drawing 2.1.0; its scale formula is FFL's, section 2.1.) | GitHub and web search |
 
 ## 2. Height and build to body scale: the formulas
 
@@ -146,9 +146,17 @@ Repository: https://github.com/doldecomp/ogws, checked at commit `27fa94a`
   if `104 - height < build`, else small. In other words:
   **height + build > 150 → large; > 104 → medium; else small.** This is the
   form that makes sense. It is from mods, not from a decompiled function.
-- **Mii Channel:** **no formula was found.** It visibly scales the body
-  smoothly in the editor and in the plaza. Its body uses the editor skeleton
-  that the FFL rules in 2.2 were tested on (section 3).
+- **Mii Channel:** **FFL's formula (2.2), read from its own program**
+  (version 6, in Ghidra, 2026-12-08: 0x8001e448, constants 0x803be318 to
+  0x803be32c). It keeps the width at its Mii object's +0x64c (and +0x654)
+  and the height at +0x650, unnormalised: 0.8325 and 0.885 for a middle
+  Mii, where sdk/mii divides by those so that a middle Mii is the file's
+  size. It also slows the walk and run of a tall Mii: speed 0.6 over the
+  height scale (sdk/mii's `mii_anim_speed`). How it puts the scale on the
+  bones was not traced (the readers of +0x64c), so the per-bone rules in
+  2.2 are still FFL's, not checked against the Wii. Its body uses the
+  editor skeleton that the FFL rules in 2.2 were tested on (section 3).
+  Before that read, no formula was known (section 1.1).
 
 ### 2.2 Wii U / Switch (and the editor body generally)
 
@@ -340,7 +348,9 @@ The trade-off: step 1 costs little and probably gives most of the "looks
 like a Mii" gain, because it changes how the proportions scale. Step 2 gives
 Nintendo's exact silhouette, but it needs file discovery on the bench, an
 MDL0 parser and a skinning path, and its scale formula on the Wii is still
-an assumption borrowed from Wii U and Switch.
+an assumption borrowed from Wii U and Switch. (2026-12-08: the Mii Channel's
+program has the same formula; how it applies it per bone is still open,
+section 2.1.)
 
 ## Sources
 
