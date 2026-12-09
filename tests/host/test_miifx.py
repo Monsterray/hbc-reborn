@@ -171,7 +171,7 @@ class MiiFxTest(unittest.TestCase):
                                               root / "sdk/mii/mii.c", root / "sdk/mii/miifx.c",
                                               root / "sdk/mii/miidraw.c",   # mii_art_read
                                               root / "tests/host/miifx_host/main.c",
-                                              *([] if os.name == "nt" else ["-lm"])])
+                                              *([] if os.name == "nt" else ["-lm"])], asan=True)
 
     @classmethod
     def tearDownClass(cls):
@@ -378,21 +378,31 @@ class MiiFxTest(unittest.TestCase):
         child = curve(26, 5, 1, [(0, 0, (0, 1))], 1, names=["a"])
         eff = breff([("a", emitter(ptracks=[tr, child], etracks=[tr])), ("b", emitter(form=0, div=3))])
         tex = breft()
-        self.assertEqual(self.host(eff, tex).returncode, 0)
-        for cut in range(0, len(eff), 7):
-            r = self.host(eff[:cut], tex)
-            self.assertEqual(r.returncode, 1, (cut, r.stdout, r.stderr))
-        for cut in range(0, len(tex), 5):
-            r = self.host(eff, tex[:cut])
-            self.assertEqual(r.returncode, 1, (cut, r.stdout, r.stderr))
-        rng = random.Random(5)
-        for i in range(150):
+        # (breff, breft, emitter to play or "-", what it must answer: 0, 1 or either)
+        cases = [(eff, tex, "-", {0})]
+        cases += [(eff[:cut], tex, "-", {1}) for cut in range(0, len(eff), 7)]
+        cases += [(eff, tex[:cut], "-", {1}) for cut in range(0, len(tex), 5)]
+        seed = 5
+        rng = random.Random(seed)
+        for _ in range(150):
             e, t = bytearray(eff), bytearray(tex)
             for _ in range(rng.randint(1, 6)):
                 b = e if rng.random() < 0.8 else t
                 b[rng.randrange(len(b))] = rng.choice([0, 0xFF, 0x7F, 0x80, rng.randrange(256)])
-            r = self.host(bytes(e), bytes(t), "a", 30)
-            self.assertIn(r.returncode, (0, 1), (i, r.stderr))
+            cases.append((bytes(e), bytes(t), "a", {0, 1}))
+        lines = []
+        for i, (e, t, name, _) in enumerate(cases):
+            (self.dir / f"d{i}.breff").write_bytes(e)
+            (self.dir / f"d{i}.breft").write_bytes(t)
+            lines.append(f"d{i}.breff d{i}.breft {name} 30\n")   # names without spaces, in cwd
+        (self.dir / "damaged.txt").write_text("".join(lines))
+        r = hostcc.run(self, [self.exe, "--batch", "damaged.txt"], ok=False, text=True, cwd=self.dir)
+        rcs = [int(m) for m in re.findall(r"^case \d+ rc (\d+)$", r.stdout, re.M)]
+        self.assertEqual(len(rcs), len(cases), f"stopped after case {len(rcs) - 1} (mutation seed {seed}) "
+                         f"rc {r.returncode:#x}\n{r.stderr}")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        for i, (rc, (_, _, _, want)) in enumerate(zip(rcs, cases)):
+            self.assertIn(rc, want, f"case {i} (mutation seed {seed})")
 
     @unittest.skipUnless(os.environ.get("MII_REAL_EFFECTS"),
                          "set MII_REAL_EFFECTS to a folder with your own effect_nigaoe.breff and .breft")
