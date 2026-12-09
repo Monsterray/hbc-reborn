@@ -6,10 +6,11 @@ import io
 import json
 import os
 import pathlib
+import select
 import socket
-import struct
 import sys
 import threading
+import types
 import unittest
 from unittest import mock
 
@@ -24,11 +25,14 @@ def reply(name, agent=False, ip=(192, 168, 1, 50)):
 
 
 class FakeWii:
-    """Answers each HBCU query on a UDP port with the given datagrams."""
+    """Answers each HBCU query on a UDP port with the given datagrams; counts the
+    queries answered and the datagrams sent."""
 
     def __init__(self, answers):
         self.answers = answers
         self.queries = []
+        self.answered = self.sent = 0
+        self.changed = threading.Condition()
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.bind(("127.0.0.1", 0))
         self.port = self.sock.getsockname()[1]
@@ -45,18 +49,63 @@ class FakeWii:
             if data[:4] == b"HBCU":
                 for answer in self.answers:
                     self.sock.sendto(answer, src)
+                with self.changed:
+                    self.answered += 1
+                    self.sent += len(self.answers)
+                    self.changed.notify_all()
 
     def close(self):
         self.sock.close()
+
+
+class FakeClock:
+    """hbc's time and select for find_wiis: time moves only when nothing is left
+    to read. A select first waits (really, up to 5 s) for the fake Wii to answer
+    this find's query; while answers it sent are unread it returns at once (the
+    socket really readable); then it moves the clock by the whole wait and
+    returns nothing. So find_wiis reads every answer and its wait is measured
+    exactly, without waiting it out. `waited` holds each find's time."""
+
+    def __init__(self, wii):
+        self.wii = wii
+        self.now = 0.0
+        self.finds = self.read = 0
+        self.waited = []
+
+    def monotonic(self):
+        return self.now
+
+    def select(self, r, w, x, timeout):
+        with self.wii.changed:
+            self.wii.changed.wait_for(lambda: self.wii.answered >= self.finds, 5)
+        if self.read < self.wii.sent:
+            self.read += 1
+            ready = select.select(r, w, x, 5)[0]
+            if not ready:
+                raise AssertionError("a fake Wii's answer never arrived")
+            return ready, [], []
+        self.now += timeout
+        return [], [], []
 
 
 class FindTest(unittest.TestCase):
     def fake(self, answers):
         wii = FakeWii(answers)
         self.addCleanup(wii.close)
-        patcher = mock.patch.object(hbc, "PORT", wii.port)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        clock = self.clock = FakeClock(wii)
+        find = hbc.find_wiis
+
+        def counted(*args, **kw):   # each find sends one query, to the fake Wii
+            clock.finds += 1
+            clock.now = 0.0
+            found = find(*args, **kw)
+            clock.waited.append(clock.now)
+            return found
+        for name, value in (("PORT", wii.port), ("time", types.SimpleNamespace(monotonic=clock.monotonic)),
+                            ("select", types.SimpleNamespace(select=clock.select)), ("find_wiis", counted)):
+            patcher = mock.patch.object(hbc, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
         return wii
 
     def test_reply_parsing(self):
@@ -73,6 +122,7 @@ class FindTest(unittest.TestCase):
         wii = self.fake([reply("Homebrew Channel")])
         hbc.find_wiis(0.5, ["127.0.0.1"])
         self.assertEqual(wii.queries, [b"HBCU" + bytes(12)])
+        self.assertEqual(self.clock.waited, [0.5])
 
     def test_finds_and_dedupes(self):
         # The answer's source is the address. The console's own address in the
@@ -80,10 +130,12 @@ class FindTest(unittest.TestCase):
         # reached) are the same Wii; another address is another Wii.
         self.fake([reply("Homebrew Channel"), b"junk", reply("Homebrew Channel"),
                    reply("Wii64", agent=True, ip=(192, 168, 1, 51))])
-        found = hbc.find_wiis(0.5, ["127.0.0.1"])
+        found = hbc.find_wiis(2.0, ["127.0.0.1"])
         self.assertEqual(found, [{"address": "127.0.0.1", "agent": False,
                                   "name": "Homebrew Channel"},
                                  {"address": "127.0.0.1", "agent": True, "name": "Wii64"}])
+        # every answer read, and the whole timeout waited for more: no less, no more
+        self.assertEqual((self.clock.read, self.clock.waited), (4, [2.0]))
 
     def test_prefers_the_consoles_own_address(self):
         # One console, reached on two networks: the answer from its own
@@ -123,16 +175,17 @@ class FindTest(unittest.TestCase):
     def test_agent_app(self):
         self.fake([reply("Wii64", agent=True)])
         found = hbc.find_wiis(0.5, ["127.0.0.1"])
-        self.assertEqual(hbc.find_line(found[0]), "127.0.0.1        app  Wii64")
+        self.assertEqual([hbc.find_line(w) for w in found], ["127.0.0.1        app  Wii64"])
 
     def test_no_answer(self):
         self.fake([])
-        self.assertEqual(hbc.find_wiis(0.3, ["127.0.0.1"]), [])
+        self.assertEqual(hbc.find_wiis(0.25, ["127.0.0.1"]), [])
+        self.assertEqual(self.clock.waited, [0.25])
 
     def test_unsendable_target_is_skipped(self):
         self.fake([reply("Homebrew Channel")])
         found = hbc.find_wiis(0.5, ["256.1.1.1", "127.0.0.1"])
-        self.assertEqual(len(found), 1)
+        self.assertEqual(found, [{"address": "127.0.0.1", "agent": False, "name": "Homebrew Channel"}])
 
     def test_broadcast_targets(self):
         targets = hbc.broadcast_targets()
@@ -151,14 +204,15 @@ class FindTest(unittest.TestCase):
             hbc.main(["--json", "find", "--timeout", "0.5", "127.0.0.1"])
         self.assertEqual(json.loads(out.getvalue()),
                          [{"address": "127.0.0.1", "agent": False, "name": "Homebrew Channel"}])
+        self.assertEqual(self.clock.waited, [0.5, 0.5])   # --timeout is find's wait
 
     def test_command_nothing_found(self):
         self.fake([])
         err = io.StringIO()
         with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as cm:
-            hbc.main(["find", "--timeout", "0.2", "127.0.0.1"])
-        self.assertEqual(cm.exception.code, 1)
-        self.assertIn("no Wii answered", err.getvalue())
+            hbc.main(["find", "--timeout", "0.25", "127.0.0.1"])
+        self.assertEqual((cm.exception.code, err.getvalue()), (1, "hbc.py: no Wii answered\n"))
+        self.assertEqual(self.clock.waited, [0.25])
 
     def test_default_timeout_is_finds(self):
         with mock.patch.object(hbc, "find_wiis", return_value=[{"address": "1.2.3.4",

@@ -1,6 +1,7 @@
 // sdk/hbc_netlog/hbc_netlog.h on a PC (tests/host/test_netlog.py): the header
 // built against stub libogc headers (include/) and a scripted fake network.
-// Run as `test CASE`; a case prints "ok" or one "FAIL" line and exits 1.
+// Run as `test CASE...`; each case prints "ok CASE", or one "FAIL" line and the
+// program exits 1.
 //
 // The fake clock (one tick a millisecond) moves only when the code waits:
 // usleep and net_poll's timeout. So a timeout is reached after the same
@@ -460,15 +461,60 @@ static const struct { const char *name; void (*fn)(void); } cases[] = {
 	{ "reinit_after_close", case_reinit_after_close },
 };
 
+// Every file-scope variable the header and this file change, as at the start of
+// the program: each case starts from a fresh state, as in a process of its own.
+// test_netlog.py checks that each such variable is named here.
+static void reset(void) {
+	hbc_netlog_socket = -1;
+	hbc_netlog_lock = LWP_MUTEX_NULL;
+	hbc_netlog_prev_out = hbc_netlog_prev_err = NULL;
+	hbc_netlog_hooked = hbc_netlog_atexit_set = false;
+	hbc_netlog_sent_bytes = hbc_netlog_dropped_bytes = 0;
+	hbc_netlog_last_error = 0;
+	memset(&hbc_netlog_dotab_out, 0, sizeof(hbc_netlog_dotab_out));
+	memset(&hbc_netlog_dotab_err, 0, sizeof(hbc_netlog_dotab_err));
+
+	memset(test_block, 0, sizeof(test_block));
+	atexit_calls = 0;
+#ifdef NETLOG_TEST_AGENT
+	hbc_agent_log_muted = 0;
+#endif
+	now = 1000000;
+	locked = 0;
+	console_writes = 0;
+	console_bytes = 0;
+	devoptab_list[STD_OUT] = devoptab_list[STD_ERR] = &console;
+	memset(write_script, 0, sizeof(write_script));
+	write_script_len = write_calls = 0;
+	write_default = ALL;
+	memset(write_sizes, 0, sizeof(write_sizes));
+	memset(wire, 0, sizeof(wire));
+	wire_len = 0;
+	memset(connect_script, 0, sizeof(connect_script));
+	connect_script_len = connect_calls = 0;
+	flags_at_connect = 0;
+	poll_default = recv_default = 0;
+	sock_flags = 2;
+	sockets_open = closes = shutdowns = 0;
+	shutdown_how = -1;
+	memset(text, 0, sizeof(text));
+}
+
+// test CASE...: each case from a fresh state (reset), "ok CASE" after each.
 int main(int argc, char **argv) {
-	for (size_t i = 0; argc == 2 && i < sizeof(cases) / sizeof(cases[0]); ++i) {
-		if (!strcmp(argv[1], cases[i].name)) {
-			cases[i].fn();
-			CHECK(!locked);
-			printf("ok\n");
-			return 0;
+	for (int a = 1; a < argc; ++a) {
+		size_t i = 0;
+
+		while (i < sizeof(cases) / sizeof(cases[0]) && strcmp(argv[a], cases[i].name))
+			++i;
+		if (i == sizeof(cases) / sizeof(cases[0])) {
+			printf("FAIL unknown case %s\n", argv[a]);
+			return 2;
 		}
+		reset();
+		cases[i].fn();
+		CHECK(!locked);
+		printf("ok %s\n", argv[a]);
 	}
-	printf("FAIL unknown case\n");
-	return 2;
+	return 0;
 }

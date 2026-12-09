@@ -12,7 +12,7 @@ are checked without waiting. Real sockets, IOS's own blocking and the
 low-memory block are for tests/dolphin and tests/wii."""
 
 import pathlib
-import subprocess
+import re
 import sys
 import unittest
 
@@ -37,20 +37,34 @@ class NetlogTest(unittest.TestCase):
                                                          "-I", root / "tests/host/ogc_common", "-I", root / "sdk/hbc_netlog", host / "test.c"])
                    for name, extra in (("plain", []), ("agent", ["-DNETLOG_TEST_AGENT"]))}
 
-    def run_case(self, build, case):
-        r = subprocess.run([str(self.exe[build]), case], capture_output=True, text=True, timeout=30)
-        self.assertEqual((r.returncode, r.stdout.strip()), (0, "ok"),
-                         f"{build} {case}: {r.stdout.strip()} {r.stderr.strip()}")
+    def run_cases(self, build, cases):
+        """All the cases in one run, each from the harness's reset; every case twice, after other cases each time
+        (the list, then the list backwards), so state reset() misses shows up as a failure."""
+        order = cases + cases[::-1]
+        r = hostcc.run(self, [self.exe[build], *order], ok=False, capture_output=True, text=True, timeout=30)
+        self.assertEqual((r.returncode, r.stdout.splitlines()), (0, [f"ok {c}" for c in order]), f"{build}: {r.stderr}")
 
     def test_cases(self):
-        for case in CASES:
-            with self.subTest(case=case):
-                self.run_case("plain", case)
+        self.run_cases("plain", CASES)
 
     def test_with_agent(self):
-        for case in AGENT_CASES:
-            with self.subTest(case=case):
-                self.run_case("agent", case)
+        self.run_cases("agent", AGENT_CASES)
+
+    def test_reset_names_every_variable(self):
+        """Each case starts from reset(): it must set every file-scope variable the header and the harness change
+        (a new one left out would carry one case's state into the next)."""
+        src = (host / "test.c").read_text()
+        body = re.search(r"^static void reset\(void\) \{\n(.*?)^\}", src, re.S | re.M)[1]
+        names = []
+        for text in ((root / "sdk/hbc_netlog/hbc_netlog.h").read_text(), src):
+            text = re.sub(r"/\*.*?\*/|//[^\n]*", "", text, flags=re.S)
+            for decl in re.findall(r"^(?:static|volatile) ([^;({]*(?:=\s*\{[^}]*\})?);", text, re.M):
+                decl = re.sub(r"=\s*(\{[^}]*\}|[^,]*)", "", decl)   # initialisers
+                if decl.startswith("const ") and "*" not in decl:
+                    continue
+                names += [re.search(r"(\w+)\s*(\[[^\]]*\])?\s*$", d)[1] for d in decl.split(",")]
+        self.assertGreaterEqual(len(names), 30, names)
+        self.assertEqual([n for n in names if not re.search(rf"\b{n}\b", body)], [])
 
 
 if __name__ == "__main__":

@@ -12,7 +12,9 @@ layout/common/sofkeybd.ash after ASH0, a U8 file) to also check the real
 keyboard layouts: the 50 keys in rows of 11, 10, 10, 10 and 9, every hit
 rectangle on the 608x456 screen, the toolbar's buttons, and every texture
 the layouts name found and 32-byte aligned for GX. The file belongs to
-Nintendo and stays outside the repository."""
+Nintendo and stays outside the repository. Those tests check the file's own
+numbers (each docstring says which); the code they run is checked on
+synthetic layouts too."""
 
 import pathlib
 import random
@@ -53,6 +55,40 @@ def order_brlyt():
     return out[:8] + struct.pack(">I", len(out)) + out[12:]
 
 
+def keys_brlan(frames=10):
+    """An animation for test_wiifmt's layout, as test_wiifmt.brlan builds one (pai1, no textures), with two entries:
+    P_tmpl, which names no pane (a template, as the Wii's P_key_00 for every letter key): scale X 1 -> 2 and size Y
+    10 -> 30 over 10 frames, Hermite curves flat at both ends (1.5 and 20 at frame 5); and T_text: vertex colour
+    channels held (one key) at vertex 0 red 0xaa, vertex 1 alpha 0x0f, vertex 2 green 0x99."""
+    def tag(name, curves):
+        head = name + bytes([len(curves), 0, 0, 0])
+        at, offs, body = len(head) + 4 * len(curves), [], b""
+        for target, keys in curves:
+            offs.append(at + len(body))
+            body += bytes([0, target]) + struct.pack(">HHHI", 2 << 8, len(keys), 0, 12)
+            body += b"".join(struct.pack(">fff", *k) for k in keys)
+        return head + b"".join(struct.pack(">I", o) for o in offs) + body
+
+    def entry(name, tags):
+        at, offs, body = 24 + 4 * len(tags), [], b""
+        for t in tags:
+            offs.append(at + len(body))
+            body += t
+        return name.encode().ljust(20, b"\0") + bytes([len(tags), 0, 0, 0]) + b"".join(struct.pack(">I", o) for o in offs) + body
+
+    entries = [entry("P_tmpl", [tag(b"RLPA", [(6, [(0.0, 1.0, 0.0), (10.0, 2.0, 0.0)]),
+                                              (9, [(0.0, 10.0, 0.0), (10.0, 30.0, 0.0)])])]),
+               entry("T_text", [tag(b"RLVC", [(0, [(0.0, 0xaa, 0.0)]), (7, [(0.0, 0x0f, 0.0)]), (9, [(0.0, 0x99, 0.0)])])])]
+    head = struct.pack(">HBxHHI", frames, 1, 0, len(entries), 20)
+    first, offs = 20 + 4 * len(entries), []
+    for e in entries:
+        offs.append(first + sum(map(len, entries[:len(offs)])))
+    pai = b"pai1" + struct.pack(">I", 8 + len(head) + 4 * len(entries) + sum(map(len, entries))) + head
+    pai += b"".join(struct.pack(">I", o) for o in offs) + b"".join(entries)
+    out = b"RLAN" + struct.pack(">HHIHH", 0xFEFF, 8, 0, 16, 1) + pai
+    return out[:8] + struct.pack(">I", len(out)) + out[12:]
+
+
 FILE_ORDER = ["RootPane", "N_area", "N_box", "N_w0", "N_w1", "N_a", "N_b", "N_c", "N_d", "N_e", "N_f", "N_par",
               "N_kid"]
 
@@ -70,7 +106,7 @@ class LytgxTest(unittest.TestCase):
                                asan=True)
         cls.arc = cls.dir / "t.u8"
         cls.arc.write_bytes(test_wiifmt.u8({"arc/blyt/t.brlyt": test_wiifmt.brlyt(), "arc/anim/a.brlan": test_wiifmt.brlan(),
-                                            "arc/blyt/order.brlyt": order_brlyt()}))
+                                            "arc/anim/keys.brlan": keys_brlan(), "arc/blyt/order.brlyt": order_brlyt()}))
 
     @classmethod
     def tearDownClass(cls):
@@ -153,7 +189,8 @@ class LytgxTest(unittest.TestCase):
     def test_real_widescreen_panes(self):
         """The Wii's files at 16:9, on the screen (832 wide): the panes the files flag keep the file's width (the
         number box's frame 504, the toolbar's plates 172 and hit panes, a key's letter's box 40); the key plates
-        and the toolbar's back stretch with the screen."""
+        and the toolbar's back stretch with the screen. File only: which panes the files flag (the rule itself:
+        test_widescreen_rule)."""
         def rects(lay, names, wide):
             out = self.run_host(*(["--16x9"] if wide else []), "krect", MENU_U8, lay, *names)
             return {line.split()[0]: tuple(map(float, line.split()[1:])) for line in out.splitlines()}
@@ -207,6 +244,31 @@ class LytgxTest(unittest.TestCase):
         self.assertEqual(at(5, "P_pic")[0][1:3], ["0.00", "-7.50"])
         self.assertIn("error bind", self.run_host("anim", self.arc, "t", "a", "N_group", 0, "P_pic", ok=False))
         self.assertIn("error bind", self.run_host("anim", self.arc, "t", "nope", "-", 0, "P_pic", ok=False))
+
+    def test_template_entry_plays_on_another_pane(self):
+        """lg_anim_bind_as: a template's entries (P_tmpl, no such pane) played on P_pic, as kbdui plays P_key_00's
+        Focus-IN on every letter key: its scale X and size Y at frame 5 (1.5 and 20: the rectangle 15 x 20 round the
+        same centre, (5, 6)); the other panes untouched, T_text's own entry too. Bound by name, a template binds
+        nothing, nor does it on a missing pane. The Wii's keys: test_real_animations."""
+        def at(frame, only="P_tmpl=P_pic"):
+            return self.run_host("anim", self.arc, "t", "keys", only, frame, "P_pic", "N_group", "T_text").splitlines()
+
+        rest = ["frames 10", "P_pic 0.00 1.00 10.00 10.00 alpha 1.000 vis -1 vtx ff0000ff",
+                "N_group -5.00 -5.00 10.00 10.00 alpha 1.000 vis -1 vtx 00000000",
+                "T_text -5.00 -5.00 10.00 10.00 alpha 1.000 vis -1 vtx 00000000 text 11223344 55667788",
+                "anim_finds 1 1"]
+        self.assertEqual(at(0), rest)
+        self.assertEqual(at(5), rest[:1] + ["P_pic -2.50 -4.00 15.00 20.00 alpha 1.000 vis -1 vtx ff0000ff"] + rest[2:])
+        self.assertEqual(at(10)[1], "P_pic -5.00 -9.00 20.00 30.00 alpha 1.000 vis -1 vtx ff0000ff")
+        for only in ("P_tmpl", "P_tmpl=nope"):
+            self.assertEqual(self.run_host("anim", self.arc, "t", "keys", only, 5, "P_pic", ok=False), "error bind\n", only)
+
+    def test_text_colours_follow_the_vertex_colours(self):
+        """A text's two colours (NW4R's TextBox) are its vertex colours' animation: vertices 0 and 1 the top, 2 and 3
+        the bottom, channel by channel, the rest the file's (0x11223344, 0x55667788). The Wii Menu's candidate words
+        turn red so (test_real_animations)."""
+        out = self.run_host("anim", self.arc, "t", "keys", "T_text", 0, "T_text").splitlines()
+        self.assertEqual(out[1].split()[-3:], ["text", "aa22330f", "55997788"])
 
     def test_damaged_layouts(self):
         """Cut and scrambled copies of the layout, through the tree (every pane, one pane's rectangle), in one
@@ -411,7 +473,9 @@ class LytgxTest(unittest.TestCase):
 
     @REAL
     def test_real_keyboard(self):
-        out = self.run_host("rect", MENU_U8, "fs_VK_ascii_keytop_a", *[f"B_key_{i:02d}" for i in range(50)])
+        """The QWERTY layout's 50 keys in rows of 11, 10, 10, 10 and 9: the file's numbers (the rectangles
+        themselves: test_world_rects)."""
+        out =self.run_host("rect", MENU_U8, "fs_VK_ascii_keytop_a", *[f"B_key_{i:02d}" for i in range(50)])
         keys = []
         for line in out.splitlines():
             name, x, y, w, h = line.split()
@@ -430,6 +494,10 @@ class LytgxTest(unittest.TestCase):
 
     @REAL
     def test_real_animations(self):
+        """The Wii's animations: a focused key grows 1.5 times, P_key_00's entries play on P_key_11, a candidate word
+        turns red, the symbols window opens. File only: these numbers (the binding, scale, size and text colours:
+        test_animation_frames, test_template_entry_plays_on_another_pane,
+        test_text_colours_follow_the_vertex_colours)."""
         def key(frame):
             out = self.run_host("anim", MENU_U8, "fs_VK_ascii_keytop_a", "fs_VK_ascii_keytop_a_Focus-IN", "P_key_00",
                                 frame, "P_key_00", "P_key_01").splitlines()
@@ -463,6 +531,7 @@ class LytgxTest(unittest.TestCase):
 
     @REAL
     def test_real_rects_on_screen(self):
+        """Every hit rectangle (bnd1) of the Wii's layouts on the 608 x 456 screen: the file's geometry."""
         for lay in ("fs_VK_ascii_keytop_a", "fs_VK_cellPhone_a", "fs_signWindow_a", "fs_VK_toolbar_a",
                     "fs_VK_textBox_a", "fs_VK_bg_a"):
             with self.subTest(lay):
@@ -477,6 +546,10 @@ class LytgxTest(unittest.TestCase):
                         self.assertGreaterEqual(y, -228, line)
                         self.assertLessEqual(x + w, edge, line)
                         self.assertLessEqual(y + h, 228, line)
+
+    # sdk/kbdui's placements (ku_place.c) move the Wii's panes into line: tabs with the key rows, texts in their keys.
+    # Their numbers are made for the file's layouts, so these checks need it (test_kbdui.py runs kbdui, ku_place
+    # with it, on a stand-in keyboard as well).
 
     def krect(self, lay, *names):
         """Rectangles (x, y, w, h) with sdk/kbdui's placements (ku_place.c)."""
@@ -494,7 +567,8 @@ class LytgxTest(unittest.TestCase):
 
     @REAL
     def test_phone_tabs_align_with_the_key_rows(self):
-        names = ([f"W_CPkey_{i:02d}" for i in (0, 3, 6, 9)] + [f"W_ChngTag_{i:02d}" for i in range(4)] +
+        """The phone pad's side tabs on its key rows' tops, bottoms and pitch, their labels centred: file only."""
+        names =([f"W_CPkey_{i:02d}" for i in (0, 3, 6, 9)] + [f"W_ChngTag_{i:02d}" for i in range(4)] +
                  [f"T_ChngTag_{i:02d}" for i in range(4)])
         r = self.krect("fs_VK_cellPhone_a", *names)
         keys = [r[f"W_CPkey_{i:02d}"] for i in (0, 3, 6, 9)]
@@ -512,7 +586,8 @@ class LytgxTest(unittest.TestCase):
 
     @REAL
     def test_phone_key_text_is_centred_in_its_key(self):
-        n = [i for i in range(12) if i not in (9, 11)]
+        """Each phone key's text across its key's middle, one offset per row: file only."""
+        n =[i for i in range(12) if i not in (9, 11)]
         r = self.krect("fs_VK_cellPhone_a", *[f"W_CPkey_{i:02d}" for i in n], *[f"T_CPkey_{i:02d}" for i in n])
         for i in n:
             key, text = r[f"W_CPkey_{i:02d}"], r[f"T_CPkey_{i:02d}"]
@@ -525,7 +600,8 @@ class LytgxTest(unittest.TestCase):
 
     @REAL
     def test_prediction_button_parts_lie_inside_the_key(self):
-        parts = ["P_prdc_EU_bar", "N_prdc_EU_lang", "P_prdc_EU_OFF", "P_prdc_EU_ON"]
+        """The prediction button's bar, language and ON/OFF parts inside its key: file only."""
+        parts =["P_prdc_EU_bar", "N_prdc_EU_lang", "P_prdc_EU_OFF", "P_prdc_EU_ON"]
         r = self.krect("fs_VK_cellPhone_a", "W_prdcModeBT_EU", *parts)
         key = r["W_prdcModeBT_EU"]
         for name in parts:
@@ -537,7 +613,8 @@ class LytgxTest(unittest.TestCase):
 
     @REAL
     def test_text_box_text_is_inside_the_box(self):
-        r = self.krect("fs_VK_textBox_a", "W_TextBox_01", "T_2l_TextBox")
+        """The two-line text box's text inside its box: file only."""
+        r =self.krect("fs_VK_textBox_a", "W_TextBox_01", "T_2l_TextBox")
         box, text = r["W_TextBox_01"], r["T_2l_TextBox"]
         self.assertGreaterEqual(text[0], box[0])
         self.assertGreaterEqual(text[1], box[1])
@@ -546,7 +623,7 @@ class LytgxTest(unittest.TestCase):
 
     @REAL
     def test_toolbar_cancel_rests_at_scale_one(self):
-        # lg_scale puts back what toolbar_normal holds (the file stores the focus pose, 1.12)
+        """lg_scale puts back what toolbar_normal holds: the file stores the focus pose (1.12), so file only."""
         r = self.krect("fs_VK_toolbar_a", "P_BT_cancel")
         self.assertAlmostEqual(r["P_BT_cancel"][2], 172.0, delta=0.1)
 
@@ -570,7 +647,8 @@ class LytgxTest(unittest.TestCase):
         """P_key_00 (a Wii Menu key): black (138, 148, 153, alpha 0), white 255; its glass plate texture
         fs_glassPlate_d is IA8 with alpha 255 inside the rim. The plate's colour is the grey-blue lerp and
         its alpha is the texture's: opaque inside, clear outside the rim. (A key that shows 20% opaque on a
-        Wii was covered by the toolbar's back panes, see test_toolbar_back_is_under_the_keys.)"""
+        Wii was covered by the toolbar's back panes, see test_toolbar_back_is_under_the_keys.) File only: the file's
+        colours and texels (the same stage on a synthetic plate: test_plate_material_is_opaque)."""
         # texels of fs_glassPlate_d (42x34): the corner, the rim, the plate's middle and its bottom
         for tx, ty, texel, shaded in ((0, 0, (0, 0, 0, 0), (138, 148, 153, 0)),
                                       (21, 0, (0, 0, 0, 255), (138, 148, 153, 255)),
@@ -586,8 +664,9 @@ class LytgxTest(unittest.TestCase):
 
     @REAL
     def test_key_focus_colour_is_lavender(self):
-        # Focus-IN takes the key's white from 255 to (224, 224, 255) over 5 frames: the Wii's lavender
-        # focused key (reference frames: about (190, 185, 215)), still opaque.
+        """Focus-IN takes the key's white from 255 to (224, 224, 255) over 5 frames: the Wii's lavender focused key
+        (reference frames: about (190, 185, 215)), still opaque. File only: its curve (an animated material colour:
+        test_animated_material_colour)."""
         _, c0, c1, got, out = self.shade("fs_VK_ascii_keytop_a", "P_key_00", "fs_VK_ascii_keytop_a_Focus-IN", 5, 21, 17)
         self.assertEqual(c1, (224, 224, 255, 255))
         self.assertEqual(out, (195, 198, 220, 255))
@@ -599,8 +678,9 @@ class LytgxTest(unittest.TestCase):
 
     @REAL
     def test_toolbar_back_material(self):
-        # P_toolbar_bac_00: black (255, 255, 255, alpha 0), white (0, 182, 255, 255) and an I4 square whose
-        # intensity is 255 (alpha too): the blue glow, opaque before the vertex colour and pane alpha.
+        """P_toolbar_bac_00: black (255, 255, 255, alpha 0), white (0, 182, 255, 255) and an I4 square whose
+        intensity is 255 (alpha too): the blue glow, opaque before the vertex colour and pane alpha. File only:
+        its material (I4 texels: test_wiifmt's test_textures)."""
         tex, c0, c1, got, out = self.shade("fs_VK_toolbar_a", "P_toolbar_bac_00", "-", 0, 3, 3)
         self.assertEqual(tex, "P_common_square_8x8_00.tpl")
         self.assertEqual((c0, c1, got, out), ((255, 255, 255, 0), (0, 182, 255, 255), (255,) * 4, (0, 182, 255, 255)))
@@ -609,7 +689,8 @@ class LytgxTest(unittest.TestCase):
     def test_toolbar_back_is_under_the_keys(self):
         """The toolbar's back panes (alpha 180 and 216, blue) are 612x342 and 612x78 and reach up behind the
         key block, so sdk/kbdui draws the toolbar before the board (test_kbdui.py, test_drawing_order);
-        drawn after it they cover the keys and wash their plates out to about 20% (found on lrwii, 2026-11-27)."""
+        drawn after it they cover the keys and wash their plates out to about 20% (found on lrwii, 2026-11-27).
+        File only: the two layouts' geometry."""
         bar = {}
         for line in self.run_host("all", MENU_U8, "fs_VK_toolbar_a").splitlines():
             _, _kind, name, x, y, w, h, a = line.split()
@@ -625,7 +706,9 @@ class LytgxTest(unittest.TestCase):
 
     @REAL
     def test_real_toolbar_and_textures(self):
-        out = self.run_host("rect", MENU_U8, "fs_VK_toolbar_a", "B_BT_cancel", "B_BT_confirm", "B_kyChng_QWERTY",
+        """The toolbar's four buttons, and every texture the layouts name in the archive and 32-byte aligned for GX:
+        the file's contents."""
+        out =self.run_host("rect", MENU_U8, "fs_VK_toolbar_a", "B_BT_cancel", "B_BT_confirm", "B_kyChng_QWERTY",
                             "B_kyChng_CP")
         self.assertNotIn("missing", out)
         for lay in ("fs_VK_ascii_keytop_a", "fs_VK_cellPhone_a", "fs_signWindow_a", "fs_VK_toolbar_a",
@@ -641,7 +724,7 @@ class LytgxTest(unittest.TestCase):
         fs_VK_cellPhone_a_toggle-ON's last frame: white (251, 254, 254). Its neighbour fs_..._normal_toggle-ON
         slides the tab out too but keeps the teal (144, 220, 232) of the unlit ones: the keyboard test used that
         one and the lit tab stayed teal. Which file sdk/kbdui settles is checked in test_kbdui.py
-        (test_events_play_the_files_animations, test_lit_tab_is_white)."""
+        (test_events_play_the_files_animations, test_lit_tab_is_white). File only: the two animations' colours."""
         _, c0, c1, _, _ = self.shade("fs_VK_cellPhone_a", "W_ChngTag_00", "fs_VK_cellPhone_a_toggle-ON", 1, 20, 20)
         self.assertGreaterEqual(min(c1[:3]), 250)
         self.assertLessEqual(max(c0[:3]), 5)
@@ -651,7 +734,7 @@ class LytgxTest(unittest.TestCase):
     @REAL
     def test_phone_tab_hit_panes_cover_their_tabs(self):
         """sdk/kbdui (ku_place_phone) brings the tabs inside the picture; each hit pane B_ChngTag_NN is the tab's
-        child and is laid over it, so the pointer hits the tab it sees."""
+        child and is laid over it, so the pointer hits the tab it sees. File only: the placements are made for it."""
         names = [f"{p}_ChngTag_{i:02d}" for i in range(4) for p in ("W", "B")]
         rects = self.krect("fs_VK_cellPhone_a", *names)
         for i in range(4):
@@ -661,7 +744,8 @@ class LytgxTest(unittest.TestCase):
     def test_pressed_key_turns_lime(self):
         """A pressed phone key takes its white's blue from 255 down to 128 at frame 7 and back by frame 20
         (the pad's number keys are lime in the recording); the QWERTY keys' Pushed goes to 38 at frame 3 and
-        also lowers red and green to 224. Red and green stay high, so the plate goes yellow-green."""
+        also lowers red and green to 224. Red and green stay high, so the plate goes yellow-green. File only: the
+        Pushed curves (an animated material colour: test_animated_material_colour)."""
         pushed = "fs_VK_cellPhone_a_Pushed"
         blues = [self.shade("fs_VK_cellPhone_a", "W_CPkey_00", pushed, f, 20, 20)[2][2] for f in (0, 7, 20)]
         self.assertEqual(blues, [255, 128, 255])
@@ -810,6 +894,8 @@ class LytgxTest(unittest.TestCase):
 
     @REAL
     def test_real_windows_join_without_seams(self):
+        """The Wii's six windows' frames join without seams: their own frame tables (the joins on synthetic frames:
+        test_window_corners_show_their_art_in_their_own_corner and the tests after it)."""
         for lay, pane in (("fs_VK_predictInput_a", "W_predictWindow"), ("fs_VK_predictInput_a", "W_OnOff_Area"),
                           ("fs_VK_textBox_a", "W_TextBox_00"), ("fs_VK_textBox_a", "W_TextBox_01"),
                           ("fs_signWindow_a", "W_SGNkeytop_all"), ("fs_prdicSelWidw_a", "W_PRDCkeytop_all")):
@@ -822,7 +908,8 @@ class LytgxTest(unittest.TestCase):
     def test_real_prediction_strip_corners(self):
         """W_predictWindow: LT and LB are one texture (fs_windowParts_g, top-left art; LB is it turned 270),
         RT and RB another (fs_windowParts_h, top-right art; RB is it mirrored top to bottom). Each corner
-        shows its art in its own corner."""
+        shows its art in its own corner. File only: which art and flips the strip uses (every flip:
+        test_window_corners_show_their_art_in_their_own_corner)."""
         _, frame = self.window_pieces(MENU_U8, "fs_VK_predictInput_a", "W_predictWindow")
         lt, _, _, rt, _, lb, _, rb = frame
         self.assertEqual((lt["mat"], lb["mat"]), ("W_predictWindowLT", "W_predictWindowLB"))
