@@ -318,7 +318,7 @@ written, then a play-history line; every IOS call counted and timed by
 | The letter: IOS calls | 851 (418 seeks, 393 writes) | 101 (30 seeks, 31 writes) |
 | The letter: seeks and writes | 177 ms | 120 ms |
 | The letter: in all | 825 ms | 793 ms |
-| A play-history line | 337 ms, 98 ms of it in IOS | 336 ms, 97 ms in IOS |
+| A play-history line | 337 ms, 98 ms of it in IOS | 336 ms, 97 ms in IOS (2.1.0: 184 ms) |
 
 2.0.0 writes a run of consecutive clusters in one call (and the FAT's
 changed sectors in one call per copy), and seeks once per call. The rest of
@@ -326,9 +326,15 @@ the letter's time is not mboard's own I/O: opening `/dev/net/kd/time` (for
 the UTC time) took 510 ms, the first KD call after the app started, and
 closing the two written files 141 ms (IOS's NAND file system saving its
 state). Finding a free cluster from cluster 2 each time costs about 4 ms, so
-it stays. The play-history line spends about 240 ms outside IOS, most
-likely in finding IOS's permission check in MEM2 twice (to lift it and to
-put it back).
+it stays.
+
+The play-history line spent 237 ms of its 336 ms finding IOS's permission
+check in MEM2, a byte at a time, twice: 119 ms to lift it and 119 ms to put
+it back (devwii, job 20261209-145101-bddc2c). Since 2.1.0 the lift reads a
+word at a time and keeps where it patched, and the restore goes straight
+there: 85 ms and 1 us, and the line takes 184 ms (job 20261209-145522-c7f9e1).
+The Homebrew Channel's own patch (`channel/channelapp/source/nandperm.c`)
+does the same.
 
 ## Licence
 

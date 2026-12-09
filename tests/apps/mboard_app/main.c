@@ -14,7 +14,8 @@
 //                                         Wii's first Mii), photo.jpg and
 //                                         board.arc from sd:/mboard_test if
 //                                         there, and a Reply button
-//   mboard_app.dol friends                the address book (mboard_friends)
+//   mboard_app.dol full2 TITLE BODY       full, twice in one run
+//   mboard_app.dol friends               the address book (mboard_friends)
 //   mboard_app.dol friend-set SLOT NICK|- mii|-   a contact's nickname, and
 //                                         its Mii: the Wii's first Mii
 //   mboard_app.dol friend-add NUMBER NICK mboard_friend_add (no Mii)
@@ -24,7 +25,8 @@
 //                                         Wii number
 // Each writes what it did to sd:/mboard_test/result.txt (and the screen),
 // ending with "done"; post, play, full and send add an "ipc ..." line: the
-// IOS calls the library made, their bytes and the time spent in them. Built with -DMBOARD_APP_DOLPHIN (make dolphin), a run
+// IOS calls the library made, their bytes and the time spent in them; play
+// first times the NAND permission patch alone (fs_permissions). Built with -DMBOARD_APP_DOLPHIN (make dolphin), a run
 // without arguments also posts and logs a fixed test text: Dolphin boots a
 // DOL without any (tests/dolphin/dolphin_mboard.py). -DMBOARD_APP_DOLPHIN_FULL
 // (make dolphin-full) runs `full` with a fixed text instead.
@@ -42,7 +44,9 @@
 #include <ogc/lwp_watchdog.h>
 #include <ogc/machine/processor.h>
 
-#include "mboard.h"
+// The library's source, not only its header: `play` times its static
+// fs_permissions() (issue #53).
+#include "mboard.c"
 
 extern void __exception_setreload(int t);
 
@@ -136,7 +140,7 @@ static void check(void) {
 	static u8 ctl[0x80] ATTRIBUTE_ALIGN(32);
 	static u8 out[32] ATTRIBUTE_ALIGN(32);
 	static char path[64] ATTRIBUTE_ALIGN(32);
-	u64 tid = 0, id;
+	u64 tid = 0, id, t0;
 	u32 owner = 0, bias = 0;
 	u16 group = 0;
 	u8 attr, own, grp, oth;
@@ -165,16 +169,18 @@ static void check(void) {
 	n = ISFS_GetAttr(path, &owner, &group, &attr, &own, &grp, &oth);
 	say("title %016llx, data folder group %04x (%d)\n", tid, group, (int) n);
 	CONF_GetCounterBias(&bias);
+	t0 = gettime();
 	fd = IOS_Open("/dev/net/kd/time", 0);
+	t0 = gettime() - t0;   // issue #54: what the open costs each time
 	if (fd >= 0) {
 		memset(out, 0, sizeof(out));
 		n = IOS_Ioctl(fd, 24, NULL, 0, out, sizeof(out));
-		say("KD time: ioctl %d, result %d, difference %lld; local %llu s since 2000, bias %u\n",
-			(int) n, (int) be32(out), (long long) ((u64) be32(out + 4) << 32 | be32(out + 8)),
-			gettime() / MBOARD_TICKS_PER_SEC, bias);
+		say("KD time: open in %llu ms, ioctl %d, result %d, difference %lld; local %llu s since 2000, "
+			"bias %u\n", ticks_to_millisecs(t0), (int) n, (int) be32(out),
+			(long long) ((u64) be32(out + 4) << 32 | be32(out + 8)), gettime() / MBOARD_TICKS_PER_SEC, bias);
 		IOS_Close(fd);
 	} else {
-		say("KD time: open %d\n", (int) fd);
+		say("KD time: open %d in %llu ms\n", (int) fd, ticks_to_millisecs(t0));
 	}
 }
 
@@ -357,6 +363,18 @@ int main(int argc, char **argv) {
 		check();
 	} else if (argc == 5 && !strcmp(argv[1], "play")) {
 		u16 prot = read16(0x0D8B420A);   // MEM2_PROT: the play log puts it back
+		u64 t1;
+		int lift, back;
+
+		// Issue #53: the permission patch alone, as the play log does it.
+		t0 = gettime();
+		lift = fs_permissions(1);
+		t0 = gettime() - t0;
+		t1 = gettime();
+		back = lift ? fs_permissions(0) : 0;
+		t1 = gettime() - t1;
+		say("fs_permissions: lift %d site(s) in %llu us, restore %d in %llu us\n", lift,
+			ticks_to_microsecs(t0), back, ticks_to_microsecs(t1));
 		ipc_reset();
 		t0 = gettime();
 		res = mboard_log_play(argv[2], argv[3], (u32) strtoul(argv[4], NULL, 10));
@@ -386,15 +404,17 @@ int main(int argc, char **argv) {
 		res = mboard_friend_remove(atoi(argv[2]));
 		say("mboard_friend_remove: %d (%s)\n", res, mboard_strerror(res));
 		list_friends();
-	} else if (argc == 4 && !strcmp(argv[1], "full")) {
+	} else if (argc == 4 && (!strcmp(argv[1], "full") || !strcmp(argv[1], "full2"))) {
 		unescape(argv[3]);
 		full(0, argv[2], argv[3]);
+		if (argv[1][4])   // full2: again in the same run (issue #54: KD's first open)
+			full(0, argv[2], argv[3]);
 		check();
 	} else if (argc == 5 && !strcmp(argv[1], "send")) {
 		unescape(argv[4]);
 		full(strtoull(argv[2], NULL, 10), argv[3], argv[4]);
 	} else if (argc > 1 && (argc != 2 || strcmp(argv[1], "check"))) {
-		say("usage: check | id | post TITLE BODY | play NAME ID SECONDS | full TITLE BODY | "
+		say("usage: check | id | post TITLE BODY | play NAME ID SECONDS | full|full2 TITLE BODY | "
 			"send NUMBER TITLE BODY | friends | friend-set SLOT NICK|- | friend-add NUMBER NICK | "
 			"friend-remove SLOT\n");
 	}

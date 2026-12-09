@@ -29,25 +29,57 @@ bool nand_ahbprot(void) {
 	return read32(0x0d800064) == 0xffffffff;
 }
 
+// Where the unlock patched: the relock goes there instead of scanning MEM2
+// again. More sites than this are left as they are.
+#define SITES 8
+static u8 *site[SITES];
+static int sites;
+
+static bool check_at(const u8 *p, u8 branch) {
+	return p[0] == perm_check[0] && p[1] == perm_check[1] && p[2] == branch &&
+		   !memcmp(p + 3, perm_check + 3, sizeof(perm_check) - 3);
+}
+
+static void set_branch(u8 *p, u8 branch) {
+	p[2] = branch;
+	DCFlushRange((void *) ((u32) p & ~31), 64);
+	ICInvalidateRange((void *) ((u32) p & ~31), 64);
+}
+
 // Returns how many sites changed.
 static int patch(bool lifted) {
-	u8 *p = (u8 *) *(u32 *) 0x80003134, *end = (u8 *) 0x94000000;
-	u8 from = lifted ? 0xD0 : 0xE0, to = lifted ? 0xE0 : 0xD0;
-	int n = 0;
+	u32 *w = (u32 *) (*(u32 *) 0x80003134 & ~3), *end = (u32 *) 0x94000000;
+	int k, n = 0;
 
-	if (!nand_ahbprot() || (u32) p < 0x93000000 || (u32) p >= 0x94000000)
+	if (!nand_ahbprot() || (u32) w < 0x93000000 || (u32) w >= 0x94000000)
 		return 0;
 	if (lifted)
 		mem2_prot = read16(MEM2_PROT);
 	write16(MEM2_PROT, 2);
-	for (; p < end - sizeof(perm_check); ++p) {
-		if (p[0] == perm_check[0] && p[1] == perm_check[1] && p[2] == from &&
-				!memcmp(p + 3, perm_check + 3, sizeof(perm_check) - 3)) {
-			p[2] = to;
-			DCFlushRange((void *) ((u32) p & ~31), 64);
-			ICInvalidateRange((void *) ((u32) p & ~31), 64);
-			++n;
+	if (lifted) {
+		// A word at a time: Thumb code starts on a halfword, so the check
+		// starts in either half of one.
+		sites = 0;
+		for (; w < end - 2 && sites < SITES; ++w) {
+			if (*w >> 16 != 0x428B && (*w & 0xFFFF) != 0x428B)
+				continue;
+			for (k = 0; k < 4; k += 2) {
+				u8 *p = (u8 *) w + k;
+				if (check_at(p, 0xD0) && sites < SITES) {
+					set_branch(p, 0xE0);
+					site[sites++] = p;
+				}
+			}
 		}
+		n = sites;
+	} else {
+		for (k = 0; k < sites; ++k) {
+			if (check_at(site[k], 0xE0)) {
+				set_branch(site[k], 0xD0);
+				++n;
+			}
+		}
+		sites = 0;
 	}
 	// Put back with the check, or now if the unlock found nothing to patch
 	// (no nand_relock follows a failed nand_unlock).

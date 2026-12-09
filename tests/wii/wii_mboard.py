@@ -40,9 +40,11 @@
            photo and the board data. With --already the person has done
            that before the job: it only reads the board and checks.
   measure  the cost of a ~140 KiB letter (mboard_post_msg with a Mii, a
-           photo padded to size and board data) and of a play-history line:
-           time and IOS calls (mboard_app's "ipc" lines, in measure.txt). The
-           receive box is backed up first and put back after (as `restore`).
+           photo padded to size and board data; posted twice in one run) and
+           of a play-history line: time and IOS calls (mboard_app's "ipc"
+           lines, each KD time open and the NAND permission patch, in
+           measure.txt). The receive box is backed up first and put back
+           after (as `restore`).
   wiiid    read-only: the wireless MAC, the console ID in cdb.vff's messages
            and cdbwiiid.dat when there is one, checked against the Wii
            Menu's rule (SHA-1 of the MAC and "uyy"); they stay in the run
@@ -511,8 +513,10 @@ MEASURE_GAME, MEASURE_ID, MEASURE_SECONDS = "mboard measure", "MBMEAS", 60
 
 
 def ipc_lines(text):
-    """mboard_app's "ipc CALL: ..." and "CALL: R (...) in N ms" lines."""
-    return [l for l in text.splitlines() if l.startswith("ipc ") or re.search(r": -?\d+ \(.*\) in \d+ ms", l)]
+    """mboard_app's "ipc CALL: ..." and "CALL: R (...) in N ms" lines, its
+    KD time opens and the NAND permission patch's time."""
+    return [l for l in text.splitlines() if l.startswith(("ipc ", "KD time: open", "fs_permissions: "))
+            or re.search(r": -?\d+ \(.*\) in \d+ ms", l)]
 
 
 def measure(out):
@@ -529,7 +533,8 @@ def measure(out):
         (out / name).write_bytes(data)
         tool("put", str(out / name), f"sd:/mboard_test/{name}")
     tool("rm", "sd:/mboard_test/face.bin", check=False)        # the Mii from the database
-    launch(APP, "full", TITLE, "A 140 KiB letter, timed.\\nThe receive box is put back after.")
+    # Twice in one run: the second shows whether KD's slow first open (#54) repeats.
+    launch(APP, "full2", TITLE, "A 140 KiB letter, timed.\\nThe receive box is put back after.")
     tool("get", "sd:/mboard_test/result.txt", str(out / "full_result.txt"))
     launch(APP, "play", MEASURE_GAME, MEASURE_ID, str(MEASURE_SECONDS))
     tool("get", "sd:/mboard_test/result.txt", str(out / "play_result.txt"))
