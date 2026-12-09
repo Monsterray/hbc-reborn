@@ -27,23 +27,29 @@ Or copy the `.c` files and `wiifmt.h` into your project. sdk/lytgx and
 sdk/kbdui use it: link it after them (`-lkbdui -llytgx -lkbd -lwiifmt`).
 
 ```c
+#include <malloc.h>                                /* memalign */
 #include "wiifmt.h"
 
-/* A texture in the Wii Menu's keyboard archive (file, file_size: loaded by you,
- * from HBC's "Save Wii Menu art": sd:/wiimenu/keyboard/sofkeybd.ash). */
-uint32_t size;
-uint8_t *arc;
-const uint8_t *tpl;
-uint32_t tpl_size;
-wf_u8 a;
-wf_tex t;
+/* A texture in the Wii Menu's keyboard archive. file, file_size: the archive,
+ * loaded by you from HBC's "Save Wii Menu art": sd:/wiimenu/keyboard/sofkeybd.ash.
+ * The texture points into the unpacked archive: keep it while t is in use. */
+int keyboard_texture(const void *file, size_t file_size, wf_tex *t)
+{
+    uint32_t size;
+    uint8_t *arc;
+    const uint8_t *tpl;
+    uint32_t tpl_size;
+    wf_u8 a;
 
-wf_packed(file, file_size, &size);                 /* ASH0: the unpacked size */
-arc = memalign(32, size);
-if (wf_unpack(file, file_size, arc, size) >= 0 && wf_u8_open(&a, arc, size) == WF_OK &&
-        wf_u8_find(&a, "arc/timg/some_texture.tpl", &tpl, &tpl_size) == WF_OK &&
-        wf_tpl_get(tpl, tpl_size, 0, &t) == WF_OK) {
-    /* t.data, t.w, t.h, t.fmt: for GX_InitTexObj, after DCFlushRange */
+    wf_packed(file, file_size, &size);             /* ASH0: the unpacked size */
+    arc = memalign(32, size);
+    if (arc && wf_unpack(file, file_size, arc, size) >= 0 && wf_u8_open(&a, arc, size) == WF_OK &&
+            wf_u8_find(&a, "arc/timg/some_texture.tpl", &tpl, &tpl_size) == WF_OK &&
+            wf_tpl_get(tpl, tpl_size, 0, t) == WF_OK)
+        return 1;                                  /* t->data, t->w, t->h, t->fmt: for
+                                                      GX_InitTexObj, after DCFlushRange */
+    free(arc);
+    return 0;
 }
 ```
 

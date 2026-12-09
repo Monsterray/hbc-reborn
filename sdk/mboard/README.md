@@ -37,35 +37,40 @@ mboard calls `ISFS_Initialize` itself. For the play history, add
 `<ahb_access/>` to your `meta.xml`.
 
 ```c
+#include <stdio.h>
 #include "mboard.h"
 
-// A message on today's page; the Wii Menu files it when it next starts.
-int r = mboard_post("WiiStation", "Played Final Fantasy VII\nfor 42 minutes.");
-printf("%s\n", mboard_strerror(r));     // "done", or what went wrong
+// photo, photo_size: a JPEG your app has in memory (or NULL and 0).
+void mboard_examples(const void *photo, uint32_t photo_size)
+{
+    // A message on today's page; the Wii Menu files it when it next starts.
+    int r = mboard_post("WiiStation", "Played Final Fantasy VII\nfor 42 minutes.");
+    printf("%s\n", mboard_strerror(r));     // "done", or what went wrong
 
-// The same with a Mii icon, a photo and a Reply button.
-static uint8_t face[MBOARD_FACE_SIZE];
-mboard_msg m = { 0 };
-m.title = "WiiStation";
-m.body = "Played Wii Sports\nfor 5 minutes.";
-if (mboard_mii(0, face) == MBOARD_OK)
-    m.face = face;
-m.jpeg = photo;
-m.jpeg_size = photo_size;
-m.reply = 1;
-mboard_post_msg(&m);
+    // The same with a Mii icon, a photo and a Reply button.
+    static uint8_t face[MBOARD_FACE_SIZE];
+    mboard_msg m = { 0 };
+    m.title = "WiiStation";
+    m.body = "Played Wii Sports\nfor 5 minutes.";
+    if (mboard_mii(0, face) == MBOARD_OK)
+        m.face = face;
+    m.jpeg = photo;
+    m.jpeg_size = photo_size;
+    m.reply = 1;
+    mboard_post_msg(&m);
 
-// To another Wii, by its 16-digit Wii number (both on WiiLink, each in the
-// other's Address Book).
-mboard_send_msg(1234567890123456ull, &m);
+    // To another Wii, by its 16-digit Wii number (both on WiiLink, each in the
+    // other's Address Book).
+    mboard_send_msg(1234567890123456ull, &m);
 
-// A line in today's play history (needs <ahb_access/> in meta.xml).
-mboard_log_play("Final Fantasy VII", "WSFF7", 42 * 60);
+    // A line in today's play history (needs <ahb_access/> in meta.xml).
+    mboard_log_play("Final Fantasy VII", "WSFF7", 42 * 60);
 
-// The Address Book: every contact, and changing one.
-mboard_friend list[MBOARD_FRIENDS];
-int n = mboard_friends(list, MBOARD_FRIENDS);
-mboard_friend_set(list[0].slot, "Living Room", face);
+    // The Address Book: every contact, and changing the first.
+    mboard_friend list[MBOARD_FRIENDS];
+    if (mboard_friends(list, MBOARD_FRIENDS) > 0)
+        mboard_friend_set(list[0].slot, "Living Room", face);
+}
 ```
 
 [`examples/minimal`](examples/minimal/main.c) is the first call as a whole
