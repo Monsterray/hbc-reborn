@@ -489,9 +489,9 @@ class HBCToolTest(unittest.TestCase):
         self.assertFalse(self.fake.agent)
         # send() returns once the data is sent; the fake records it after.
         deadline = time.monotonic() + 5
-        while self.fake.uploads[-1][1] != b"app.dol\0\0" and time.monotonic() < deadline:
+        while [args for _, args in self.fake.uploads[-1:]] != [b"app.dol\0\0"] and time.monotonic() < deadline:
             time.sleep(0.05)
-        self.assertEqual(self.fake.uploads[-1][1], b"app.dol\0\0")
+        self.assertEqual([args for _, args in self.fake.uploads[-1:]], [b"app.dol\0\0"])
 
     def test_a_bench_job_leaves_an_older_agent_app_running(self):
         # Another workstation's app, running since before this job started.
