@@ -323,10 +323,19 @@ written, then a play-history line; every IOS call counted and timed by
 2.0.0 writes a run of consecutive clusters in one call (and the FAT's
 changed sectors in one call per copy), and seeks once per call. The rest of
 the letter's time is not mboard's own I/O: opening `/dev/net/kd/time` (for
-the UTC time) took 510 ms, the first KD call after the app started, and
-closing the two written files 141 ms (IOS's NAND file system saving its
-state). Finding a free cluster from cluster 2 each time costs about 4 ms, so
-it stays.
+the UTC time) took 510 ms, and closing the two written files 141 ms (IOS's
+NAND file system saving its state). Finding a free cluster from cluster 2
+each time costs about 4 ms, so it stays.
+
+The slow KD open is once per run: KD is still starting after the IOS reload
+that launched the app. With two letters in one run (`mboard_app full2`, jobs
+20261209-145101-bddc2c and 20261209-145522-c7f9e1, the same both times), the
+app's own first open took 790 ms, the first letter's 510 ms, then the
+second letter's and every later open 0 ms; the second letter took 361 ms in
+all, not 791. The next app's first open, after its own IOS reload, took 790
+ms again. It is KD's start, not mboard's work, so mboard leaves it: at most
+the first letter of a run pays it. Whether it ends after a time or after
+the first opens was not measured.
 
 The play-history line spent 237 ms of its 336 ms finding IOS's permission
 check in MEM2, a byte at a time, twice: 119 ms to lift it and 119 ms to put
