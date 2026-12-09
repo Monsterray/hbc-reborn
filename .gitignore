@@ -84,3 +84,6 @@ desktop.ini
 
 # --- wii-bench: the lease server's history on the homeserver ------------
 /tools/wii-bench/history/
+
+# Host test build cache (tests/lib/hostcc.py) and run_parallel durations
+/tests/host/.build/
