@@ -8,12 +8,17 @@
 | **Needs** | libogc 3 (HBC's) or libogc2; `-lwiiuse -lbte -logc -lm` on the Wii. The parts that only touch bytes build on a PC with `-DMII_NO_OGC`. Drawing needs the user's own Wii files on the SD card |
 | **Licence** | Public domain |
 | **Changes on the Wii** | Only when you save: the Mii database or a Wii Remote's Miis (see [below](#what-it-changes-on-the-wii)) |
+| **Needs AHBPROT** | No ([below](#what-needs-ahbprot)) |
 | **Since** | HBC 1.10.11 (drawing: 1.10.21) |
 
+Version 2.0.0 (`MII_VERSION`, the data part), drawing 2.0.0
+(`MIIDRAW_VERSION`), in HBC 1.16.5; [Versions](#versions) has the history.
+
 **Contents:** [What it does](#what-it-does) · [Quick start](#quick-start) ·
-[Add it to your app](#add-it-to-your-app) · [API](#api) ·
-[More examples](#more-examples) · [Drawing Miis (miidraw)](#drawing-miis-miidraw) ·
-[Versions](#versions) · [For someone to add](#for-someone-to-add) ·
+[Add it to your app](#add-it-to-your-app) · [Reference](#reference) ·
+[Design notes](#design-notes) ·
+[Wii Menu behaviours not implemented](#wii-menu-behaviours-not-implemented) ·
+[For someone to add](#for-someone-to-add) · [Versions](#versions) ·
 [Docs and tests](#docs-and-tests) ·
 [What it changes on the Wii](#what-it-changes-on-the-wii) · [Limits](#limits) ·
 [Licence](#licence)
@@ -113,14 +118,70 @@ if (mii_db_load(&db) == MII_OK) {
 }
 ```
 
+Draw one (all six files, [below](#add-it-to-your-app); the whole program,
+with GX set up, is [examples/draw](examples/draw)):
+
+```c
+#include "miidraw.h"
+
+static mii_model model;
+static mii_body body;
+static int anim;
+
+// Once, outside the frame loop, after fatInitDefault() (about 0.1 s).
+int load_mii(void) {
+    mii_res res;
+    mii m;
+    int r = mii_res_load(&res, NULL);   // sd:/wiimenu/mii/RFL_Res.dat; MII_E_NO_FILE:
+    if (r < 0)                          // ask the user to run Save Wii Menu art
+        return r;
+    r = mii_get(0, &m);                 // or any Mii you have
+    if (r == MII_OK)
+        r = mii_model_make(&res, &m, 128, &model);
+    mii_res_free(&res);                 // the model keeps what it needs
+    if (r < 0)
+        return r;
+    if (mii_body_load(&body, m.sex == MII_FEMALE ? MII_BODY_FEMALE_PATH
+                                                 : MII_BODY_MALE_PATH) == MII_OK)
+        mii_model_set_body(&model, &body);   // the Wii's own; else the library's
+    anim = 1 + mii_body_anim(&body, "bodyWait");   // 0 without it: stand still
+    return MII_OK;
+}
+
+// Each frame, in your 3D pass: the Mii in a viewport, framed by mii_view.
+// mii_draw changes GX state: set yours again after.
+void draw_mii(int x, int y, int w, int h, float seconds) {
+    mii_pose pose = { 0 };
+    Mtx44 proj;
+    Mtx view;
+
+    pose.anim = anim;
+    pose.frame = mii_anim_frame(&body, anim, seconds, NULL);
+    pose.expression = MII_EXPR_SMILE;
+    GX_SetViewport(x, y, w, h, 0, 1);
+    mii_view(&model, &pose, (float) w / h, 0.04f, proj, view);
+    GX_LoadProjectionMtx(proj, GX_PERSPECTIVE);
+    mii_draw(&model, &pose, view, NULL);
+}
+```
+
 ## Add it to your app
 
-- Copy `mii.h` and `mii.c` into your project (and the drawing files, if you
-  draw). Compile the `.c` files as C.
-- Link with `-lwiiuse -lbte -logc -lm`, in that order, as
-  [examples/minimal/Makefile](examples/minimal/Makefile) does. The library uses wiiuse for the
-  Remote and libogc's network code for the Wi-Fi MAC, even if your app uses
-  neither.
+- Copy `mii.h` and `mii.c` into your project. To draw, copy all six files:
+  `mii.h`, `mii.c`, `miidraw.h`, `miidraw.c`, `miibody.c` and `miifx.c`.
+  Drawing calls the body and effects code, so without `miibody.c` and
+  `miifx.c` the link misses `mii_body_world`, `mii_body_shadow` and
+  `mii_fx_draw`. Compile the `.c` files as C.
+- Link with
+
+  ```
+  -lwiiuse -lbte -logc -lm
+  ```
+
+  in that order, as [examples/minimal/Makefile](examples/minimal/Makefile)
+  does ([examples/draw](examples/draw) puts `-lfat` first for its SD card).
+  The library uses wiiuse for the Remote and libogc's network code for the
+  Wi-Fi MAC, even if your app uses neither.
 - With `-DMII_NO_OGC`, the parts that only touch bytes build on a PC, for
   tools and tests.
 - **Your own matrix maths.** libogc's `guMtxConcat` (paired-single
@@ -143,9 +204,15 @@ if (mii_db_load(&db) == MII_OK) {
   under 2 KB of commands a frame (its lists and arrays stay in memory, where
   the GPU reads them).
 
-## API
+### What needs AHBPROT
 
-Rules for every call:
+Nothing. The database goes through IOS's file calls, the Remote through
+wiiuse, the Wi-Fi MAC through libogc's network calls and drawing through GX;
+the library reads no Hollywood register.
+
+## Reference
+
+### Rules for every call
 
 - A call that can fail returns 0 or more, or a negative `MII_E_*` code
   ([errors](#errors)).
@@ -240,6 +307,7 @@ Declared in `miidraw.h`. Described under [Drawing Miis](#drawing-miis-miidraw).
 | Name | What it does |
 | --- | --- |
 | `mii_res_load(&res, path)`, `mii_res_attach`, `mii_res_free` | The face models (`RFL_Res.dat`; path `NULL`: `sd:/wiimenu/mii/RFL_Res.dat`). |
+| `mii_art_fopen(path)`, `mii_art_read(path, &data, &size)` | Open, or read whole (at most 16 MB, yours to `free`), one of the user's files: one in `sd:/wiimenu/mii` that is not there is looked for in `sd:/mii`, where HBCs before 1.16.2 saved them. The `_load` calls use it. |
 | `mii_model_make(&res, &m, mask_size, &model)` | Builds a Mii with every expression. |
 | `mii_model_build(&res, &m, &opts, &model)` | The same with `mii_model_opts` (face size, expressions, cache, levels, GPU faces); `opts` NULL: 128 px, every expression. |
 | `mii_model_set_mask_size`, `mii_model_make_faces`, `mii_model_free`, `mii_mesh_free` | Resize a model's faces, draw its pending GPU faces, free it. |
@@ -293,9 +361,9 @@ Limits that the structs carry: `MII_SIZE` 74, `MII_STORE_SIZE` 76,
 [mii.h](mii.h); `brow_y` (3 to 18) is the only part with a lower limit above
 0.
 
-## More examples
+### More examples
 
-### Change a Mii
+#### Change a Mii
 
 ```c
 mii_db db = { 0 };
@@ -313,7 +381,7 @@ mii_db_free(&db);
 `mii_db_put` stores a copy. It makes a Mii made on another Wii local only,
 as RFL does, so read the slot back to see what was stored.
 
-### A .mii file
+#### A .mii file
 
 ```c
 uint8_t buf[MII_STORE_SIZE + 1];
@@ -331,7 +399,7 @@ mii_pack(&m, raw);           // the 74-byte .mii
 mii_store(raw, with_crc);    // the 76-byte form
 ```
 
-### A Mii on Wii Remote 1
+#### A Mii on Wii Remote 1
 
 ```c
 WPAD_Init();                 // once, early: a Remote connects a few seconds later
@@ -350,7 +418,7 @@ if (mii_remote_read(0, &rm) == MII_OK) {   // about 1 s; MII_E_FORMAT: leave it 
 If `mii_db_isolated()` says the Wii has mingling off, set `m.local_only = 1`
 before putting it on a Remote, as RFL does.
 
-### A Mii on a Message Board letter
+#### A Mii on a Message Board letter
 
 ```c
 #include "mboard.h"                        // sdk/mboard
@@ -366,50 +434,15 @@ mboard_post_msg(&msg);
 
 See [sdk/mboard](../mboard) for the letter side.
 
-## Drawing Miis (miidraw)
+### Drawing Miis (miidraw)
 
 [miidraw.h](miidraw.h) and [miidraw.c](miidraw.c) draw a Mii with GX: its
 head as the Wii draws it, from the console's own face models, and a body to
 go with it. HBC's avatar ([channel/channelapp/source/avatar.c](../../channel/channelapp/source/avatar.c))
-is the worked example.
+is the worked example in an app, [examples/draw](examples/draw) the smallest
+whole program, and [Quick start](#quick-start) the calls.
 
-```c
-#include "mii.h"
-#include "miidraw.h"
-
-static mii_res res;
-static mii_model model;
-static mii_body body;
-mii m;
-int ok;
-
-/* Once, outside the frame loop (about 0.1 s; any thread). */
-ok = mii_res_load(&res, NULL) == MII_OK;           /* sd:/wiimenu/mii/RFL_Res.dat */
-ok = ok && mii_get(0, &m) == MII_OK;               /* or any Mii you have */
-ok = ok && mii_model_make(&res, &m, 128, &model) == MII_OK;
-mii_res_free(&res);                                /* the model keeps what it needs */
-if (ok && mii_body_load(&body, m.sex == MII_FEMALE ? MII_BODY_FEMALE_PATH
-                                                   : MII_BODY_MALE_PATH) == MII_OK)
-    mii_model_set_body(&model, &body);             /* the Wii's own; else the library's */
-
-/* Each frame, in your 3D pass: a viewport where the Mii stands, the camera
- * that frames it there, then draw. Set your GX state again after. */
-if (ok) {
-    Mtx44 proj;
-    Mtx view;
-    mii_pose pose = { 0 };
-
-    pose.anim = 1 + mii_body_anim(&body, "bodyWait");   /* 0: stand still */
-    pose.frame = seconds * 60;
-    pose.expression = MII_EXPR_SMILE;
-    GX_SetViewport(x, y, 128, 208, 0, 1);
-    mii_view(&model, &pose, 128.0f / 208, 0.04f, proj, view);
-    GX_LoadProjectionMtx(proj, GX_PERSPECTIVE);
-    mii_draw(&model, &pose, view, NULL);
-}
-```
-
-### The user's files
+#### The user's files
 
 - **The face models are the user's.** `RFL_Res.dat` is Nintendo's: never
   ship it. HBC's HOME > HBC > Save Wii Menu art (or `hbc.py mii-faces`) copies
@@ -422,7 +455,7 @@ if (ok) {
   Nintendo's as well: the user copies their own to `sd:/wiimenu/mii`. Nothing ships
   them.
 
-### Building a model
+#### Building a model
 
 - **`mii_model_make`** builds everything once: the head's shapes placed as
   RFL places them, the face composited for all seven expressions
@@ -437,24 +470,27 @@ if (ok) {
   always built, and one not built draws as it). With 128 px faces and the
   normal one only, a Mii takes about 67 KB; with 32 px, about 37 KB.
 
-### Ways to draw it
+#### Ways to draw it
 
-- **In place, each frame:** `mii_view()` gives the projection and camera
-  that frame the Mii in a viewport of the aspect you pass; set your
-  viewport there and `mii_draw()`. Give the Mii a wide depth range: its
-  face's layers break up on a real Wii in a thin one (Dolphin hides it).
-  HBC's avatar does this: the whole range in front of its slot, then its
-  rectangle's depth put back.
+- **`mii_draw()`, each frame,** with a projection and camera: your own (the
+  Mii in your 3D scene, placed by `place`), or `mii_view()`'s, which frame
+  the Mii in a viewport of the aspect you pass (set your viewport there
+  first). Give the Mii a wide depth range: its face's layers break up on a
+  real Wii in a thin one (Dolphin hides it). HBC's avatar does this: the
+  whole range in front of its slot, then its rectangle's depth put back.
 - **`mii_capture()`** into a texture with alpha, framed whole (or the head:
   `pose.head_only`). It draws twice the size and box-filters down, so the
   edges are smooth. For icons and stills.
 - **`mii_icon()`**: a head icon framed as the Wii Menu's.
-- **`mii_draw()`** into your own 3D scene, with your projection and camera.
 
-**`mii_pose`**: turn, head yaw/pitch/roll, arms out and forward, legs, a bob,
-breathing, the expression. All zero stands still.
+**`mii_pose`**: the whole Mii's turn, head yaw/pitch/roll, the expression,
+`head_only`; for the library's own body arms out and forward, legs, a bob,
+breathing; for a Wii body `anim` and `frame` (with a cross-fade from the one
+before); `reuse` (the last draw's bones), `lod` (a coarser level), `shadow`
+and `shadow_drop`. All zero stands still. [miidraw.h](miidraw.h) has each
+field.
 
-### The Wii's own bodies
+#### The Wii's own bodies
 
 With `sd:/wiimenu/mii/maleBody.brres` and `femaleBody.brres`, `mii_body_load` reads
 one and `mii_model_set_body` puts it under a model: Nintendo's skeleton, the
@@ -487,7 +523,7 @@ pose.anim = 1 + mii_body_anim(&body, "bodyWait");
 pose.frame = seconds * 60;
 ```
 
-### The Mii Channel's look (1.4.0)
+#### The Mii Channel's look (1.4.0)
 
 Read from the body's own materials:
 
@@ -512,7 +548,7 @@ Read from the body's own materials:
   so these choices are the library's own (see
   [For someone to add](#for-someone-to-add)).
 
-### Effects (`miifx.c`)
+#### Effects (`miifx.c`)
 
 The Mii Channel's particle effects: a sneeze's splash, speech balloons, dust
 from running, slipping and landing, the Zzz of a nap, the sparkles of a
@@ -567,7 +603,7 @@ mii_fx_step(&fxs, 1);
 mii_fx_draw(&fxs, view);                         /* after the Miis */
 ```
 
-### Many Miis
+#### Many Miis
 
 A crowd is what the Wii's CPU and memory allow, not its GPU, until the CPU's
 part is small. What helps, all measured on the bench Wii
@@ -588,10 +624,14 @@ part is small. What helps, all measured on the bench Wii
   and 240, all drawn as strips. The GPU's time in a crowd is vertices.
   `tests/apps/mii_app parade` walks Miis through the levels over lines on the
   grass where each begins.
-- Drawing is the hardware's work: the bones on the paired-single unit, each
-  head level a display list the GPU fetches itself, the matrix palette's
-  cache lines claimed with `dcbz`. A Mii far off costs the CPU about 16 us a
-  frame. Build with `-DMII_PROFILE` to see where (`mii_profile`).
+- Drawing is the hardware's work: each head level a display list the GPU
+  fetches itself, the body skinned by the GPU from a matrix palette whose
+  cache lines are claimed with `dcbz`, each bone's scale applied on the
+  paired-single unit (the bones' products use libogc's C `guMtxConcat`, see
+  [Add it to your app](#add-it-to-your-app)). A Mii far off that shares its
+  pose costs the CPU about 16 us a frame, one posing its own about 70 us
+  ([docs/mii/README.md](../../docs/mii/README.md), "The body"). Build with
+  `-DMII_PROFILE` to see where (`mii_profile`).
 - `mii_model_opts.gpu_faces = 1`: faces drawn by the GPU, as RFL draws them
   (`RFLiMakeTexture`): about 0.08 ms each against 1 to 6 ms on the CPU,
   within 0.1 of 255 of the CPU's on average. They use the EFB, so call
@@ -628,7 +668,7 @@ mii_draw(&crowd[i], &pose, view, place);
 /* At the end: the models, then the cache and the body. */
 ```
 
-### GX rules
+#### GX rules
 
 - **Between frames.** `mii_capture` and `mii_icon` draw in the EFB's corner
   (RGBA6 while they draw), copy it out and clear it: call them after your
@@ -649,42 +689,63 @@ mii_draw(&crowd[i], &pose, view, place);
   with `MII_BODY`, a Wii body posed by `MII_ANIM` and `MII_FRAME`;
   `tests/host/miifx_host` plays an effect and prints its particles).
 - **Files.** `miidraw.c` (faces, the built body, drawing), `miibody.c` (the
-  Wii's bodies) and `miifx.c` (the effects) with `mii.c`.
+  Wii's bodies) and `miifx.c` (the effects) with `mii.c`, all four on the
+  Wii; on the PC `miidraw.c` and `mii.c` link alone.
 
-The head's numbers come from RFL as the CC0 decompilations show it; the
-code is this library's own. [docs/mii/rendering.md](../../docs/mii/rendering.md)
-has the sources.
+## Design notes
 
-## Versions
+- **The head is RFL's numbers, not its code.** The head's numbers come from
+  RFL as the CC0 decompilations show it; the code is this library's own.
+  [docs/mii/rendering.md](../../docs/mii/rendering.md) has the sources. The
+  data side was also checked against the Wii Menu 4.3's own RFL
+  (2026-12-08): the database's checks, the hidden database's order and
+  mask, the creation IDs.
+- **Its own BRRES reader.** `miibody.c` and `miifx.c` read the Mii
+  Channel's MDL0, CHR0 and effect files themselves rather than through
+  [sdk/wiifmt](../wiifmt): they read only what a Mii needs, checked as they
+  go, and the library stays six files with no other SDK under it.
+- **Who owns a buffer.** `mii_db_attach`, `mii_res_attach` and
+  `mii_body_attach` refer to your copy: keep it until the matching `_free`,
+  which leaves it. The `_load` calls read a file into a buffer of their own
+  and their `_free` frees it. `mii_fx_attach` copies what it needs, so your
+  buffers may go at once.
+- **The head's display lists send what they change through libogc.** A
+  list records the GX commands libogc sends while it records, and libogc's
+  own copy of the state is put back after; so after the lists `mii_draw`
+  sets again, through libogc, everything they changed. Stage 0's TEV order
+  shares one register with stage 1's, so that includes stage 0's order:
+  libogc then sends your stage 1's back.
+- **Still to measure on a Wii.** `mii_draw` sets its state up for each Mii,
+  invalidating the vertex cache (`GX_InvVtxCache`) each time, and again
+  for a Wii body. In a crowd, a flag like the one for freed textures would
+  save one invalidate a Mii. Measure first: the GPU time of a 150-Mii
+  crowd (`tests/apps/mii_app party`) with and without, on hardware (Dolphin
+  does not time the GPU).
 
-| Part | Version | History |
-| --- | --- | --- |
-| `mii.h`, `mii.c` (`MII_VERSION`) | 1.1.1 | First shipped with HBC 1.10.11 ([CHANGELOG.md](../../CHANGELOG.md)) and proven on a real Wii Remote in 1.10.12; `MII_VERSION` began at 1.1.0 with the 1.10.13 audit; 1.1.1 (HBC 1.11.0): after a failed MAC lookup (`MII_E_IO`) the next call asks again at once instead of keeping the failure. |
-| `miidraw.h` and the drawing files (`MIIDRAW_VERSION`) | 1.5.1 | See below. |
+## Wii Menu behaviours not implemented
 
-The two parts have their own version numbers. "sdk/mii 2.0" in the
-changelog (HBC 1.11.2 and 1.11.3) is the name of the plan for the next
-drawing API, [docs/plans/mii-sdk-2.md](../../docs/plans/mii-sdk-2.md), not a release: its
-first steps shipped as drawing versions 1.1.0 to 1.5.1, and the 2.0 API itself
-is not started.
+What the Wii Menu 4.3's RFL does that this library leaves to the app, from
+a read of the Menu's own code (2026-12-08):
 
-The drawing code first shipped with HBC 1.10.21. Its history, from
-`miidraw.h`:
-
-- **1.1.0** (HBC 1.11.0): the Wii's body, `mii_view`.
-- **1.1.1**: its depth.
-- **1.2.0** (HBC 1.12.0): crowds.
-- **1.2.1**: levels by eye, hair whole.
-- **1.3.0**: animations loop or play once (`mii_anim_frame`), 4-byte rotation
-  keys (`bodyWallow`).
-- **1.4.0**: the Mii Channel's look (env shading, the shadow, faces for the
-  animations).
-- **1.4.1**: the C matrix product, not libogc's paired-single one.
-- **1.5.0**: Z writes left on (the effects, GPU faces: a crowd in the clear
-  colour), `mii_fx_place_in`, `mii_fx_state.replaced`, `pose.reuse` for
-  `mii_body_pose` and `mii_fx_place`.
-- **1.5.1**: the shadow on the floor at every height and build, not lifted
-  with the feet.
+- **The daily Mii exchange by mail.** Once a day (the date in database
+  bytes `0x1CFD` and `0x1CFE`) the Menu sends one Mii, picked from the
+  hidden Miis and the plaza's Miis with mingling on, to up to 8 of the
+  Wii's friends, and refuses while isolation is on. The library keeps those
+  bytes as it reads them and sends nothing.
+- **Isolation on a Mii arriving by letter.** The Menu drops a Mii that
+  comes on a letter while `mii_db_isolated`. `mii_hidden_put` does not check
+  it: do so before you call it for a Mii from a letter.
+- **A new database.** When the file is missing, the Menu makes an empty
+  database with isolation on. `mii_db_load` returns `MII_E_NO_FILE` instead
+  and never creates one.
+- **The Menu's lists of hidden Miis.** RFL keeps in memory a list of hidden
+  Miis picked at random or by age, filtered by sex (its "middle database").
+  `mii_hidden_first` and `mii_hidden_next` walk them oldest
+  first; any picking is the app's.
+- **A shorter database file.** The Menu reads the first `0x1F1E0` bytes and
+  checks only the CRC; `mii_db_attach` also wants the whole
+  `MII_DB_FILE_SIZE` and both magic words. No Wii's file has been seen
+  shorter; if one is, the library refuses it.
 
 ## For someone to add
 
@@ -719,6 +780,57 @@ outside those files.
   have. It is the head bone's place in model space, baked in, and the
   effects on the head are placed by it: `mii_fx_place` uses the head bone,
   which gives the same place without reading it.
+
+## Versions
+
+| Part | Version | History |
+| --- | --- | --- |
+| `mii.h`, `mii.c` (`MII_VERSION`) | 2.0.0 | First shipped with HBC 1.10.11 ([CHANGELOG.md](../../CHANGELOG.md)) and proven on a real Wii Remote in 1.10.12; `MII_VERSION` began at 1.1.0 with the 1.10.13 audit. See below. |
+| `miidraw.h` and the drawing files (`MIIDRAW_VERSION`) | 2.0.0 | See below. |
+
+The two parts have their own version numbers. "sdk/mii 2.0" in the
+changelog (HBC 1.11.2 and 1.11.3) is the name of a plan for the drawing
+API, [docs/plans/mii-sdk-2.md](../../docs/plans/mii-sdk-2.md), not a
+release: its first steps shipped as drawing versions 1.1.0 to 1.5.1. The
+2.0.0 of both parts (HBC 1.16.5) is the 2026-12-08 clean-up, which changed
+the API.
+
+The data part:
+
+- **1.1.1** (HBC 1.11.0): after a failed MAC lookup (`MII_E_IO`) the next
+  call asks again at once instead of keeping the failure.
+- **2.0.0** (HBC 1.16.5): `mii_remote_get` takes `include_secret` and skips
+  secret slots without it, as RFL's own reader does; `mii_remote_write`
+  refuses a Remote whose set is damaged; `mii_hidden_get` checks the Mii
+  (`MII_E_FORMAT` for one the Wii would refuse); as the Wii Menu's RFL:
+  `mii_is_home` is false for a temporary ID, `mii_hidden_put` leaves this
+  Wii's own hidden Miis alone (`MII_E_EXISTS`) and sets the sex bit only
+  for a new entry; `mii_check(NULL, &why)` clears `why`.
+
+The drawing code first shipped with HBC 1.10.21. Its history, from
+`miidraw.h`:
+
+- **1.1.0** (HBC 1.11.0): the Wii's body, `mii_view`.
+- **1.1.1**: its depth.
+- **1.2.0** (HBC 1.12.0): crowds.
+- **1.2.1**: levels by eye, hair whole.
+- **1.3.0**: animations loop or play once (`mii_anim_frame`), 4-byte rotation
+  keys (`bodyWallow`).
+- **1.4.0**: the Mii Channel's look (env shading, the shadow, faces for the
+  animations).
+- **1.4.1**: the C matrix product, not libogc's paired-single one.
+- **1.5.0**: Z writes left on (the effects, GPU faces: a crowd in the clear
+  colour), `mii_fx_place_in`, `mii_fx_state.replaced`, `pose.reuse` for
+  `mii_body_pose` and `mii_fx_place`.
+- **1.5.1**: the shadow on the floor at every height and build, not lifted
+  with the feet.
+- **1.6.0** (HBC 1.16.2): the files in `sd:/wiimenu/mii`, with `sd:/mii` as
+  the fallback (`mii_art_fopen`).
+- **2.0.0** (HBC 1.16.5): `mii_body_attach` refers to your copy, like
+  `mii_res_attach` (it used to take the buffer over and free it);
+  `mii_art_read`, the one whole-file reader; `mii_draw` sends your TEV
+  stage 1's order back after the head's display lists; `mii_anim_frame`
+  takes a NULL body.
 
 ## Docs and tests
 

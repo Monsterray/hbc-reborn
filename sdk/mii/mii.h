@@ -57,7 +57,7 @@
 extern "C" {
 #endif
 
-#define MII_VERSION "1.1.1"      /* sdk/mii's data API; 1.1.1 (HBC 1.11.0): a failed MAC lookup is asked again */
+#define MII_VERSION "2.0.0"      /* sdk/mii's data API; 2.0.0 (HBC 1.16.5): mii_remote_get include_secret, the Wii Menu's RFL conventions (README, "Versions"); 1.1.1 (HBC 1.11.0): a failed MAC lookup is asked again */
 
 enum {
 	MII_OK = 0,
