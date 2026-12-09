@@ -104,7 +104,7 @@ lists every one with what it covers.
 | The overlay with a MotionPlus remote: Test switches it on (the gyro, live), closing switches it back off | `python3 tests/wii/wii_mplus.py WII-IP [--chan N] [--hbc]` (`--hbc`: HBC's own HOME menu) | Wii in any HBC, a MotionPlus remote |
 | What a Wii's DNS answers from a fresh network start (WiiLink's user agreement server, Pi-hole), read-only | queue `python tests/wii/wii_dns.py [NAME...]` (build `tests/apps/dnscheck` first) | the bench queue |
 | Why User Agreements will not open: the hidden EULA channel (HAKx), the IOS it needs, and IOS56, read-only | queue `python tests/wii/wii_eulacheck.py` (build `tests/apps/eulacheck` first) | the bench queue |
-| Message Board library (`sdk/mboard`) on the PC: posts, the full message, sending, play history, byte for byte | `python3 tests/host/test_mboard.py`, `python3 tests/host/test_cdblog.py` | C compiler |
+| Message Board library (`sdk/mboard`) on the PC: posts, the full message, sending, play history, byte for byte | `python3 tests/host/test_mboard.py` | C compiler |
 | Message Board library with the real Wii Menu 4.3U filing the post (`--full` for the Mii, photo and board data) | `python3 tests/dolphin/dolphin_mboard.py --restore` (build `tests/apps/mboard_app` first) | Dolphin, the Wii Menu profile |
 | Message Board stationery (a letter's border, board icon, music): every encoder read back, the five example themes | `python3 tests/host/test_stationery.py` | Pillow |
 | Message Board library on the bench Wii: `backup`, `id`, `post`, `full`, `send WII`, `board`, `friends`, `restore` | queue `python tests/wii/wii_mboard.py STEP` (it refuses any other Wii) | the bench queue |

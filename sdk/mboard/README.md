@@ -241,8 +241,7 @@ the Address Book.
 | [docs/mboard/README.md](../../docs/mboard/README.md) | Every call, the files and IOS calls, what can go wrong, and the proof on a Wii. |
 | [docs/mboard/storage.md](../../docs/mboard/storage.md) | How the board stores a message, and what sets the sender, icon, contents and stationery. |
 | [docs/mboard/play-log.md](../../docs/mboard/play-log.md) | The play history. |
-| `tests/host/test_mboard.py` (with `tests/host/mboard_host`) | The cores on PC images: posting, sending, the play history, the Address Book, damaged and full files. |
-| `tests/host/test_cdblog.py` | The play history against `tools/msgboard/cdb_log.py`, the reference writer. |
+| `tests/host/test_mboard.py` (with `tests/host/mboard_host`) | The cores on PC images: posting, sending, the play history (against `tools/msgboard/cdb_log.py`, the reference writer), the Address Book, damaged and full files. |
 | `tests/dolphin/dolphin_mboard.py` | A post and a play-log line in Dolphin, filed by the real Wii Menu 4.3U (`--full`: with a Mii, a photo and board data). |
 | `tests/wii/wii_mboard.py` | The same on the bench Wii as queue steps (backup, post, play, full, ...), checked byte for byte. |
 | `tests/host/test_sdk_cxx.py` | `mboard.h` compiles as C++. |

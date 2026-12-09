@@ -5,7 +5,6 @@ its presses make (by name, from ov_ui.h's OVA_ enum), and closes."""
 import os
 import pathlib
 import re
-import subprocess
 import sys
 import tempfile
 import unittest
