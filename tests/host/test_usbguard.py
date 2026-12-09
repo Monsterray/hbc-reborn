@@ -71,8 +71,15 @@ class UsbguardTest(unittest.TestCase):
 
     # ---- Healthy calls: as before -----------------------------------------
 
+    # A quick call is one that answers before the first poll, when on_wait
+    # would first see a phase. With the host's 10 ms poll a busy PC can start
+    # the worker thread later than that (issue #38: 276 of 3000 runs, 64 at a
+    # time, saw WAITING at 10 ms), so these runs poll every second; the
+    # worker's answer still ends the wait at once.
+    QUICK = "poll=1000"
+
     def test_quick_call_returns_its_result(self):
-        lines = self.run_host("fns=ok")
+        lines = self.run_host(self.QUICK, "fns=ok")
         self.assertEqual(self.results(lines), ["7"])
         self.assertEqual(self.phases(lines), [])
         self.assertEqual(self.get(lines, "write"), [])
@@ -210,7 +217,7 @@ class UsbguardTest(unittest.TestCase):
 
     def test_quick_d2x_gave_up_with_a_drive_in_is_returned(self):
         # A -101 sooner than d2x's give-up time is an answer, drive or not.
-        lines = self.run_host("fns=d2xfast,ok")
+        lines = self.run_host(self.QUICK, "fns=d2xfast,ok")
         self.assertEqual(self.results(lines), ["-101"])
         self.assertEqual(self.calls(lines), 1)
         self.assertEqual(self.phases(lines), [])

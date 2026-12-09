@@ -11,7 +11,7 @@
 //             mount          usbguard_mount, the fns as iface->startup
 //             nofat          fatMountSimple fails
 //             repeat=N       the call N times (giving up each time on act)
-//             warn=MS replug=MS   usbguard_opts
+//             warn=MS replug=MS poll=MS   usbguard_opts (poll 10 ms unless set)
 //             after=release  after the calls: the blocked fn returns -4
 //             after=pull     after the calls: the drive is pulled
 //             after=free2    after the calls: usbguard_free twice
@@ -288,6 +288,8 @@ int main(int argc, char **argv)
 			o.warn_ms = (uint32_t) atoi(a + 5);
 		else if (!strncmp(a, "replug=", 7))
 			o.replug_ms = (uint32_t) atoi(a + 7);
+		else if (!strncmp(a, "poll=", 5))
+			o.poll_ms = (uint32_t) atoi(a + 5);
 		else if (!strcmp(a, "after=release"))
 			release_after = 1;
 		else if (!strcmp(a, "after=pull"))
