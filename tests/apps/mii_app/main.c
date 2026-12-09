@@ -1478,8 +1478,12 @@ static void gpu_probe(int count, float dist, void *xfb, GXRModeObj *rmode) {
 
 /* ---- party: as many Miis as the Wii draws at once, each doing something else -- */
 
-/* The effects the animations call for, as HBC's avatar.c cues them (copied,
- * not linked): on the head (following it) or on the ground under the Mii. */
+/* The effects the party starts, on the head (following it) or on the ground
+ * under the Mii. Its own table, by eye (the frames HBC's avatar.c used
+ * before drawing 2.1.0), not sdk/mii's mii_anim_cues: the party is a load
+ * test of many Miis' effects at once, and keeps the cues its counts were
+ * measured with, so they stay comparable. HBC's avatar takes the Mii
+ * Channel's frames from mii_anim_cues. */
 static const struct {
 	const char *anim;
 	float frame;
@@ -1608,7 +1612,7 @@ static void party_effects(party_mii *pm, const party_role *ro, const mii_pose *p
 			party_play(s, party.cue_fx[i], g);
 		}
 	}
-	if (ro->air) {   /* dust where it lands, as it lands (avatar.c's landing) */
+	if (ro->air) {   /* dust where it lands, as it lands: the party's own, as party_cues */
 		float rot[MII_BODY_BONES][3][3], pos[MII_BODY_BONES][3], low = 1e9f;
 		const mii_body *b = pm->body;
 
