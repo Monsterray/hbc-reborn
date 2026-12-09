@@ -1,5 +1,5 @@
 // Just enough of libogc for sdk/mboard/mboard.c's Wii half to build on a PC
-// (tests/host/mboard_host/ahbprot.c defines these and counts the calls).
+// (tests/host/mboard_host/wii.c defines these over a folder of files).
 #ifndef MBOARD_OGC_STUB_H
 #define MBOARD_OGC_STUB_H
 

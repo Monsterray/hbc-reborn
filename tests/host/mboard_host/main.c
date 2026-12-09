@@ -1,4 +1,6 @@
-// Host driver for sdk/mboard/mboard.c's cores (tests/host/test_mboard.py):
+// Host drivers for sdk/mboard/mboard.c (tests/host/test_mboard.py): this one
+// runs its cores, wii.c its Wii half on a folder standing in for the NAND.
+//
 //   mboard_host play IMAGE NAME ID START END NOW [WIIID-HEX]
 //     NAME: "hex:" and hex UTF-8, or plain ASCII (mboard_play_name).
 //     Times are local, YYYY-MM-DDTHH:MM:SS (tests/host/test_cdblog.py, and HBC's

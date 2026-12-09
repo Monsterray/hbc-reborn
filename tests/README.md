@@ -22,7 +22,7 @@ test's own docstring: edit the docstring, then run the script.
 | [`keyboard_host/`](host/keyboard_host/) | Host test for channel/channelapp/source/keyboard.c against a fake USB: prints one line per check, "ok NAME" or "FAIL NAME: why". |
 | [`keymap_host/`](host/keymap_host/) | Host test for channel/channelapp/source/keymap.c: prints the buttons for the keys given as USB usage codes (hex) on the command line, as hex. |
 | [`lytgx_host/`](host/lytgx_host/) | A command-line front end to sdk/lytgx's tree (lg_tree.c) for tests/host/test_lytgx.py. |
-| [`mboard_host/`](host/mboard_host/) | Host driver for sdk/mboard/mboard.c's cores (tests/host/test_mboard.py): mboard_host play IMAGE NAME ID START END NOW [WIIID-HEX] NAME: "hex:" and hex UTF-8, or plain ASCII (mboard_play_name). |
+| [`mboard_host/`](host/mboard_host/) | Host drivers for sdk/mboard/mboard.c (tests/host/test_mboard.py): this one runs its cores, wii.c its Wii half on a folder standing in for the NAND. |
 | [`mii_host/`](host/mii_host/) | Host driver for sdk/mii/mii.c's cores (tests/host/test_mii.py). |
 | [`miidraw_host/`](host/miidraw_host/) | sdk/mii's drawing (miidraw.c) on a PC, built with -DMII_NO_OGC, for tests/host/test_miidraw.py and for looking at a Mii without a Wii: |
 | [`miifx_host/`](host/miifx_host/) | sdk/mii's effects (miifx.c) on a PC, built with -DMII_NO_OGC, for tests/host/test_miifx.py: |

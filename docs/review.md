@@ -223,16 +223,20 @@ P2, each with the measurement before and after; then give
   the paths it does not draw (`mii_icon`, captures). Trigger: a GX bug in
   one of those; then model that state in `gxrec.c` and draw that path in
   `main.c`.
-- **mboard's Wii half on the PC covers only AHBPROT closed.**
-  `tests/host/mboard_host/ahbprot.c` builds mboard.c's libogc half against a
-  stub (`ogc_stub/gccore.h`) and checks `mboard_log_play` with AHBPROT
-  closed. With it open the call patches IOS's FS module through MEM2 and
-  reads `cdb.vff` through IOS, which the stub does not model; `mboard_post`,
-  `mboard_send_msg` and the `mboard_friend_*` calls (ISFS paths, KD's
-  suspend, the 32-byte bounce buffer) run only in
-  `tests/dolphin/dolphin_mboard.py` and on the bench Wii. Trigger: a bug in
-  that glue (a path, an IOS call's order or size): then give the stub a
-  NAND of files and test the call there.
+- **mboard's Wii half on the PC: files, not IOS.** Since 1.16.7
+  `tests/host/mboard_host/wii.c` builds mboard.c's libogc half against a
+  stub (`ogc_stub/gccore.h`) whose IOS files are a temporary folder's, and
+  test_mboard.py runs `mboard_post`, `mboard_post_msg`, `mboard_send_msg`,
+  `mboard_mii` and `mboard_log_play` (AHBPROT open and closed) there: the
+  NAND paths, KD's suspend, resume and send-now, one seek per `mboard_io`
+  call with 8 KiB transfers, the bytes against the PC's cores, the play
+  log's console ID and `rfl_isolated`. Not covered: the `mboard_friend_*`
+  calls (`fl_do`), `fs_permissions`' patch of IOS's FS module (the stub's
+  low memory holds no IOS, so nothing is patched), KD's time difference in
+  `utc_now`, and IOS's own answers (a seek past the end, error codes, cache
+  and alignment); those run only in `tests/dolphin/dolphin_mboard.py` and
+  on the bench Wii. Trigger: a bug in one of them; then add the call to
+  `wii.c` and a test beside the others.
 
 ### HBC's Mii on the Mii Channel's timing (1.16.6): only a screen can tell
 

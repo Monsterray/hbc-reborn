@@ -12,7 +12,12 @@ also post into a copy of those.
 
 The full message (mboard_msg: a Mii face, a JPEG, board data, Reply, delay,
 filing date) is checked against a rebuild from the SDK's own format strings
-(NWC24MsgCommit.c), and parsed back with Python's email package."""
+(NWC24MsgCommit.c), and parsed back with Python's email package.
+
+The Wii half (mboard.c with libogc) runs too, against a stub whose IOS files
+are a temporary folder's (tests/host/mboard_host/wii.c): a post and the play
+log write what the PC's cores write, one seek per mboard_io call; the play
+log's console ID; a sent Mii's isolation from RFL_DB.dat."""
 
 import base64
 import datetime
@@ -327,6 +332,54 @@ def sent_face(face, isolated=False):
     if isolated:
         f[0x21] |= 4
     return bytes(f)
+
+
+# The Wii half's files, at their NAND paths (tests/host/mboard_host/wii.c).
+NAND_CFG = "/shared2/wc24/nwc24msg.cfg"
+NAND_RECV = ("/shared2/wc24/mbox/wc24recv.ctl", "/shared2/wc24/mbox/wc24recv.mbx")
+NAND_SEND = ("/shared2/wc24/mbox/wc24send.ctl", "/shared2/wc24/mbox/wc24send.mbx")
+NAND_CDB = "/title/00000001/00000002/data/cdb.vff"
+NAND_WIIID = "/title/00000001/00000002/data/nocopy/cdbwiiid.dat"
+NAND_RFL = "/shared2/menu/FaceLib/RFL_DB.dat"
+NOW_SECS = int((datetime.datetime.fromisoformat(LOCAL) - datetime.datetime(2000, 1, 1)).total_seconds())
+
+
+def nwc24_cfg(number=WII, domain=DOMAIN):
+    """nwc24msg.cfg as the SDK's CheckConfig() takes it: 'WcCf', version 8,
+    the Wii number, the domain at 0x18, the sum of the words before 0x3FC."""
+    cfg = bytearray(0x400)
+    struct.pack_into(">4sIQ", cfg, 0, b"WcCf", 8, number)
+    cfg[0x18:0x18 + len(domain)] = domain.encode()
+    struct.pack_into(">I", cfg, 0x3FC, sum(struct.unpack_from(">255I", cfg)) & 0xFFFFFFFF)
+    return bytes(cfg)
+
+
+def rfl_db(isolation, size=0x1D00, magic=b"RNOD"):
+    """The start of RFL_DB.dat (docs/mii/README.md): FACE in slot 3, the
+    isolation word at 0x1CEC when the file is that long."""
+    db = bytearray(size)
+    db[0:4] = magic
+    db[4 + 3 * 74:4 + 4 * 74] = FACE
+    if size >= 0x1CF0:
+        struct.pack_into(">I", db, 0x1CEC, isolation)
+    return bytes(db)
+
+
+def io_calls(trace, path):
+    """One NAND file's mboard_io calls in a wii.c trace, as the Wii half
+    makes them: [kind, offset, [IOS_Read or IOS_Write lengths]], each call
+    starting at its seek."""
+    calls = []
+    for t in trace:
+        if t[0] not in ("seek", "read", "write") or t[1] != path:
+            continue
+        if t[0] == "seek":
+            calls.append([None, int(t[2]), []])
+            continue
+        assert calls and calls[-1][0] in (None, t[0]), f"a {t[0]} of {path} without its own seek"
+        calls[-1][0] = t[0]
+        calls[-1][2].append(int(t[2]))
+    return calls
 
 
 def b64_lines(data, step):
@@ -858,32 +911,174 @@ class MboardTest(unittest.TestCase):
         self.assertIn(f"Version {version} (`MBOARD_VERSION`)", (root / "sdk/mboard/README.md").read_text())
         self.assertIn(f"| [mboard](mboard/README.md) | {version} |", (root / "sdk/README.md").read_text())
 
+    # ---- The Wii half: mboard.c with libogc, on a NAND folder ---------------
+
+    def wii(self, nand, *cmd, ahbprot=1, mac=None):
+        """mboard.c without MBOARD_NO_OGC, built against a libogc stub whose
+        IOS files are a folder's (tests/host/mboard_host/wii.c): (result,
+        {call kind: count}, the IOS calls as [op, path, number])."""
+        exe = self.dir / "wii"
+        if not getattr(type(self), "wii_built", False):
+            subprocess.run([CC, "-std=c99", "-O2", "-Wall", "-Wextra", "-Werror", "-Wno-pointer-to-int-cast",
+                            "-Wno-int-to-pointer-cast", "-D_CRT_SECURE_NO_WARNINGS", "-D_DEFAULT_SOURCE",
+                            "-I", str(root / "sdk/mboard"), "-I", str(root / "tests/host/mboard_host/ogc_stub"),
+                            str(root / "sdk/mboard/mboard.c"), str(root / "tests/host/mboard_host/wii.c"),
+                            "-o", str(exe)], check=True)
+            type(self).wii_built = True
+        r = subprocess.run([str(exe), str(nand) if nand else "-", str(ahbprot), mac.hex() if mac else "-",
+                            str(NOW_SECS), *map(str, cmd)], capture_output=True, text=True)
+        if r.returncode == 77:   # macOS keeps the low 4 GiB unmapped
+            self.skipTest(r.stdout.strip())
+        self.assertEqual(r.returncode, 0, r.stderr[-2000:])
+        out = r.stdout.split()
+        return int(out[0]), dict(zip(out[1::2], map(int, out[2::2]))), [l.split() for l in r.stderr.splitlines()]
+
+    def nand(self, name, files):
+        d = self.dir / name
+        shutil.rmtree(d, ignore_errors=True)
+        for path, data in files.items():
+            (d / path[1:]).parent.mkdir(parents=True, exist_ok=True)
+            (d / path[1:]).write_bytes(data)
+        return d
+
     def test_no_ahbprot_has_its_own_result(self):
-        """mboard_log_play with AHBPROT closed, mboard.c's Wii half built on
-        the PC against a libogc stub that counts calls
-        (tests/host/mboard_host/ahbprot.c): MBOARD_E_NO_AHBPROT (-11), named so
+        """mboard_log_play with AHBPROT closed, through the Wii half
+        (tests/host/mboard_host/wii.c): MBOARD_E_NO_AHBPROT (-11), named so
         that the app's author knows what to add, not IOS's "permission
         denied", after one read of the AHBPROT register and nothing else: no
-        MEM2_PROT read or write, no IOS or ISFS call. A bad argument is
+        MEM2_PROT read or write, no IOS, ISFS or MAC call. A bad argument is
         E_ARG before AHBPROT is read."""
-        exe = self.dir / "ahbprot"
-        subprocess.run([CC, "-std=c99", "-O2", "-Wall", "-Wextra", "-Werror", "-Wno-pointer-to-int-cast",
-                        "-Wno-int-to-pointer-cast", "-D_CRT_SECURE_NO_WARNINGS",
-                        "-I", str(root / "sdk/mboard"), "-I", str(root / "tests/host/mboard_host/ogc_stub"),
-                        str(root / "sdk/mboard/mboard.c"), str(root / "tests/host/mboard_host/ahbprot.c"),
-                        "-o", str(exe)], check=True)
-
-        def log_play(name, id_):
-            return subprocess.run([str(exe), name, id_, "60"], check=True, capture_output=True,
-                                  text=True).stdout.split()
-        self.assertEqual(log_play("WiiStation", "SLES12"),
-                         ["-11", "read32", "1", "read16", "0", "write16", "0", "ios", "0", "isfs", "0"])
+        res, counts, _ = self.wii(None, "log", "WiiStation", "SLES12", 60, ahbprot=0)
+        self.assertEqual((res, counts), (-11, dict(read32=1, read16=0, write16=0, ios=0, isfs=0, mac=0)))
         for name, id_ in (("", "SLES12"), ("WiiStation", "SL ES"), ("WiiStation", "SLES123")):
             with self.subTest(name=name, id=id_):
-                self.assertEqual(log_play(name, id_)[:3], [str(E_ARG), "read32", "0"])
+                res, counts, _ = self.wii(None, "log", name, id_, 60, ahbprot=0)
+                self.assertEqual((res, counts["read32"]), (E_ARG, 0))
         text = subprocess.run([str(self.exe), "strerror", "-11"], check=True,
                               capture_output=True, text=True).stdout
         self.assertIn("<ahb_access/>", text)
+
+    def kd_requests(self, trace):
+        return [int(t[2]) for t in trace if t[0] == "ioctl" and t[1] == "/dev/net/kd/request"]
+
+    def test_wii_post_seeks_once_per_call(self):
+        """mboard_post_msg through the Wii half, with a 130 KiB photo: the Wii
+        number and domain from nwc24msg.cfg, the app from ES and ISFS, KD
+        suspended (2) and resumed (3) around it, and the box's ctl and mbx
+        the same bytes as mboard_post_box's on the PC. Each mboard_io call
+        (ios_read, ios_write) is one IOS_Seek, then 8 KiB transfers through
+        the bounce buffer, the last one shorter: as many seeks as the PC's
+        mboard_io calls, and a run of clusters longer than the buffer (the
+        photo) under one seek."""
+        jpeg = JPEG[:-2] + bytes(130 * 1024) + b"\xff\xd9"
+        part = self.dir / "wii_big.jpg"
+        part.write_bytes(jpeg)
+        nand = self.nand("nand_post", {NAND_CFG: nwc24_cfg(), NAND_RECV[0]: empty_ctl(),
+                                       NAND_RECV[1]: empty_mbx()})
+        res, _, trace = self.wii(nand, "post", "WiiStation", "Big.", f"jpeg={part}")
+        self.assertEqual(res, 0)
+        self.assertEqual(self.kd_requests(trace), [2, 3])
+        c, m = self.box(name="pc_post")
+        res, reads, writes = self.post(c, m, "WiiStation", "Big.", utc=LOCAL, jpeg=jpeg, io_counts=True)
+        self.assertEqual(res, 0)
+        self.assertEqual((nand / NAND_RECV[0][1:]).read_bytes(), c.read_bytes())
+        self.assertEqual((nand / NAND_RECV[1][1:]).read_bytes(), m.read_bytes())
+        self.check_full(c.read_bytes(), m.read_bytes(), 1, 1, "WiiStation", "Big.", jpeg=jpeg, utc=LOCAL)
+        calls = io_calls(trace, NAND_RECV[1])
+        kinds = [k for k, _, _ in calls]
+        self.assertEqual((kinds.count("read"), kinds.count("write")), (reads, writes))
+        for kind, off, lens in calls:
+            self.assertTrue(lens and all(n == 8192 for n in lens[:-1]) and 0 < lens[-1] <= 8192,
+                            f"{kind} at {off:#x}: {lens}")
+        self.assertTrue(any(k == "write" and sum(l) > 64 * 1024 for k, _, l in calls))
+        self.assertTrue(any(k == "read" and len(l) > 1 for k, _, l in calls))
+
+    def test_wii_log_play_console_id(self):
+        """Issue #41 through the Wii half, AHBPROT open: mboard_log_play takes
+        the console ID from cdbwiiid.dat when it is exactly 0x28 bytes, and
+        then never asks for the MAC; else (no file, or one of another size)
+        mboard_wiiid of net_get_mac_address's MAC; with neither it is E_IO
+        and cdb.vff is not even opened. cdb.vff ends as mboard_play_vff
+        leaves it on the PC with that ID, one IOS_Seek per mboard_io call."""
+        mac = bytes.fromhex("0017ab123456")
+        from_mac = hashlib.sha1(mac + b"uyy").digest()[:8]
+        own = bytes.fromhex("1122334455667788")
+        dat = own + bytes(range(0x20))
+        start = (datetime.datetime.fromisoformat(LOCAL) - datetime.timedelta(seconds=754)).isoformat()
+        for label, wiiid, mac_, want in [("the file", dat, mac, own), ("the file, no MAC", dat, None, own),
+                                         ("a short file", dat[:0x20], mac, from_mac),
+                                         ("a long file", dat + bytes(8), mac, from_mac),
+                                         ("no file", None, mac, from_mac), ("neither", None, None, None)]:
+            with self.subTest(label):
+                files = {NAND_CDB: test_cdblog.empty_vff()}
+                if wiiid is not None:
+                    files[NAND_WIIID] = wiiid
+                nand = self.nand("nand_log", files)
+                res, counts, trace = self.wii(nand, "log", "WiiStation", "SLES12", 754, mac=mac_)
+                cdb = nand / NAND_CDB[1:]
+                self.assertEqual(counts["mac"], 0 if wiiid is not None and len(wiiid) == 0x28 else 1)
+                self.assertEqual((nand / NAND_WIIID[1:]).exists(), wiiid is not None)   # never written
+                if want is None:
+                    self.assertEqual(res, E_IO)
+                    self.assertEqual(cdb.read_bytes(), test_cdblog.empty_vff())
+                    self.assertNotIn(NAND_CDB, [t[1] for t in trace if t[0] == "open"])
+                    continue
+                img = self.dir / "cdb_pc.vff"
+                img.write_bytes(test_cdblog.empty_vff())
+                r = subprocess.run([str(self.exe), "play", img, "WiiStation", "SLES12", start, LOCAL, LOCAL,
+                                    want.hex()], check=True, capture_output=True, text=True)
+                pc = r.stderr.split()   # reads N writes N
+                self.assertEqual(res, int(r.stdout))
+                self.assertEqual(cdb.read_bytes(), img.read_bytes())
+                msg, _ = self.day_message(cdb)
+                self.assertEqual(cdb.read_bytes()[msg + 8:msg + 16], want)
+                kinds = [k for k, _, _ in io_calls(trace, NAND_CDB)]
+                self.assertEqual((kinds.count("read"), kinds.count("write")), (int(pc[1]), int(pc[3])))
+
+    def test_wii_send_takes_isolation_from_the_mii_database(self):
+        """Issue #45 end to end through the Wii half: mboard_send_msg with a
+        Mii reads RFL_DB.dat's isolation (bit 31 of the word at 0x1CEC, as
+        RFLiGetIsolation), and the Mii goes local-only (byte 0x21 bit 2)
+        only when it is set; a database it cannot read (none, not "RNOD",
+        too short) counts as set, as the Wii Menu's does. Never a favourite
+        (byte 1 bit 0). KD: suspended, resumed, then asked to send now (11).
+        A post to this Wii, and a send without a Mii, never open the
+        database; the post keeps the Mii as given. mboard_mii reads slot 3."""
+        face = self.dir / "wii_face.bin"
+        face.write_bytes(FACE)
+        for label, db, opt, isolated in [("mingling", rfl_db(0x7FFFFFFF), "face=slot:3", False),
+                                         ("isolated", rfl_db(0x80000000), "face=slot:3", True),
+                                         ("no database", None, f"face={face}", True),
+                                         ("not RNOD", rfl_db(0, magic=b"RNHD"), f"face={face}", True),
+                                         ("too short", rfl_db(0, size=0x200), "face=slot:3", True)]:
+            with self.subTest(label):
+                ctl0, mbx0 = empty_send()
+                files = {NAND_CFG: nwc24_cfg(), NAND_SEND[0]: ctl0, NAND_SEND[1]: mbx0}
+                if db is not None:
+                    files[NAND_RFL] = db
+                nand = self.nand("nand_send", files)
+                res, _, trace = self.wii(nand, "send", OTHER, "WiiStation", "Mii.", opt)
+                self.assertEqual(res, 0)
+                self.assertEqual(self.kd_requests(trace), [2, 3, 11])
+                fat = Fat12((nand / NAND_SEND[1][1:]).read_bytes())
+                mb = next(e for e in fat.entries(0) if e["short"] == b"MB         ")
+                f = next(e for e in fat.entries(mb["cluster"]) if e["attr"] == 0x20)
+                want, _, _ = expected_full(1, "WiiStation", "Mii.", to=OTHER, utc=LOCAL,
+                                           face=sent_face(FACE, isolated=isolated))
+                self.assertEqual(fat.read(f), want + bytes(-len(want) % 32))
+        ctl0, mbx0 = empty_send()
+        nand = self.nand("nand_send", {NAND_CFG: nwc24_cfg(), NAND_SEND[0]: ctl0, NAND_SEND[1]: mbx0,
+                                       NAND_RFL: rfl_db(0x80000000)})
+        res, _, trace = self.wii(nand, "send", OTHER, "WiiStation", "No Mii.")
+        self.assertEqual(res, 0)
+        self.assertNotIn(NAND_RFL, [t[1] for t in trace if t[0] == "open"])
+        nand = self.nand("nand_post", {NAND_CFG: nwc24_cfg(), NAND_RECV[0]: empty_ctl(),
+                                       NAND_RECV[1]: empty_mbx(), NAND_RFL: rfl_db(0x80000000)})
+        res, _, trace = self.wii(nand, "post", "WiiStation", "Mii.", f"face={face}")
+        self.assertEqual(res, 0)
+        self.assertNotIn(NAND_RFL, [t[1] for t in trace if t[0] == "open"])
+        self.check_full((nand / NAND_RECV[0][1:]).read_bytes(), (nand / NAND_RECV[1][1:]).read_bytes(), 1, 1,
+                        "WiiStation", "Mii.", face=FACE, utc=LOCAL)
 
     def test_strerror_names_what_happened(self):
         """MBOARD_OK is "done" for every call, not "posted"; E_ARG is any bad
