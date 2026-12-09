@@ -175,6 +175,14 @@ class SourceTest(unittest.TestCase):
         home = home[home.index("// Give the app its picture back"):home.index("\n}\n")]
         self.assertIn("cal_run.chan = -1;", home, "a calibration outlives the overlay")
 
+    def test_preview_shot_toast(self):
+        """overlay_preview shows the Shot toast the Wii shows: the saved
+        file's path alone, as overlay.c's screenshot() names it."""
+        fmt = re.search(r'snprintf\(path, size, "([^"]+)"', (AGENT / "overlay.c").read_text()).group(1)
+        preview = (root / "tests/host/overlay_preview/preview.c").read_text()
+        shown = re.search(r'case OVA_SHOT: snprintf\(ext\.toast, sizeof\(ext\.toast\), "([^"]+)"', preview).group(1)
+        self.assertEqual(shown, fmt.replace("%s", "agent_app").replace("%03d", "001"))
+
     def test_overlay_no_dead_code(self):
         """Every drawing call ov_draw.h declares has a caller in the agent,
         and overlay.c fills every field of ov_ext that ov_ui.c reads (an

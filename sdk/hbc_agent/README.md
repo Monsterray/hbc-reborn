@@ -10,7 +10,7 @@
 | **Changes on the Wii** | Nothing lasting, but it opens TCP port 4299 (see [below](#what-it-changes-on-the-wii)) |
 | **Since** | HBC 1.5.0 |
 
-Version 1.1.1 (`HBC_AGENT_VERSION_MAJOR`, `_MINOR`, `_PATCH`; HBCS
+Version 1.1.2 (`HBC_AGENT_VERSION_MAJOR`, `_MINOR`, `_PATCH`; HBCS
 `agent_version`). 1.0.0, the first numbered agent (HBC 1.16.5), replaces
 `HBC_AGENT_HAS_STOP` and `HBC_AGENT_HAS_PUSH_KEYS`: test
 `#ifdef HBC_AGENT_VERSION_MAJOR` instead, as every numbered agent has both
@@ -34,7 +34,9 @@ running when the overlay closes. 1.1.0 (HBC 1.16.5) moves the overlay's
 highlight with the GameCube, Classic and Nunchuk sticks
 ([Pointer and D-pad](#pointer-and-d-pad)). 1.1.1 (HBC 1.16.5) copies the
 app's output for the Log page only while DEV is open and only after the
-app wrote more, not 8 KiB with interrupts off every frame.
+app wrote more, not 8 KiB with interrupts off every frame. 1.1.2
+(HBC 1.16.5) only corrects this README: the D-pad and the pointer, and IR
+without remote handles.
 
 **Contents:** [What it does](#what-it-does) · [Quick start](#quick-start) ·
 [Add it to your app](#add-it-to-your-app) · [API](#api) ·
@@ -422,9 +424,13 @@ Point a Wii Remote at the screen and HBC's hand cursor follows it, turning as
 you twist the remote: the button under it lights up and A presses it, and
 pointing at a bar button while a menu is open switches straight to that menu.
 The overlay turns on IR for every connected remote while it is open and gives
-each back its previous mode when it closes. The D-pad moves the highlight when
-no remote points at the screen, A chooses, B goes back one level, and HOME
-closes everything. A GameCube controller's START closes the overlay, like HOME.
+each back its previous mode when it closes, where it finds libogc's remote
+handles (as for Controller settings' LEDs and sensor bar); without them IR
+stays on after it closes, which costs an app that does not use the pointer a
+little more data per report. A D-pad press always takes the highlight, even
+from a remote that points at the screen; the pointer takes it back once it
+moves a few pixels. A chooses, B goes back one level, and HOME closes
+everything. A GameCube controller's START closes the overlay, like HOME.
 The analogue sticks move the highlight like the D-pad: the GameCube
 controller's main stick, and the Classic Controller's left stick or the
 Nunchuk's on a remote. A push past a little over half way is one press;

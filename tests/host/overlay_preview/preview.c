@@ -45,7 +45,8 @@ static void act(int action, int arg, void *user) {
 	case OVA_GC_RUMBLE: ext.gc_rumble = arg; break;
 	case OVA_RECONNECT: ext.reconnecting = arg; break;
 	case OVA_CAL_START: ext.cal_progress = 100; break;
-	case OVA_SHOT: snprintf(ext.toast, sizeof(ext.toast), "Saved sd:/screenshots/agent_app-001.bmp"); break;
+	// overlay.c's act toasts the file's path alone.
+	case OVA_SHOT: snprintf(ext.toast, sizeof(ext.toast), "sd:/screenshots/agent_app-001.bmp"); break;
 	}
 }
 
