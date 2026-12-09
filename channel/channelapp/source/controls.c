@@ -24,13 +24,16 @@ static s32 remote_rumbling = -1;
 static s32 gc_rumbling = -1;
 static u32 gc_connected;
 
-// The controllers whose D-pad is down or held in the last controls_scan: the
-// ones that move the focus with it (CONTROLS_RUMBLE_DPAD). A Wii Remote, by
-// its own D-pad or that of a Classic Controller plugged into it, and a
-// GameCube port; -1 for none. The USB keyboard's arrows and the PC's presses
+// The controllers that moved the focus with the D-pad in the last
+// controls_scan (CONTROLS_RUMBLE_DPAD): those pressing it this frame, else,
+// when none did, those holding it (a repeat). A Wii Remote, by its own D-pad
+// or that of a Classic Controller plugged into it, and a GameCube port; -1
+// for none. A thumb resting on another controller's D-pad takes no pulse
+// from the one that pressed. The USB keyboard's arrows and the PC's presses
 // are no controller's.
 static s32 dpad_remote = -1;
 static s32 dpad_gc = -1;
+static s32 dpad_remote_held, dpad_gc_held;
 
 #define QUEUED_MAX 64
 static u32 queued[QUEUED_MAX];
@@ -140,8 +143,8 @@ static u32 wpad_button_transform(int chan, u32 btns) {
 	return (btns&0xffff) << 16;
 }
 
-// Remote chan's buttons into the frame's; the D-pad's remote if its D-pad
-// (or its Classic Controller's) is down or held.
+// Remote chan's buttons into the frame's; the first remote whose D-pad (or
+// its Classic Controller's) is down, and the first whose is held.
 static void wpad_merge(int chan, u32 *bd, u32 *bh, u32 *bu) {
 	u32 d = wpad_button_transform(chan, wpads[chan]->btns_d);
 	u32 h = wpad_button_transform(chan, wpads[chan]->btns_h);
@@ -149,8 +152,10 @@ static void wpad_merge(int chan, u32 *bd, u32 *bh, u32 *bu) {
 	*bd |= d;
 	*bh |= h;
 	*bu |= wpad_button_transform(chan, wpads[chan]->btns_u);
-	if (((d | h) & PADS_DPAD & 0xffff0000) && dpad_remote < 0)
+	if ((d & PADS_DPAD & 0xffff0000) && dpad_remote < 0)
 		dpad_remote = chan;
+	if ((h & PADS_DPAD & 0xffff0000) && dpad_remote_held < 0)
+		dpad_remote_held = chan;
 }
 
 void controls_scan (u32 *down, u32 *held, u32 *up) {
@@ -158,15 +163,17 @@ void controls_scan (u32 *down, u32 *held, u32 *up) {
 	int i;
 
 	gc_connected = PAD_ScanPads ();
-	dpad_remote = dpad_gc = -1;
+	dpad_remote = dpad_gc = dpad_remote_held = dpad_gc_held = -1;
 
 	// Every GameCube port, as the HOME overlay reads them.
 	bd = bh = bu = 0;
 	for(i=0;i<PAD_CHANMAX;i++) {
 		u32 d = PAD_ButtonsDown (i), h = PAD_ButtonsHeld (i);
 
-		if (((d | h) & PADS_DPAD & 0xffff) && dpad_gc < 0)
+		if ((d & PADS_DPAD & 0xffff) && dpad_gc < 0)
 			dpad_gc = i;
+		if ((h & PADS_DPAD & 0xffff) && dpad_gc_held < 0)
+			dpad_gc_held = i;
 		bd |= d;
 		bh |= h;
 		bu |= PAD_ButtonsUp (i);
@@ -206,6 +213,12 @@ void controls_scan (u32 *down, u32 *held, u32 *up) {
 			if(wpads[i])
 				wpad_merge(i, &bd, &bh, &bu);
 		}
+	}
+
+	// No controller pressed the D-pad this frame: those holding it repeat.
+	if (dpad_remote < 0 && dpad_gc < 0) {
+		dpad_remote = dpad_remote_held;
+		dpad_gc = dpad_gc_held;
 	}
 
 	// The USB keyboard, as a Wii Remote. Print Screen is the screenshot button,

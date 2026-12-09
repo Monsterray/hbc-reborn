@@ -5,7 +5,8 @@ pointer's focus the pointing remote's motor, never a GameCube pad's; for the
 D-pad's the remote whose D-pad (or Classic Controller's) is down or held,
 and with HOME > Controller settings > GameCube rumble on the GameCube
 controller whose D-pad is (never a WaveBird's, one unplugged, one that only
-pressed A or lies plugged in). A remote whose rumble Controller settings
+pressed A or lies plugged in); a controller pressing the D-pad this frame
+wins over one only holding it (issue #39). A remote whose rumble Controller settings
 turned off is never started; the PC's presses rumble nothing. STOP stops
 what started, once, and controls_deinit stops a running one. The pick
 (controls_rumble_pick, at the focus change) says whether there is a motor,
@@ -94,6 +95,15 @@ class ControlsRumbleTest(unittest.TestCase):
         """Both D-pads down in one frame: both moved it."""
         self.assertEqual(self.case("both"), (True, ["W0:1", "G2:1"]))
         self.assertEqual(self.case("both-stop"), (False, ["W0:0", "G2:2"]))
+
+    def test_press_before_hold(self):
+        """A thumb resting on one controller's D-pad while another presses it (issue #39): only the one that pressed
+        rumbles, remote or GameCube pad; with no press that frame, those holding it (a repeat) do."""
+        self.assertEqual(self.case("held-remote-pressed-remote"), (True, ["W2:1"]))
+        self.assertEqual(self.case("held-remote-pressed-gc"), (True, ["G2:1"]))
+        self.assertEqual(self.case("held-gc-pressed-remote"), (True, ["W1:1"]))
+        self.assertEqual(self.case("held-gc-pressed-gc"), (True, ["G3:1"]))
+        self.assertEqual(self.case("held-only"), (True, ["W1:1", "G2:1"]))
 
     def test_pc_press_rumbles_nothing(self):
         """A press from the PC (hbc.py buttons) moves no controller: nothing in the user's hands rumbles."""

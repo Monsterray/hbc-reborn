@@ -25,7 +25,7 @@ static WPADData wd[WPAD_MAX_WIIMOTES];
 static bool remote_on[WPAD_MAX_WIIMOTES], remote_rumble_off[WPAD_MAX_WIIMOTES];
 static bool gc_setting;
 static u32 pads_connected;
-static u16 pads_down[PAD_CHANMAX];
+static u16 pads_down[PAD_CHANMAX], pads_held[PAD_CHANMAX];
 static u32 pad_type[PAD_CHANMAX];
 static char calls[256];
 
@@ -56,7 +56,7 @@ s32 WPAD_Rumble(s32 c, int s) {
 
 u32 PAD_ScanPads(void) { return pads_connected; }
 u16 PAD_ButtonsDown(int c) { return pads_down[c]; }
-u16 PAD_ButtonsHeld(int c) { return pads_down[c]; }
+u16 PAD_ButtonsHeld(int c) { return pads_down[c] | pads_held[c]; }
 u16 PAD_ButtonsUp(int c) { (void) c; return 0; }
 s8 PAD_StickY(int c) { (void) c; return 0; }
 void PAD_ControlMotor(s32 c, u32 cmd) { call("G%d:%u ", (int) c, (unsigned) cmd); }
@@ -85,6 +85,7 @@ static void reset(void) {
 	memset(remote_on, 0, sizeof(remote_on));
 	memset(remote_rumble_off, 0, sizeof(remote_rumble_off));
 	memset(pads_down, 0, sizeof(pads_down));
+	memset(pads_held, 0, sizeof(pads_held));
 	memset(pad_type, 0, sizeof(pad_type));
 	gc_setting = false;
 	pads_connected = 0;
@@ -121,6 +122,27 @@ static void scan_with(u32 gc_mask, u16 gc_btn, u32 remote_mask, u32 remote_btn) 
 // A frame with the D-pad (Down) pressed on the GameCube ports in mask.
 static void scan(u32 gc_mask) {
 	scan_with(gc_mask, PAD_BUTTON_DOWN, 0, 0);
+}
+
+// A frame with Right held, not pressed, on the GameCube ports in gc_held and
+// the remotes in remote_held, and pressed on those in gc_down and
+// remote_down.
+static void scan_held(u32 gc_held, u32 remote_held, u32 gc_down, u32 remote_down) {
+	int i;
+
+	for (i = 0; i < PAD_CHANMAX; ++i) {
+		pads_held[i] = (gc_held & (1u << i)) ? PAD_BUTTON_RIGHT : 0;
+		pads_down[i] = (gc_down & (1u << i)) ? PAD_BUTTON_RIGHT : 0;
+	}
+	for (i = 0; i < WPAD_MAX_WIIMOTES; ++i) {
+		wd[i].btns_d = (remote_down & (1u << i)) ? WPAD_BUTTON_RIGHT : 0;
+		wd[i].btns_h = ((remote_held | remote_down) & (1u << i)) ? WPAD_BUTTON_RIGHT : 0;
+	}
+	controls_scan(NULL, NULL, NULL);
+	memset(pads_held, 0, sizeof(pads_held));
+	memset(pads_down, 0, sizeof(pads_down));
+	for (i = 0; i < WPAD_MAX_WIIMOTES; ++i)
+		wd[i].btns_d = wd[i].btns_h = 0;
 }
 
 static void rumble(const char *name, controls_rumble_to to) {
@@ -247,6 +269,47 @@ int main(void) {
 	scan_with(1u << 2, PAD_BUTTON_LEFT, 1u << 0, WPAD_BUTTON_LEFT);
 	rumble("both", DPAD);
 	rumble("both-stop", STOP);
+
+	// A thumb resting on one controller's D-pad while another presses it: the
+	// one that pressed moved the focus (issue #39).
+	reset();
+	remote_on[0] = remote_on[2] = true;
+	scan_held(0, 1u << 0, 0, 1u << 2);
+	rumble("held-remote-pressed-remote", DPAD);
+	rumble("held-remote-pressed-remote-stop", STOP);
+
+	reset();
+	gc_setting = true;
+	remote_on[0] = true;
+	gc_pad(2, SI_GC_CONTROLLER);
+	scan_held(0, 1u << 0, 1u << 2, 0);
+	rumble("held-remote-pressed-gc", DPAD);
+	rumble("held-remote-pressed-gc-stop", STOP);
+
+	reset();
+	gc_setting = true;
+	remote_on[1] = true;
+	gc_pad(0, SI_GC_CONTROLLER);
+	scan_held(1u << 0, 0, 0, 1u << 1);
+	rumble("held-gc-pressed-remote", DPAD);
+	rumble("held-gc-pressed-remote-stop", STOP);
+
+	reset();
+	gc_setting = true;
+	gc_pad(0, SI_GC_CONTROLLER);
+	gc_pad(3, SI_GC_CONTROLLER);
+	scan_held(1u << 0, 0, 1u << 3, 0);
+	rumble("held-gc-pressed-gc", DPAD);
+	rumble("held-gc-pressed-gc-stop", STOP);
+
+	// No press this frame: the controllers holding it repeat the move.
+	reset();
+	gc_setting = true;
+	remote_on[1] = true;
+	gc_pad(2, SI_GC_CONTROLLER);
+	scan_held(1u << 2, 1u << 1, 0, 0);
+	rumble("held-only", DPAD);
+	rumble("held-only-stop", STOP);
 
 	// A press from the PC (HBCB) is no controller's.
 	reset();
