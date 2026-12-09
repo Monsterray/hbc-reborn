@@ -22,12 +22,16 @@
  * mboard_log_play returns MBOARD_E_NO_AHBPROT and touches nothing; no
  * other call needs it.
  *
- * Every call returns a result >= 0 on success or a negative MBOARD_E_* code,
- * and writes all of its change or none of it as far as a reader sees: a file
- * it does not expect is left alone (MBOARD_E_FORMAT), nothing is deleted to
- * make room (MBOARD_E_FULL), and new data lands before anything that points
- * to it. Call from one thread at a time, with ISFS free to use. Only
- * mboard_send_msg touches the network (through KD).
+ * Every call returns a result >= 0 on success or a negative MBOARD_E_* code.
+ * A file it does not expect is left alone (MBOARD_E_FORMAT), nothing is
+ * deleted to make room (MBOARD_E_FULL), and new data lands before anything
+ * that points to it: a post, a send or an Address Book change is all there
+ * or not there for a reader. The play history is the exception: it writes
+ * today's message into cdb.vff in place, with the FAT last, so an I/O
+ * failure part way (MBOARD_E_IO) can leave that one message half written;
+ * the FAT never points at unwritten clusters. Call from one
+ * thread at a time, with ISFS free to use (mboard calls ISFS_Initialize
+ * itself). Only mboard_send_msg touches the network (through KD).
  *
  * docs/mboard/README.md has the formats and the proof on a Wii. Needs nothing beyond
  * libogc. This file and mboard.c are in the public domain: copy them into
@@ -36,6 +40,8 @@
 
 #ifndef MBOARD_H
 #define MBOARD_H
+
+#define MBOARD_VERSION "1.0.0"
 
 #include <stdint.h>
 
