@@ -212,21 +212,50 @@ static void vff_close(vff *v) {
 	v->fat = NULL;
 }
 
-/* Both FAT copies, only the sectors that changed. */
+/* Both FAT copies, only the sectors that changed: a run of changed sectors
+ * in one write per copy (each write is an IOS call or more, issue #43). */
 static int vff_flush(vff *v) {
-	uint32_t i;
+	uint32_t i, j;
 
-	for (i = 0; i < v->fat_len / 512; ++i)
-		if (v->dirty[i]) {
-			wr(v, v->fat1 + 512 * i, v->fat + 512 * i, 512);
-			wr(v, v->fat2 + 512 * i, v->fat + 512 * i, 512);
-			v->dirty[i] = 0;
+	for (i = 0; i < v->fat_len / 512; i = j) {
+		if (!v->dirty[i]) {
+			j = i + 1;
+			continue;
 		}
+		for (j = i; j < v->fat_len / 512 && v->dirty[j]; ++j)
+			v->dirty[j] = 0;
+		wr(v, v->fat1 + 512 * i, v->fat + 512 * i, 512 * (j - i));
+		wr(v, v->fat2 + 512 * i, v->fat + 512 * i, 512 * (j - i));
+	}
 	return v->err;
 }
 
 static uint32_t at(vff *v, uint16_t c) {
 	return v->data + (uint32_t) (c - 2) * CL;
+}
+
+static const uint8_t zeros[CL];
+
+/* A file's len bytes into its chain's n clusters (n = len / CL rounded up,
+ * at least 1), the last cluster's tail zeroed. Each run of consecutive
+ * clusters goes in one write: on the Wii a 512-byte write cost about 2 ms
+ * of IPC whatever its size (issue #43). */
+static int write_chain(vff *v, const uint16_t *chain, uint32_t n, const uint8_t *data, uint32_t len) {
+	uint32_t i, j, start, end;
+
+	for (i = 0; i < n && !v->err; i = j) {
+		for (j = i + 1; j < n && chain[j] == chain[j - 1] + 1; ++j)
+			;
+		start = i * CL;
+		end = j * CL < len ? j * CL : len;
+		if (end > start)
+			wr(v, at(v, chain[i]), data + start, end - start);
+		else
+			end = start;
+		if (j * CL > end)
+			wr(v, at(v, chain[i]) + (end - start), zeros, j * CL - end);
+	}
+	return v->err;
 }
 
 /* FAT12 packs two entries in three bytes: an even cluster's in the low 12
@@ -272,7 +301,6 @@ static uint32_t free_clusters(vff *v) {
 /* A free cluster, linked after `after` (0: a new chain). Directory clusters
  * are zeroed; file clusters are written whole by the caller. */
 static uint16_t alloc(vff *v, uint16_t after, int zero) {
-	static const uint8_t zeros[CL];
 	uint16_t c;
 
 	for (c = 2; c < v->nclusters; ++c)
@@ -425,6 +453,7 @@ static uint16_t subdir(vff *v, uint16_t parent, const char *name11, stamp s, con
 }
 
 #define MSG_MAX 8192u
+#define CHAIN_MAX (0x40000u / CL)   /* clusters a file written whole may have */
 
 /* A file's contents, up to MSG_MAX bytes. */
 static int read_file(vff *v, uint32_t off, uint8_t *buf, uint32_t *size) {
@@ -452,9 +481,9 @@ static int read_file(vff *v, uint32_t off, uint8_t *buf, uint32_t *size) {
  * entry pointing at clusters the FAT calls free. */
 static int write_file(vff *v, uint32_t off, const uint8_t *data, uint32_t len, stamp s,
 					  int entry_last) {
-	uint16_t chain[0x40000 / CL], c, next;
-	uint8_t e[32], block[CL];
-	uint32_t need = len ? (len + CL - 1) / CL : 1, n = 0, i, guard;
+	uint16_t chain[CHAIN_MAX], c, next;
+	uint8_t e[32];
+	uint32_t need = len ? (len + CL - 1) / CL : 1, n = 0, guard;
 
 	if (need > sizeof(chain) / sizeof(chain[0]))
 		return v->err = MBOARD_E_FULL;
@@ -478,12 +507,7 @@ static int write_file(vff *v, uint32_t off, const uint8_t *data, uint32_t len, s
 	/* The first cluster always: an entry's own may be no cluster at all. */
 	put_le16(e + 26, chain[0]);
 	fat_set(v, chain[need - 1], v->eoc);
-	for (i = 0; i < need; ++i) {
-		uint32_t part = len - i * CL < CL ? len - i * CL : CL;
-		memset(block, 0, CL);
-		memcpy(block, data + i * CL, part);
-		wr(v, at(v, chain[i]), block, CL);
-	}
+	write_chain(v, chain, need, data, len);
 	put_le16(e + 22, s.t);
 	put_le16(e + 24, s.d);
 	put_le32(e + 28, len);
@@ -1243,26 +1267,18 @@ static int box_file(vff *v, char letter, uint32_t msg_id, const uint8_t *data, u
 		/* Data, then the FAT, then the long name and the entry: a failure
 		 * part way leaves at most clusters nothing points to. */
 		{
-			uint16_t c, prev = 0, first = 0;
+			uint16_t chain[CHAIN_MAX];
 			uint32_t n, need = (len + CL - 1) / CL;
-			uint8_t block[CL];
 
-			for (n = 0; n < need; ++n) {
-				uint32_t part = len - n * CL < CL ? len - n * CL : CL;
-				c = alloc(v, prev, 0);
-				if (!c)
+			if (!need || need > CHAIN_MAX)
+				return v->err = MBOARD_E_ARG;
+			for (n = 0; n < need; ++n)
+				if (!(chain[n] = alloc(v, n ? chain[n - 1] : 0, 0)))
 					return v->err;
-				if (!first)
-					first = c;
-				memset(block, 0, CL);
-				memcpy(block, data + n * CL, part);
-				wr(v, at(v, c), block, CL);
-				prev = c;
-			}
-			if (vff_flush(v))
+			if (write_chain(v, chain, need, data, len) || vff_flush(v))
 				return v->err;
 			put_lfn(v, where[0], n11, lfn);
-			put_entry(v, where[1], n11, 0x20, first, len, st);
+			put_entry(v, where[1], n11, 0x20, chain[0], len, st);
 		}
 		return v->err;
 	}
@@ -1772,17 +1788,20 @@ static int nand_error(s32 r) {
 #define BOUNCE (8 * 1024)
 static u8 bounce[BOUNCE] ATTRIBUTE_ALIGN(32);
 
+/* One seek, then BOUNCE-sized transfers: each read or write moves the
+ * file's position on. */
 static int ios_read(void *ctx, uint32_t off, void *out, uint32_t len) {
 	s32 fd = (s32) ctx;
 	u8 *p = out;
 
+	if (IOS_Seek(fd, off, SEEK_SET) != (s32) off)
+		return -1;
 	while (len) {
 		u32 n = len < BOUNCE ? len : BOUNCE;
-		if (IOS_Seek(fd, off, SEEK_SET) != (s32) off || IOS_Read(fd, bounce, n) != (s32) n)
+		if (IOS_Read(fd, bounce, n) != (s32) n)
 			return -1;
 		memcpy(p, bounce, n);
 		p += n;
-		off += n;
 		len -= n;
 	}
 	return 0;
@@ -1792,13 +1811,14 @@ static int ios_write(void *ctx, uint32_t off, const void *in, uint32_t len) {
 	s32 fd = (s32) ctx;
 	const u8 *p = in;
 
+	if (IOS_Seek(fd, off, SEEK_SET) != (s32) off)
+		return -1;
 	while (len) {
 		u32 n = len < BOUNCE ? len : BOUNCE;
 		memcpy(bounce, p, n);
-		if (IOS_Seek(fd, off, SEEK_SET) != (s32) off || IOS_Write(fd, bounce, n) != (s32) n)
+		if (IOS_Write(fd, bounce, n) != (s32) n)
 			return -1;
 		p += n;
-		off += n;
 		len -= n;
 	}
 	return 0;

@@ -677,8 +677,13 @@ class MboardTest(unittest.TestCase):
             args.append("isolated=1")
         def utf8(text):   # bytes go as they are: UTF-8 that may be malformed
             return (text if isinstance(text, bytes) else text.encode()).hex()
-        return self.host("post", c, m, wii, domain, f"{APP:08x}", f"{GROUP:04x}", utc, LOCAL,
-                         utf8(title), utf8(body), *args)
+        args = ["post", c, m, wii, domain, f"{APP:08x}", f"{GROUP:04x}", utc, LOCAL,
+                utf8(title), utf8(body), *args]
+        if not opts.get("io_counts"):
+            return self.host(*args)
+        r = subprocess.run([str(self.exe), *map(str, args)], check=True, capture_output=True, text=True)
+        counts = r.stderr.split()   # reads N writes N
+        return int(r.stdout), int(counts[1]), int(counts[3])
 
     def check_box(self, ctl, mbx, posts):
         """posts: [(id, title, body)] in the order they were made."""
@@ -1097,6 +1102,23 @@ class MboardTest(unittest.TestCase):
         c, m = self.box(name="postmii")
         self.assertEqual(self.post(c, m, "WiiStation", "Mii.", face=FACE, isolated=True), 0)
         self.check_full(c.read_bytes(), m.read_bytes(), 1, 1, "WiiStation", "Mii.", face=FACE)
+
+    def test_a_big_post_writes_runs_of_clusters(self):
+        """Issue #43: on the bench Wii a 140 KiB letter took 845 ms, 841 of
+        them in IOS calls: 454 writes of one 512-byte cluster, each with its
+        seek. A run of consecutive clusters now goes in one mboard_io write
+        (and both FAT copies' changed sectors in one each), and the bytes
+        are the same as before. Before 2.0.0: a write per cluster."""
+        jpeg = JPEG[:-2] + bytes(130 * 1024) + b"\xff\xd9"
+        c, m = self.box(name="big")
+        res, reads, writes = self.post(c, m, "WiiStation", "Big.", face=FACE, jpeg=jpeg, board=BOARD,
+                                       io_counts=True)
+        self.assertEqual(res, 0)
+        want = self.check_full(c.read_bytes(), m.read_bytes(), 1, 1, "WiiStation", "Big.",
+                               face=FACE, jpeg=jpeg, board=BOARD)
+        clusters = -(-len(want) // CL)
+        self.assertGreater(clusters, 250)
+        self.assertLess(writes, 12, f"{writes} writes for {clusters} clusters")
 
     def test_send_refusals(self):
         ctl0, mbx0 = empty_send()

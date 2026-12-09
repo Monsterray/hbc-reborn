@@ -9,7 +9,8 @@
 //     to=WII-NUMBER: to another Wii, CTL and MBX being the send box;
 //     isolated=1: mboard_env.isolated.
 //     CTL is written back only when the post succeeds, as mboard_post() does.
-// Prints the result code.
+// Prints the result code; play and post print "reads N writes N" (the
+// mboard_io calls made, each an IOS call or more on the Wii) on stderr.
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,13 +18,17 @@
 
 #include "mboard.h"
 
+static unsigned reads, writes;
+
 static int file_read(void *ctx, uint32_t off, void *buf, uint32_t len) {
 	FILE *f = ctx;
+	++reads;
 	return fseek(f, (long) off, SEEK_SET) || fread(buf, 1, len, f) != len;
 }
 
 static int file_write(void *ctx, uint32_t off, const void *buf, uint32_t len) {
 	FILE *f = ctx;
+	++writes;
 	return fseek(f, (long) off, SEEK_SET) || fwrite(buf, 1, len, f) != len;
 }
 
@@ -97,6 +102,7 @@ static int play(int argc, char **argv) {
 	res = mboard_play_vff(&io, &s, ticks(argv[7]), argc > 8 ? id : NULL);
 	fclose(f);
 	printf("%d\n", res);
+	fprintf(stderr, "reads %u writes %u\n", reads, writes);
 	return 0;
 }
 
@@ -215,6 +221,7 @@ static int post(int argc, char **argv) {
 	fclose(fc);
 	fclose(fm);
 	printf("%d\n", res);
+	fprintf(stderr, "reads %u writes %u\n", reads, writes);
 	return 0;
 }
 

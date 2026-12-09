@@ -32,7 +32,8 @@ missing (`mboard_wiiid`), a title's name is two lines of 21 units
 favourite and, when this Wii's Miis do not mingle, as local-only. API
 changes: `mboard_session.name` is `MBOARD_PLAY_NAME` (42) units in two
 lines; `mboard_play_vff` needs a `wiiid` (NULL is `MBOARD_E_ARG`);
-`mboard_env` has `isolated`.
+`mboard_env` has `isolated`. It also writes a run of clusters in one IOS
+call: a 140 KiB letter makes 101 IOS calls, not 851 ([Speed](#speed)).
 
 ## Quick start
 
@@ -308,12 +309,27 @@ Done as the Wii Menu does it since 2.0.0 (checked the same way):
 
 ### Speed
 
-Not measured yet. Three places could be slow on a full box: a cluster
-search starts at cluster 2 every time; a message file is written 512 bytes
-per IPC call; and without `cdbwiiid.dat` the play history reads every used
-cluster of `cdb.vff` to find the console's ID. The measurement to take:
-post a message of about 140 KiB on the dev Wii, timing it and counting IPC
-calls, before changing any of them.
+Measured on the bench Wii (2026-12-08, `tests/wii/wii_mboard.py measure`:
+`mboard_post_msg` with a Mii, a 140 KiB photo and board data, 232,512 bytes
+written, then a play-history line; every IOS call counted and timed by
+`tests/apps/mboard_app`):
+
+| | 1.0.1 writes | 2.0.0 writes |
+| --- | --- | --- |
+| The letter: IOS calls | 851 (418 seeks, 393 writes) | 101 (30 seeks, 31 writes) |
+| The letter: seeks and writes | 177 ms | 120 ms |
+| The letter: in all | 825 ms | 793 ms |
+| A play-history line | 337 ms, 98 ms of it in IOS | 336 ms, 97 ms in IOS |
+
+2.0.0 writes a run of consecutive clusters in one call (and the FAT's
+changed sectors in one call per copy), and seeks once per call. The rest of
+the letter's time is not mboard's own I/O: opening `/dev/net/kd/time` (for
+the UTC time) took 510 ms, the first KD call after the app started, and
+closing the two written files 141 ms (IOS's NAND file system saving its
+state). Finding a free cluster from cluster 2 each time costs about 4 ms, so
+it stays. The play-history line spends about 240 ms outside IOS, most
+likely in finding IOS's permission check in MEM2 twice (to lift it and to
+put it back).
 
 ## Licence
 

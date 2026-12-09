@@ -23,7 +23,8 @@
 //                                         (mboard_send_msg), by its 16-digit
 //                                         Wii number
 // Each writes what it did to sd:/mboard_test/result.txt (and the screen),
-// ending with "done". Built with -DMBOARD_APP_DOLPHIN (make dolphin), a run
+// ending with "done"; post, play, full and send add an "ipc ..." line: the
+// IOS calls the library made, their bytes and the time spent in them. Built with -DMBOARD_APP_DOLPHIN (make dolphin), a run
 // without arguments also posts and logs a fixed test text: Dolphin boots a
 // DOL without any (tests/dolphin/dolphin_mboard.py). -DMBOARD_APP_DOLPHIN_FULL
 // (make dolphin-full) runs `full` with a fixed text instead.
@@ -46,6 +47,60 @@
 extern void __exception_setreload(int t);
 
 static FILE *report;
+
+// Every IOS call the app makes, counted and timed (the Makefile links them
+// through these with -Wl,--wrap): what a post or a play log costs in IPC.
+static struct {
+	u32 open, close, seek, read, write, ioctl;
+	u64 read_bytes, write_bytes, ticks, in[6];   // in[]: ticks per kind, in the order above
+} ipc;
+
+#define WRAP(ret, name, kind, params, args, count) \
+	ret __real_##name params; \
+	ret __wrap_##name params; \
+	ret __wrap_##name params { \
+		u64 t0 = gettime(); \
+		ret r = __real_##name args; \
+		t0 = gettime() - t0; \
+		ipc.ticks += t0; \
+		ipc.in[kind] += t0; \
+		count; \
+		return r; \
+	}
+
+// Each open's path and time, for the report (the first 8).
+static struct {
+	char path[48];
+	u64 ticks;
+} opens[8];
+
+WRAP(s32, IOS_Open, 0, (const char *p, u32 m), (p, m),
+	 (ipc.open < 8 ? (void) (snprintf(opens[ipc.open].path, sizeof(opens[0].path), "%s", p),
+							 opens[ipc.open].ticks = t0) : (void) 0, ++ipc.open))
+WRAP(s32, IOS_Close, 1, (s32 fd), (fd), ++ipc.close)
+WRAP(s32, IOS_Seek, 2, (s32 fd, s32 w, s32 h), (fd, w, h), ++ipc.seek)
+WRAP(s32, IOS_Read, 3, (s32 fd, void *b, s32 n), (fd, b, n), (++ipc.read, ipc.read_bytes += r > 0 ? r : 0))
+WRAP(s32, IOS_Write, 4, (s32 fd, const void *b, s32 n), (fd, b, n),
+	 (++ipc.write, ipc.write_bytes += r > 0 ? r : 0))
+WRAP(s32, IOS_Ioctl, 5, (s32 fd, s32 c, void *i, s32 il, void *o, s32 ol), (fd, c, i, il, o, ol),
+	 ++ipc.ioctl)
+
+static void ipc_reset(void) {
+	memset(&ipc, 0, sizeof(ipc));
+}
+
+static void say(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+
+static void ipc_report(const char *what) {
+	say("ipc %s: open %u, close %u, seek %u, read %u (%llu bytes), write %u (%llu bytes), ioctl %u; "
+		"%llu ms in IOS calls (open %llu, close %llu, seek %llu, read %llu, write %llu, ioctl %llu)\n",
+		what, ipc.open, ipc.close, ipc.seek, ipc.read, ipc.read_bytes, ipc.write, ipc.write_bytes, ipc.ioctl,
+		ticks_to_millisecs(ipc.ticks), ticks_to_millisecs(ipc.in[0]), ticks_to_millisecs(ipc.in[1]),
+		ticks_to_millisecs(ipc.in[2]), ticks_to_millisecs(ipc.in[3]), ticks_to_millisecs(ipc.in[4]),
+		ticks_to_millisecs(ipc.in[5]));
+	for (u32 i = 0; i < ipc.open && i < 8; ++i)
+		say("ipc %s: open %s in %llu ms\n", what, opens[i].path, ticks_to_millisecs(opens[i].ticks));
+}
 
 static void say(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 static void say(const char *fmt, ...) {
@@ -179,10 +234,13 @@ static int full(u64 to, const char *title, const char *body) {
 	m.jpeg = slurp("sd:/mboard_test/photo.jpg", &m.jpeg_size);
 	m.board = slurp("sd:/mboard_test/board.arc", &m.board_size);
 	say("photo: %u bytes, board data: %u bytes\n", (unsigned) m.jpeg_size, (unsigned) m.board_size);
+	ipc_reset();
 	t0 = gettime();
 	res = to ? mboard_send_msg(to, &m) : mboard_post_msg(&m);
+	t0 = gettime() - t0;
+	ipc_report(to ? "mboard_send_msg" : "mboard_post_msg");
 	say("%s: %d (%s) in %llu ms\n", to ? "mboard_send_msg" : "mboard_post_msg", res,
-		mboard_strerror(res), ticks_to_millisecs(gettime() - t0));
+		mboard_strerror(res), ticks_to_millisecs(t0));
 	free((void *) m.jpeg);
 	free((void *) m.board);
 	return res;
@@ -290,15 +348,21 @@ int main(int argc, char **argv) {
 	t0 = gettime();
 	if (argc == 4 && !strcmp(argv[1], "post")) {
 		unescape(argv[3]);
+		ipc_reset();
+		t0 = gettime();
 		res = mboard_post(argv[2], argv[3]);
-		say("mboard_post: %d (%s) in %llu ms\n", res, mboard_strerror(res),
-			ticks_to_millisecs(gettime() - t0));
+		t0 = gettime() - t0;
+		ipc_report("mboard_post");
+		say("mboard_post: %d (%s) in %llu ms\n", res, mboard_strerror(res), ticks_to_millisecs(t0));
 		check();
 	} else if (argc == 5 && !strcmp(argv[1], "play")) {
 		u16 prot = read16(0x0D8B420A);   // MEM2_PROT: the play log puts it back
+		ipc_reset();
+		t0 = gettime();
 		res = mboard_log_play(argv[2], argv[3], (u32) strtoul(argv[4], NULL, 10));
-		say("mboard_log_play: %d (%s) in %llu ms\n", res, mboard_strerror(res),
-			ticks_to_millisecs(gettime() - t0));
+		t0 = gettime() - t0;
+		ipc_report("mboard_log_play");
+		say("mboard_log_play: %d (%s) in %llu ms\n", res, mboard_strerror(res), ticks_to_millisecs(t0));
 		say("MEM2_PROT %x -> %x\n", prot, read16(0x0D8B420A));
 	} else if (argc == 2 && !strcmp(argv[1], "id")) {
 		wii_id();

@@ -39,12 +39,20 @@
            folder. With --full it also checks the board record: the Mii, the
            photo and the board data. With --already the person has done
            that before the job: it only reads the board and checks.
+  measure  the cost of a ~140 KiB letter (mboard_post_msg with a Mii, a
+           photo padded to size and board data) and of a play-history line:
+           time and IOS calls (mboard_app's "ipc" lines, in measure.txt). The
+           receive box is backed up first and put back after (as `restore`).
+  wiiid    read-only: the wireless MAC, the console ID in cdb.vff's messages
+           and cdbwiiid.dat when there is one, checked against the Wii
+           Menu's rule (SHA-1 of the MAC and "uyy"); they stay in the run
+           folder (wiiid_pair.txt) for tests/host/test_mboard.py.
   restore  put a `backup` back: BACKUP_DIR's mbox/wc24recv.{ctl,mbx} and
            menu/cdb.vff go to the SD card, tests/apps/nandput writes them over the
            NAND files (same sizes only, read back and compared), and a new
            snapshot is compared with the backup.
 
-usage: tests/wii/wii_mboard.py backup | id | friends [--set SLOT NICK] | post | full | send WII [--board ARC] [--body TEXT] [--no-photo] [--minutes N] | board POST_RUN_DIR [--minutes N] [--full] [--already] | restore BACKUP_DIR
+usage: tests/wii/wii_mboard.py backup | id | wiiid | measure | friends [--set SLOT NICK] | post | full | send WII [--board ARC] [--body TEXT] [--no-photo] [--minutes N] | board POST_RUN_DIR [--minutes N] [--full] [--already] | restore BACKUP_DIR
 queue: wiibench.py add --name mboard-STEP --cwd REPO --timeout 2400 -- python tests/wii/wii_mboard.py STEP
 """
 
@@ -498,8 +506,94 @@ def board_check(out, post_dir, full_msg):
     return ok
 
 
-def restore(out, backup_dir):
-    files = {"mbox": ["wc24recv.ctl", "wc24recv.mbx"], "menu": ["cdb.vff"]}
+MEASURE_ATTACH = 140 * 1024     # the photo and the board data together, bytes
+MEASURE_GAME, MEASURE_ID, MEASURE_SECONDS = "mboard measure", "MBMEAS", 60
+
+
+def ipc_lines(text):
+    """mboard_app's "ipc CALL: ..." and "CALL: R (...) in N ms" lines."""
+    return [l for l in text.splitlines() if l.startswith("ipc ") or re.search(r": -?\d+ \(.*\) in \d+ ms", l)]
+
+
+def measure(out):
+    """Issue #43: how long a ~140 KiB letter and a play-history line take on
+    the Wii, and how many IOS calls they make. The letter goes to this Wii's
+    receive box, which is put back from the backup taken first (the library
+    has no delete); the play-history line stays, as HBC's own lines do."""
+    ok = snapshot(out / "mboard_bak", [MBOX])
+    arc = dolphin_mboard.chjump_arc(0x00010001, 0x4F484243)   # opens HBC (OHBC)
+    photo = dolphin_mboard.test_photo()
+    # Zeros after the JPEG's end: the size of a big photo, read as the same picture.
+    photo += bytes(MEASURE_ATTACH - len(arc) - len(photo))
+    for name, data in (("photo.jpg", photo), ("board.arc", arc)):
+        (out / name).write_bytes(data)
+        tool("put", str(out / name), f"sd:/mboard_test/{name}")
+    tool("rm", "sd:/mboard_test/face.bin", check=False)        # the Mii from the database
+    launch(APP, "full", TITLE, "A 140 KiB letter, timed.\\nThe receive box is put back after.")
+    tool("get", "sd:/mboard_test/result.txt", str(out / "full_result.txt"))
+    launch(APP, "play", MEASURE_GAME, MEASURE_ID, str(MEASURE_SECONDS))
+    tool("get", "sd:/mboard_test/result.txt", str(out / "play_result.txt"))
+    tool("rm", "sd:/mboard_test/photo.jpg", check=False)
+    full_text = (out / "full_result.txt").read_text(errors="replace")
+    play_text = (out / "play_result.txt").read_text(errors="replace")
+    lines = ipc_lines(full_text) + ipc_lines(play_text)
+    (out / "measure.txt").write_text(f"photo {len(photo)} bytes, board data {len(arc)} bytes\n" +
+                                     "\n".join(lines) + "\n")
+    print("-- measure.txt --\n" + (out / "measure.txt").read_text(), flush=True)
+    ok = check(ok, "mboard_post_msg: 0 (done)" in full_text, "mboard_post_msg returned MBOARD_OK")
+    ok = check(ok, "mboard_log_play: " in play_text and "mboard_log_play: -" not in play_text,
+               "mboard_log_play succeeded")
+    ok = check(ok, mem2_prot_kept(out / "play_result.txt"), "MEM2_PROT put back after the play log")
+    return restore(out, out / "mboard_bak", ("mbox",)) and ok
+
+
+def wiiid(out):
+    """Issue #41, read-only: this Wii's wireless MAC, the console ID its
+    cdb.vff messages carry (the CDBFILE header's 8 bytes at +8) and
+    cdbwiiid.dat when there is one, checked against the Wii Menu's rule
+    (CDBInitHashedMacAddr: SHA-1 of the MAC and "uyy"; the file is that
+    digest and 20 zero bytes). They stay in the job's run folder, never
+    printed: they identify the console. tests/host/test_mboard.py checks
+    the pair when MBOARD_WIIID_PAIR names that folder's wiiid_pair.txt."""
+    import hashlib
+    import json
+    nocopy = (MENU[0] + "/nocopy", "nocopy", True)
+    ok = snapshot(out / "wiiid", [nocopy, MENU])
+    hw = subprocess.run([PY, HBC, "hw", "--json", "Network"], capture_output=True, text=True)
+    mac = None
+    try:
+        mac = bytes.fromhex(json.loads(hw.stdout)["Network"]["MAC"].replace(":", ""))
+    except (ValueError, KeyError, TypeError):
+        print(f"hbc.py hw: {hw.returncode} {hw.stderr.strip()}", flush=True)
+    ok = check(ok, mac is not None and len(mac) == 6, "the wireless MAC (hbc.py hw)")
+    vff = out / "wiiid" / "menu" / "cdb.vff"
+    img = vff.read_bytes() if vff.exists() else b""
+    ids = {}
+    for off in range(0x29020, len(img) - 16, 0x200):   # every cluster that starts a message
+        if img[off:off + 8] == b"CDBFILE\x02":
+            ids[img[off + 8:off + 16]] = ids.get(img[off + 8:off + 16], 0) + 1
+    print(f"cdb.vff: {sum(ids.values())} message(s), {len(ids)} console ID(s)", flush=True)
+    ok = check(ok, len(ids) == 1, "cdb.vff's messages carry one console ID")
+    if not ok:
+        return False
+    digest = hashlib.sha1(mac + b"uyy").digest()
+    (wiiid_hex,) = (i.hex() for i in ids)
+    pair = f"mac {mac.hex()}\nwiiid {wiiid_hex}\n"
+    dat = out / "wiiid" / "nocopy" / "cdbwiiid.dat"
+    if dat.exists():
+        pair += f"cdbwiiid {dat.read_bytes().hex()}\n"
+        ok = check(ok, dat.read_bytes() == digest + bytes(20),
+                   "cdbwiiid.dat is SHA-1(MAC + \"uyy\") and 20 zero bytes")
+    else:
+        print("no cdbwiiid.dat (the Wii Menu writes it at its next start)", flush=True)
+    (out / "wiiid_pair.txt").write_text(pair)
+    return check(ok, bytes.fromhex(wiiid_hex) == digest[:8],
+                 "cdb.vff's console ID is the first 8 bytes of SHA-1(MAC + \"uyy\")")
+
+
+def restore(out, backup_dir, subs=("mbox", "menu")):
+    files = {k: v for k, v in {"mbox": ["wc24recv.ctl", "wc24recv.mbx"], "menu": ["cdb.vff"]}.items()
+             if k in subs}
     for sub, names in files.items():
         for name in names:
             if not (backup_dir / sub / name).exists():
@@ -508,8 +602,11 @@ def restore(out, backup_dir):
     for sub, names in files.items():
         for name in names:
             tool("put", str(backup_dir / sub / name), f"sd:/mbrestore_{sub}/{name}")
-    launch(root / "tests" / "apps" / "nandput" / "nandput.dol", "sd:/mbrestore_mbox", MBOX[0], *files["mbox"])
-    launch(root / "tests" / "apps" / "nandput" / "nandput.dol", "--unlock", "sd:/mbrestore_menu", MENU[0], *files["menu"])
+    nandput = root / "tests" / "apps" / "nandput" / "nandput.dol"
+    if "mbox" in files:
+        launch(nandput, "sd:/mbrestore_mbox", MBOX[0], *files["mbox"])
+    if "menu" in files:
+        launch(nandput, "--unlock", "sd:/mbrestore_menu", MENU[0], *files["menu"])
     ok = True
     for sub in files:
         tool("get", f"sd:/mbrestore_{sub}/put_result.txt", str(out / f"put_{sub}.txt"))
@@ -517,7 +614,7 @@ def restore(out, backup_dir):
         print(report, flush=True)
         ok = check(ok, report.rstrip().endswith("done") and "DIFFER" not in report and
                    report.count("restored, verified") == len(files[sub]), f"nandput {sub}")
-    ok &= snapshot(out / "after_restore", [MBOX, MENU])
+    ok &= snapshot(out / "after_restore", [f for f in (MBOX, MENU) if f[1] in files])
     for sub, names in files.items():
         for name in names:
             ok = check(ok, (out / "after_restore" / sub / name).read_bytes() ==
@@ -553,6 +650,10 @@ def main():
     elif step == "board" and len(sys.argv) > 2:
         minutes = int(sys.argv[sys.argv.index("--minutes") + 1]) if "--minutes" in sys.argv else 20
         ok = board(out, pathlib.Path(sys.argv[2]), minutes, "--full" in sys.argv, "--already" in sys.argv)
+    elif step == "measure":
+        ok = measure(out)
+    elif step == "wiiid":
+        ok = wiiid(out)
     elif step == "restore" and len(sys.argv) > 2:
         ok = restore(out, pathlib.Path(sys.argv[2]))
     else:
