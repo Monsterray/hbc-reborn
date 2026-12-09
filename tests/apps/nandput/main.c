@@ -25,6 +25,8 @@
 #include <gccore.h>
 #include <ogc/machine/processor.h>
 
+#include "nandperm.h"
+
 extern void __exception_setreload(int t);
 
 #define CHUNK (64 * 1024)
@@ -103,31 +105,6 @@ out:
 	free(data);
 	if (in)
 		fclose(in);
-}
-
-// The same patch as nandget's and playtime.c's fs_permissions().
-static const u8 perm_check[] = { 0x42, 0x8B, 0xD0, 0x01, 0x25, 0x66 };
-
-static int fs_permissions(int lifted) {
-	u8 *p = (u8 *) *(u32 *) 0x80003134, *end = (u8 *) 0x94000000;
-	u8 from = lifted ? 0xD0 : 0xE0, to = lifted ? 0xE0 : 0xD0;
-	int n = 0;
-
-	if (read32(0x0d800064) != 0xffffffff)
-		return -1;
-	if ((u32) p < 0x93000000 || (u32) p >= 0x94000000)
-		return -2;
-	write16(0x0D8B420A, 2);
-	for (; p < end - sizeof(perm_check); ++p) {
-		if (p[0] == perm_check[0] && p[1] == perm_check[1] && p[2] == from &&
-				!memcmp(p + 3, perm_check + 3, sizeof(perm_check) - 3)) {
-			p[2] = to;
-			DCFlushRange((void *) ((u32) p & ~31), 64);
-			ICInvalidateRange((void *) ((u32) p & ~31), 64);
-			++n;
-		}
-	}
-	return n;
 }
 
 /* KD (IOS's WiiConnect24 service) owns /shared2/wc24: a read or write there
@@ -221,7 +198,7 @@ int main(int argc, char **argv) {
 	say("nandput %s -> %s\n", argv[1], argv[2]);
 	kd_pause(argv[2]);
 	if (unlock) {
-		lifted = fs_permissions(1);
+		lifted = nand_unlock();
 		say("permission check lifted at %d site(s)\n", lifted);
 	}
 	for (i = 3; i < argc; ++i) {
@@ -233,7 +210,7 @@ int main(int argc, char **argv) {
 		put(sd, nand);
 	}
 	if (unlock && lifted > 0) {
-		int back = fs_permissions(0);
+		int back = nand_relock();
 		say("permission check restored at %d site(s)%s\n", back, back == lifted ? "" : " (MISMATCH)");
 	}
 	kd_resume();

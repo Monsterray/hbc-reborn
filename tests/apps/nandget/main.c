@@ -69,6 +69,8 @@
 #include <ogc/lwp_watchdog.h>
 #include <ogc/machine/processor.h>
 
+#include "nandperm.h"
+
 extern void __exception_setreload(int t);
 
 #define CHUNK (64 * 1024)   // bytes per ISFS read
@@ -116,36 +118,6 @@ static int make_dirs(const char *path) {
 		p[i] = path[i];
 	}
 	return 0;
-}
-
-// ---- IOS's NAND permission check --------------------------------------------
-
-// The same patch as playtime.c's fs_permissions(): the FS module's
-// permission test, found in IOS's memory (MEM2 from its heap start up) and
-// turned off (lifted) or back on. The number of sites patched; -1 without
-// AHBPROT, -2 when IOS's heap start is not where it should be.
-static const u8 perm_check[] = { 0x42, 0x8B, 0xD0, 0x01, 0x25, 0x66 };
-
-static int fs_permissions(bool lifted) {
-	u8 *p = (u8 *) *(u32 *) 0x80003134, *end = (u8 *) 0x94000000;
-	u8 from = lifted ? 0xD0 : 0xE0, to = lifted ? 0xE0 : 0xD0;
-	int n = 0;
-
-	if (read32(0x0d800064) != 0xffffffff)
-		return -1;
-	if ((u32) p < 0x93000000 || (u32) p >= 0x94000000)
-		return -2;
-	write16(0x0D8B420A, 2);
-	for (; p < end - sizeof(perm_check); ++p) {
-		if (p[0] == perm_check[0] && p[1] == perm_check[1] && p[2] == from &&
-				!memcmp(p + 3, perm_check + 3, sizeof(perm_check) - 3)) {
-			p[2] = to;
-			DCFlushRange((void *) ((u32) p & ~31), 64);
-			ICInvalidateRange((void *) ((u32) p & ~31), 64);
-			++n;
-		}
-	}
-	return n;
 }
 
 // ---- KD (WiiConnect24) --------------------------------------------------------
@@ -747,7 +719,7 @@ int main(int argc, char **argv) {
 
 	// 1. The walk, with the check lifted when asked: everything is visible.
 	if (o.unlock) {
-		lifted = fs_permissions(true);
+		lifted = nand_unlock();
 		say("permission check lifted at %d site(s) (heap start %08x)\n", lifted,
 			(unsigned) *(u32 *) 0x80003134);
 	}
@@ -768,7 +740,7 @@ int main(int argc, char **argv) {
 		copy_all(&o, &tried, &failed, &bytes);
 
 	if (lifted > 0) {
-		int back = fs_permissions(false);
+		int back = nand_relock();
 
 		say("permission check restored at %d site(s)%s\n", back, back == lifted ? "" : " (MISMATCH)");
 	}

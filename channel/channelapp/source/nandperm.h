@@ -10,9 +10,10 @@
 
 bool nand_ahbprot(void);
 
-// True when the check is lifted (now or already); false without AHBPROT or
-// the patch site. Match every true with nand_relock().
-bool nand_unlock(void);
-void nand_relock(void);
+// The number of patched sites while the check is lifted (now or already);
+// 0 without AHBPROT or the patch site. Match every nonzero with nand_relock().
+int nand_unlock(void);
+// The number of sites put back: 0 while another nand_unlock() still holds it.
+int nand_relock(void);
 
 #endif

@@ -12,8 +12,10 @@ LDFLAGS = -mrvl -mcpu=750 -meabi -mhard-float -Wl,-z,noexecstack \
 nandget.dol: nandget.elf
 	$(ELF2DOL) $< $@
 
-nandget.elf: main.c
-	$(CC) $(CFLAGS) main.c $(LDFLAGS) -lfat -logc -o $@
+# HBC's own patch (channel/channelapp/source/nandperm.c), so a run here
+# checks the code HBC ships.
+nandget.elf: main.c ../../../channel/channelapp/source/nandperm.c ../../../channel/channelapp/source/nandperm.h
+	$(CC) $(CFLAGS) -I../../../channel/channelapp/source main.c ../../../channel/channelapp/source/nandperm.c $(LDFLAGS) -lfat -logc -o $@
 
 clean:
 	rm -f nandget.elf nandget.dol

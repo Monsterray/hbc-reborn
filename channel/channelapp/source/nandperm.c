@@ -88,8 +88,8 @@ static int patch(bool lifted) {
 	return n;
 }
 
-bool nand_unlock(void) {
-	bool ok;
+int nand_unlock(void) {
+	int n;
 	u32 level;
 
 	_CPU_ISR_Disable(level);
@@ -97,16 +97,19 @@ bool nand_unlock(void) {
 		LWP_MutexInit(&lock, false);
 	_CPU_ISR_Restore(level);
 	LWP_MutexLock(lock);
-	ok = users > 0 || patch(true) > 0;
-	if (ok)
+	n = users > 0 ? sites : patch(true);
+	if (n > 0)
 		++users;
 	LWP_MutexUnlock(lock);
-	return ok;
+	return n;
 }
 
-void nand_relock(void) {
+int nand_relock(void) {
+	int n = 0;
+
 	LWP_MutexLock(lock);
 	if (users > 0 && --users == 0)
-		patch(false);
+		n = patch(false);
 	LWP_MutexUnlock(lock);
+	return n;
 }

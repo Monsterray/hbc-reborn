@@ -30,6 +30,8 @@
 #include <fat.h>
 #include <gccore.h>
 
+#include "nandperm.h"
+
 extern void __exception_setreload(int t);
 
 #define MENU 0x0000000100000002ull
@@ -131,31 +133,6 @@ static bool isfs_read(const char *path, blob *out) {
 	}
 	say("  ISFS %s: %u bytes\n", path, (unsigned) out->size);
 	return true;
-}
-
-// The same patch as tests/apps/nandget and playtime.c's fs_permissions().
-static const u8 perm_check[] = { 0x42, 0x8B, 0xD0, 0x01, 0x25, 0x66 };
-
-static int fs_permissions(int lifted) {
-	u8 *p = (u8 *) *(u32 *) 0x80003134, *end = (u8 *) 0x94000000;
-	u8 from = lifted ? 0xD0 : 0xE0, to = lifted ? 0xE0 : 0xD0;
-	int n = 0;
-
-	if (*(vu32 *) 0xcd800064 != 0xffffffff)
-		return -1;
-	if ((u32) p < 0x93000000 || (u32) p >= 0x94000000)
-		return -2;
-	*(vu16 *) 0xcd8b420a = 2;
-	for (; p < end - sizeof(perm_check); ++p) {
-		if (p[0] == perm_check[0] && p[1] == perm_check[1] && p[2] == from &&
-				!memcmp(p + 3, perm_check + 3, sizeof(perm_check) - 3)) {
-			p[2] = to;
-			DCFlushRange((void *) ((u32) p & ~31), 64);
-			ICInvalidateRange((void *) ((u32) p & ~31), 64);
-			++n;
-		}
-	}
-	return n;
 }
 
 static void save(const char *name, const u8 *data, u32 size) {
@@ -332,7 +309,7 @@ int main(int argc, char **argv) {
 
 	say("4. the private contents%s\n", unlock ? ", permission check lifted" : " (no --unlock: one try)");
 	if (unlock) {
-		lifted = fs_permissions(1);
+		lifted = nand_unlock();
 		say("  permission check lifted at %d site(s)\n", lifted);
 	}
 	for (i = 0; i < t->num_contents; ++i) {
@@ -351,7 +328,7 @@ int main(int argc, char **argv) {
 			break;
 	}
 	if (lifted > 0)
-		say("  permission check restored at %d site(s)\n", fs_permissions(0));
+		say("  permission check restored at %d site(s)\n", nand_relock());
 	say("  RFL_Res.dat found %d time(s) in all\n", found);
 
 done:
