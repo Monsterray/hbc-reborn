@@ -3,7 +3,6 @@ keyboard's keys (by HID usage code) read as a Wii Remote's buttons: each key
 of the table in keymap.h gives its button alone, a chord gives the union,
 and every other key gives nothing."""
 
-import os
 import pathlib
 import re
 import sys
@@ -11,6 +10,7 @@ import unittest
 
 root = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(root / "tests" / "lib"))
+import testenv  # noqa: E402
 import hostcc  # noqa: E402
 
 HOST = root / "tests/host/keymap_host"
@@ -57,11 +57,11 @@ class KeymapTest(unittest.TestCase):
         self.assertEqual(self.buttons((0x52, 0x4f, 0x28), (0x28, 0x2c, 0x58)),
                          [B["UP"] | B["RIGHT"] | B["A"], B["A"]])
 
+    @testenv.needs("DEVKITPRO")
     def test_values_match_libogc(self):
-        dkp = os.environ.get("DEVKITPRO")
-        header = pathlib.Path(dkp, "libogc/include/wiiuse/wpad.h") if dkp else None
-        if not header or not header.is_file():
-            self.skipTest("no libogc header (set DEVKITPRO)")
+        header = pathlib.Path(testenv.data("DEVKITPRO"), "libogc/include/wiiuse/wpad.h")
+        if not header.is_file():
+            self.skipTest(f"no libogc header at {header}")
         real = dict(re.findall(r"#define WPAD_BUTTON_(\w+)\s+(0x[0-9a-fA-F]+)", header.read_text()))
         for name, value in B.items():
             self.assertEqual(int(real[name], 16), value, name)

@@ -7,9 +7,10 @@ escaped letter index, suffixes, prefixes, a blocklist and multi-tap cycles.
 They are then cut short and have bytes flipped: the reader must return an
 error or candidates, never read outside the buffer (AddressSanitizer where
 the compiler has it) and never run long.
-Set KBD_EZT to a folder of the Wii's .zsd files with words/<NAME>.txt beside
-them (the word lists our Python reader made) to check every word of each."""
-import os
+With KBD_EZT (the environment or ~/.wii-paths.json, tools/wii_paths.py), a
+folder of the Wii's .zsd files with words/<NAME>.txt beside them (the word
+lists our Python reader made), every word of each is checked."""
+import concurrent.futures
 import pathlib
 import random
 import sys
@@ -18,7 +19,7 @@ import unittest
 
 root = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(root / "tests" / "lib"))
-import testenv  # noqa: E402,F401
+import testenv  # noqa: E402
 import hostcc  # noqa: E402
 
 SDK = root / "sdk" / "kbd"
@@ -704,16 +705,28 @@ class KbdTest(unittest.TestCase):
             got.append(self.host("predict", "--dict", self.dir / name, "--blocked", stdin="=darn\n"))
         self.assertEqual(got, ["dict 0\ndarn/1/3/0\n", "dict -2\n\n"])
 
-    @unittest.skipUnless(os.environ.get("KBD_EZT"), "set KBD_EZT to a folder of .zsd files and words/")
+    @testenv.needs("KBD_EZT")
     def test_real_dictionaries(self):
-        ezt = pathlib.Path(os.environ["KBD_EZT"])
-        for zsd_path in sorted(ezt.glob("*eZTSystem*.zsd")):
+        """Each of the Wii's system dictionaries offers every word of its list
+        as typed in full (one run per dictionary, all at once)."""
+        ezt = pathlib.Path(testenv.data("KBD_EZT"))
+        dicts = sorted(ezt.glob("*eZTSystem*.zsd"))
+        self.assertTrue(dicts, f"no *eZTSystem*.zsd in {ezt}")
+
+        def run(zsd_path):
             name = zsd_path.stem.split("eZTSystem")[1]
             words = [w for w in (ezt / "words" / (name + ".txt")).read_text("utf-8").split("\n") if w]
-            with self.subTest(name):
-                out = self.host("predict", "--dict", zsd_path, "--max", 40, "--blocked",
-                                stdin="".join("=" + w + "\n" for w in words), timeout=600).split("\n")[1:]
-                missing = [w for w, line in zip(words, out) if not any(
+            out = self.host("predict", "--dict", zsd_path, "--max", 40, "--blocked",
+                            stdin="".join("=" + w + "\n" for w in words), timeout=600)
+            return words, out.split("\n")
+
+        with concurrent.futures.ThreadPoolExecutor(len(dicts)) as pool:
+            runs = {d: pool.submit(run, d) for d in dicts}
+        for zsd_path, run in runs.items():
+            with self.subTest(zsd_path.name):
+                words, lines = run.result()
+                self.assertEqual((lines[0], lines[-1], len(lines) - 2), ("dict 0", "", len(words)))
+                missing = [w for w, line in zip(words, lines[1:]) if not any(
                     c.rsplit("/", 3)[:2] == [w, "1"] for c in line.split("\t"))]
                 self.assertEqual(missing, [])
 

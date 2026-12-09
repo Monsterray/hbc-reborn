@@ -29,6 +29,9 @@ every repository.
 
 | Variable       | What it names                                          | Tests                         |
 | -------------- | ------------------------------------------------------ | ----------------------------- |
+| DEVKITPRO      | the devkitPro install (libogc/include/wiiuse/wpad.h)   | test_keymap: button values    |
+| KBD_EZT        | the Wii's eZiText .zsd files, words/<NAME>.txt beside  | test_kbd: every word of each  |
+|                | them (each dictionary's word list)                     | system dictionary             |
 | LIBOGC_SRC     | a libogc 3.1.0 source tree (devkitPro's tag v3.1.0)    | test_miidraw: TEV words line  |
 |                |                                                        | by line against its gx.c      |
 | LYTGX_MENU_U8  | the Wii Menu's layout/common/sofkeybd.ash, unpacked    | test_kbdui, test_lytgx,       |
@@ -210,7 +213,7 @@ def python():
 
 NAMES = {"hbc_reborn": hbc_reborn, "hbc_py": hbc_py, "bench_home": bench_home,
          "wii_bench": wii_bench, "dolphin": dolphin, "wiicap": wiicap, "python": python}
-TEST_DATA = ("LIBOGC_SRC", "LYTGX_MENU_U8", "WIIFMT_FONT", "WIIFMT_FONT2", "WIIFMT_SHARED1")
+TEST_DATA = ("DEVKITPRO", "KBD_EZT", "LIBOGC_SRC", "LYTGX_MENU_U8", "WIIFMT_FONT", "WIIFMT_FONT2", "WIIFMT_SHARED1")
 
 
 def main(argv=None):
