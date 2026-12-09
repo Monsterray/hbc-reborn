@@ -25,7 +25,7 @@
 extern "C" {
 #endif
 
-#define KBDUI_VERSION "0.29.1"
+#define KBDUI_VERSION "0.29.2"
 
 typedef struct kbdui kbdui;
 typedef struct kbdui_setting kbdui_setting;   /* what to open (Settings and presets) */

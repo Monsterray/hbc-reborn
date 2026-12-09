@@ -477,3 +477,14 @@ void ku_stop_all(ku_player *pl) {
 		drop(pl, pl->n - 1);
 	pl->panes = 0;
 }
+
+void ku_stop_layout(ku_player *pl, const lg_layout *l) {
+	int i;
+
+	for (i = 0; i < pl->n; ++i)
+		if (pl->run[i].l == l)
+			drop(pl, i--);
+	for (i = 0; i < pl->panes; ++i)
+		if (pl->pane[i].l == l)
+			pl->pane[i--] = pl->pane[--pl->panes];
+}

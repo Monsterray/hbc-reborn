@@ -19,7 +19,7 @@ API, and exactly what the library changes on the Wii.
 | [usbguard](usbguard/README.md) | 2.0.0 | An app that survives a stuck USB drive: guarded calls, mounts and IOS reloads, a warning, the software unplug | Public domain | Nothing, except `usbguard_free`, which disables every USB port with a drive on it until the drive is replugged |
 | [wiifmt](wiifmt/README.md) | 0.2.0 | The Wii's own file formats, read in place: packed files, U8 archives, textures, fonts, layouts and their animations, models | Public domain | Nothing |
 | [lytgx](lytgx/README.md) | 0.11.0 | The Wii's own layouts (BRLYT) drawn with GX: pane tree, pictures, windows, text in the system font | Public domain | Nothing |
-| [kbdui](kbdui/README.md) | 0.29.1 | The Wii Menu's software keyboard from the user's own copy of its art: QWERTY, phone pad, symbols, word prediction; start, poll, read the text | Public domain | Nothing; the app saves the learned words if it wants |
+| [kbdui](kbdui/README.md) | 0.29.2 | The Wii Menu's software keyboard from the user's own copy of its art: QWERTY, phone pad, symbols, word prediction; start, poll, read the text | Public domain | Nothing; the app saves the learned words if it wants |
 
 Planned: [sdk/wc24](../docs/plans/wc24.md), all of WiiConnect24. Ideas for later
 are in [docs/review.md](../docs/review.md)'s open items.

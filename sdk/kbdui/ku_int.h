@@ -201,6 +201,8 @@ int ku_settle(ku_player *pl, lg_layout *l, const char *file, const char *pane, c
 void ku_tick(ku_player *pl, uint32_t now);
 /* Every animation stops and every pane is at rest (NORMAL). */
 void ku_stop_all(ku_player *pl);
+/* The same for l's animations and panes only. */
+void ku_stop_layout(ku_player *pl, const lg_layout *l);
 /* Tags the animation ku_play started last; how many with a tag run. */
 void ku_tag_last(ku_player *pl, int tag);
 int ku_running(const ku_player *pl, int tag);
@@ -290,7 +292,7 @@ typedef struct ku_part {
 	int (*shown)(const kbdui *ui);            /* NULL: whenever the config has it */
 	/* sync, draw and busy are given the part's KBDUI_PART_*: one hook serves
 	 * the text box and both letters. */
-	void (*sync)(kbdui *ui, int part, int fresh);   /* overrides, buttons; fresh: a new board */
+	void (*sync)(kbdui *ui, int part, int fresh);   /* overrides, buttons; fresh: a new board (the rows box: a start) */
 	int (*draw)(kbdui *ui, int part, ku_op *ops, int max);   /* NULL: the layout */
 	int relayout;                             /* with no draw: the layout laid out again first (an animation scales it) */
 	/* Each VISIBLE update while shown, after the animations: 1 when what it
@@ -327,8 +329,8 @@ void ku_letter_pose(kbdui *ui, int part);
 /* The letters' window: a band of two rows (memo::InputForm::calc, 2.0 at
  * 4.3U 0x81694E98). */
 #define KU_LETTER_BAND 2
-/* ku_textbox.c, for the letters: part's scroll arrows (buttons, rest pose on
- * a fresh board), and the window's scroll running (no arrow takes A: a busy hook). */
+/* ku_textbox.c, for the letters: part's scroll arrows (buttons, rest pose at
+ * a start), and the window's scroll running (no arrow takes A: a busy hook). */
 void ku_box_arrows(kbdui *ui, int part, int fresh);
 int ku_box_busy(const kbdui *ui, int part);
 

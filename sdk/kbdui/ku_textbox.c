@@ -255,8 +255,8 @@ static void arrow_input(kbdui *ui, int d, ku_input in) {
 
 /* Each arrow with rows its way is a button for the pointer (A scrolls a row:
  * ku_box_scroll), never the D-pad's: pads without a pointer scroll by moving
- * the caret. A new board (fresh: every pane the file's again) puts each at
- * the rest its state had: NORMAL shown, OFF hidden (the Menu's init sets both
+ * the caret. A start (fresh: every pane the file's again; a new board leaves
+ * them, fades and all) puts each at the rest its state had: NORMAL shown, OFF hidden (the Menu's init sets both
  * OFF: a start's up and down are 0). A focused arrow stays a button after it
  * is hidden, taking no press (ku_press_button), until the pointer leaves it:
  * the focus does not jump to a key the pointer is not on, where A would type. */

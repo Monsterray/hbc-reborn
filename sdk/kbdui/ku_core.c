@@ -178,11 +178,15 @@ void kbdui_free(kbdui *ui) {
 /* ---- The refresh pass ---- */
 
 /* Every part's overrides and buttons for what the keyboard shows now, then
- * the focus found again. A new board starts its parts from rest. */
+ * the focus found again. A new board starts its parts from rest, but the rows
+ * box's after a start: the Menu's text box (inputform::LayoutByNW4R, a layout
+ * of its own) only hears of a board change (tiToolBar.cpp's setQwerty calls
+ * notifyChangeMode, 4.3U 0x8142493c, which leaves its panes alone), so its
+ * scroll arrows' fades go on. */
 ku_counts ku_count;
 
 static void refresh(kbdui *ui) {
-	int board = ui->k.board, fresh, i;
+	int board = ui->k.board, fresh, keep = -1, i;
 	const char *first = NULL;
 
 	++ku_count.refresh;
@@ -198,12 +202,15 @@ static void refresh(kbdui *ui) {
 			ui->modal = sync_order[i];
 	fresh = board != ui->last_board;
 	if (fresh) {
-		// A new board: every animation stops and every pane is the file's again.
-		ku_stop_all(&ui->pl);
+		// A new board: every animation stops and every pane is the file's again, the rows box's only at a start.
+		if (ui->last_board >= 0)
+			keep = ku_box_part(ui);
 		for (i = 0; i < KBDUI_PARTS; ++i)
-			if (ui->open[i])
+			if (ui->open[i] && i != keep) {
+				ku_stop_layout(&ui->pl, &ui->lay[i]);
 				lg_anim_clear(&ui->lay[i]);
-		ku_focus_forget(ui, -1);
+				ku_focus_forget(ui, i);
+			}
 		ui->last_board = board;
 	}
 	for (i = 0; i < KU_COUNT(sync_order); ++i) {
@@ -211,7 +218,7 @@ static void refresh(kbdui *ui) {
 
 		if (!ku_part_shown(ui, p))
 			continue;
-		parts[p]->sync(ui, p, fresh);
+		parts[p]->sync(ui, p, fresh && p != keep);
 		if (!first && parts[p]->focus && (ui->modal < 0 || ui->modal == p))
 			first = parts[p]->focus;
 	}

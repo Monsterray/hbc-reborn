@@ -71,8 +71,8 @@ void ku_letter_pose(kbdui *ui, int part) {
 }
 
 static void sync(kbdui *ui, int part, int fresh) {
-	// A new board cleared every animation: the paper at _MailIn's last frame again (the full paper, every
-	// alpha 255, my_LetterL's N_MemoRoot at scale 1).
+	// A start cleared every animation (a new board leaves the letter's): the paper at _MailIn's last frame again
+	// (the full paper, every alpha 255, my_LetterL's N_MemoRoot at scale 1).
 	if (fresh)
 		ku_settle(&ui->pl, ku_layout(ui, part), part == KBDUI_PART_LETTER ? "my_Memo_a_MailIn" : "my_LetterL_MailIn",
 		          NULL, NULL);

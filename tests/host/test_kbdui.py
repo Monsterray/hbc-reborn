@@ -130,6 +130,8 @@ QWERTY, SYMBOLS, PHONE, DIGITS = 0, 1, 2, 3                         # kbd_board
 SMALL_W, SMALL_OK = "p:0:0", "p:20:185"
 # The small text box's scroll arrows (status units, y down), inside T_2l_TextBox at its right.
 BOX_UP_XY, BOX_DOWN_XY = (230.0, -175.0), (230.0, -145.0)
+# small_keyboard(fades=True): the arrows' fades' length (half a second), the phone pad switch (status units, y down).
+FADE_FRAMES, SMALL_SWITCH = 30, (100, 185)
 
 # The buttons tests/wii/wii_kbdtest.py steers to on each screen, with the point it steers toward (status units,
 # y down): its constants where it names them, else the places its main() gives inline.
@@ -172,13 +174,17 @@ def layout(panes):
     return out[:8] + struct.pack(">I", len(out)) + out[12:]
 
 
-def small_keyboard(text_box=False):
+def small_keyboard(text_box=False, fades=False):
     """The seven layouts, empty but for a 3 x 3 grid of QWERTY keys 40 apart round the middle (P_key_00-02 the
     digits' row, 11-13 q w e, 21-23 a s d) and B_key_13 apart from its key, at x 200, so the pointer shows which
     pane it tests. text_box: the normal text box has its text pane, T_2l_TextBox, at the Wii's size (488 x 76,
     a font 32 x 37: two rows), for word wrap, and its scroll arrows inside it at the right (BOX_UP_XY,
-    BOX_DOWN_XY)."""
+    BOX_DOWN_XY). fades: also the arrows' Fade_IN and Fade_OUT (FADE_FRAMES each, on P_txtScrll_UP, the family
+    entry both arrows play) and the toolbar's phone pad switch P_kyChng_CP at SMALL_SWITCH."""
     files = {f"arc/blyt/{n}.brlyt": layout([]) for n in LAYOUTS}
+    if fades:
+        fade = test_wiifmt.brlan(FADE_FRAMES).replace(b"P_pic".ljust(20, b"\0"), b"P_txtScrll_UP".ljust(20, b"\0"))
+        files.update({f"arc/anim/fs_VK_textBox_a_{f}.brlan": fade for f in ("Fade_IN", "Fade_OUT")})
     if text_box:
         files["arc/blyt/fs_VK_textBox_a.brlyt"] = layout([
             ("T_2l_TextBox", (0.0, 160.0), (488.0, 76.0), 32.0, 37.0),
@@ -216,10 +222,11 @@ def small_keyboard(text_box=False):
     files["arc/blyt/fs_VK_textBox_b.brlyt"] = layout([("N_TextBox", (0.0, 180.0), (8.0, 8.0)),
                                                       ("T_2l_TextBox", (0.0, 126.0), (472.0, 60.0), 47.0, 57.0),
                                                       ("N_separateBarAll", (0.0, 126.0), (8.0, 8.0))])
-    files["arc/blyt/fs_VK_toolbar_a.brlyt"] = layout([("P_BT_cancel", (-60.0, -185.0), (60.0, 52.0)),
-                                                      ("T_BT_cancel", (-60.0, -185.0), (60.0, 30.0)),
-                                                      ("P_BT_confirm", (20.0, -185.0), (60.0, 52.0)),
-                                                      ("T_BT_confirm", (20.0, -185.0), (60.0, 30.0))])
+    toolbar = [("P_BT_cancel", (-60.0, -185.0), (60.0, 52.0)), ("T_BT_cancel", (-60.0, -185.0), (60.0, 30.0)),
+               ("P_BT_confirm", (20.0, -185.0), (60.0, 52.0)), ("T_BT_confirm", (20.0, -185.0), (60.0, 30.0))]
+    if fades:
+        toolbar.append(("P_kyChng_CP", (float(SMALL_SWITCH[0]), -float(SMALL_SWITCH[1])), (60.0, 52.0)))
+    files["arc/blyt/fs_VK_toolbar_a.brlyt"] = layout(toolbar)
     return test_wiifmt.u8(files)
 
 
@@ -1242,6 +1249,24 @@ class KbduiTest(unittest.TestCase):
         s = self.run_kbd(self.boxed, "advance:fake", f"start:{PRESETS['default']}:0:{self.FIVE}", "wait:20",
                          *["u", "l", "d", "r"] * 3)
         self.assertNotIn("P_txtScrll_DOWN", {x["focus"] for x in s})
+
+    def test_box_arrow_fades_go_on_across_a_board_change(self):
+        """A board change leaves the text box's arrows as they are (issue #36): the Menu's text box is a layout of
+        its own that a board change only tells (setQwerty's notifyChangeMode), so an arrow fading in or out goes on
+        fading over the new board and ends at its rest, instead of jumping there. Here the fades start as the
+        window's scroll ends, the frame before A presses the phone pad switch."""
+        arc = self.dir / "fading.u8"
+        arc.write_bytes(small_keyboard(text_box=True, fades=True))
+        switch = f"p:{SMALL_SWITCH[0]}:{SMALL_SWITCH[1]}"
+        start = ["advance:fake", "controls:1", f"start:{PRESETS['default']}:0:{self.FIVE}", "wait:20", "l", switch,
+                 "wait:300"]
+        s = self.run_kbd(arc, *start, "a")
+        self.assertEqual((s[-2]["board"], s[-1]["board"]), (QWERTY, PHONE), "A on the switch: the phone pad")
+        for press in ("wait:20", "a"):
+            got = [g[1:] for g in self.appear_log(arc, *start, press, self.UP, self.DOWN, "wait:600", self.UP,
+                                                  self.DOWN) if g[0] == "st"]
+            self.assertEqual(got, [("P_txtScrll_UP", "fade_in"), ("P_txtScrll_DOWN", "fade_out"),
+                                   ("P_txtScrll_UP", "normal"), ("P_txtScrll_DOWN", "off")], press)
 
     def test_box_arrow_press_scrolls_a_row(self):
         """The pointer on a shown arrow focuses it (FOCUS 1, the Menu's SE 4 and rumble); A scrolls the window a
