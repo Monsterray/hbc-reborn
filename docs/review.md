@@ -136,6 +136,64 @@ while it owns the FPU). Then, in one change on that release:
 Decided 2026-11-13 (Monty): no version guard in `wpadqueue.c` before then.
 Trigger: a libogc release after 3.2.1.
 
+### HOME overlay speed with a pointer on screen (hbc_agent)
+
+Deferred from the overlay audit of the 1.16.5 SDK clean-up (2026-12-08); not
+measured on a Wii yet.
+
+- **P1, every frame redrawn while pointing.** `ov_changed` hashes the pointer's
+  position, and IR jitter moves it a little every frame, so with a remote
+  pointing at the screen every frame is a full `ov_dim_copy` plus `ov_draw`
+  instead of nothing. Fix to try: keep the dimmed frame per dim level (only
+  the open animation and the menu change it), so a changed frame is a memcpy
+  and the draw.
+- **P2, the pointer sprite.** `ov_sprite_at` walks radius 67 around each hand
+  (the cursor is 38x54): about 18,225 pixels per hand, each with two `floorf`
+  and an `ov_rgb` call. Fix to try: bound the loop by the rotated box and
+  convert the sprite to YUV once.
+- **No time budget.** `tests/wii/wii_overlay_speed.py` opens the overlay with
+  HOME only (no pointer, since `hbc.py key` cannot point) and prints HBCS
+  `"overlay"`; it asserts nothing (a budget would be `max_us` < 16,667).
+
+Measurement to take: HBCS `"overlay"` `dim_us`, `draw_us` and `max_us` on a
+bench Wii with a Wii Remote held pointing at the screen for the whole opening,
+against the same opening without pointing (needs someone at the Wii). Trigger:
+an overlay report of dropped frames or stutter while pointing, or the next
+change to `ov_changed`, `ov_dim_copy` or `ov_sprite_at`. Fix P1 first, then
+P2, each with the measurement before and after; then give
+`wii_overlay_speed.py` its budget. The agent README's cost table says the
+60 fps holds only without a pointer until then.
+
+### Tests and checks the 1.16.5 hbc_agent clean-up left
+
+- **`ov_font.h` no longer matches `mkfont.py`.** Regenerating it with Pillow
+  12.3.0 (2026-12-08) changes 55 glyph rows, nearly all an advance one pixel
+  narrower (`'-'` 5 to 4, `'&'` 8 to 7); the committed file is from HBC 1.7.2.
+  Nothing checks the two agree. `mkfont.py` now stops when a value does not fit
+  its `ov_glyph` field (`off` past 65,535). Trigger: the next font or pointer
+  change; regenerate then, look at the overlay preview
+  (`tests/host/overlay_preview/preview.py`) before and after, and add a check
+  that `mkfont.py`'s output matches the committed file.
+- **Source-text tests kept.** `tests/host/test_hbc_agent.py`'s
+  `test_no_monitor_before_init` (agent.c) and `test_overlay_exit_find_and_close`
+  (overlay.c: the Exit fallback after `hbc_leave()`, the Find toast when the
+  chime does not start, a calibration ended at close) read the source, so they
+  pass for any code that has the text. Each is a guard or a call in
+  libogc-bound code (thread and agent state, `hbc_leave`, the speaker, WPAD)
+  with no decision a pure function in `portable.c` could take. Trigger: a host
+  harness that builds `agent.c` or `overlay.c` against a libogc stub, or a
+  Dolphin agent check that reaches these paths (`tests/dolphin/dolphin_smoke.py
+  --agent`); then replace the text checks with it.
+- **HBC's own HBCS is not marked when cut.** The agent's HBCS and HBCH end with
+  `"truncated":true` when they do not fit (hbc_agent 1.1.3), but HBC's own
+  `status_json` in `channel/channelapp/source/devnet.c` still cuts with
+  `grow()`: a reply past its buffer stops mid-member and is not JSON. The fix
+  is `agent_jcat` up to `size - AGENT_JSON_TAIL`, `agent_json_mark` after each
+  member and `agent_json_end` (libhbcagent.a, which HBC links, has them); about
+  50 lines, and devnet.c has no host harness to test it. Trigger: an `hbc.py
+  status` that fails to parse, or an HBCS member that can grow (the app list,
+  the call log) getting longer.
+
 ### More keyboard keys
 
 The keyboard works but needs a lot more bindings to feel right (Monty,

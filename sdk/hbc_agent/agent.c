@@ -328,6 +328,16 @@ void agent_slot_press(int slot) {
 		slots[slot].press(slots[slot].user);
 }
 
+void agent_slot_item_press(int arg) {
+	int slot = arg / 16, i;
+
+	if (slot < 0 || slot > 1)
+		return;
+	i = agent_menu_item(arg, slots[slot].count);
+	if (i >= 0 && slots[slot].items[i].press)
+		slots[slot].items[i].press(slots[slot].items[i].user);
+}
+
 // ---- Keys from the PC (HBCK), for driving the overlay without hands ------
 
 #define KEYS 64

@@ -137,6 +137,13 @@ static void menu(void) {
 	CHECK(agent_menu_count(0) == 0 && agent_menu_count(5) == 5 && agent_menu_count(12) == 12,
 		  "0, 5, 12");
 	CHECK(agent_menu_count(13) == 12 && agent_menu_count(1 << 30) == 12, "more than 12");
+	/* An item press (slot * 16 + item): only an item the slot's menu has. */
+	CHECK(agent_menu_item(0, 3) == 0 && agent_menu_item(2, 3) == 2, "slot 0's items 0 and 2 of 3");
+	CHECK(agent_menu_item(16 + 4, 5) == 4 && agent_menu_item(16 + 11, 12) == 11, "slot 1's items");
+	CHECK(agent_menu_item(3, 3) == -1 && agent_menu_item(16 + 15, 12) == -1, "an item past the count");
+	CHECK(agent_menu_item(0, 0) == -1, "a slot without a menu");
+	CHECK(agent_menu_item(-1, 12) == -1 && agent_menu_item(-16, 12) == -1, "a negative arg");
+	CHECK(agent_menu_item(32, 12) == -1 && agent_menu_item(48 + 1, 12) == -1, "a slot past 1");
 }
 
 /* Reset then Power before the agent takes either: Reset (1); Power then

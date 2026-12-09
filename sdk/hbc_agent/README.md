@@ -10,7 +10,7 @@
 | **Changes on the Wii** | Nothing lasting, but it opens TCP port 4299 (see [below](#what-it-changes-on-the-wii)) |
 | **Since** | HBC 1.5.0 |
 
-Version 1.1.3 (`HBC_AGENT_VERSION_MAJOR`, `_MINOR`, `_PATCH`; HBCS
+Version 1.1.4 (`HBC_AGENT_VERSION_MAJOR`, `_MINOR`, `_PATCH`; HBCS
 `agent_version`). 1.0.0, the first numbered agent (HBC 1.16.5), replaces
 `HBC_AGENT_HAS_STOP` and `HBC_AGENT_HAS_PUSH_KEYS`: test
 `#ifdef HBC_AGENT_VERSION_MAJOR` instead, as every numbered agent has both
@@ -38,7 +38,10 @@ app wrote more, not 8 KiB with interrupts off every frame. 1.1.2
 (HBC 1.16.5) only corrects this README: the D-pad and the pointer, and IR
 without remote handles. 1.1.3 (HBC 1.16.5) ends an HBCS or HBCH reply that
 would not fit at its last whole member, with `"truncated":true`, so it
-still parses.
+still parses. 1.1.4 (HBC 1.16.5) presses a slot menu's item through one
+helper (no change an app sees), and `mkfont.py` stops when a glyph's value
+does not fit its `ov_glyph` field; the cost table says the overlay keeps
+60 fps only while no remote points at the screen.
 
 **Contents:** [What it does](#what-it-does) · [Quick start](#quick-start) ·
 [Add it to your app](#add-it-to-your-app) · [API](#api) ·
@@ -493,7 +496,7 @@ Measured on a real Wii with `tests/wii/agent_cost.py` (HBC 1.16.0+16, 640x480,
 | Start-up | `hbc_agent_init()`: 1.2 KB of heap and 22 KB from the top of the MEM2 arena (its thread's 12 KB stack, of which it uses 1.6 KB idle and 3.4 KB in a transfer) |
 | Idle | 5 wake-ups a second to check for a connection, 149 µs each: 0.07% of the CPU |
 | File transfers | 28 KB of heap kept after the first (the rest is freed after each). The Wi-Fi sets the speed (0.3 to 0.6 MB/s on the bench Wii); the agent's zlib and CRC work is 9 to 170 ms per upload and 52 to 820 ms per download of 2 to 7 MB, on its own thread |
-| HOME overlay, while open | 1.8 MB in an app (a copy of the frame and two framebuffers), 1.2 MB in HBC, which lends the framebuffers, plus 16 KB for its state and the Log page's text (taken at open, given back at close; if either is refused the overlay does not open, `hbc_agent_home()` returns `-ENOMEM` and the log says so); a speaker.wav load or a clock sync takes a 16 KB thread stack for as long as it runs; 6.6 ms average and 13 ms at most to draw a frame that changed (7.8 and 9.5 ms in HBC), nothing for frames that did not, so it keeps 60 fps |
+| HOME overlay, while open | 1.8 MB in an app (a copy of the frame and two framebuffers), 1.2 MB in HBC, which lends the framebuffers, plus 16 KB for its state and the Log page's text (taken at open, given back at close; if either is refused the overlay does not open, `hbc_agent_home()` returns `-ENOMEM` and the log says so); a speaker.wav load or a clock sync takes a 16 KB thread stack for as long as it runs; 6.6 ms average and 13 ms at most to draw a frame that changed (7.8 and 9.5 ms in HBC), nothing for frames that did not, so it keeps 60 fps while no remote points at the screen. A pointer on screen moves a little every frame, so every frame is redrawn in full; that cost is not measured yet (docs/review.md) |
 | HOME overlay, closed | no thread and no heap; its static data above stays (the 4 KB stack of the remote-settings thread is the largest part) |
 | Safety tools | the defaults: 0.2 µs a second and 0.06 µs a frame, nothing held; with the opt-ins (`optin` in `tests/apps/agent_app`): 5.85 µs a second and 10 KB held |
 

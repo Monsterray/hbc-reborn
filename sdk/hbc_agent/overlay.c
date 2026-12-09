@@ -1323,7 +1323,7 @@ static void poll(ov_run *r, const ov_ui *ui) {
 
 	if (r->test_chan >= 0) {
 		WPADData *d = WPAD_Data(r->test_chan);
-		char held[40];
+		char held[sizeof(e->test[0]) - 8];   // what fits after "Buttons\t"
 
 		memset(e->test, 0, sizeof(e->test));
 		if (d && d->err == WPAD_ERR_NONE) {
@@ -1421,15 +1421,9 @@ static void act(int action, int arg, void *user) {
 		}
 		do_exit(action - OVA_HBC);
 		break;
-	case OVA_SLOT_ITEM: {
-		const char *title;
-		int count;
-		const hbc_agent_item *items = agent_slot_menu(arg / 16, &title, &count);
-
-		if (arg % 16 < count && items[arg % 16].press)
-			items[arg % 16].press(items[arg % 16].user);
+	case OVA_SLOT_ITEM:
+		agent_slot_item_press(arg);
 		break;
-	}
 	case OVA_SHOT:
 		toast(screenshot(run->frozen, run->w, run->h, path, sizeof(path)) ? path :
 			  "Couldn't save the screenshot. Is the SD card in?");
@@ -1912,14 +1906,8 @@ static s32 home(const GXRModeObj *rmode, void *fb0, void *fb1) {
 		agent_cfg()->on_restart(agent_cfg()->user);
 	else if (ui->after == OVA_SLOT)
 		agent_slot_press(ui->after_arg);
-	else if (ui->after == OVA_SLOT_ITEM) {
-		const char *title;
-		int count;
-		const hbc_agent_item *items = agent_slot_menu(ui->after_arg / 16, &title, &count);
-
-		if (ui->after_arg % 16 < count && items[ui->after_arg % 16].press)
-			items[ui->after_arg % 16].press(items[ui->after_arg % 16].user);
-	}
+	else if (ui->after == OVA_SLOT_ITEM)
+		agent_slot_item_press(ui->after_arg);
 	free(ui);
 	if (r.exit_choice) {
 		const hbc_agent_config *cfg = agent_cfg();

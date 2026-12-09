@@ -36,6 +36,9 @@ const char *agent_slot_label(int slot);
 void agent_slot_press(int slot);
 /* The slot's menu, if it has one (count 0 otherwise). */
 const hbc_agent_item *agent_slot_menu(int slot, const char **title, int *count);
+/* Presses item arg % 16 of slot arg / 16's menu (OVA_SLOT_ITEM's arg), if
+ * it has that item. */
+void agent_slot_item_press(int arg);
 
 /* Keys the PC sent (HBCK): one of "udlrabh12w", or 0. */
 int agent_key_pop(void);

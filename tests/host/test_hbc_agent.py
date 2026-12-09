@@ -148,8 +148,45 @@ class PortableTest(unittest.TestCase):
         self.assertEqual(seen, 160 - 19)
 
     def test_menu(self):
-        """A slot menu's count is kept to 0-12; a negative one is none."""
+        """A slot menu's count is kept to 0-12; a negative one is none. An
+        item press (OVA_SLOT_ITEM, slot * 16 + item) reaches only an item
+        that slot's menu has: not one past its count, a negative arg or a
+        slot past 1."""
         self.run_host("menu")
+
+
+class MkfontTest(unittest.TestCase):
+    """mkfont.py stops when a glyph's value does not fit its ov_glyph field
+    (ov_draw.h: uint8_t w, h, adv; int8_t x, y; uint16_t off) instead of
+    writing a number the C initializer wraps."""
+
+    @classmethod
+    def setUpClass(cls):
+        try:
+            sys.path.insert(0, str(AGENT))
+            import mkfont
+        except ImportError as e:          # Pillow missing
+            raise unittest.SkipTest(str(e))
+        finally:
+            sys.path.remove(str(AGENT))
+        cls.mkfont = mkfont
+
+    def test_fields_at_their_limits_pass(self):
+        self.mkfont.check_glyph("f", 65, (255, 255, -128, 127, 255, 65535))
+        self.mkfont.check_glyph("f", 65, (0, 0, 0, 0, 0, 0))
+
+    def test_a_field_past_its_limit_stops(self):
+        for glyph, field in (((0, 0, 0, 0, 0, 65536), "off"), ((256, 0, 0, 0, 0, 0), "w"),
+                             ((0, 0, -129, 0, 0, 0), "x"), ((0, 0, 0, 0, 256, 0), "adv")):
+            with self.assertRaises(SystemExit) as cm:
+                self.mkfont.check_glyph("f", 65, glyph)
+            self.assertIn(f": {field} = ", str(cm.exception))
+
+    def test_a_font_past_64_kib_stops(self):
+        """Droid at 60 pixels has more than 64 KiB of bits: off would wrap."""
+        with self.assertRaises(SystemExit) as cm:
+            self.mkfont.render("big", "droid.ttf", 60)
+        self.assertIn(": off = ", str(cm.exception))
 
 
 class SourceTest(unittest.TestCase):
@@ -175,7 +212,12 @@ class SourceTest(unittest.TestCase):
     def test_no_monitor_before_init(self):
         """hbc_agent_alive() and hbc_agent_fatal() before hbc_agent_init()
         start no monitor (as hbc_agent.h says): one started then would read
-        hang_s before init set it, once, for good."""
+        hang_s before init set it, once, for good.
+
+        A text check: agent.c needs libogc and has no host build, and the
+        guard is a state check, not a decision portable.c could take.
+        docs/review.md ("Tests and checks the 1.16.5 hbc_agent clean-up
+        left") says when it becomes a behaviour test."""
         text = (AGENT / "agent.c").read_text()
         for fn in ("u32 agent_monitor_start(void) {", "void hbc_agent_alive(void) {"):
             first = text[text.index(fn):].split("\n")[1]
@@ -185,7 +227,13 @@ class SourceTest(unittest.TestCase):
         """overlay.c (Wii only, so read as text): an Exit whose hbc_leave()
         comes back leaves for HBC (libogc has turned interrupts off by then,
         so the overlay's next frame wait would never end); a Find whose chime
-        cannot start says so; closing ends a calibration left running."""
+        cannot start says so; closing ends a calibration left running.
+
+        A text check, so it passes for any code with this text: each is a
+        call in libogc-bound code (hbc_leave, the speaker, WPAD) with no
+        decision portable.c could take. docs/review.md ("Tests and checks the
+        1.16.5 hbc_agent clean-up left") says when it becomes a behaviour
+        test."""
         text = (AGENT / "overlay.c").read_text()
         do_exit = text[text.index("static void do_exit("):]
         do_exit = do_exit[:do_exit.index("\n}\n")]

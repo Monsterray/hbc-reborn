@@ -25,6 +25,21 @@ FONTS = [("ov_font_regular", "droid.ttf", 14),
          ("ov_font_title", "droidbold.ttf", 16)]
 WIDE = 0.75
 
+# ov_glyph's fields as ov_draw.h declares them: uint8_t w, h; int8_t x, y;
+# uint8_t adv; uint16_t off. A value outside its range would wrap silently
+# in the C initializer (off passes 65,535 once a font's bits pass 64 KiB).
+GLYPH_FIELDS = (("w", 0, 255), ("h", 0, 255), ("x", -128, 127), ("y", -128, 127),
+                ("adv", 0, 255), ("off", 0, 65535))
+
+
+def check_glyph(name, code, glyph):
+    """Stops with an error naming the font, glyph and field when a value of
+    glyph (w, h, x, y, adv, off) does not fit its ov_glyph field."""
+    for (field, lo, hi), value in zip(GLYPH_FIELDS, glyph):
+        if not lo <= value <= hi:
+            raise SystemExit(f"mkfont.py: {name} {chr(code)!r}: {field} = {value} does not fit "
+                             f"ov_glyph's {field} ({lo} to {hi}); widen it in ov_draw.h")
+
 
 def squeeze(img, sx):
     """img condensed horizontally by sx, from a 4x supersample."""
@@ -52,6 +67,7 @@ def render(name, file, size, sx=1):
         else:
             data = b""
         glyphs.append((w, h, round(left * sx), top, adv, len(bits)))
+        check_glyph(name, code, glyphs[-1])
         bits += data
     lines = [f"static const ov_glyph {name}_glyphs[{LAST - FIRST + 1}] = {{"]
     for code, (w, h, x, y, adv, off) in zip(range(FIRST, LAST + 1), glyphs):

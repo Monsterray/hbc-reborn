@@ -60,6 +60,13 @@ static inline int agent_menu_count(int count) {
 	return count < 0 ? 0 : count > AGENT_MENU_ITEMS ? AGENT_MENU_ITEMS : count;
 }
 
+/* An item press from the overlay's slot menus, arg = slot * 16 + item
+ * (ov_ui.c; slot 0 or 1): the item's index in that slot's menu of count
+ * items, or -1 when arg names no item there. */
+static inline int agent_menu_item(int arg, int count) {
+	return arg >= 0 && arg < 32 && arg % 16 < count ? arg % 16 : -1;
+}
+
 /* An analogue stick (GameCube main stick, Classic left stick, Nunchuk) as
  * D-pad presses for the HOME overlay's menus. x and y are its offset from
  * the centre in GameCube units (about -100 to 100, right and up positive).
