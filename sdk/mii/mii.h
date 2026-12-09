@@ -233,6 +233,21 @@ void mii_id_make(uint8_t id[MII_ID_SIZE], uint64_t ticks, const uint8_t mac[6]);
  * that Wii (RFL's "home" Mii). */
 uint32_t mii_id_home(const uint8_t mac[6]);
 
+#ifndef MII_NO_OGC
+/* This Wii's Wi-Fi MAC address, which RFL builds its IDs from. Just after
+ * an IOS reload (an app launched from HBC) IOS's network module takes a few
+ * seconds to start: the first call waits for it, up to 8 s. The answer is
+ * kept; after a failure (MII_E_IO) the next call asks once more, at once.
+ * It needs no net_init(). */
+int mii_wifi_mac(uint8_t mac[6]);
+/* A new creation ID on m, from this Wii's clock and Wi-Fi MAC. Each call
+ * gives a new ID, even within the same 4 seconds. */
+int mii_make_id(mii *m);
+/* 1 if m was made on this Wii: its ID's second word is this Wii's, and it
+ * is not a DS or temporary ID (RFLiIsMyHomeID). */
+int mii_is_home(const mii *m);
+#endif
+
 /* ---- Files: .mii and the 76-byte form --------------------------------------------
  * CRC-16/XMODEM (polynomial 0x1021, start 0), as every Mii CRC on the Wii. */
 uint16_t mii_crc16(const void *data, size_t size);
@@ -265,6 +280,23 @@ typedef struct {
 	uint8_t dirty[MII_HIDDEN_SLOTS / 8];   /* hidden Miis whose data changed */
 } mii_db;
 
+#ifndef MII_NO_OGC
+/* Read RFL_DB.dat (about 780 KB, from the heap) and check it, into a zeroed
+ * or freed mii_db. Any title may. MII_E_NO_FILE if the Mii Channel has never
+ * been opened. If the Wi-Fi MAC cannot be read, db->home stays 0 and other
+ * Wiis' Miis are stored as given. */
+int mii_db_load(mii_db *db);
+/* Write the changes back, then read them back. MII_E_CHANGED if someone else
+ * wrote the file since it was loaded. After MII_E_IO or MII_E_VERIFY, call it
+ * again: a save that did not finish may be retried over its own half-written
+ * file. The Wii Menu, the Mii Channel and any game using RFL keep their own
+ * copy while they run and would write over it, so save from your own
+ * program, not alongside one of those. */
+int mii_db_save(mii_db *db);
+
+/* One Mii from the 100 slots, without keeping the database. */
+int mii_get(int slot, mii *m);
+#endif
 /* Use a database already in memory (MII_DB_FILE_SIZE bytes, kept by the
  * caller and not freed by mii_db_free): MII_E_FORMAT unless the Wii could
  * read it. For PC tools; on a Wii, mii_db_save would write it over the Wii's
@@ -299,7 +331,9 @@ int mii_db_isolated(const mii_db *db);
 int mii_hidden_count(const mii_db *db);
 int mii_hidden_first(const mii_db *db);
 int mii_hidden_next(const mii_db *db, int index);
-/* Hidden Miis keep no birthday, favourite or creator's name. */
+/* Hidden Miis keep no birthday, favourite or creator's name. MII_E_FORMAT
+ * if the data and its table name different Miis, or the Mii fails mii_check
+ * (RFL calls it broken). */
 int mii_hidden_get(const mii_db *db, int index, mii *m);
 int mii_hidden_find(const mii_db *db, const uint8_t id[MII_ID_SIZE]);
 /* Add or update a copy of a Mii, as RFL does: in its own place if there,
@@ -325,6 +359,19 @@ typedef struct {
 	                            Remote (neither copy there): an empty set */
 } mii_remote;
 
+#ifndef MII_NO_OGC
+/* chan 0-3: WPAD_Init() first, and the Remote connected (WPAD_Probe(chan,
+ * NULL) == WPAD_ERR_NONE; a few seconds after WPAD_Init, or a button press). */
+int mii_remote_read(int chan, mii_remote *r);
+/* Both copies as the Remote holds them (2 x MII_REMOTE_BLOCK bytes), to keep
+ * as a backup; mii_remote_parse reads them. */
+int mii_remote_read_raw(int chan, uint8_t mem[2 * MII_REMOTE_BLOCK]);
+/* Write r to both copies, each read back. It reads the Remote first and
+ * writes first the copy a reader does not take, so the other survives an
+ * interruption. MII_E_FORMAT, nothing written, if the Remote holds a damaged
+ * set (mii_remote_parse). */
+int mii_remote_write(int chan, const mii_remote *r);
+#endif
 /* Both copies, as read from the Remote (2 x MII_REMOTE_BLOCK bytes). Like
  * RFL it drops slots marked deleted and Miis the Wii would refuse, so
  * writing the set back removes those. MII_E_FORMAT if a copy is there but
@@ -344,51 +391,6 @@ int mii_remote_free_slot(const mii_remote *r);
  * mii_check. When mii_db_isolated, set local_only first, as RFL does. */
 int mii_remote_put(mii_remote *r, int slot, const mii *m);
 int mii_remote_remove(mii_remote *r, int slot);
-
-#ifndef MII_NO_OGC
-/* ---- On the Wii -------------------------------------------------------------- */
-
-/* Read RFL_DB.dat (about 780 KB, from the heap) and check it, into a zeroed
- * or freed mii_db. Any title may. MII_E_NO_FILE if the Mii Channel has never
- * been opened. If the Wi-Fi MAC cannot be read, db->home stays 0 and other
- * Wiis' Miis are stored as given. */
-int mii_db_load(mii_db *db);
-/* Write the changes back, then read them back. MII_E_CHANGED if someone else
- * wrote the file since it was loaded. After MII_E_IO or MII_E_VERIFY, call it
- * again: a save that did not finish may be retried over its own half-written
- * file. The Wii Menu, the Mii Channel and any game using RFL keep their own
- * copy while they run and would write over it, so save from your own
- * program, not alongside one of those. */
-int mii_db_save(mii_db *db);
-
-/* One Mii from the 100 slots, without keeping the database. */
-int mii_get(int slot, mii *m);
-
-/* This Wii's Wi-Fi MAC address, which RFL builds its IDs from. Just after
- * an IOS reload (an app launched from HBC) IOS's network module takes a few
- * seconds to start: the first call waits for it, up to 8 s. The answer is
- * kept; after a failure (MII_E_IO) the next call asks once more, at once.
- * It needs no net_init(). */
-int mii_wifi_mac(uint8_t mac[6]);
-/* A new creation ID on m, from this Wii's clock and Wi-Fi MAC. Each call
- * gives a new ID, even within the same 4 seconds. */
-int mii_make_id(mii *m);
-/* 1 if m was made on this Wii: its ID's second word is this Wii's, and it
- * is not a DS or temporary ID (RFLiIsMyHomeID). */
-int mii_is_home(const mii *m);
-
-/* chan 0-3: WPAD_Init() first, and the Remote connected (WPAD_Probe(chan,
- * NULL) == WPAD_ERR_NONE; a few seconds after WPAD_Init, or a button press). */
-int mii_remote_read(int chan, mii_remote *r);
-/* Both copies as the Remote holds them (2 x MII_REMOTE_BLOCK bytes), to keep
- * as a backup; mii_remote_parse reads them. */
-int mii_remote_read_raw(int chan, uint8_t mem[2 * MII_REMOTE_BLOCK]);
-/* Write r to both copies, each read back. It reads the Remote first and
- * writes first the copy a reader does not take, so the other survives an
- * interruption. MII_E_FORMAT, nothing written, if the Remote holds a damaged
- * set (mii_remote_parse). */
-int mii_remote_write(int chan, const mii_remote *r);
-#endif
 
 #ifdef __cplusplus
 }
