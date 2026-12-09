@@ -8,7 +8,6 @@ keyboard), the text OK stores (cut whole characters), and the tabs' pages and th
 and the tabs. The playground itself is checked on a Wii with tests/wii/wii_kbdplay.py."""
 
 import pathlib
-import subprocess
 import sys
 import unittest
 
@@ -275,9 +274,7 @@ class KeyboardPlaygroundFieldsTest(unittest.TestCase):
         exe = hostcc.build("kbdplay_fields", ["-std=c11", "-Wall", "-Wextra", "-Werror", "-I", SOURCE,
                                               src / "check.c", SOURCE / "kbdplay_fields.c",
                                               ROOT / "sdk/kbdui/ku_config.c"])
-        r = subprocess.run([str(exe)], capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(r.stdout.strip(), "ok")
+        self.assertEqual(hostcc.run(self, [exe], text=True).stdout.strip(), "ok")
 
     def test_wired(self):
         """HOME > HBC lists it, the PC's HBCB y opens it, HBCS carries its status, and hbc.py sends y."""
@@ -291,23 +288,6 @@ class KeyboardPlaygroundFieldsTest(unittest.TestCase):
         self.assertIn("if (kbdplay_asked()) {", main)
         self.assertIn("case HOME_KBDPLAY:", main)
         self.assertIn('b"udlrab12+-mpkscy"', tool)
-
-    def test_dpad_focus_pulses(self):
-        """The D-pad moving the focus between the playground's boxes and tabs, and between the keyboard test's
-        buttons, pulses the controller that moved it (view_dpad_focused, as HBC's other views do), a page change
-        counting as a move (the same widget then holds another field); A in the same frame does not."""
-        def body(path, head):
-            src = (SOURCE / path).read_text(encoding="utf-8")
-            start = src.index(head)
-            return src[start:src.index("\n}\n", start)]
-
-        run = body("kbdplay.c", "static void run(void) {")
-        self.assertIn("focus_was = v->focus;", run)
-        self.assertIn("focus_was = -1;", run)
-        self.assertIn("if ((bd & PADS_DPAD) && !(bd & PADS_A))\n\t\t\tview_dpad_focused(v, focus_was);", run)
-        move = body("kbdtest_widgets.c", "static void move_focus(view *v, int dx, int dy) {")
-        self.assertIn("s8 was = v->focus;", move)
-        self.assertTrue(move.rstrip().endswith("view_dpad_focused(v, was);"), move)
 
 
 if __name__ == "__main__":

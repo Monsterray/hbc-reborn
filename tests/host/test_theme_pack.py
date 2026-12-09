@@ -6,6 +6,7 @@ picture with its size. Builds in memory; writes nothing."""
 import io
 import pathlib
 import re
+import struct
 import sys
 import unittest
 import xml.etree.ElementTree as ET
@@ -18,6 +19,12 @@ import make_theme_pack as mtp  # noqa: E402
 
 THEME_C = (root / "channel" / "channelapp" / "source" / "theme.c").read_text(encoding="utf-8")
 DOC = (root / "docs" / "themes.md").read_text(encoding="utf-8")
+
+
+def png_size(data):
+    """(width, height) from a PNG's IHDR, read here rather than by the tool under test."""
+    assert data[:8] == b"\x89PNG\r\n\x1a\n" and data[12:16] == b"IHDR", data[:16]
+    return struct.unpack(">II", data[16:24])
 
 
 def color(node):
@@ -37,10 +44,10 @@ class ThemePack(unittest.TestCase):
         names = set(self.zip.namelist())
         entries = mtp.theme_entries()
         self.assertGreater(len(entries), 30)
-        for name, _, _, wide in entries:
-            self.assertIn(name + ".png", names)
+        for name, w, h, wide in entries:
+            self.assertEqual(png_size(self.zip.read(name + ".png")), (w, h), name)
             if wide:
-                self.assertIn(name + "_wide.png", names)
+                self.assertEqual(png_size(self.zip.read(name + "_wide.png")), (wide, h), name + "_wide")
         # HBC refuses a theme zip with folders in it (manage.c).
         self.assertFalse([n for n in names if "/" in n])
 

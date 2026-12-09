@@ -657,8 +657,13 @@ class KbdTest(unittest.TestCase):
     # ---- damage ----
 
     def test_damaged_dictionaries(self):
-        rng = random.Random(7)
-        queries = "".join(q + "\n" for q in ["the", "=4663", "go", "l'ho", "john'", "a", "zz"])
+        """300 cut or scrambled dictionaries and every cut of a word list, in one kbd_host (its fuzz mode): each
+        through prediction by letters and by keys and the multi-tap cycle. The first file is the whole dictionary,
+        whose counts must be what predict and taps give for it: the fuzz mode predicts as they do."""
+        seed = 7
+        rng = random.Random(seed)
+        queries = ["the", "=4663", "go", "l'ho", "john'", "a", "zz", "w", "z"]
+        files = [("zsd", DICT)]
         for i in range(300):
             data = bytearray(DICT)
             if i % 3 == 0:
@@ -666,15 +671,24 @@ class KbdTest(unittest.TestCase):
             else:
                 for _ in range(rng.randrange(1, 8)):
                     data[rng.randrange(len(data))] = rng.randrange(256)
-            p = self.dir / "bad.zsd"
-            p.write_bytes(bytes(data))
-            for keys in ((), ("--keys",)):
-                self.host("predict", "--dict", p, "--blocked", *keys, stdin=queries, timeout=20)
-            self.host("taps", "--dict", p, 2, 1, ok=False)
-        for cut in range(0, len(znd(["wii", "zelda"])), 3):
-            p = self.dir / "bad.znd"
-            p.write_bytes(znd(["wii", "zelda"])[:cut])
-            self.host("predict", "--extra", p, stdin="w\nz\n")
+            files.append(("zsd", bytes(data)))
+        words = znd(["wii", "zelda"])
+        files += [("znd", words[:cut]) for cut in range(0, len(words), 3)]
+        listing = []
+        for k, (kind, data) in enumerate(files):
+            p = self.dir / f"fuzz{k}.{kind}"
+            p.write_bytes(data)
+            listing.append(f"{kind} {p}\n")
+        (self.dir / "fuzz.txt").write_text("".join(listing), encoding="utf-8")
+        out = self.host("fuzz", self.dir / "fuzz.txt", stdin="".join(q + "\n" for q in queries), timeout=120)
+        lines = out.split("\n")[:-1]
+        self.assertEqual(len(lines), len(files), f"seed {seed}: a file ended the run")
+        self.assertEqual([x.split()[0] for x in lines], [str(k) for k in range(len(files))])
+        by = [sum(len(c) for c in self.predict(*queries, keys=keys, extra=False, blocked=True))
+              for keys in (False, True)]
+        taps = len(self.host("taps", "--dict", self.zsd, 2, 1).split("\n")[1].split())
+        self.assertGreater(by[0], 0)
+        self.assertEqual(lines[0], f"0 open 0 cands {by[0]} {by[1]} taps {taps}")
 
     @unittest.skipUnless(os.environ.get("KBD_EZT"), "set KBD_EZT to a folder of .zsd files and words/")
     def test_real_dictionaries(self):

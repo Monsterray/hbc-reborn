@@ -208,19 +208,80 @@ class LytgxTest(unittest.TestCase):
         self.assertIn("error bind", self.run_host("anim", self.arc, "t", "nope", "-", 0, "P_pic", ok=False))
 
     def test_damaged_layouts(self):
-        rnd = random.Random(7)
+        """Cut and scrambled copies of the layout, through the tree (every pane, one pane's rectangle), in one
+        lytgx_host (its batch mode): each an error or a result, never a read outside (hostcc.run fails on an ASan
+        report). The first is the whole layout, which must lay out as test_every_pane_in_file_order has it."""
+        seed = 7
+        rnd = random.Random(seed)
         good = test_wiifmt.brlyt()
-        for n in range(60):
+        batch = []
+        for n in range(61):
             data = bytearray(good)
-            if n % 3 == 0:
+            if n == 0:
+                pass
+            elif n % 3 == 0:
                 data = data[:rnd.randrange(16, len(data))]
             else:
                 for _ in range(rnd.randrange(1, 6)):
                     data[rnd.randrange(len(data))] = rnd.randrange(256)
-            path = self.dir / "dmg.u8"
+            path = self.dir / f"dmg{n}.u8"
             path.write_bytes(test_wiifmt.u8({"arc/blyt/t.brlyt": bytes(data)}))
-            self.run_host("all", path, "t", ok=False)
-            self.run_host("rect", path, "t", "P_pic", ok=False)
+            batch += [f"all\t{path}\tt\n", f"rect\t{path}\tt\tP_pic\n"]
+        out = hostcc.run(self, [self.exe, "batch"], input="".join(batch), text=True, encoding="utf-8",
+                         errors="replace").stdout.splitlines()
+        rcs = [line[5:] for line in out if line.startswith("==rc ")]
+        self.assertEqual(len(rcs), len(batch), f"seed {seed}: a layout ended the run")
+        for k, rc in enumerate(rcs):
+            self.assertIn(rc, ("0", "1"), (seed, batch[k]))
+        whole = out[:out.index("==rc 0")]
+        self.assertEqual([line.split()[2] for line in whole], ["RootPane", "P_pic", "N_group", "T_text", "B_bound"])
+
+    # ---- material colours through stage 0 (lg_material_colours, lg_material_shade), on a synthetic plate ----
+
+    def plate_arc(self):
+        """test_wiifmt's layout with P_pic's material made a Wii Menu key plate: black (138, 148, 153, alpha 0),
+        white 255; its texture bee.tpl an 8x4 IA8 glass plate: the corner clear, the rest of the top row the
+        black rim, rows 2 and 3 grey 168 and 212, all opaque but the corner. Its animation (test_wiifmt's brlan)
+        takes the white's red from 255 to 0 over 10 frames."""
+        lyt = bytearray(test_wiifmt.brlyt())
+        struct.pack_into(">4h4h", lyt, lyt.index(b"mat_one") + 20, 138, 148, 153, 0, 255, 255, 255, 255)
+
+        def texel(x, y):   # IA8: alpha, then intensity
+            return bytes([0, 0] if (x, y) == (0, 0) else [255, {0: 0, 2: 168, 3: 212}.get(y, 100)])
+        path = self.dir / "plate.u8"
+        path.write_bytes(test_wiifmt.u8({"arc/blyt/plate.brlyt": bytes(lyt), "arc/anim/a.brlan": test_wiifmt.brlan(),
+                                         "arc/timg/bee.tpl": test_wiifmt.tpl([(8, 4, 3, test_wiifmt.tile(8, 4, 3, texel))])}))
+        return path
+
+    def synthetic_shade(self, arc, anim, frame, tx, ty):
+        """(c0, c1, texel, shaded) as lytgx_host's shade prints them for P_pic."""
+        out = self.run_host("shade", arc, "plate", "P_pic", anim, frame, tx, ty).splitlines()
+        self.assertEqual(out[1], "texture bee.tpl 8x4 fmt 3")
+        c, t = out[0].split(), out[2].split()
+        return (tuple(map(int, c[1:5])), tuple(map(int, c[6:10])),
+                tuple(bytes.fromhex(t[1])), tuple(bytes.fromhex(t[3])))
+
+    def test_plate_material_is_opaque(self):
+        """The plate is the black-to-white lerp by the texel, rounded as GX's TEV ((c0 (255 - t) + c1 t + 127) /
+        255 per channel), alpha too: clear at the corner, opaque on the rim and inside. The same numbers as the
+        Wii's own key (test_key_plate_material_is_opaque), without its file."""
+        arc = self.plate_arc()
+        for tx, ty, texel, shaded in ((0, 0, (0, 0, 0, 0), (138, 148, 153, 0)),
+                                      (4, 0, (0, 0, 0, 255), (138, 148, 153, 255)),
+                                      (3, 2, (168, 168, 168, 255), (215, 218, 220, 255)),
+                                      (7, 3, (212, 212, 212, 255), (235, 237, 238, 255))):
+            self.assertEqual(self.synthetic_shade(arc, "-", 0, tx, ty),
+                             ((138, 148, 153, 0), (255, 255, 255, 255), texel, shaded), (tx, ty))
+
+    def test_animated_material_colour(self):
+        """The animation's material entry (RLMC, TevColor1 red) sets the white the plate is shaded with: 255 at
+        frame 0, 127.5 rounded to 128 at 5, 0 at 10 and after (the Wii's lavender focus and lime press are such
+        curves: test_key_focus_colour_is_lavender, test_pressed_key_turns_lime). The black and the texel stay."""
+        arc = self.plate_arc()
+        for frame, red, shaded in ((0, 255, (215, 218, 220, 255)), (5, 128, (131, 218, 220, 255)),
+                                   (10, 0, (47, 218, 220, 255)), (99, 0, (47, 218, 220, 255))):
+            self.assertEqual(self.synthetic_shade(arc, "a", frame, 3, 2),
+                             ((138, 148, 153, 0), (red, 255, 255, 255), (168, 168, 168, 255), shaded), frame)
 
     def visit(self, *steps):
         return self.run_host("visit", self.arc, "order", *steps).splitlines()

@@ -14,6 +14,7 @@ root = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(root / "tests" / "lib"))
 import testenv  # noqa: E402,F401  tools/ and every test layer on sys.path
 import make_theme_pack as mtp  # noqa: E402
+from test_theme_pack import png_size  # noqa: E402  the sizes read here, not by the tools
 
 try:
     sys.path.insert(0, str(root / "tools" / "themes"))
@@ -25,15 +26,16 @@ except ImportError:  # no Pillow
 @unittest.skipUnless(phosphor, "needs Pillow")
 class Phosphor(unittest.TestCase):
     def test_every_colour(self):
-        want = {n + ".png" for n, *_ in mtp.theme_entries()}
-        want |= {n + "_wide.png" for n, _, _, ww in mtp.theme_entries() if ww}
-        want |= {"badge_new.png", "badge_updated.png", "theme.xml"}
+        sizes = {n + ".png": (w, h) for n, w, h, _ in mtp.theme_entries()}
+        sizes |= {n + "_wide.png": (ww, h) for n, _, h, ww in mtp.theme_entries() if ww}
+        sizes |= dict.fromkeys(("badge_new.png", "badge_updated.png"), mtp.badge_size())
         for slug, (rgb, label) in phosphor.COLORS.items():
             with self.subTest(colour=slug):
                 pack, problems = phosphor.build(rgb, label)
                 self.assertEqual(problems, [])
                 z = zipfile.ZipFile(io.BytesIO(pack))
-                self.assertEqual(set(z.namelist()), want)
+                self.assertEqual(set(z.namelist()), set(sizes) | {"theme.xml"})
+                self.assertEqual({n: png_size(z.read(n)) for n in sizes}, sizes)
                 xml = ET.fromstring(z.read("theme.xml"))
                 self.assertEqual(xml.find("badges/style").text, "image")
                 self.assertIn(label, xml.find("description").text)

@@ -6,7 +6,6 @@ and every other key gives nothing."""
 import os
 import pathlib
 import re
-import subprocess
 import sys
 import unittest
 
@@ -34,35 +33,28 @@ KEYS = {
 class KeymapTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.exe = hostcc.build("keymap_test", ["-O2", "-Wall", "-Werror", "-D_CRT_SECURE_NO_WARNINGS",
+        cls.exe = hostcc.build("keymap_test", ["-Wall", "-Werror", "-D_CRT_SECURE_NO_WARNINGS",
                                                "-I", HOST / "include", HOST / "test.c"])
 
-    def buttons(self, *usages):
-        out = subprocess.run([str(self.exe)] + [f"{u:x}" for u in usages],
-                             check=True, capture_output=True, text=True).stdout
-        return int(out, 16)
+    def buttons(self, *chords):
+        """The buttons each chord (a tuple of usage codes) gives, from one run of the host program."""
+        lines = "".join(" ".join(f"{u:x}" for u in chord) + "\n" for chord in chords)
+        out = hostcc.run(self, [self.exe], input=lines, text=True).stdout.split()
+        self.assertEqual(len(out), len(chords))
+        return [int(x, 16) for x in out]
 
     def test_no_keys_no_buttons(self):
-        self.assertEqual(self.buttons(), 0)
+        self.assertEqual(self.buttons(()), [0])
 
-    def test_each_key_gives_its_button(self):
-        for usage, name in KEYS.items():
-            with self.subTest(usage=hex(usage)):
-                self.assertEqual(self.buttons(usage), B[name])
-
-    def test_keys_with_no_button_give_nothing(self):
-        for usage in range(256):
-            if usage not in KEYS:
-                with self.subTest(usage=hex(usage)):
-                    self.assertEqual(self.buttons(usage), 0)
+    def test_every_key_alone(self):
+        """Each key of the table gives its button; every other usage code (Print Screen, 0x46, too) none."""
+        got = dict(zip(range(256), self.buttons(*[(u,) for u in range(256)])))
+        self.assertEqual(got, {u: B[KEYS[u]] if u in KEYS else 0 for u in range(256)})
 
     def test_chord_is_the_union(self):
-        self.assertEqual(self.buttons(0x52, 0x4f, 0x28), B["UP"] | B["RIGHT"] | B["A"])
         # Two keys for one button are still that button.
-        self.assertEqual(self.buttons(0x28, 0x2c, 0x58), B["A"])
-
-    def test_print_screen_is_not_a_button(self):
-        self.assertEqual(self.buttons(0x46), 0)
+        self.assertEqual(self.buttons((0x52, 0x4f, 0x28), (0x28, 0x2c, 0x58)),
+                         [B["UP"] | B["RIGHT"] | B["A"], B["A"]])
 
     def test_values_match_libogc(self):
         dkp = os.environ.get("DEVKITPRO")

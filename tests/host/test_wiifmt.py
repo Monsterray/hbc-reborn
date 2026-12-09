@@ -20,7 +20,6 @@ import pathlib
 import random
 import re
 import struct
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -814,8 +813,10 @@ class WiifmtTest(unittest.TestCase):
         self.assertIn("desc0 0b", self.run_host("mdl0", b, "model"))
 
     def test_damaged_files(self):
-        """Every reader on cut and scrambled copies: no crash, no read outside."""
-        rnd = random.Random(1)
+        """Every reader on cut and scrambled copies: no crash, no read outside (hostcc.run fails on an ASan report),
+        each an error or a result. One wiifmt_host runs them all (its batch mode)."""
+        seed = 1
+        rnd = random.Random(seed)
         fnt, _ = font(True)
         cases = [("unpack", lz10(SAMPLE)), ("unpack", lz11(SAMPLE)), ("unpack", yaz0(SAMPLE)),
                  ("unpack", huff8(SAMPLE[:200])), ("unpack", ash0(SAMPLE[:300])),
@@ -825,6 +826,8 @@ class WiifmtTest(unittest.TestCase):
                  ("mdl0", brres({"3DModels(NW4R)": [("model", mdl0())]})),
                  ("brres", brres({"3DModels(NW4R)": [("model", mdl0())], "Textures(NW4R)": [("t", tex0(8, 4, 1, bytes(32)))]})),
                  ("u8get", u8({"a/b": b"12345", "a/c/d": b"x", "e": b"y"}))]
+        out = self.dir / "bad.out"
+        batch, names = [], []
         for cmd, good in cases:
             for k in range(60):
                 bad = bytearray(good)
@@ -833,15 +836,17 @@ class WiifmtTest(unittest.TestCase):
                 for _ in range(1 + k % 5):
                     if bad:
                         bad[rnd.randrange(len(bad))] = rnd.randrange(256)
-                path = self.put("bad", bytes(bad))
-                out = self.dir / "bad.out"
+                path = self.put(f"bad{len(batch)}", bytes(bad))
                 args = {"unpack": [path, out], "u8": [path], "tpl": [path, 0, out], "font": [path, "41", "E042"],
                         "fontsheet": [path, 1, out], "lyt": [path], "anim": [path, 3, 7.5], "tex0": [path, "t", out],
                         "mdl0": [path, "model"], "brres": [path, "3DModels(NW4R)"], "u8get": [path, "a/c/d", out]}[cmd]
-                r = subprocess.run([str(self.exe), cmd, *map(str, args)], capture_output=True, text=True,
-                                   errors="replace", timeout=60)
-                self.assertNotIn("AddressSanitizer", r.stderr, (cmd, k))
-                self.assertIn(r.returncode, (0, 1), (cmd, k, r.stderr[-500:]))
+                batch.append("\t".join(map(str, [cmd, *args])) + "\n")
+                names.append((cmd, k))
+        r = hostcc.run(self, [self.exe, "batch"], input="".join(batch), text=True, errors="replace", timeout=120)
+        rcs = [line[5:] for line in r.stdout.splitlines() if line.startswith("==rc ")]
+        self.assertEqual(len(rcs), len(batch), f"seed {seed}: a file ended the run")
+        for name, rc in zip(names, rcs):
+            self.assertIn(rc, ("0", "1"), (seed, name))
 
     @unittest.skipUnless(os.environ.get("LYTGX_MENU_U8") and os.path.exists(os.environ.get("LYTGX_MENU_U8", "")),
                          "set LYTGX_MENU_U8 to the unpacked sofkeybd archive")

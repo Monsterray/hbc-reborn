@@ -14,6 +14,9 @@
  *   brres IN FOLDER            "<size> <name>" per entry
  *   tex0 IN NAME OUT.rgba      a BRRES texture: "<w> <h> <fmt>"
  *   mdl0 IN NAME               a model's arrays, shapes, materials and draws
+ *   batch                      a command per stdin line, its arguments
+ *                              tab-separated, each followed by "==rc RC": one
+ *                              process for many (the damaged-file checks)
  */
 
 #include <stdio.h>
@@ -21,6 +24,25 @@
 #include <string.h>
 
 #include "wiifmt.h"
+
+/* What one command allocated: freed after it, so a batch does not grow. */
+static void *owned[4];
+static int n_owned;
+
+static void *own(size_t n) {
+	void *p = malloc(n ? n : 1);
+
+	if (!p || n_owned == (int) (sizeof(owned) / sizeof(owned[0]))) {
+		fprintf(stderr, "out of memory\n");
+		exit(2);
+	}
+	return owned[n_owned++] = p;
+}
+
+static void free_owned(void) {
+	while (n_owned)
+		free(owned[--n_owned]);
+}
 
 static uint8_t *load(const char *path, size_t *n) {
 	FILE *f = fopen(path, "rb");
@@ -34,8 +56,8 @@ static uint8_t *load(const char *path, size_t *n) {
 	fseek(f, 0, SEEK_END);
 	len = ftell(f);
 	fseek(f, 0, SEEK_SET);
-	d = malloc(len ? (size_t) len : 1);
-	if (!d || fread(d, 1, (size_t) len, f) != (size_t) len) {
+	d = own((size_t) len);
+	if (fread(d, 1, (size_t) len, f) != (size_t) len) {
 		fprintf(stderr, "%s: read failed\n", path);
 		exit(2);
 	}
@@ -59,34 +81,33 @@ static int fail(const char *what, long r) {
 	return 1;
 }
 
-/* Unpacked, if packed: the caller frees *keep. */
-static const uint8_t *unpacked(const uint8_t *d, size_t *n, uint8_t **keep) {
+/* Unpacked, if packed; NULL (said) when it cannot be. */
+static const uint8_t *unpacked(const uint8_t *d, size_t *n) {
 	uint32_t size;
+	uint8_t *out;
 	long r;
 
-	*keep = NULL;
 	if (wf_packed(d, *n, &size) == WF_RAW)
 		return d;
-	*keep = malloc(size ? size : 1);
-	r = wf_unpack(d, *n, *keep, size);
+	out = own(size);
+	r = wf_unpack(d, *n, out, size);
 	if (r < 0) {
-		printf("error unpack %ld\n", r);
-		exit(1);
+		fail("unpack", r);
+		return NULL;
 	}
 	*n = (size_t) r;
-	return *keep;
+	return out;
 }
 
 static int rgba_out(const wf_tex *t, const char *out) {
 	size_t n = (size_t) t->w * t->h * 4;
-	uint8_t *px = malloc(n);
+	uint8_t *px = own(n);
 	int r = wf_tex_rgba(t, px, n);
 
 	if (r)
 		return fail("rgba", r);
 	printf("%u %u %u\n", t->w, t->h, t->fmt);
 	save(out, px, n);
-	free(px);
 	return 0;
 }
 
@@ -233,9 +254,9 @@ static int anim(const uint8_t *d, size_t n, int argc, char **argv) {
 	return 0;
 }
 
-int main(int argc, char **argv) {
+static int command(int argc, char **argv) {
 	const char *cmd = argc > 1 ? argv[1] : "";
-	uint8_t *raw, *keep;
+	uint8_t *raw;
 	const uint8_t *d;
 	size_t n;
 	int r = 0;
@@ -248,7 +269,7 @@ int main(int argc, char **argv) {
 	if (!strcmp(cmd, "unpack") && argc == 4) {
 		uint32_t size;
 		wf_packing how = wf_packed(raw, n, &size);
-		uint8_t *out = malloc(how == WF_RAW ? n + 1 : size + 1);
+		uint8_t *out = own(how == WF_RAW ? n + 1 : size + 1);
 		long got = wf_unpack(raw, n, out, how == WF_RAW ? n : size);
 
 		if (got < 0)
@@ -257,7 +278,8 @@ int main(int argc, char **argv) {
 		save(argv[3], out, (size_t) got);
 		return 0;
 	}
-	d = unpacked(raw, &n, &keep);
+	if (!(d = unpacked(raw, &n)))
+		return 1;
 	if (!strcmp(cmd, "u8") || !strcmp(cmd, "u8get")) {
 		wf_u8 a;
 		wf_u8_entry e;
@@ -307,7 +329,7 @@ int main(int argc, char **argv) {
 		if ((r = wf_font_open(&f, d, n)))
 			return fail("font", r);
 		if (!strcmp(cmd, "fontsheet") && argc == 5) {
-			uint8_t *out = malloc(f.sheet_size);
+			uint8_t *out = own(f.sheet_size);
 			const uint8_t *sheet;
 			long got = wf_font_sheet(&f, atoi(argv[3]), &sheet, out, f.sheet_size);
 
@@ -372,4 +394,23 @@ int main(int argc, char **argv) {
 		return mdl0(d, n, argv[3]);
 	fprintf(stderr, "unknown command\n");
 	return 2;
+}
+
+int main(int argc, char **argv) {
+	char line[1024];
+
+	if (!(argc == 2 && !strcmp(argv[1], "batch")))
+		return command(argc, argv);
+	while (fgets(line, sizeof(line), stdin)) {
+		char *arg[16] = { argv[0] }, *t;
+		int n = 1;
+
+		line[strcspn(line, "\r\n")] = 0;
+		for (t = strtok(line, "\t"); t && n < 16; t = strtok(NULL, "\t"))
+			arg[n++] = t;
+		printf("==rc %d\n", command(n, arg));
+		free_owned();
+		fflush(stdout);
+	}
+	return 0;
 }

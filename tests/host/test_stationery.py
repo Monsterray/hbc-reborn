@@ -104,18 +104,24 @@ def adpcm_decode(data, coefs, count):
 @unittest.skipUnless(st, "needs Pillow")
 class StationeryTest(unittest.TestCase):
     def test_texture_round_trip(self):
+        """Every pixel comes back as RGB5A3 keeps it: alpha 0xE0 and up opaque with the top 5 bits of each colour,
+        below that the top 3 bits of alpha and 4 of each colour (each widened back to 0-255 as GX does)."""
+        def keep(v, bits):
+            return (v >> (8 - bits)) * 255 // ((1 << bits) - 1)
+
         img = Image.new("RGBA", (64, 144))
+        want = {}
         for y in range(144):
             for x in range(64):
-                img.putpixel((x, y), (x * 4, y, 255 - x * 4, 255 if (x + y) % 3 else 96))
+                r, g, b, a = x * 4, y, 255 - x * 4, (255, 96, 0xE0, 0xDF)[(x + y) % 4]
+                img.putpixel((x, y), (r, g, b, a))
+                want[(x, y)] = ((keep(r, 5), keep(g, 5), keep(b, 5), 255) if a >= 0xE0 else
+                                (keep(r, 4), keep(g, 4), keep(b, 4), keep(a, 3)))
         w, h, px = tpl_decode(st.tpl(img))
         self.assertEqual((w, h), (64, 144))
-        for (x, y), (r, g, b, a) in [((0, 0), img.getpixel((0, 0))), ((63, 143), img.getpixel((63, 143))),
-                                     ((10, 20), img.getpixel((10, 20)))]:
-            got = px[(x, y)]
-            tol = 9 if a >= 0xE0 else 17
-            self.assertTrue(all(abs(p - q) <= tol for p, q in zip(got[:3], (r, g, b))), (got, (r, g, b)))
-            self.assertEqual(got[3] == 255, a >= 0xE0)
+        self.assertEqual(px.keys(), want.keys())
+        self.assertEqual([(xy, px[xy], v) for xy, v in want.items() if px[xy] != v][:8], [],
+                         "the first pixels that differ: (x, y), got, wanted")
 
     def test_lz_round_trip(self):
         data = (b"stationery " * 300 + bytes(range(256)) * 20 + b"\x00" * 5000)

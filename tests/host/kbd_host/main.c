@@ -6,6 +6,8 @@
  *                                first, as word/exact/from/uses, tab-separated
  *   kbd_host taps [OPTIONS] KEY UPPER
  *                                the multi-tap cycle, as hex code points
+ *   kbd_host fuzz LIST           damaged dictionaries, one process for all
+ *                                (see fuzz() below)
  *   kbd_host script [OPTIONS]    drives a keyboard, a command per stdin line:
  *                                press I T, back I T (kbd_press_back), type HEX,
  *                                do NAME, tick T, pick I, hold 1|0 (kbd_hold_shift),
@@ -145,32 +147,97 @@ static void chomp(char *line) {
 	line[strcspn(line, "\r\n")] = 0;
 }
 
+/* A query line: letters, or digits by keys; "=word" asks for exact words only. */
+static void query(kbd_query *q, const char *line, int keys) {
+	size_t at = line[0] == '=', n = strlen(line);
+	uint32_t cp;
+	int k;
+
+	memset(q, 0, sizeof(*q));
+	q->by_keys = keys;
+	q->completions = line[0] != '=';
+	while (at < n && q->len < KBD_WORD_MAX && (k = kbd_utf8_get(line + at, n - at, &cp)) > 0) {
+		if (keys)
+			q->keys[q->len] = (uint8_t) (cp - '0');
+		q->text[q->len++] = (uint16_t) cp;
+		at += (size_t) k;
+	}
+}
+
 static int predict(setup *s) {
 	char line[512];
 	kbd_candidate *c = malloc(sizeof(*c) * (size_t) (s->max > 0 ? s->max : 1));
 
 	while (fgets(line, sizeof(line), stdin)) {
 		kbd_query q;
-		size_t at = 0, n;
-		uint32_t cp;
-		int k;
 
 		chomp(line);
-		n = strlen(line);
-		memset(&q, 0, sizeof(q));
-		q.by_keys = s->keys;
-		q.completions = line[0] != '=';     /* "=word": exact only */
-		if (line[0] == '=')
-			at = 1;
-		while (at < n && q.len < KBD_WORD_MAX && (k = kbd_utf8_get(line + at, n - at, &cp)) > 0) {
-			if (s->keys)
-				q.keys[q.len] = (uint8_t) (cp - '0');
-			q.text[q.len++] = (uint16_t) cp;
-			at += (size_t) k;
-		}
+		query(&q, line, s->keys);
 		print_cands(c, kbd_predict(&s->lx, &q, c, s->max));
 	}
 	free(c);
+	return 0;
+}
+
+/* fuzz LIST: each LIST line "zsd FILE" or "znd FILE" (a dictionary, or a word
+ * list as --extra), each file in a buffer of its own size. The stdin queries
+ * go through kbd_predict with it (--blocked, KBD_CANDIDATES at most) by
+ * letters and by keys, then kbd_taps(2, upper); one line per file:
+ * "I open RC cands BY_LETTERS BY_KEYS taps N", the candidates summed over
+ * the queries. One process for every damaged copy. */
+static int fuzz(const char *list) {
+	static char queries[64][512];
+	char line[600], kind[8], path[512];
+	int nq = 0, files = 0;
+	FILE *f = fopen(list, "r");
+
+	if (!f) {
+		perror(list);
+		return 2;
+	}
+	while (nq < 64 && fgets(queries[nq], sizeof(queries[nq]), stdin))
+		chomp(queries[nq++]);
+	while (fgets(line, sizeof(line), f)) {
+		kbd_candidate c[KBD_CANDIDATES];
+		kbd_dict dict;
+		kbd_words words;
+		kbd_learned learned;
+		kbd_lexicon lx;
+		kbd_query q;
+		uint16_t t[64];
+		int rc, i, keys, sum[2] = { 0, 0 };
+		size_t n;
+		void *d;
+
+		chomp(line);
+		if (sscanf(line, "%7s %511[^\n]", kind, path) != 2 || (strcmp(kind, "zsd") && strcmp(kind, "znd"))) {
+			fprintf(stderr, "bad line: %s\n", line);
+			return 2;
+		}
+		d = load(path, &n);
+		memset(&dict, 0, sizeof(dict));
+		memset(&lx, 0, sizeof(lx));
+		kbd_learned_init(&learned);
+		lx.learned = &learned;
+		lx.blocked_words = 1;
+		if (!strcmp(kind, "zsd")) {
+			rc = kbd_dict_open(&dict, d, n);
+			if (dict.words.letters)
+				lx.dict = &dict;
+		} else if ((rc = kbd_words_open(&words, d, n)) == KBD_OK) {
+			lx.extra[0] = &words;
+			lx.extras = 1;
+		}
+		for (keys = 0; keys < 2; ++keys)
+			for (i = 0; i < nq; ++i) {
+				query(&q, queries[i], keys);
+				sum[keys] += kbd_predict(&lx, &q, c, KBD_CANDIDATES);
+			}
+		printf("%d open %d cands %d %d taps %d\n", files++, rc, sum[0], sum[1],
+		       kbd_taps(lx.dict ? &lx : NULL, 2, 1, t, 64));
+		free(d);
+	}
+	fclose(f);
 	return 0;
 }
 
@@ -312,6 +379,8 @@ int main(int argc, char **argv) {
 
 	if (argc < 2)
 		return 2;
+	if (!strcmp(argv[1], "fuzz") && argc == 3)
+		return fuzz(argv[2]);
 	i = options(&s, argc, argv, 2);
 	if (!strcmp(argv[1], "predict"))
 		return predict(&s);

@@ -9,6 +9,8 @@
 //   lytgx_host visit ARC LAYOUT STEP...     lg_visit's order and clips after the steps (lg_draw_last, lg_clip)
 //   lytgx_host tex  ARC LAYOUT              each texture: "name ok|missing|misaligned"
 //   lytgx_host shade ARC LAYOUT PANE ANIM|- FRAME TX TY   the pane's material colours and one texel of its texture through stage 0
+//   lytgx_host batch                        a command per stdin line, its arguments tab-separated, each
+//                                           followed by "==rc RC": one process for many (the damaged layouts)
 // ARC is an unpacked U8 archive. A first argument --16x9 lays the layout out for a 16:9 console
 // (lg_set_aspect) before the command. Exit 2 with no arguments.
 
@@ -67,11 +69,23 @@ static void visit_none(void *ctx, lg_layout *l, lg_pane *p, const lg_box *clip) 
 	(void) clip;
 }
 
-int main(int argc, char **argv) {
+// The archive and the layout of one command: done() frees them after it, so a batch does not grow.
+static uint8_t *d;
+static lg_layout l;
+static int l_open;
+
+static void done(void) {
+	if (l_open)
+		lg_close(&l);
+	l_open = 0;
+	free(d);
+	d = NULL;
+	memset(&lg_count, 0, sizeof(lg_count));
+}
+
+static int command(int argc, char **argv) {
 	size_t n;
-	uint8_t *d;
 	wf_u8 arc;
-	lg_layout l;
 	lg_aspect aspect = LG_ASPECT_4X3;
 	int i, r;
 
@@ -90,6 +104,7 @@ int main(int argc, char **argv) {
 		printf("error lg_open %d\n", r);
 		return 1;
 	}
+	l_open = 1;
 	lg_set_aspect(&l, aspect);
 	if (!strcmp(argv[1], "shift")) {
 		// shift ARC LAYOUT (NAME|- DX DY FADE)...: lg_shift each (- the root), then lg_reset (which leaves them)
@@ -160,8 +175,11 @@ int main(int argc, char **argv) {
 		wf_font f;
 		lg_rect c;
 
-		if (!fd || wf_font_open(&f, fd, fn) != WF_OK)
+		if (!fd || wf_font_open(&f, fd, fn) != WF_OK) {
+			free(fd);
+			free(t);
 			return 1;
+		}
 		if (t) {
 			t[tn] = 0;
 			lg_text(&l, argv[4], (const char *) t);
@@ -190,9 +208,10 @@ int main(int argc, char **argv) {
 			if (!t)
 				return 1;
 			t[tn] = 0;
-			if (lg_text(&l, argv[4], (const char *) t))
-				return 1;
+			r = lg_text(&l, argv[4], (const char *) t);
 			free(t);
+			if (r)
+				return 1;
 		}
 		c = lg_text_codes(p, codes, 600);
 		for (k = 0; k < c; ++k) {
@@ -276,15 +295,21 @@ int main(int argc, char **argv) {
 		}
 		if (lg_material_colours(&l, p, mat, c0, c1) < 0 || wf_lyt_material(&l.lyt, mat, &m) != WF_OK) {
 			printf("error material\n");
+			lg_anim_free(a);
+			lg_anim_clear(&l);
 			return 1;
 		}
 		printf("c0 %d %d %d %d c1 %d %d %d %d\n", c0[0], c0[1], c0[2], c0[3], c1[0], c1[1], c1[2], c1[3]);
 		if (m.textures) {
+			rgba = NULL;
 			snprintf(path, sizeof(path), "arc/timg/%s", wf_lyt_texture(&l.lyt, m.tex[0]));
 			if (wf_u8_find(&arc, path, &f, &fn) != WF_OK || wf_tpl_get(f, fn, 0, &t) != WF_OK ||
 					tx < 0 || ty < 0 || tx >= t.w || ty >= t.h || !(rgba = malloc((size_t) t.w * t.h * 4)) ||
 					wf_tex_rgba(&t, rgba, (size_t) t.w * t.h * 4) < 0) {
 				printf("error texture\n");
+				free(rgba);
+				lg_anim_free(a);
+				lg_anim_clear(&l);
 				return 1;
 			}
 			texel = (uint32_t) rgba[4 * (ty * t.w + tx)] << 24 | (uint32_t) rgba[4 * (ty * t.w + tx) + 1] << 16 |
@@ -358,7 +383,28 @@ int main(int argc, char **argv) {
 	} else {
 		return 2;
 	}
-	lg_close(&l);
-	free(d);
+	return 0;
+}
+
+int main(int argc, char **argv) {
+	char line[1024];
+	int r;
+
+	if (!(argc == 2 && !strcmp(argv[1], "batch"))) {
+		r = command(argc, argv);
+		done();
+		return r;
+	}
+	while (fgets(line, sizeof(line), stdin)) {
+		char *arg[32] = { argv[0] }, *t;
+		int n = 1;
+
+		line[strcspn(line, "\r\n")] = 0;
+		for (t = strtok(line, "\t"); t && n < 32; t = strtok(NULL, "\t"))
+			arg[n++] = t;
+		printf("==rc %d\n", command(n, arg));
+		done();
+		fflush(stdout);
+	}
 	return 0;
 }

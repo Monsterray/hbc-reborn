@@ -7,7 +7,6 @@ shutdown during a device's set-up leaves no slot filled and no handle open.
 The USB worker thread (kbd_worker) runs on a host thread."""
 
 import pathlib
-import subprocess
 import sys
 import unittest
 
@@ -16,6 +15,10 @@ sys.path.insert(0, str(root / "tests" / "lib"))
 import hostcc  # noqa: E402
 
 HOST = root / "tests/host/keyboard_host"
+# Every check test.c makes, in its order: a check that stops being run fails here too.
+CHECKS = ["open", "press", "rollover_keeps_keys", "rollover_rearms", "rollover_no_replay", "retry_failed_open",
+          "non_keyboard_once", "stale_id_dropped", "worker_ends", "pending_after_shutdown", "none_pending",
+          "shutdown_after_open", "shutdown_after_descriptors", "shutdown_after_setprotocol"]
 
 
 @hostcc.requires_cc
@@ -24,12 +27,8 @@ class KeyboardTest(unittest.TestCase):
         exe = hostcc.build("keyboard_test", ["-O2", "-Wall", "-Werror", "-D_CRT_SECURE_NO_WARNINGS",
                                              "-I", HOST / "include", "-I", root / "tests/host/keymap_host/include",
                                              HOST / "test.c"])
-        out = subprocess.run([str(exe)], capture_output=True, text=True)
-        lines = out.stdout.splitlines()
-        self.assertTrue(lines, out.stderr)
-        for line in lines:
-            with self.subTest(check=line.split(":")[0]):
-                self.assertTrue(line.startswith("ok "), line)
+        out = hostcc.run(self, [exe], ok=False, text=True)
+        self.assertEqual(out.stdout.splitlines(), [f"ok {name}" for name in CHECKS], out.stderr)
         self.assertEqual(out.returncode, 0, out.stdout)
 
 
