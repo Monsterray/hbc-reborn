@@ -31,6 +31,8 @@ void hbc_priiloader_word_store(unsigned char *mem1, hbc_priiloader_word word) {
 #include <ogcsys.h>
 #include <ogc/cache.h>
 
+#include "agent_int.h"
+
 void hbc_leave(hbc_leave_to to) {
 	hbc_priiloader_word_store((unsigned char *) 0x80000000, hbc_leave_word(to));
 	DCFlushRange((void *) HBC_PRII_ADDR_1, 4);
@@ -38,5 +40,8 @@ void hbc_leave(hbc_leave_to to) {
 
 	SYS_ResetSystem(to == HBC_LEAVE_RESTART ? SYS_RESTART :
 					to == HBC_LEAVE_POWER_OFF ? SYS_POWEROFF : SYS_RETURNTOMENU, 0, 0);
+	// Still here: libogc's reset failed, with IOS and interrupts already
+	// shut down. The Wii Menu resets through STM then (__OSHotReset).
+	agent_reset_only();
 }
 #endif

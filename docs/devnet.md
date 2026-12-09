@@ -797,11 +797,22 @@ Sources for the hardware behaviour, and what is not proven:
   /dev/stm/immediate](https://wiibrew.org/wiki//dev/stm/immediate)); libogc's
   `STM_RebootSystem()` and `SYS_ResetSystem(SYS_HOTRESET)` use it. It needs
   IOS's STM module to answer.
-- Either reset reboots the console as a power-on does: boot2, then the
-  System Menu, or Priiloader and what it is set to boot. The agent writes no
-  Priiloader magic word. An earlier draft wrote `Abra` at `0x817feff0` to
-  force Priiloader's autoboot, but nothing showed the word was read, and two
-  things showed harm:
+- Either reset reboots the console: boot2, then the System Menu, or
+  Priiloader and what it is set to boot. Priiloader chooses by the type
+  byte of the System Menu's `/title/00000001/00000002/data/state.dat` alone:
+  2 or 3 (`OSRebootSystem`, `OSReturnToMenu`) follow its "Return to"
+  setting, 5 (`OSShutdownSystem` in idle mode) its "Shutdown to", and 0, 1,
+  4 and `0xFF` its autoboot (priiloader-reborn `main.cpp`, read against the
+  Wii Menu 4.3U in Ghidra, 2026-12-08). While an app runs the type is 0 or
+  `0xFF` (the Menu's main and its channel launch write `0xFF`), so the way
+  out's resets end in the autoboot. The agent does not write type 2 as
+  `OSRebootSystem` does: that is a NAND write through an IOS that may be
+  wedged, and it would hand the choice to "Return to". libogc's
+  `SYS_POWEROFF` goes straight to STM in idle mode too, so the agent's
+  power-off skips Priiloader's "Shutdown to", unlike the Wii Menu's.
+- The agent writes no Priiloader magic word. An earlier draft wrote `Abra`
+  at `0x817feff0` to force Priiloader's autoboot, but nothing showed the
+  word was read, and two things showed harm:
   - it stayed in MEM1 when no reset followed;
   - it would loop a Wii whose autoboot is the app that wedged.
 - **The reset-loop guard.** A Wii without Priiloader lands in the System

@@ -112,6 +112,7 @@ static struct {
 	s32 result[16];       // written into the request as its reply comes
 	int queued, launch_stage;
 	u64 launched, first_asked;
+	bool es_opened;       // /dev/es was asked for
 	jmp_buf end;
 } m;
 
@@ -208,8 +209,10 @@ static void receive(u32 addr) {
 	}
 	switch (r->cmd) {
 	case 1:   // open
-		if (!strcmp(virt(r->arg[0]), "/dev/es"))
+		if (!strcmp(virt(r->arg[0]), "/dev/es")) {
+			m.es_opened = true;
 			reply_later(addr, 50, m.es_refused ? -6 : 7);
+		}
 		else if (!strcmp(virt(r->arg[0]), "/dev/stm/immediate"))
 			reply_later(addr, 50, m.stm_refused ? -6 : 8);
 		else
@@ -374,6 +377,7 @@ typedef struct {
 	u32 closes;           // 0: not checked
 	u64 launched;         // the title the launch went ahead with (0: not checked)
 	u64 first;            // the title ES was asked about first (0: not checked)
+	bool reset_only;      // way_out_reset(), after a reset libogc tried returned
 } want_t;
 
 static void scenario(const char *name, want_t w, const u32 *want_notes) {
@@ -389,6 +393,7 @@ static void scenario(const char *name, want_t w, const u32 *want_notes) {
 	m.resets = 0xffffffff;
 	m.queued = m.launch_stage = 0;
 	m.launched = m.first_asked = 0;
+	m.es_opened = false;
 	if (!m.installed[0])
 		m.installed[0] = OHBC;
 	nptrs = 0;
@@ -411,11 +416,14 @@ static void scenario(const char *name, want_t w, const u32 *want_notes) {
 	}
 	deadline = now + 200000000ull;   // the longest way out takes about 40 s
 	end = setjmp(m.end);
-	if (!end)
+	if (!end && w.reset_only)
+		way_out_reset(note);
+	else if (!end)
 		ret = way_out_run(w.title, w.stub, w.may_reset, note);
 	bool ok = !m.bad && end == w.end && (end != END_NONE || ret == w.ret) &&
 			  (!w.closes || m.closes == w.closes) && (!w.launched || m.launched == w.launched) &&
-			  (!w.first || m.first_asked == w.first);
+			  (!w.first || m.first_asked == w.first) &&
+			  (!w.reset_only || (!m.closes && !m.es_opened));
 	for (i = 0; want_notes[i] != ~0u; ++i)
 		if (i >= nnotes || want_notes[i] != notes[i])
 			ok = false;
@@ -672,6 +680,30 @@ int main(void) {
 	scenario("the stub's title is LULZ, only OHBC is there: LULZ asked first, then OHBC",
 			 WANT(.title = LULZ, .end = END_LAUNCHED, .closes = 32, .launched = OHBC, .first = LULZ),
 			 NOTES(ES, ES));
+
+	// hbc_leave()'s fallback when libogc's reset returns: resets only, no
+	// closes and no /dev/es.
+	scenario("reset only: STM's hot reset", WANT(.reset_only = true, .end = END_STM), NOTES(STM));
+
+	m.stale_reply = true;
+	scenario("reset only, a reply libogc left pending: drained, then STM",
+			 WANT(.reset_only = true, .end = END_STM), NOTES(STM));
+
+	m.stm_refused = true;
+	m.ahbprot = true;
+	scenario("reset only, STM does not open, AHBPROT open: HW_RESETS",
+			 WANT(.reset_only = true, .end = END_HW_RESET), NOTES(STM, HW));
+
+	m.dead_after = 0;
+	m.ahbprot = true;
+	scenario("reset only, IOS acks nothing, AHBPROT open: HW_RESETS",
+			 WANT(.reset_only = true, .end = END_HW_RESET), NOTES(STM, HW));
+
+	m.stm_refused = true;
+	m.ahbprot = true;
+	m.vwii = true;
+	scenario("reset only, STM does not open, a vWii: no HW_RESETS, back to the caller",
+			 WANT(.reset_only = true, .end = END_NONE), NOTES(STM));
 
 	hbc_agent_way_out_test = WAY_TEST_STUCK_FD;
 	scenario("test bit: fd 3 stuck", WANT(.end = END_LAUNCHED, .closes = 32), NOTES(ES));

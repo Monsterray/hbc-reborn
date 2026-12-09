@@ -64,9 +64,11 @@ hbc_priiloader_word hbc_leave_word(hbc_leave_to to);
 // caller does that (hbc_leave() does).
 void hbc_priiloader_word_store(unsigned char *mem1, hbc_priiloader_word word);
 
-// Sets the word for `to`, flushes it to memory and resets through libogc,
-// which returns only when the reset failed. The caller has closed its files,
-// threads and video. Wii builds only.
+// Sets the word for `to`, flushes it to memory and resets through libogc.
+// If that returns (the reset failed), it resets as the agent's way out
+// does: STM's hot reset, then HW_RESETS with AHBPROT open (not on a vWii);
+// it returns only when neither reset the Wii. The caller has closed its
+// files, threads and video. Wii builds only.
 void hbc_leave(hbc_leave_to to);
 
 #ifdef __cplusplus

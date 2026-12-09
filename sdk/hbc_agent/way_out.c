@@ -27,10 +27,14 @@
 //     HW_RESETS (bit 0, RSTBINB, "System reset. Set to zero to reboot
 //     system", WiiBrew Hardware/Hollywood Registers; HBC's own panic.c does
 //     it), which needs no IOS at all (HBC_WAY_RESET).
-// A reset reboots the console as a power-on does: boot2, then the System
-// Menu, or Priiloader and whatever it is set to boot. The agent asks
-// Priiloader for nothing (its "Abra" word would force its autoboot, and an
-// autoboot of the app that wedged would loop). A reset is not tried again
+// A reset reboots the console: boot2, then the System Menu, or Priiloader,
+// which picks by state.dat's type (docs/devnet.md, "The way out"): while an
+// app runs that is 0 or 0xFF, so its autoboot. The agent writes no state.dat
+// (type 2 would be a NAND write through an IOS that may be wedged, and would
+// hand the choice to "Return to") and asks Priiloader for nothing (its "Abra"
+// word would force its autoboot, and an autoboot of the app that wedged would
+// loop). When a reset libogc tried returns (hbc_leave()), way_out_reset()
+// tries the two resets alone. A reset is not tried again
 // within 10 minutes of the last one (the crash block's reset_s, when it
 // outlives the reset), so a Wii that wedges again at once stops instead of
 // looping. Last, the stub anyway (HBC_WAY_STUB_ANYWAY).
@@ -547,6 +551,21 @@ static u32 way_out_run(u64 title, bool stub, bool may_reset,
 	return HBC_WAY_STUB_ANYWAY;
 }
 
+// After a reset libogc tried returned (hbc_leave()): the Wii Menu's fallback
+// when its own launch fails is STM's hot reset (__OSHotReset), so the same,
+// then HW_RESETS. No closes and no launch: the user asked to leave the app,
+// not for HBC. Returns only when neither reset the Wii.
+static void way_out_reset(void (*note)(u32 way, const char *text)) {
+	used = 0;
+	ipc_drain();
+	note(HBC_WAY_STM_RESET, "agent: way out: the reset did not happen: STM hot reset\n");
+	stm_reset();
+	if (agent_hw_reset_open()) {
+		note(HBC_WAY_RESET, "agent: way out: system reset (HW_RESETS)\n");
+		hw_reset();
+	}
+}
+
 #ifndef WAY_OUT_HOST
 // ---- The steps on the TV ----------------------------------------------------
 //
@@ -632,5 +651,12 @@ void agent_leave(void) {
 	note_and_show(HBC_WAY_STUB_ANYWAY, "agent: way out: no reload stub to go to: stopped\n");
 	for (;;)
 		;
+}
+
+void agent_reset_only(void) {
+	u32 level = ints_off();
+
+	way_out_reset(note_and_show);
+	_CPU_ISR_Restore(level);
 }
 #endif

@@ -7,7 +7,9 @@ first; a launch that does not go ahead (ES does not open, no view count, no
 ack) resets the Wii through STM while IOS still acks, then through HW_RESETS
 with AHBPROT open (never on a vWii); an IOS that acks nothing, or acks and
 answers nothing, resets through HW_RESETS; and with a reset in the last 10
-minutes, or nothing working, it falls back on the stub. With every request
+minutes, or nothing working, it falls back on the stub. When a reset
+libogc tried returns (hbc_leave()), only the resets: STM, then HW_RESETS,
+with no closes and no /dev/es. With every request
 slot held by IOS nothing more is sent. HBCS's safety.way_out.hw_reset is
 true only with AHBPROT open and not on a vWii. The model checks each ES
 ioctlv's vectors and STM's hot reset, keeps PPCCTRL's IY bits (a write that

@@ -52,6 +52,10 @@ extern void __reload(void) __attribute__((noreturn));
 /* way_out.c: leaves for HBC once the crash block and kept log are written,
  * checking IOS answers first (hbc_agent.h, "The way out"). */
 void agent_leave(void) __attribute__((noreturn));
+/* way_out.c: when a reset libogc tried returned (hbc_leave()), STM's hot
+ * reset, then HW_RESETS with AHBPROT open; no closes, no launch. Returns
+ * only when neither reset the Wii. */
+void agent_reset_only(void);
 /* way_out.c: AHBPROT is open (HW_AHBPROT reads ffffffff); a Wii U in Wii
  * mode (false without AHBPROT); and the way out may reset through
  * HW_RESETS (AHBPROT open, not a vWii). No other file reads 0x0d8xxxxx. */

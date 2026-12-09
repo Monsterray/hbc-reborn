@@ -10,7 +10,7 @@
 | **Changes on the Wii** | Nothing lasting, but it opens TCP port 4299 (see [below](#what-it-changes-on-the-wii)) |
 | **Since** | HBC 1.5.0 |
 
-Version 1.0.3 (`HBC_AGENT_VERSION_MAJOR`, `_MINOR`, `_PATCH`; HBCS
+Version 1.0.4 (`HBC_AGENT_VERSION_MAJOR`, `_MINOR`, `_PATCH`; HBCS
 `agent_version`). 1.0.0, the first numbered agent (HBC 1.16.5), replaces
 `HBC_AGENT_HAS_STOP` and `HBC_AGENT_HAS_PUSH_KEYS`: test
 `#ifdef HBC_AGENT_VERSION_MAJOR` instead, as every numbered agent has both
@@ -19,7 +19,9 @@ the kept log. 1.0.2 (HBC 1.16.5) cuts an HBCS, HBCH or HBCL reply that
 would not fit its buffer instead of writing past it (a long app name, four
 remotes). 1.0.3 (HBC 1.16.5) starts no monitor before `hbc_agent_init()`
 (`hbc_agent_alive()` then does nothing), keeps a slot menu's count to 0-12
-and writes the log ring with two copies.
+and writes the log ring with two copies. 1.0.4 (HBC 1.16.5) resets through
+STM, then HW_RESETS, when the reset libogc tried in `hbc_leave()` returns
+(the HOME overlay's System Menu, Restart and Power off).
 
 **Contents:** [What it does](#what-it-does) · [Quick start](#quick-start) ·
 [Add it to your app](#add-it-to-your-app) · [API](#api) ·
