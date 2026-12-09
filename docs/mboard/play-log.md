@@ -66,11 +66,24 @@ Big-endian; offsets from the start of the file:
 | 0x528 | 16 | list section: type 3, offset (from 0x400), size 0x668, 0 |
 | 0x540 | 4 | CRC-32 of bytes 0x400-0x53f |
 | 0x548 | | subject, then the message, UTF-16BE, each NUL-terminated |
-| list | 0x668 | `03_0`, 4 zero bytes, then up to 12 entries of 0x88 |
+| list | 0x668 | the list, below |
 | | 0x18 | zero |
 
-The list starts at the first 32-byte boundary after the text. An entry is a
-little-endian 1, a zero word, then a copy of the 128-byte play_rec.dat record.
+The list starts at the first 32-byte boundary after the text (offsets from
+its start; from the Wii Menu 4.3U's `add_playlog`, `add_sendmsglog` and
+`create_playlog_text`):
+
+| Offset | Size | Field |
+| --- | --- | --- |
+| 0x000 | 4 | `03_0` |
+| 0x004 | 4 | the Wii Menu's; kept as it is |
+| 0x008 | 10 x 0x88 | the titles: a little-endian 1 (its first byte: in use), a zero word, then a copy of the 128-byte play_rec.dat record |
+| 0x558 | 8 | ticks of every title past the 10th, shown as one "other" line |
+| 0x560 | 10 x 0x1a | the letters sent that day: a flag, then up to 10 UTF-16 units |
+| 0x664 | 4 | letters sent past those 10 |
+
+A full day does not refuse a title: its time is added at 0x558. The
+writer rewrites the list whole, so the sent-letter log stays.
 The text is generated from the list (English shown):
 
     Today's Accomplishments
@@ -102,8 +115,9 @@ half, since 1.10.9; it was HBC's own `cdblog.c` before):
   else "Wiiload". An app's arguments (a ROM, an option) are never its name. The launch is kept in HBC's data folder
   (`playlog.bin`). When the Wii Menu runs in between (the app went there, or
   the Wii was switched off), the app's end is unknown and it is not logged.
-- A title already in the day's message gets a longer line: the Wii Menu
-  itself would list every session, and a day holds 12 titles.
+- A title already in the day's message gets a longer line (the Wii Menu
+  itself lists every session), so the 10 lines of a day are 10 titles. An
+  11th title's time goes to the "other" line, as the Wii Menu adds it.
 - HBC still spoils play_rec.dat, so the Wii Menu does not log HBC again.
 - `cdb.vff` and `cdbwiiid.dat` are the Wii Menu's: IOS refuses HBC (-102).
   With AHBPROT, HBC lifts IOS's NAND permission check (one Thumb branch in the

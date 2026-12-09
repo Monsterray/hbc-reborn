@@ -479,7 +479,7 @@ profile's), checked by tracing it in Dolphin:
 | Other messages, filed or pending | never touched; checked byte for byte on the bench Wii (4 pending WiiLink messages) |
 | A mail server rewriting the message | to another Wii the text goes base64, which no server changes |
 | A photo or board data too big | refused before anything is written (`MBOARD_E_TOO_BIG`) |
-| `cdb.vff` (the play history) | the writer HBC uses; checked byte for byte against the reference the Wii Menu accepted; refuses a day that already has 12 titles |
+| `cdb.vff` (the play history) | the writer HBC uses; checked byte for byte against the reference the Wii Menu accepted; keeps the whole list, the Wii Menu's sent-letter log too; past 10 titles a day the time goes to the Wii Menu's one "other" line (`MBOARD_COMBINED`) |
 | The Address Book | the whole file is read, changed in memory and written back in one write, with KD paused; only what the SDK's own calls change is changed; a number already in the book, or a full book, is refused |
 
 ## Proof

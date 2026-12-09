@@ -508,7 +508,9 @@ static void num83(char *out, int v, int digits) {
 #define LIST_SIZE 0x668u
 #define TAIL 0x18u
 #define ENTRY 0x88u
-#define MAX_TITLES 12
+#define MAX_TITLES 10    /* entries at list +8; then the others' time, and the
+                            Wii Menu's sent-letter log (docs/mboard/play-log.md) */
+#define OTHER 0x558u     /* in the list: u64 ticks of every title past the 10th */
 
 static void record(uint8_t *r, const uint8_t *name84, const char *id, uint64_t start,
 				   uint64_t end) {
@@ -559,13 +561,14 @@ static void put_hhmm(text *t, uint64_t ticks) {
 	put_ascii(t, b);
 }
 
-/* Rebuild the message from its header and list (English, as the Wii Menu
- * writes it; the Wii Menu regenerates the text in its own language when it
- * next adds a record). */
-static uint32_t build(uint8_t *out, const uint8_t *header, const uint8_t *entries, int count,
+/* Rebuild the message from its header and its whole list (English, as the
+ * Wii Menu writes it; the Wii Menu regenerates the text in its own language
+ * when it next adds a record). The list is kept as it is, with what only
+ * the Wii Menu writes: the word at +4 and the sent-letter log. */
+static uint32_t build(uint8_t *out, const uint8_t *header, const uint8_t *list, int count,
 					  uint64_t now) {
 	text t;
-	uint64_t total = 0, newest = 0;
+	uint64_t total = 0, newest = 0, other = get64(list + OTHER);
 	uint32_t list_at, i;
 	int k;
 
@@ -578,7 +581,7 @@ static uint32_t build(uint8_t *out, const uint8_t *header, const uint8_t *entrie
 	put_unit(&t, 0);
 	put_ascii(&t, "Today's Play History\n\n");
 	for (k = 0; k < count; ++k) {
-		const uint8_t *r = entries + k * ENTRY + 8;
+		const uint8_t *r = list + 8 + k * ENTRY + 8;
 		uint64_t b = get64(r + 0x58), l = get64(r + 0x60);
 
 		if (k)
@@ -595,13 +598,19 @@ static uint32_t build(uint8_t *out, const uint8_t *header, const uint8_t *entrie
 		if (l > newest)
 			newest = l;
 	}
+	/* The titles past MAX_TITLES, as one line (the Wii Menu's message
+	 * 0x89; its English text is not checked). */
+	if (other) {
+		put_ascii(&t, "\n\nOther\n     ");
+		put_hhmm(&t, other);
+		total += other;
+	}
 	put_ascii(&t, "\n\nTotal Play Time\n     ");
 	put_hhmm(&t, total);
 	put_unit(&t, 0);
 
 	list_at = (TEXT_AT + t.n + 0x1f) & ~0x1fu;
-	memcpy(out + list_at, "03_0", 4);
-	memcpy(out + list_at + 8, entries, (uint32_t) count * ENTRY);
+	memcpy(out + list_at, list, LIST_SIZE);
 	put32(out + 0x74, (uint32_t) count);
 	put32(out + 0x7c, (uint32_t) (newest / MBOARD_TICKS_PER_SEC));
 	put64(out + 0x410, now);
@@ -624,6 +633,16 @@ static void new_header(uint8_t *h, const uint8_t *wiiid, uint32_t number) {
 	put32(h + 0x520, 0x178);
 	put32(h + 0x528, 3);
 	put32(h + 0x530, LIST_SIZE);
+}
+
+/* Entry k of the list: a little-endian 1 (the Wii Menu reads its first
+ * byte as "in use"), a zero word, the record. */
+static void put_title(uint8_t *lst, int k, const uint8_t *rec) {
+	uint8_t *e = lst + 8 + k * ENTRY;
+
+	put_le32(e, 1);
+	put_le32(e + 4, 0);
+	memcpy(e + 8, rec, 128);
 }
 
 static int is_dir_entry(const uint8_t *e) {
@@ -683,13 +702,13 @@ static int scan_wiiid(vff *v, uint8_t *id) {
 
 static int play_add(vff *v, const mboard_session *s, uint64_t now, const uint8_t *wiiid,
 					uint8_t *msg, uint8_t *out) {
-	uint8_t name84[84], entries[MAX_TITLES * ENTRY], rec[128], id[8];
+	uint8_t name84[84], lst[LIST_SIZE], rec[128], id[8];
 	civil end = to_civil(s->end);
 	stamp st = fat_stamp(now);
 	uint32_t foff, size, list, len, conf, number, where;
 	char n11[11], hex[9];
 	uint16_t dir;
-	int count, i;
+	int count, i, res;
 
 	memset(name84, 0, sizeof(name84));
 	for (i = 0; i < 40 && s->name[i]; ++i) {
@@ -706,17 +725,16 @@ static int play_add(vff *v, const mboard_session *s, uint64_t now, const uint8_t
 			return v->err;
 		count = (int) get32(msg + 0x74);
 		list = get32(msg + 0x52c);
-		/* The list ("03_0" and the entries) inside the file, compared
-		 * before any sum that could wrap. */
-		if (count < 0 || count > MAX_TITLES || size < TEXT_AT)
+		/* The whole list inside the file, compared before any sum that
+		 * could wrap; an older list size (0x558) is left alone. */
+		if (count < 0 || count > MAX_TITLES || size < TEXT_AT || get32(msg + 0x530) != LIST_SIZE ||
+				size - 0x400 < LIST_SIZE || list > size - 0x400 - LIST_SIZE ||
+				memcmp(msg + 0x400 + list, "03_0", 4))
 			return MBOARD_E_FORMAT;
-		len = 0x400 + 8 + (uint32_t) count * ENTRY;
-		if (size < len || list > size - len || memcmp(msg + 0x400 + list, "03_0", 4))
-			return MBOARD_E_FORMAT;
-		list += 0x400;
-		memcpy(entries, msg + list + 8, (uint32_t) count * ENTRY);
+		memcpy(lst, msg + 0x400 + list, LIST_SIZE);
+		res = MBOARD_COMBINED;
 		for (i = 0; i < count; ++i) {
-			uint8_t *e = entries + i * ENTRY;
+			uint8_t *e = lst + 8 + i * ENTRY;
 			if (!memcmp(e + 8 + 4, rec + 4, 84) && !memcmp(e + 8 + 0x68, rec + 0x68, 6)) {
 				uint64_t b = get64(e + 8 + 0x58), l = get64(e + 8 + 0x60);
 				char old_id[6];
@@ -726,19 +744,20 @@ static int play_add(vff *v, const mboard_session *s, uint64_t now, const uint8_t
 				memcpy(old_name, e + 8 + 4, 84);
 				memcpy(old_id, e + 8 + 0x68, 6);
 				record(e + 8, old_name, old_id, b, b + (l - b) + (s->end - s->start));
-				len = build(out, msg, entries, count, now);
-				write_file(v, foff, out, len, st, 0);
-				return v->err ? v->err : MBOARD_COMBINED;
+				break;
 			}
 		}
-		if (count >= MAX_TITLES)
-			return MBOARD_E_FULL;
-		put_le32(entries + count * ENTRY, 1);
-		put_le32(entries + count * ENTRY + 4, 0);
-		memcpy(entries + count * ENTRY + 8, rec, 128);
-		len = build(out, msg, entries, count + 1, now);
+		/* A new title; past the 10th, its time goes to the others' line, as
+		 * the Wii Menu adds it. */
+		if (i == count && count < MAX_TITLES) {
+			put_title(lst, count++, rec);
+			res = MBOARD_OK;
+		} else if (i == count) {
+			put64(lst + OTHER, get64(lst + OTHER) + (s->end - s->start));
+		}
+		len = build(out, msg, lst, count, now);
 		write_file(v, foff, out, len, st, 0);
-		return v->err ? v->err : MBOARD_OK;
+		return v->err ? v->err : res;
 	}
 
 	/* A new message: the next number after cdb.conf's, folders from END. */
@@ -784,10 +803,10 @@ static int play_add(vff *v, const mboard_session *s, uint64_t now, const uint8_t
 		return v->err;
 	put_entry(v, where, n11, 0x20, 0, 0, st);
 	new_header(msg, id, number);
-	put_le32(entries, 1);
-	put_le32(entries + 4, 0);
-	memcpy(entries + 8, rec, 128);
-	len = build(out, msg, entries, 1, now);
+	memset(lst, 0, LIST_SIZE);
+	memcpy(lst, "03_0", 4);
+	put_title(lst, 0, rec);
+	len = build(out, msg, lst, 1, now);
 	write_file(v, where, out, len, st, 0);
 	put32(msg, number);
 	write_file(v, conf, msg, 4, st, 0);

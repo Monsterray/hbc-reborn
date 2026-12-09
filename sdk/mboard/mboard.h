@@ -45,14 +45,15 @@ extern "C" {
 
 enum {
 	MBOARD_OK = 0,         /* done; for mboard_log_play: a new line today */
-	MBOARD_COMBINED = 1,   /* mboard_log_play: the title's line today got longer */
+	MBOARD_COMBINED = 1,   /* mboard_log_play: the title's line today got longer,
+	                          or, past 10 titles, the "other" line */
 	MBOARD_CREATED = 2,    /* mboard_log_play: today's first line, a new message */
 	MBOARD_QUEUED = 3,     /* mboard_send_msg: in the send box; KD would not send it
 	                          now, so it goes on WiiConnect24's next round */
 
 	MBOARD_E_IO = -1,      /* a NAND read or write failed part way */
 	MBOARD_E_FORMAT = -2,  /* a file is not as expected: nothing was written */
-	MBOARD_E_FULL = -3,    /* a mailbox, today's 12 play titles, or the Address Book is full */
+	MBOARD_E_FULL = -3,    /* a mailbox, the Address Book or cdb.vff is full */
 	MBOARD_E_MEM = -4,     /* out of memory */
 	MBOARD_E_ARG = -5,     /* a bad argument: empty text, a bad ID, Wii number,
 	                          nickname, date or slot, or a Mii with no creation ID */

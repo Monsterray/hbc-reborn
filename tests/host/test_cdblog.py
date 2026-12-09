@@ -81,11 +81,12 @@ class CdbLogTest(unittest.TestCase):
                 results.append((name, int(out), py))
                 self.assertEqual(bytes(img_py), img_c.read_bytes(), f"after {name} ({out}, {py})")
             codes = [r[1] for r in results]
-            # Created, added, combined (HBC twice on one day), then apps 1-10
-            # bring the day to 12 titles, so app 11 is refused; then a new day.
+            # Created, added, combined (HBC twice on one day), then apps 1-8
+            # bring the day to the Wii Menu's 10 titles, so apps 9-11 go to
+            # its "other" time (combined); then a new day.
             self.assertEqual(codes[:3], [2, 0, 1])
-            self.assertEqual(codes[3:13], [0] * 10)
-            self.assertEqual(codes[13], -3)
+            self.assertEqual(codes[3:11], [0] * 8)
+            self.assertEqual(codes[11:14], [1] * 3)
             self.assertEqual(codes[14], 2)
 
             # The day's message, as the Wii Menu would show it.
@@ -100,7 +101,8 @@ class CdbLogTest(unittest.TestCase):
             text = data[0x548:].decode("utf-16-be", "replace")
             self.assertIn("Homebrew Channel\n     00:13", text)  # 12.5 + 1.1 min, combined
             self.assertIn("Wii64\n     00:52", text)
-            self.assertEqual(struct.unpack_from(">I", data, 0x74)[0], 12)
+            self.assertIn("Other\n     00:30", text)  # apps 9-11: 9 + 10 + 11 min
+            self.assertEqual(struct.unpack_from(">I", data, 0x74)[0], 10)
 
 
 if __name__ == "__main__":

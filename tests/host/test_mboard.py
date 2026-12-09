@@ -359,9 +359,54 @@ class MboardTest(unittest.TestCase):
                 pass
             self.assertEqual(bytes(img_py), img_c.read_bytes(), f"after {name}")
         self.assertEqual(codes[:3], [2, 0, 1])
-        self.assertEqual(codes[3:13], [0] * 10)
-        self.assertEqual(codes[13], E_FULL)
+        self.assertEqual(codes[3:11], [0] * 8)
+        self.assertEqual(codes[11:14], [1] * 3)
         self.assertEqual(codes[14], 2)
+
+    def day_message(self, img):
+        """The first playtimelog message in a cdb image: (its offset, its list's)."""
+        data = img.read_bytes()
+        msg = data.index(b"CDBFILE\x02", test_cdblog.ref.DATA)
+        return msg, msg + 0x400 + struct.unpack_from(">I", data, msg + 0x52c)[0]
+
+    def test_play_eleventh_title_goes_to_the_others_time(self):
+        """The Wii Menu's list holds 10 titles; past them it adds the time to
+        the u64 at list +0x558 and shows one "other" line. Before 1.0.0 the
+        library wrote titles 11 and 12 over that total and the sent-letter
+        log, and refused the 13th with E_FULL."""
+        img = self.dir / "cdb_11.vff"
+        img.write_bytes(test_cdblog.empty_vff())
+        day = "2026-10-01T%02d:%02d:00"
+        codes = [self.host("play", img, f"App {i}", f"APP{i:02d}", day % (10, 0), day % (10, i + 1),
+                           day % (10, i + 1), test_cdblog.WIIID.hex()) for i in range(12)]
+        self.assertEqual(codes, [2] + [0] * 9 + [1, 1])
+        data = img.read_bytes()
+        msg, lst = self.day_message(img)
+        self.assertEqual(struct.unpack_from(">I", data, msg + 0x74)[0], 10)
+        # Apps 10 and 11 ran 11 and 12 minutes.
+        self.assertEqual(struct.unpack_from(">Q", data, lst + 0x558)[0], (11 + 12) * 60 * 60750000)
+        self.assertEqual(data[lst + 0x560:lst + 0x668], bytes(0x108))
+
+    def test_play_keeps_the_menus_sent_letter_log(self):
+        """A rewrite keeps the whole 0x668-byte list: the Wii Menu's word at
+        +4 and its sent-letter log (+0x560 to +0x667). Before 1.0.0 build()
+        zeroed them."""
+        img = self.dir / "cdb_sent.vff"
+        img.write_bytes(test_cdblog.empty_vff())
+        name, tid, start, end, now = test_cdblog.SESSIONS[0]
+        self.assertEqual(self.host("play", img, name, tid, start, end, now, test_cdblog.WIIID.hex()), 2)
+        data = bytearray(img.read_bytes())
+        _, lst = self.day_message(img)
+        menu = {4: b"\x00\x00\x00\x07", 0x560: b"\x01" + "Mum".encode("utf-16-be"), 0x664: b"\x00\x00\x00\x02"}
+        for at, b in menu.items():
+            data[lst + at:lst + at + len(b)] = b
+        img.write_bytes(data)
+        name, tid, start, end, now = test_cdblog.SESSIONS[1]
+        self.assertEqual(self.host("play", img, name, tid, start, end, now), 0)
+        data = img.read_bytes()
+        _, lst = self.day_message(img)
+        for at, b in menu.items():
+            self.assertEqual(data[lst + at:lst + at + len(b)], b, hex(at))
 
     def test_play_end_before_start_is_a_bad_argument(self):
         """A session that ends before it starts is the caller's mistake:

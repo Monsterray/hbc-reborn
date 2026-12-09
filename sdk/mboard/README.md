@@ -152,12 +152,12 @@ bytes `m.face` takes.
 | Code | Value | Meaning |
 | --- | --- | --- |
 | `MBOARD_OK` | 0 | Done; for `mboard_log_play`: a new line today. |
-| `MBOARD_COMBINED` | 1 | `mboard_log_play`: the title's line today got longer. |
+| `MBOARD_COMBINED` | 1 | `mboard_log_play`: the title's line today got longer, or, past 10 titles, the "other" line. |
 | `MBOARD_CREATED` | 2 | `mboard_log_play`: today's first line, a new message. |
 | `MBOARD_QUEUED` | 3 | `mboard_send_msg`: in the send box; KD would not send it now, so it goes on WiiConnect24's next round. |
 | `MBOARD_E_IO` | -1 | A NAND read or write failed part way. |
 | `MBOARD_E_FORMAT` | -2 | A file is not as expected: nothing was written. |
-| `MBOARD_E_FULL` | -3 | A mailbox, today's 12 play titles, or the Address Book is full. |
+| `MBOARD_E_FULL` | -3 | A mailbox, the Address Book or `cdb.vff` is full. |
 | `MBOARD_E_MEM` | -4 | Out of memory. |
 | `MBOARD_E_ARG` | -5 | A bad argument: empty text, a bad ID, Wii number, nickname, date or slot, or a Mii with no creation ID. |
 | `MBOARD_E_BUSY` | -6 | WiiConnect24 is using its files now: try again later. |
@@ -203,7 +203,8 @@ anything that points to it.
 
 - Call from one thread at a time, with ISFS free to use.
 - The play history needs AHBPROT (`<ahb_access/>` in `meta.xml`).
-- Today's play history holds at most 12 titles (`MBOARD_E_FULL`).
+- Today's play history lists 10 titles, as the Wii Menu does; later ones
+  add their time to its one "other" line (`MBOARD_COMBINED`).
 - Sending needs a working WiiConnect24 account on both Wiis and each in the
   other's Address Book. The address of an existing contact cannot change.
 - `MBOARD_E_BUSY`: WiiConnect24 is using its files; try again later.

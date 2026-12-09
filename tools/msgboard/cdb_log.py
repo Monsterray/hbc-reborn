@@ -10,7 +10,8 @@ import argparse, calendar, struct, sys, time, zlib
 
 FAT1, FAT2, ROOT, ROOT_LEN, DATA, CL = 0x20, 0x14020, 0x28020, 0x1000, 0x29020, 0x200
 TICKS = 60750000
-TEXT_AT, LIST_SIZE, TAIL, MAX_TITLES = 0x548, 0x668, 0x18, 12
+TEXT_AT, LIST_SIZE, TAIL, MAX_TITLES = 0x548, 0x668, 0x18, 10
+OTHER = 0x558  # in the list: u64 ticks of every title past the 10th
 
 
 class Vff:
@@ -171,24 +172,28 @@ def hhmm(ticks):
     return f"{m // 60:02d}:{m % 60:02d}"
 
 
-def build(header, entries, now_ticks):
-    lines, total = [], 0
-    for e in entries:
+def build(header, lst, count, now_ticks):
+    """lst: the whole list, kept as it is (the Wii Menu's word at +4 and its
+    sent-letter log from +0x560); count titles at +8, the others' time at
+    OTHER."""
+    lines, total, newest = [], 0, 0
+    for i in range(count):
+        e = lst[8 + i * 0x88:8 + (i + 1) * 0x88]
         nm = e[12:12 + 80].decode("utf-16-be").split("\0")[0]
         b, l = struct.unpack_from(">QQ", e, 8 + 0x58)
         lines.append(f"{nm}\n     {hhmm(l - b)}")
         total += l - b
+        newest = max(newest, l)
+    other = struct.unpack_from(">Q", lst, OTHER)[0]
+    if other:
+        lines.append(f"Other\n     {hhmm(other)}")
+        total += other
     body = "Today's Play History\n\n" + "\n\n".join(lines) + f"\n\nTotal Play Time\n     {hhmm(total)}"
     text = "Today's Accomplishments".encode("utf-16-be") + b"\0\0" + body.encode("utf-16-be") + b"\0\0"
     list_at = (TEXT_AT + len(text) + 0x1f) & ~0x1f
-    lst = bytearray(LIST_SIZE)
-    lst[:4] = b"03_0"
-    for i, e in enumerate(entries):
-        lst[8 + i * 0x88:8 + (i + 1) * 0x88] = e
     out = bytearray(header[:TEXT_AT]) + text
-    out += bytes(list_at - len(out)) + lst + bytes(TAIL)
-    newest = max(struct.unpack_from(">Q", e, 8 + 0x60)[0] for e in entries)
-    struct.pack_into(">I", out, 0x74, len(entries))
+    out += bytes(list_at - len(out)) + bytes(lst) + bytes(TAIL)
+    struct.pack_into(">I", out, 0x74, count)
     struct.pack_into(">I", out, 0x7c, newest // TICKS)
     struct.pack_into(">Q", out, 0x410, now_ticks)
     struct.pack_into(">I", out, 0x52c, list_at - 0x400)
@@ -255,23 +260,28 @@ def log(img, name, tid, start_tm, end_tm, now_tm, wiiid=None):
     if found:
         foff, data = found
         count = struct.unpack_from(">I", data, 0x74)[0]
-        lst = struct.unpack_from(">I", data, 0x52c)[0] + 0x400
-        entries = [bytes(data[lst + 8 + i * 0x88:lst + 8 + (i + 1) * 0x88]) for i in range(count)]
+        at = struct.unpack_from(">I", data, 0x52c)[0] + 0x400
+        lst = bytearray(data[at:at + LIST_SIZE])
         # The Wii Menu lists every record; HBC keeps one line per title a day,
         # so a title already there gets longer instead (its start stays).
-        for i, e in enumerate(entries):
+        for i in range(count):
+            e = lst[8 + i * 0x88:8 + (i + 1) * 0x88]
             if e[8 + 4:8 + 0x58] == rec[8 + 4:8 + 0x58] and e[8 + 0x68:8 + 0x6e] == rec[8 + 0x68:8 + 0x6e]:
                 b, l = struct.unpack_from(">QQ", e, 8 + 0x58)
                 rb, rl = struct.unpack_from(">QQ", rec, 8 + 0x58)
                 nm = e[8 + 4:8 + 0x58].decode("utf-16-be").split("\0")[0]
-                entries[i] = struct.pack("<II", 1, 0) + record(nm, e[8 + 0x68:8 + 0x6e].split(b"\0")[0].decode(),
-                                                               b, b + (l - b) + (rl - rb))
-                v.write_file(foff, build(data, entries, now_ticks), stamp)
+                lst[8 + i * 0x88:8 + (i + 1) * 0x88] = struct.pack("<II", 1, 0) + record(
+                    nm, e[8 + 0x68:8 + 0x6e].split(b"\0")[0].decode(), b, b + (l - b) + (rl - rb))
+                v.write_file(foff, build(data, lst, count, now_ticks), stamp)
                 return "combined with the title's line"
-        if len(entries) >= MAX_TITLES:
-            raise SystemExit("the day's play log is full")
-        out = build(data, entries + [rec], now_ticks)
-        v.write_file(foff, out, stamp)
+        rb, rl = struct.unpack_from(">QQ", rec, 8 + 0x58)
+        if count >= MAX_TITLES:
+            # Past the 10th title the Wii Menu adds the time to one "other" line.
+            struct.pack_into(">Q", lst, OTHER, struct.unpack_from(">Q", lst, OTHER)[0] + rl - rb)
+            v.write_file(foff, build(data, lst, count, now_ticks), stamp)
+            return "added to the others' time"
+        lst[8 + count * 0x88:8 + (count + 1) * 0x88] = rec
+        v.write_file(foff, build(data, lst, count + 1, now_ticks), stamp)
         return "added to the day's message"
     # A new message: the next number after cdb.conf's, a folder per field of END.
     conf = v.find(0, b"CDB~1   CON")
@@ -286,7 +296,10 @@ def log(img, name, tid, start_tm, end_tm, now_tm, wiiid=None):
     fname = f"{secs2000(end_tm):08X}.000"
     foff = v.free_slots(cur, 1)[0]
     v.entry(foff, short(fname), 0x20, 0, 0, stamp)
-    v.write_file(foff, build(new_header(wiiid, number), [rec], now_ticks), stamp)
+    lst = bytearray(LIST_SIZE)
+    lst[:4] = b"03_0"
+    lst[8:8 + 0x88] = rec
+    v.write_file(foff, build(new_header(wiiid, number), lst, 1, now_ticks), stamp)
     v.write_file(conf, struct.pack(">I", number), stamp)
     return f"created message {number}: {fname}"
 
