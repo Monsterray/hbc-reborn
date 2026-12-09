@@ -107,10 +107,9 @@ static int sub_file(const wf_brres *b, uint32_t at, const uint8_t **sec, uint32_
 
 int wf_brres_count(const wf_brres *b, const char *fold) {
 	uint32_t g = folder(b, fold);
+	int n = g ? group_count(b->d, b->size, g) : 0;
 
-	if (!g)
-		return 0;
-	return group_count(b->d, b->size, g) < 0 ? WF_E_SHORT : group_count(b->d, b->size, g);
+	return n < 0 ? WF_E_SHORT : n;
 }
 
 int wf_brres_entry(const wf_brres *b, const char *fold, int i, const char **name, const uint8_t **sec,
@@ -156,7 +155,7 @@ int wf_tex0(const uint8_t *sec, uint32_t size, wf_tex *t) {
 	t->wrap_s = t->wrap_t = 1;  /* the material says; GX_REPEAT until then */
 	t->min = t->mag = 1;
 	t->size = wf_tex_size(t->w, t->h, t->fmt);
-	if (!t->size || !t->w || !t->h)
+	if (!t->size)
 		return WF_E_FORMAT;
 	if (!fits(size, data, t->size))
 		return WF_E_SHORT;

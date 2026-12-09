@@ -253,7 +253,7 @@ int wf_tpl_get(const void *dv, size_t n, int index, wf_tex *t) {
 	t->mag = be32(d + img + 24);
 	t->levels = d[img + 0x22] > d[img + 0x21] ? d[img + 0x22] - d[img + 0x21] + 1u : 1u;
 	t->size = wf_tex_size(t->w, t->h, t->fmt);
-	if (!t->size || !t->w || !t->h)
+	if (!t->size)
 		return WF_E_FORMAT;
 	if (data > n || t->size > n - data)
 		return WF_E_SHORT;

@@ -186,16 +186,14 @@ static long yaz0(const uint8_t *d, size_t n, uint8_t *out, size_t out_size) {
 	return (long) size;
 }
 
-/* ---- Huffman 0x28 / 0x24 ---- */
+/* ---- Huffman 0x28 ---- */
 
 static long huff(const uint8_t *d, size_t n, uint8_t *out, size_t out_size) {
 	size_t p, o = 0, tree;
 	uint32_t size = gba_size(d, n, &p), node = 1;
-	int nibbles = (d[0] & 0xF) == 4, half = 0;
-	uint8_t nib = 0;
 	size_t tree_len;
 
-	if ((d[0] & 0xF0) != 0x20 || ((d[0] & 0xF) != 8 && !nibbles))
+	if (d[0] != 0x28)
 		return WF_E_FORMAT;
 	if (size > out_size)
 		return WF_E_SPACE;
@@ -228,16 +226,7 @@ static long huff(const uint8_t *d, size_t n, uint8_t *out, size_t out_size) {
 				continue;
 			}
 			node = 1;
-			if (!nibbles) {
-				out[o++] = d[tree + child];
-			} else {
-				nib |= (uint8_t) ((d[tree + child] & 0xF) << (4 * half));
-				half ^= 1;
-				if (!half) {
-					out[o++] = nib;
-					nib = 0;
-				}
-			}
+			out[o++] = d[tree + child];
 		}
 	}
 	return (long) size;

@@ -45,6 +45,7 @@
 #include "appentry.h"
 #include "nandperm.h"
 #include "miires.h"
+#include "../../../sdk/wiifmt/wiifmt.h"
 
 #define MENU 0x0000000100000002ull
 #define MII_CHANNEL 0x0001000248414300ull   // HAC + the region letter
@@ -235,60 +236,19 @@ static bool find_mem(const u8 *d, u32 size, const char *name, u32 *off, u32 *len
 	return false;
 }
 
-// Yaz0 (an SZS file): the decompressed bytes (memalign'd), or NULL.
+// Yaz0 (an SZS file), unpacked by sdk/wiifmt: the bytes (memalign'd), or NULL.
 static u8 *yaz0(const u8 *d, u32 size, u32 *out_size) {
-	u32 n, at = 16, o = 0;
+	uint32_t n;
 	u8 *out;
 
-	if (size < 16 || memcmp(d, "Yaz0", 4))
+	if (wf_packed(d, size, &n) != WF_YAZ0 || !n || n > MAX_SZS || !(out = memalign(32, (n + 31) & ~31)))
 		return NULL;
-	n = be32(d + 4);
-	if (!n || n > MAX_SZS)
+	if (wf_unpack_as(WF_YAZ0, d, size, out, n) != (long) n) {
+		free(out);
 		return NULL;
-	out = memalign(32, (n + 31) & ~31);
-	if (!out)
-		return NULL;
-	while (o < n) {
-		u8 flags;
-		int bit;
-
-		if (at >= size)
-			goto bad;
-		flags = d[at++];
-		for (bit = 0; bit < 8 && o < n; ++bit) {
-			if (flags & (0x80 >> bit)) {
-				if (at >= size)
-					goto bad;
-				out[o++] = d[at++];
-			} else {
-				u32 dist, len;
-
-				if (at + 2 > size)
-					goto bad;
-				dist = ((d[at] & 15) << 8 | d[at + 1]) + 1;
-				len = d[at] >> 4;
-				at += 2;
-				if (!len) {
-					if (at >= size)
-						goto bad;
-					len = d[at++] + 0x12;
-				} else {
-					len += 2;
-				}
-				if (dist > o || len > n - o)
-					goto bad;
-				while (len--) {
-					out[o] = out[o - dist];
-					++o;
-				}
-			}
-		}
 	}
 	*out_size = n;
 	return out;
-bad:
-	free(out);
-	return NULL;
 }
 
 // /shared1/content.map: 28 bytes a shared content, its 8-character name
