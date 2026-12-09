@@ -542,8 +542,10 @@ stands still.
 - **Loop or once.** Each `mii_anim` says which it is (`loop`, from the file:
   `bodyWait`, `bodyWalk`, `bodyRun`, `bodyTalk`, `bodyTalk_01` and
   `bodyCatnap_00` go round; the rest play once). `mii_anim_frame(&body,
-  anim, seconds, &done)` gives the frame for either: wrapped for a looping
-  one, held at the end for a one-shot, with `done` set once it has ended.
+  anim, seconds, &done)` gives the frame for either: unwrapped for a
+  looping one, counting on past its end (frames wrap as they are drawn, and
+  `mii_anim_cues` needs them counted on), held at the end for a one-shot,
+  with `done` set once it has ended.
 - **Height and build** scale each bone with the formula of Nintendo's
   later library (FFL), which the Mii Channel uses too (see
   [Design notes](#design-notes)).

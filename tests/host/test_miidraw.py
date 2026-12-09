@@ -737,8 +737,8 @@ class MiiDrawTest(unittest.TestCase):
             loops = {line.split(":")[0][5:] for line in anims if line.endswith(", loops")}
             self.assertEqual(loops, {"bodyWait", "bodyWalk", "bodyRun", "bodyTalk", "bodyTalk_01",
                                      "bodyCatnap_00", "bodyWallow"}, r.stdout)
-            # mii_anim_frame: Wait wraps (as drawing does), Greeting (96
-            # frames, 1.6 s) holds its end and says it is done.
+            # mii_anim_frame: Wait counts on unwrapped (drawing wraps it),
+            # Greeting (96 frames, 1.6 s) holds its end and says it is done.
             self.assertIn("frame bodyWait 10.0 s: 600.00\n", r.stdout)
             self.assertIn("frame bodyGreeting 1.5 s: 90.00\n", r.stdout)
             self.assertIn("frame bodyGreeting 1.6 s: 95.99 done\n", r.stdout)

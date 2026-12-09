@@ -494,9 +494,11 @@ void mii_body_free(mii_body *body);
 /* The animation named so ("bodyWait"), or -1. */
 int mii_body_anim(const mii_body *body, const char *name);
 /* The frame for pose.frame (and from_frame) `seconds` into animation anim
- * (1 + its index, as pose.anim), at 60 a second: a looping one wraps round;
- * a one-shot plays once and holds its last frame. *done (may be NULL) says
- * a one-shot has ended (never for a looping one). */
+ * (1 + its index, as pose.anim), at 60 a second: a looping one's unwrapped,
+ * counting on past its end (frames wrap as they are drawn, and
+ * mii_anim_cues needs them counted on); a one-shot plays once and holds its
+ * last frame. *done (may be NULL) says a one-shot has ended (never for a
+ * looping one). */
 float mii_anim_frame(const mii_body *body, int anim, float seconds, int *done);
 
 /* The Mii Channel's timing (drawing 2.1.0), read from its own program: how
