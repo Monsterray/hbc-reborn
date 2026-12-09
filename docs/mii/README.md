@@ -35,7 +35,7 @@ The file is RFL's `RFLiDatabase` (`RFLi_Database.h`,
 | 0x00000 | 4 | `"RNOD"` |
 | 0x00004 | 100 × 0x4A | the 100 Miis, each an `RFLiCharData` (below), in the Mii Channel's order |
 | 0x01CEC | 4 | bit 31: isolation (mingling off); the rest padding |
-| 0x01CF0 | 16 | a special invite (13 bytes), a month and a day (WiiConnect24), a pad byte |
+| 0x01CF0 | 16 | a special invite (13 bytes); at 0x01CFD the month (0-11, as `OSCalendarTime`'s `mon`) and at 0x01CFE the day (1-31) of the Wii Menu's last daily Mii exchange by WiiConnect24 mail (0 and 0 for never); a pad byte |
 | 0x01D00 | 4 | `"RNHD"`: the hidden database's header |
 | 0x01D04 | 2 + 2 | its head and tail (`s16`; -1 for none) |
 | 0x01D08 | 10,000 × 12 | its table, one node per hidden Mii |

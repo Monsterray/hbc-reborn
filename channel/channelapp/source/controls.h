@@ -34,11 +34,12 @@ bool controls_ir (s32 *x, s32 *y, f32 *roll);
 typedef enum {
 	CONTROLS_RUMBLE_STOP,      // stops the motors it started
 	CONTROLS_RUMBLE_POINTER,   // the remote pointing at the screen
-	// The controller whose D-pad is down or held in the last controls_scan: a
-	// Wii Remote (its D-pad, or a Classic Controller's on it) and, with HOME >
-	// Controller settings > GameCube rumble on, a GameCube controller (not a
-	// WaveBird, which has no motor). The USB keyboard and the PC's presses
-	// have none.
+	// The controller whose D-pad went down in the last controls_scan; when
+	// none pressed it that frame, the one holding it (a press this frame wins
+	// over a hold). A Wii Remote (its D-pad, or a Classic Controller's on it)
+	// and, with HOME > Controller settings > GameCube rumble on, a GameCube
+	// controller (not a WaveBird, which has no motor). The USB keyboard and
+	// the PC's presses have none.
 	CONTROLS_RUMBLE_DPAD
 } controls_rumble_to;
 

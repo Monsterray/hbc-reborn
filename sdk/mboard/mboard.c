@@ -238,8 +238,9 @@ static const uint8_t zeros[CL];
 
 /* A file's len bytes into its chain's n clusters (n = len / CL rounded up,
  * at least 1), the last cluster's tail zeroed. Each run of consecutive
- * clusters goes in one write: on the Wii a 512-byte write cost about 2 ms
- * of IPC whatever its size (issue #43). */
+ * clusters goes in one write: on the Wii each write is an IOS call with its
+ * seek, and a letter's 811 seeks and 512-byte writes took 177 ms, about
+ * 0.22 ms a call (README.md's Speed; issue #43). */
 static int write_chain(vff *v, const uint16_t *chain, uint32_t n, const uint8_t *data, uint32_t len) {
 	uint32_t i, j, start, end;
 
