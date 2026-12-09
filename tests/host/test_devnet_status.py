@@ -4,7 +4,8 @@ what it calls and every optional member present: in every buffer size from
 32 bytes to past the whole reply it stays inside its buffer and parses as
 JSON; one that does not fit ends at its last whole member with
 "truncated":true, keeping the members before it, as the agent's HBCS does
-(Q90). What this cannot show: the real members' text on a Wii, which
+(Q90). Its "usb_drives" is usbmsd.c's own usbmsd_json, which alone, in every
+size from 1 byte, stays inside its buffer too (issue #49). What this cannot show: the real members' text on a Wii, which
 tests/dolphin and tests/wii read through hbc.py status."""
 
 import json
@@ -25,44 +26,71 @@ DEVNET = root / "channel/channelapp/source/devnet.c"
 AGENT = root / "sdk/hbc_agent"
 
 
-def status_part():
-    """devnet.c from its first static to the end of status_json."""
-    text = DEVNET.read_text()
-    start = text.index("static const char *device_names")
-    end = text.index("\n}\n", text.index("static s32 status_json(")) + 3
-    return text[start:end]
+USBMSD = root / "channel/channelapp/source/usbmsd.c"
+
+
+def part(path, start, end_after):
+    """path's text from start to the end of the function that end_after begins."""
+    text = path.read_text()
+    return text[text.index(start):text.index("\n}\n", text.index(end_after)) + 3]
 
 
 @unittest.skipUnless(CC, "no C compiler")
 class StatusTest(unittest.TestCase):
-    def test_every_size_parses(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            pathlib.Path(tmp, "devnet_status_part.c").write_bytes(status_part().encode())
-            exe = pathlib.Path(tmp, "devnet_status.exe" if os.name == "nt" else "devnet_status")
-            env = dict(os.environ, TMP=tmp, TEMP=tmp, TMPDIR=tmp)
-            base = [CC, "-std=c99", "-O1", "-g", "-Wall", "-Werror", "-Wno-unused-variable",
-                    "-Wno-unused-function", "-D_CRT_SECURE_NO_WARNINGS", "-I", tmp, "-I", str(AGENT),
-                    str(root / "tests/host/devnet_status_host/test.c"), str(AGENT / "portable.c"),
-                    "-o", str(exe)]
-            asan = subprocess.run(base[:1] + ["-fsanitize=address"] + base[1:], capture_output=True,
-                                  env=env).returncode == 0
-            if not asan or subprocess.run([str(exe)], capture_output=True).returncode != 2:
-                subprocess.run(base, check=True, env=env)
-            run = subprocess.run([str(exe), "status"], capture_output=True, text=True, timeout=60)
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        tmp = cls.tmp.name
+        pathlib.Path(tmp, "devnet_status_part.c").write_bytes(
+            part(DEVNET, "static const char *device_names", "static s32 status_json(").encode())
+        pathlib.Path(tmp, "usbmsd_json_part.c").write_bytes(
+            part(USBMSD, "int usbmsd_json(", "int usbmsd_json(").encode())
+        cls.exe = pathlib.Path(tmp, "devnet_status.exe" if os.name == "nt" else "devnet_status")
+        env = dict(os.environ, TMP=tmp, TEMP=tmp, TMPDIR=tmp)
+        base = [CC, "-std=c99", "-O1", "-g", "-Wall", "-Werror", "-Wno-unused-variable",
+                "-Wno-unused-function", "-D_CRT_SECURE_NO_WARNINGS", "-I", tmp, "-I", str(AGENT),
+                str(root / "tests/host/devnet_status_host/test.c"), str(AGENT / "portable.c"),
+                "-o", str(cls.exe)]
+        asan = subprocess.run(base[:1] + ["-fsanitize=address"] + base[1:], capture_output=True,
+                              env=env).returncode == 0
+        if not asan or subprocess.run([str(cls.exe)], capture_output=True).returncode != 2:
+            subprocess.run(base, check=True, env=env)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def replies(self, what):
+        run = subprocess.run([str(self.exe), what], capture_output=True, text=True, timeout=60)
         self.assertNotIn("AddressSanitizer", run.stderr)
         self.assertEqual(run.returncode, 0, run.stdout[-2000:] + run.stderr)
-        self.assertIn("PASS status", run.stdout)
-        replies = []
+        self.assertIn(f"PASS {what}", run.stdout)
         for line in run.stdout.splitlines():
             if line.startswith("JSON "):
                 size, n, text = line[5:].split(" ", 2)
-                try:
-                    replies.append((int(size), json.loads(text)))
-                except ValueError:
-                    self.fail(f"size {size}: not JSON: {text}")
+                yield int(size), text
+
+    def test_usbmsd_json_every_size(self):
+        """usbmsd.c's own usbmsd_json in every size from 1 byte: it stays inside its buffer (its old n += snprintf
+        ran past it once cut, issue #49), and the whole part is the two drives' members."""
+        texts = list(self.replies("usbmsd"))
+        whole = texts[-1][1]
+        self.assertEqual(json.loads("{" + whole[1:] + "}")["usb_drives"],
+                         [{"vid": "0781", "pid": "5567", "lun": 0, "usb2": True},
+                          {"why": "no answer to INQUIRY", "vid": "152d", "pid": "0578", "code": -7022}])
+        for size, text in texts:
+            self.assertEqual(text, whole[:size - 1], f"size {size}")
+
+    def test_every_size_parses(self):
+        replies = []
+        for size, text in self.replies("status"):
+            try:
+                replies.append((size, json.loads(text)))
+            except ValueError:
+                self.fail(f"size {size}: not JSON: {text}")
         keys = list(replies[-1][1])
         self.assertNotIn("truncated", keys)
-        for name in ("version", "crash", "upload", "app_list", "remotes", "ehci", "calls"):
+        for name in ("version", "crash", "usb_drives", "upload", "app_list", "remotes", "ehci", "calls"):
             self.assertIn(name, keys)
         cut = 0
         for size, reply in replies:

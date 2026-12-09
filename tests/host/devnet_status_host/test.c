@@ -3,8 +3,10 @@
  * of devnet.c from its statics to the end of status_json into
  * devnet_status_part.c; this file gives it stand-ins for what it calls, with
  * every optional member present, and builds it into every buffer size from
- * 32 bytes to past the whole reply. Each reply is printed as
- * "JSON <size> <n> <text>"; `test` with no argument exits 2. */
+ * 32 bytes to past the whole reply. usbmsd_json is usbmsd.c's own, copied
+ * into usbmsd_json_part.c; `test usbmsd` builds it alone into every size
+ * from 1 byte. Each reply is printed as "JSON <size> <n> <text>"; `test`
+ * with no argument exits 2. */
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -75,9 +77,22 @@ static const char *tcp_last_failure(void) { return "none"; }
 static int tcp_longest_json(char *buf, int size) {
 	return snprintf(buf, size, ",\"net_longest\":{\"op\":\"recv\",\"ms\":120},\"accepts\":7");
 }
-static int usbmsd_json(char *buf, int size) {
-	return agent_jcat(buf, &(int) { 0 }, size, ",\"usb_drives\":[{\"vid\":\"0781\",\"pid\":\"5567\"}]");
-}
+/* usbmsd.c's usbmsd_json, copied by the test into usbmsd_json_part.c, over
+ * its drives: one mounted, one that found none. */
+#define USBMSD_DRIVES 2
+typedef struct {
+	u16 vid, pid;
+	u8 lun;
+	bool usb2, mounted;
+	const char *why;
+	u16 why_vid, why_pid;
+	s32 why_code;
+} drive;
+static drive drives[USBMSD_DRIVES] = {
+	{ 0x0781, 0x5567, 0, true, true, NULL, 0, 0, 0 },
+	{ 0, 0, 0, false, false, "no answer to INQUIRY", 0x152d, 0x0578, -7022 },
+};
+#include "usbmsd_json_part.c"
 static const char *view_transfer_style(void) { return "bar"; }
 static struct { bool net_hang_reload; } settings = { true };
 static u32 devnet_boot_ms(void) { return 98765; }
@@ -168,25 +183,30 @@ static void fill(void) {
 
 int main(int argc, char **argv) {
 	static char all[8192];
-	int size, whole;
+	int size, whole, start;
+	bool usb;
 
-	if (argc < 2 || strcmp(argv[1], "status")) {
-		fprintf(stderr, "usage: test status\n");
+	if (argc < 2 || (strcmp(argv[1], "status") && strcmp(argv[1], "usbmsd"))) {
+		fprintf(stderr, "usage: test status|usbmsd\n");
 		return 2;
 	}
+	usb = !strcmp(argv[1], "usbmsd");
 	fill();
-	whole = status_json(all, sizeof(all));
-	for (size = 32; size < whole + 40; ++size) {
+	whole = usb ? usbmsd_json(all, sizeof(all)) : status_json(all, sizeof(all));
+	// usbmsd_json alone from 1 byte, as status_json hands it what is left.
+	start = usb ? 1 : 32;
+	for (size = start; size < whole + 40; ++size) {
 		char *buf = malloc(size);   // exactly size: AddressSanitizer sees a write past it
-		int n = status_json(buf, size);
+		int n = usb ? usbmsd_json(buf, size) : status_json(buf, size);
 
-		if (n < 0 || n >= size || (size_t) n != strlen(buf)) {
-			printf("FAIL status: size %d: n %d, %d characters\n", size, n, (int) strlen(buf));
+		if (n < 0 || n >= size || !memchr(buf, 0, size) || (size_t) n != strlen(buf)) {
+			printf("FAIL %s: size %d: n %d, %d characters\n", argv[1], size, n,
+				   memchr(buf, 0, size) ? (int) strlen(buf) : -1);
 			return 1;
 		}
 		printf("JSON %d %d %s\n", size, n, buf);
 		free(buf);
 	}
-	printf("PASS status\n");
+	printf("PASS %s\n", argv[1]);
 	return 0;
 }

@@ -48,6 +48,7 @@
 #include "usbmsd.h"
 #include "bootlog.h"
 #include "usbstart.h"
+#include "../../../sdk/hbc_agent/portable.h"
 
 #define CBW_SIZE 31
 #define CBW_SIGNATURE 0x43425355
@@ -637,23 +638,24 @@ DISC_INTERFACE usbmsd_disc[USBMSD_DRIVES] = {
 	  startup, inserted1, read1, write1, clear_status, shutdown1 },
 };
 
+// Appended with agent_jcat: a reply cut here stays inside buf and returns at
+// most size - 1, which status_json takes as a part that did not fit.
 int usbmsd_json(char *buf, int size) {
-	int n = snprintf(buf, size, ",\"usb_drives\":["), i;
+	int n = 0, i;
 
+	agent_jcat(buf, &n, size, ",\"usb_drives\":[");
 	for (i = 0; i < USBMSD_DRIVES; ++i) {
 		drive *d = &drives[i];
 
 		if (d->mounted)
-			n += snprintf(buf + n, size - n, "%s{\"vid\":\"%04x\",\"pid\":\"%04x\","
-						  "\"lun\":%u,\"usb2\":%s}", i ? "," : "", d->vid, d->pid, d->lun,
-						  d->usb2 ? "true" : "false");
+			agent_jcat(buf, &n, size, "%s{\"vid\":\"%04x\",\"pid\":\"%04x\",\"lun\":%u,\"usb2\":%s}",
+					   i ? "," : "", d->vid, d->pid, d->lun, d->usb2 ? "true" : "false");
 		else
-			n += snprintf(buf + n, size - n, "%s{\"why\":\"%s\",\"vid\":\"%04x\","
-						  "\"pid\":\"%04x\",\"code\":%d}", i ? "," : "",
-						  d->why ? d->why : "not looked for", d->why_vid, d->why_pid,
-						  (int) d->why_code);
+			agent_jcat(buf, &n, size, "%s{\"why\":\"%s\",\"vid\":\"%04x\",\"pid\":\"%04x\",\"code\":%d}",
+					   i ? "," : "", d->why ? d->why : "not looked for", d->why_vid, d->why_pid,
+					   (int) d->why_code);
 	}
-	return n + snprintf(buf + n, size - n, "]");
+	return agent_jcat(buf, &n, size, "]");
 }
 
 bool usbmsd_info(int slot, u16 *vid, u16 *pid, u32 *sectors) {
