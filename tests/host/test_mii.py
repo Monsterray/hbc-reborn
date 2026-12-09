@@ -13,6 +13,7 @@ import binascii
 import datetime
 import os
 import pathlib
+import random
 import shutil
 import struct
 import subprocess
@@ -201,7 +202,8 @@ class MiiLibrary(unittest.TestCase):
     # ---- a Mii -------------------------------------------------------------
 
     def test_fields_match_the_documented_layout(self):
-        for raw in (test_mii(), bytes(range(74)), bytes([0xff] * 74), os.urandom(74)):
+        seed = 74   # random bytes, the same each run: a failure replays
+        for raw in (test_mii(), bytes(range(74)), bytes([0xff] * 74), random.Random(seed).randbytes(74)):
             got = dict(line.split("=", 1) for line in self.host("fields", raw.hex()))
             want = decode(raw)
             for k, v in want.items():

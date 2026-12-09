@@ -16,6 +16,7 @@
 import math
 import os
 import pathlib
+import random
 import re
 import struct
 import subprocess
@@ -485,7 +486,7 @@ class MiiDrawTest(unittest.TestCase):
     def test_body_refused(self):
         # Not a BRRES, a BRRES header with nothing behind it, random bytes.
         for data in (b"not a model at all" * 10, b"bres\xfe\xff\0\0" + bytes(56),
-                     b"bres\xfe\xff\0\0\0\0\x10\0\0\x10\0\x01" + os.urandom(4000)):
+                     b"bres\xfe\xff\0\0\0\0\x10\0\0\x10\0\x01" + random.Random(4000).randbytes(4000)):
             body = self.dir / "body.brres"
             body.write_bytes(data)
             r = self.run_body(body)
