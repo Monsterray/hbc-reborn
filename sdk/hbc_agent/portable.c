@@ -38,6 +38,35 @@ unsigned agent_ring_put(char *ring, unsigned size, unsigned head, const char *p,
 	return (head + len) % size;
 }
 
+int agent_stick_step(agent_stick *s, int x, int y, int frames) {
+	int ax = x < 0 ? -x : x, ay = y < 0 ? -y : y;
+
+	if (s->dir < 0) {   // held when the overlay opened: wait for the centre
+		if (ax <= AGENT_STICK_OFF && ay <= AGENT_STICK_OFF)
+			s->dir = AGENT_STICK_NONE;
+		return AGENT_STICK_NONE;
+	}
+	if (s->dir) {
+		int along = s->dir == AGENT_STICK_UP ? y : s->dir == AGENT_STICK_DOWN ? -y :
+				s->dir == AGENT_STICK_LEFT ? -x : x;
+
+		if (along > AGENT_STICK_OFF) {
+			s->wait -= frames;
+			if (s->wait > 0)
+				return AGENT_STICK_NONE;
+			s->wait = AGENT_STICK_REPEAT;
+			return s->dir;
+		}
+		s->dir = AGENT_STICK_NONE;
+	}
+	if (ax < AGENT_STICK_ON && ay < AGENT_STICK_ON)
+		return AGENT_STICK_NONE;
+	s->dir = ay >= ax ? (y > 0 ? AGENT_STICK_UP : AGENT_STICK_DOWN) :
+			(x > 0 ? AGENT_STICK_RIGHT : AGENT_STICK_LEFT);
+	s->wait = AGENT_STICK_DELAY;
+	return s->dir;
+}
+
 int agent_hbcl_header(char *out, unsigned uptime_ms, const char *name) {
 	int n = 0;
 

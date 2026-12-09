@@ -10,7 +10,7 @@
 | **Changes on the Wii** | Nothing lasting, but it opens TCP port 4299 (see [below](#what-it-changes-on-the-wii)) |
 | **Since** | HBC 1.5.0 |
 
-Version 1.0.9 (`HBC_AGENT_VERSION_MAJOR`, `_MINOR`, `_PATCH`; HBCS
+Version 1.1.0 (`HBC_AGENT_VERSION_MAJOR`, `_MINOR`, `_PATCH`; HBCS
 `agent_version`). 1.0.0, the first numbered agent (HBC 1.16.5), replaces
 `HBC_AGENT_HAS_STOP` and `HBC_AGENT_HAS_PUSH_KEYS`: test
 `#ifdef HBC_AGENT_VERSION_MAJOR` instead, as every numbered agent has both
@@ -30,7 +30,9 @@ one on screen, which the overlay would have drawn its menu into. 1.0.9
 (HBC 1.16.5) leaves for HBC when the overlay's System Menu, Restart or
 Power off could not reset the Wii, instead of stopping on a black screen;
 says so when Find's chime cannot start; and ends a calibration left
-running when the overlay closes.
+running when the overlay closes. 1.1.0 (HBC 1.16.5) moves the overlay's
+highlight with the GameCube, Classic and Nunchuk sticks
+([Pointer and D-pad](#pointer-and-d-pad)).
 
 **Contents:** [What it does](#what-it-does) · [Quick start](#quick-start) ·
 [Add it to your app](#add-it-to-your-app) · [API](#api) ·
@@ -421,6 +423,11 @@ The overlay turns on IR for every connected remote while it is open and gives
 each back its previous mode when it closes. The D-pad moves the highlight when
 no remote points at the screen, A chooses, B goes back one level, and HOME
 closes everything. A GameCube controller's START closes the overlay, like HOME.
+The analogue sticks move the highlight like the D-pad: the GameCube
+controller's main stick, and the Classic Controller's left stick or the
+Nunchuk's on a remote. A push past a little over half way is one press;
+held, it repeats after 0.4 s, 7.5 times a second. A stick already pushed as
+the overlay opens moves nothing until it has been let go.
 
 ### Sideways remote
 

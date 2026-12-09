@@ -118,6 +118,13 @@ class PortableTest(unittest.TestCase):
         the frame it reads and leave its menu in the app's picture."""
         self.run_host("lend")
 
+    def test_stick(self):
+        """The GameCube, Classic and Nunchuk sticks move the HOME overlay's
+        highlight like the D-pad: one press past the threshold, repeats after
+        a delay while held, no chatter at the threshold, nothing from a stick
+        held as the overlay opens."""
+        self.run_host("stick")
+
     def test_menu(self):
         """A slot menu's count is kept to 0-12; a negative one is none."""
         self.run_host("menu")

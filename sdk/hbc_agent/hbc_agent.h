@@ -104,8 +104,8 @@
  * (HBC 1.16.5); before it, HBC_AGENT_HAS_STOP and HBC_AGENT_HAS_PUSH_KEYS
  * marked new calls. HBCS "agent_version" reports it. */
 #define HBC_AGENT_VERSION_MAJOR 1
-#define HBC_AGENT_VERSION_MINOR 0
-#define HBC_AGENT_VERSION_PATCH 9
+#define HBC_AGENT_VERSION_MINOR 1
+#define HBC_AGENT_VERSION_PATCH 0
 
 #ifndef HBC_AGENT_LAYOUT_ONLY
 

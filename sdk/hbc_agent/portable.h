@@ -45,6 +45,32 @@ static inline int agent_menu_count(int count) {
 	return count < 0 ? 0 : count > AGENT_MENU_ITEMS ? AGENT_MENU_ITEMS : count;
 }
 
+/* An analogue stick (GameCube main stick, Classic left stick, Nunchuk) as
+ * D-pad presses for the HOME overlay's menus. x and y are its offset from
+ * the centre in GameCube units (about -100 to 100, right and up positive).
+ * Going past AGENT_STICK_ON presses the direction it is furthest out in,
+ * once; held there it repeats after AGENT_STICK_DELAY frames, then every
+ * AGENT_STICK_REPEAT. It lets go when it comes back inside AGENT_STICK_OFF
+ * along that direction, so a stick resting near the threshold does not
+ * chatter. A state set to AGENT_STICK_HELD (a stick held as the overlay
+ * opens) presses nothing until the stick is centred. frames: sixtieths since
+ * the last call. Returns the direction pressed, or AGENT_STICK_NONE. */
+enum {
+	AGENT_STICK_HELD = -1, AGENT_STICK_NONE, AGENT_STICK_UP, AGENT_STICK_DOWN, AGENT_STICK_LEFT,
+	AGENT_STICK_RIGHT
+};
+#define AGENT_STICK_ON 56
+#define AGENT_STICK_OFF 32
+#define AGENT_STICK_DELAY 24   /* 0.4 s, then */
+#define AGENT_STICK_REPEAT 8   /* 7.5 a second */
+
+typedef struct {
+	int dir;    /* the direction held, AGENT_STICK_NONE or AGENT_STICK_HELD */
+	int wait;   /* frames to its next repeat */
+} agent_stick;
+
+int agent_stick_step(agent_stick *s, int x, int y, int frames);
+
 /* hbc_agent_home_fb()'s check of the framebuffers an app lends, by address
  * (cached or uncached alias alike): fb0 is needed, each must be in MEM1 or
  * MEM2 (the Wii's video interface scans either; Wii64 shows its game from

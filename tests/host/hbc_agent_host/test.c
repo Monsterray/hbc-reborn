@@ -174,10 +174,58 @@ static void lend(void) {
 	CHECK(!agent_fb_lendable(a, 0x94000000, shown), "past MEM2 taken");
 }
 
+/* Sticks as D-pad presses: once past the threshold, repeating after a delay
+ * while held, letting go only back near the centre, and nothing from a
+ * stick already held as the overlay opens. */
+static void stick(void) {
+	agent_stick s = { AGENT_STICK_NONE, 0 };
+	int f, presses = 0;
+
+	CHECK(agent_stick_step(&s, 0, AGENT_STICK_ON - 1, 1) == AGENT_STICK_NONE, "below the threshold");
+	CHECK(agent_stick_step(&s, 10, AGENT_STICK_ON, 1) == AGENT_STICK_UP, "up not pressed");
+	for (f = 1; f < AGENT_STICK_DELAY; ++f)
+		presses += agent_stick_step(&s, 0, 100, 1) != AGENT_STICK_NONE;
+	CHECK(presses == 0, "%d repeats before the delay", presses);
+	CHECK(agent_stick_step(&s, 0, 100, 1) == AGENT_STICK_UP, "no repeat after the delay");
+	for (presses = 0, f = 0; f < 4 * AGENT_STICK_REPEAT; ++f)
+		presses += agent_stick_step(&s, 0, 100, 1) == AGENT_STICK_UP;
+	CHECK(presses == 4, "%d repeats in 4 repeat times", presses);
+	// Slow frames (the overlay's ticks run to 8) repeat at most once a call.
+	CHECK(agent_stick_step(&s, 0, 100, 8) == AGENT_STICK_UP, "8 frames, no repeat");
+	CHECK(agent_stick_step(&s, 0, 100, 8) == AGENT_STICK_UP, "8 more frames, no repeat");
+
+	// Wobbling just under the threshold after a press is still the same hold.
+	s.dir = AGENT_STICK_NONE;
+	CHECK(agent_stick_step(&s, -AGENT_STICK_ON, 0, 1) == AGENT_STICK_LEFT, "left not pressed");
+	for (presses = 0, f = 0; f < 10; ++f)
+		presses += agent_stick_step(&s, f & 1 ? -AGENT_STICK_ON : -AGENT_STICK_OFF - 1, 0, 1) != 0;
+	CHECK(presses == 0, "a wobble at the threshold pressed %d times", presses);
+	CHECK(agent_stick_step(&s, -AGENT_STICK_OFF, 0, 1) == AGENT_STICK_NONE, "let go");
+	CHECK(agent_stick_step(&s, -AGENT_STICK_ON, 0, 1) == AGENT_STICK_LEFT, "no second press");
+
+	// The further axis wins; a swing from up to right is a new press.
+	s.dir = AGENT_STICK_NONE;
+	CHECK(agent_stick_step(&s, 70, -60, 1) == AGENT_STICK_RIGHT, "diagonal, x further");
+	s.dir = AGENT_STICK_NONE;
+	CHECK(agent_stick_step(&s, 60, -70, 1) == AGENT_STICK_DOWN, "diagonal, y further");
+	s.dir = AGENT_STICK_NONE;
+	agent_stick_step(&s, 0, 100, 1);
+	CHECK(agent_stick_step(&s, 100, 0, 1) == AGENT_STICK_RIGHT, "up to right");
+
+	// Held as the overlay opened: nothing until centred.
+	s.dir = AGENT_STICK_HELD;
+	for (presses = 0, f = 0; f < 100; ++f)
+		presses += agent_stick_step(&s, 0, -100, 1) != 0;
+	CHECK(presses == 0, "a stick held at open pressed %d times", presses);
+	CHECK(agent_stick_step(&s, 0, 0, 1) == AGENT_STICK_NONE, "centred");
+	CHECK(agent_stick_step(&s, 0, -100, 1) == AGENT_STICK_DOWN, "no press after centring");
+}
+
 static const struct {
 	const char *name;
 	void (*run)(void);
 } tests[] = {
+	{ "stick", stick },
 	{ "buttons", buttons },
 	{ "lend", lend },
 	{ "prio", prio },

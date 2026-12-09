@@ -1575,10 +1575,37 @@ static void act(int action, int arg, void *user) {
 
 static int last_chan = -1;
 
-static unsigned read_input(void) {
+// Analogue sticks navigate like the D-pad: 0-3 GameCube controllers, 4-7
+// the Classic Controller's left stick or the Nunchuk's on each remote.
+static agent_stick sticks[8];
+static const unsigned stick_keys[] = { 0, OV_UP, OV_DOWN, OV_LEFT, OV_RIGHT };
+
+static void sticks_held(void) {
+	int i;
+
+	for (i = 0; i < 8; ++i)
+		sticks[i].dir = AGENT_STICK_HELD;
+}
+
+// A remote's stick in GameCube units: the Nunchuk's is about +-100 raw, the
+// Classic's +-32 (HBC's controls.c scales them the same way).
+static bool remote_stick(const WPADData *d, int *x, int *y) {
+	if (d->exp.type == EXP_NUNCHUK) {
+		*x = d->exp.nunchuk.js.pos.x - d->exp.nunchuk.js.center.x;
+		*y = d->exp.nunchuk.js.pos.y - d->exp.nunchuk.js.center.y;
+	} else if (d->exp.type == EXP_CLASSIC) {
+		*x = (d->exp.classic.ljs.pos.x - d->exp.classic.ljs.center.x) * 4;
+		*y = (d->exp.classic.ljs.pos.y - d->exp.classic.ljs.center.y) * 4;
+	} else {
+		return false;
+	}
+	return true;
+}
+
+static unsigned read_input(int frames) {
 	static u32 key_wait;
 	unsigned out = 0;
-	int chan;
+	int chan, x, y;
 
 	// Keys from the PC, one every 12 frames so animations can finish.
 	if (key_wait)
@@ -1612,6 +1639,10 @@ static unsigned read_input(void) {
 				   (b & PAD_BUTTON_LEFT ? OV_LEFT : 0) | (b & PAD_BUTTON_RIGHT ? OV_RIGHT : 0) |
 				   (b & PAD_BUTTON_A ? OV_A : 0) | (b & PAD_BUTTON_B ? OV_B : 0) |
 				   (b & PAD_BUTTON_START ? OV_HOME : 0) | (b ? OV_ANY : 0);
+			unsigned stick = stick_keys[agent_stick_step(&sticks[chan], PAD_StickX(chan),
+														 PAD_StickY(chan), frames)];
+
+			out |= stick ? stick | OV_ANY : 0;
 		}
 	}
 
@@ -1619,7 +1650,17 @@ static unsigned read_input(void) {
 	hbc_agent_remotes_scanned();
 	for (chan = 0; chan < 4; ++chan) {
 		u32 b = hbc_agent_remote_buttons(chan, WPAD_ButtonsDown(chan));
+		WPADData *d = WPAD_Data(chan);
+		unsigned stick = 0;
 
+		if (d && d->err == WPAD_ERR_NONE && remote_stick(d, &x, &y))
+			stick = stick_keys[agent_stick_step(&sticks[4 + chan], x, y, frames)];
+		else
+			sticks[4 + chan].dir = AGENT_STICK_HELD;   // plugged in later: centre it first
+		if (stick) {
+			out |= stick | OV_ANY;
+			last_chan = chan;
+		}
 		if (b & (WPAD_BUTTON_UP | WPAD_CLASSIC_BUTTON_UP))
 			out |= OV_UP;
 		if (b & (WPAD_BUTTON_DOWN | WPAD_CLASSIC_BUTTON_DOWN))
@@ -1745,6 +1786,7 @@ static s32 home(const GXRModeObj *rmode, void *fb0, void *fb1) {
 	ov_init(ui, r.w, r.h);
 	open_ui_set(ui);
 	last_chan = -1;
+	sticks_held();   // a stick pushed in the app moves nothing until centred
 	memset(&cost, 0, sizeof(cost));
 	cost.buffers = !own ? "lent" : fb[0] == (u8 *) ((u32) app_fb & ~0x40000000) ? "app's" : "own";
 	cost.bytes = !own ? (fb[1] ? 2 : 1) * size : (fb[1] ? size : 0) +
@@ -1779,7 +1821,7 @@ static s32 home(const GXRModeObj *rmode, void *fb0, void *fb1) {
 			agent_cfg()->on_frame(agent_cfg()->user);
 		poll(&r);
 		ir_update(r.w, r.h);
-		pressed = read_input();
+		pressed = read_input(ui->ticks);
 		pointing = ir_read(px, py, pa);
 		ov_point(ui, px, py, pa, pointing, last_chan);
 		us = ticks_to_microsecs(diff_ticks(t0, gettime()));
