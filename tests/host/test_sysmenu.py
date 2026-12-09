@@ -18,7 +18,8 @@ import testenv  # noqa: E402,F401  tools/ and every test layer on sys.path
 import hostcc  # noqa: E402
 
 SYSTEM_MENU, PRIILOADER_MENU, RESTART, POWER_OFF = range(4)
-DACO, PUNE, ABRA = 0x4461636F, 0x50756E65, 0x41627261
+# Priiloader's magic words, its ASCII read big endian
+DACO, PUNE, ABRA = (int.from_bytes(w, "big") for w in (b"Daco", b"Pune", b"Abra"))
 
 
 @hostcc.requires_cc
@@ -47,11 +48,6 @@ class SysmenuTest(unittest.TestCase):
     def test_restart_and_power_off_leave_no_word(self):
         self.assertEqual(self.leave(RESTART), 0)
         self.assertEqual(self.leave(POWER_OFF), 0)
-
-    def test_words_are_priiloaders_ascii(self):
-        self.assertEqual(DACO.to_bytes(4, "big"), b"Daco")
-        self.assertEqual(PUNE.to_bytes(4, "big"), b"Pune")
-        self.assertEqual(ABRA.to_bytes(4, "big"), b"Abra")
 
     def test_store_writes_both_addresses_big_endian_and_nothing_else(self):
         out = self.run_host("store", "%x" % PUNE)
