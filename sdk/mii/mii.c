@@ -502,6 +502,8 @@ int mii_import(const void *file, size_t size, mii *m) {
  *   0x00000  "RNOD"
  *   0x00004  100 Miis, 0x4A bytes each
  *   0x01CEC  bit 31: isolation (mingling off)
+ *   0x01CFD  the month, and 0x01CFE the day, of the Wii Menu's last daily
+ *            Mii exchange by mail (makeNWC24MsgforExchange_); kept as read
  *   0x01D00  "RNHD", then the hidden database's head and tail (s16, -1 for
  *            none) and 10,000 table nodes of 12 bytes: a creation ID, then
  *            u16 sex:1 next:15 and u16 pad:1 prev:15 (signed 15-bit indexes;
