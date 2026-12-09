@@ -105,7 +105,7 @@
  * marked new calls. HBCS "agent_version" reports it. */
 #define HBC_AGENT_VERSION_MAJOR 1
 #define HBC_AGENT_VERSION_MINOR 0
-#define HBC_AGENT_VERSION_PATCH 5
+#define HBC_AGENT_VERSION_PATCH 6
 
 #ifndef HBC_AGENT_LAYOUT_ONLY
 

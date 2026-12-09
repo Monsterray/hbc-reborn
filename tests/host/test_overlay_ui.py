@@ -36,6 +36,7 @@ class OverlayUITest(unittest.TestCase):
         self.assertIn("act 16 0", out)                # Test started
         self.assertIn("act 18 0", out)                # Calibrate started
         self.assertIn("act 6 0", out)                 # Shot
+        self.assertIn("toast item: 63 of 63", out)    # a 63-character toast, whole
         self.assertIn("act 31 1", out)                # Reconnect started
         self.assertIn("act 31 0", out)                # and Done
         self.assertRegex(out, r"(?m)^12c-gc-rumble: .* focus 191 ")  # GameCube rumble, the last row

@@ -139,7 +139,7 @@ typedef struct {
 	int x, y, w, h;
 	int arg;
 	const ov_font *font;
-	char text[48];
+	char text[64];   /* as long as ov_ext.toast, so a toast shows whole */
 } ov_item;
 
 typedef struct {

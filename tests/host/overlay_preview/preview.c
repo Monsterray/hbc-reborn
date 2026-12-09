@@ -240,6 +240,19 @@ int main(int argc, char **argv) {
 	keys(&ui, "a");
 	keys(&ui, "bb" "l" "a");
 	capture(&ui, "13-shot-toast");
+	// A toast as long as ext.toast holds (63 characters) is shown whole.
+	{
+		static const char longest[] = "No time server: time.cloudflare.com: no reply in 3 s; retrying.";
+		int found = -1;
+
+		snprintf(ext.toast, sizeof(ext.toast), "%s", longest);
+		keys(&ui, "");
+		for (i = 0; i < ui.n; ++i)
+			if (!strncmp(ui.items[i].text, "No time server", 14))
+				found = (int) strlen(ui.items[i].text);
+		printf("toast item: %d of %d\n", found, (int) strlen(longest));
+		capture(&ui, "13b-long-toast");
+	}
 	ext.toast[0] = 0;
 	keys(&ui, "ll" "a");
 	capture(&ui, "14-slot-menu");
