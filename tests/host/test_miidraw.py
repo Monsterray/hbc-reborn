@@ -579,5 +579,29 @@ class MiiDrawTest(unittest.TestCase):
         print(f"{built} Miis built")
 
 
+def c_function(src, name):
+    """The body of a top-level C function in src, comments removed."""
+    src = re.sub(r"/\*.*?\*/|//[^\n]*", "", src, flags=re.S)
+    start = re.search(rf"(?m)^static [^\n]*\b{name}\(", src).end()
+    end = re.search(r"(?m)^}", src[start:]).start()
+    return src[start:start + end]
+
+
+class GXSourceTest(unittest.TestCase):
+    """GX calls that no PC build runs, checked in the source."""
+
+    def test_head_lists_send_tev_order_back(self):
+        # 2026-12-08 audit B4: libogc's GX_SetTevOrder keeps stages 0 and 1
+        # in one BP register (RAS1_TREF) and sends both from its own copy, so
+        # the head's display lists, which set stage 0's order, also replay
+        # stage 1's as it was when they were recorded. After the last list
+        # draw_head sets stage 0's order through libogc, which sends the
+        # app's stage 1 back.
+        body = c_function((root / "sdk/mii/miidraw.c").read_text(), "draw_head")
+        after = body[body.rindex("GX_CallDispList"):]
+        after = after[:after.index("return;")]
+        self.assertRegex(after, r"GX_SetTevOrder\(GX_TEVSTAGE0,")
+
+
 if __name__ == "__main__":
     unittest.main()

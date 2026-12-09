@@ -819,7 +819,9 @@ int mii_fx_particles(const mii_fx_state *s, mii_fx_particle *out, int max);
  * a Wii body, GX_VTXFMT1 (its own); GX_LIGHT0; one colour
  * channel (COLOR0 lit by GX_LIGHT0, ALPHA0 unlit) and its ambient and
  * material colours; one texture coordinate generation (TEXCOORD0 from TEX0,
- * identity); one TEV stage, its order and operation; GX_TEXMAP0; the
+ * identity); one TEV stage, its order and operation (stage 0's order sent
+ * through libogc after the head's display lists, which also sends stage 1's,
+ * the two sharing one register); GX_TEXMAP0; the
  * position and normal matrices of GX_PNMTX0 and, for a coarser head
  * (pose.lod), GX_PNMTX1 and GX_PNMTX2, and the current matrix (GX_PNMTX0);
  * with a Wii body, the GX_POSMTXARRAY, GX_NRMMTXARRAY and GX_TEXMTXARRAY

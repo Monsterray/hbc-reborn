@@ -2714,7 +2714,11 @@ static void draw_head(const mii_model *model, int expression, Mtx view, Mtx head
 			GX_SetCurrentMtx(GX_PNMTX2);
 		draw_mesh_lod(&model->part[MII_PART_MASK], &model->mask[expression].obj, level);
 		GX_CallDispList(model->head_dl[level][1], model->head_dl_size[level][1]);
-		/* What the lists changed, through libogc so it sends it (above). */
+		/* What the lists changed, through libogc so it sends it (above).
+		 * Stage 0's TEV order shares a register with stage 1's: the lists
+		 * replayed stage 1's as it was when they were recorded, so this
+		 * sends the app's own back. */
+		GX_SetTevOrder(GX_TEVSTAGE0, GX_TEXCOORD0, GX_TEXMAP0, GX_COLOR0A0);
 		GX_SetCullMode(GX_CULL_BACK);
 		GX_SetZMode(GX_TRUE, GX_LEQUAL, GX_TRUE);
 		GX_SetCurrentMtx(GX_PNMTX0);
