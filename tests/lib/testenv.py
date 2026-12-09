@@ -33,12 +33,20 @@ import wii_paths  # noqa: E402  (tools/, just put on sys.path)
 
 
 def _lookup(name):
-    """(the path, None) when NAME is set and there, else (None, why not)."""
-    v = wii_paths.get(name)
-    if not v:
+    """(the path, None) when NAME is set and there, else (None, why not).
+
+    The environment first, then ~/.wii-paths.json: an environment value that
+    is not a path here (devkitPro's installer sets DEVKITPRO=/opt/devkitpro,
+    an MSYS path, on Windows) gives way to the file's."""
+    tried = []
+    for v in (os.environ.get(name, "").strip(), str(wii_paths.user_settings().get(name, "")).strip()):
+        if v and v not in tried:
+            tried.append(v)
+            if os.path.exists(os.path.expanduser(v)):
+                return os.path.expanduser(v), None
+    if not tried:
         return None, f"{name} not set"
-    p = os.path.expanduser(v)
-    return (p, None) if os.path.exists(p) else (None, f"{name}={v} is not there")
+    return None, " and ".join(f"{name}={v}" for v in tried) + " not there"
 
 
 def data(name):
