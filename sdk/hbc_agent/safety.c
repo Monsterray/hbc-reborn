@@ -584,7 +584,7 @@ void safety_poll(bool from_monitor) {
 		button = 0;
 		if (b == 1) {
 			printf("%s: Reset pressed: exiting to HBC\n", cfg->name ? cfg->name : "app");
-			agent_request_exit();
+			agent_exit();
 		}
 		printf("%s: Power pressed: switching off\n", cfg->name ? cfg->name : "app");
 		agent_power_off();

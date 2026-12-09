@@ -26,4 +26,15 @@ int agent_jcat(char *buf, int *n, int size, const char *fmt, ...)
 #define AGENT_HBCL_HEADER 64
 int agent_hbcl_header(char *out, unsigned uptime_ms, const char *name);
 
+/* Writes len bytes into a ring of size bytes at head, as a byte-by-byte
+ * copy would leave it but with at most two memcpy: only the last size bytes
+ * of a longer write are copied. Returns the new head. */
+unsigned agent_ring_put(char *ring, unsigned size, unsigned head, const char *p, unsigned len);
+
+/* A slot menu's item count as the overlay takes it: 0 to 12. */
+#define AGENT_MENU_ITEMS 12
+static inline int agent_menu_count(int count) {
+	return count < 0 ? 0 : count > AGENT_MENU_ITEMS ? AGENT_MENU_ITEMS : count;
+}
+
 #endif

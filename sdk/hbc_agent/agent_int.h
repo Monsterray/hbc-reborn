@@ -46,7 +46,7 @@ void agent_set_screen_size(u16 w, u16 h);
 void agent_log_raw(const char *s, u32 len);
 void agent_stop_record(u32 kind, u32 code, const char *reason, u32 pc, u32 lr, u32 sp);
 void agent_lastlog(u32 why);
-void agent_request_exit(void) __attribute__((noreturn));
+void agent_exit(void) __attribute__((noreturn));
 void agent_power_off(void) __attribute__((noreturn));
 extern void __reload(void) __attribute__((noreturn));
 /* way_out.c: leaves for HBC once the crash block and kept log are written,

@@ -2,6 +2,7 @@
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "portable.h"
 
@@ -21,6 +22,20 @@ int agent_jcat(char *buf, int *n, int size, const char *fmt, ...) {
 	else
 		*n = r < size - *n ? *n + r : size - 1;
 	return *n;
+}
+
+unsigned agent_ring_put(char *ring, unsigned size, unsigned head, const char *p, unsigned len) {
+	unsigned first;
+
+	if (len >= size) {   // the bytes before the last size would be written over
+		head = (head + (len - size)) % size;
+		p += len - size;
+		len = size;
+	}
+	first = size - head < len ? size - head : len;
+	memcpy(ring + head, p, first);
+	memcpy(ring, p + first, len - first);
+	return (head + len) % size;
 }
 
 int agent_hbcl_header(char *out, unsigned uptime_ms, const char *name) {

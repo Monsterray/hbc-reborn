@@ -102,6 +102,14 @@ class PortableTest(unittest.TestCase):
         name, so the 4 KiB log after it stays inside the reply."""
         self.run_host("hbcl")
 
+    def test_ring(self):
+        """The log ring's two-memcpy write leaves what the byte loop did."""
+        self.run_host("ring")
+
+    def test_menu(self):
+        """A slot menu's count is kept to 0-12; a negative one is none."""
+        self.run_host("menu")
+
 
 class SourceTest(unittest.TestCase):
     def test_no_unbounded_appends(self):
@@ -115,6 +123,15 @@ class SourceTest(unittest.TestCase):
                 self.fail(f"{path.name}:{line}: {m.group(0)}")
         handler = (AGENT / "agent.c").read_text()
         self.assertIn("agent_hbcl_header(reply,", handler)
+
+    def test_no_monitor_before_init(self):
+        """hbc_agent_alive() and hbc_agent_fatal() before hbc_agent_init()
+        start no monitor (as hbc_agent.h says): one started then would read
+        hang_s before init set it, once, for good."""
+        text = (AGENT / "agent.c").read_text()
+        for fn in ("u32 agent_monitor_start(void) {", "void hbc_agent_alive(void) {"):
+            first = text[text.index(fn):].split("\n")[1]
+            self.assertIn("state != AGENT_RUNNING", first, f"{fn} starts {first.strip()!r}")
 
 
 if __name__ == "__main__":

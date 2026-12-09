@@ -105,6 +105,40 @@ static void hbcl(void) {
 	free(reply);
 }
 
+/* agent_ring_put against the byte-by-byte copy it replaced, over writes
+ * shorter than, as long as and longer than the ring, from every head. */
+static void ring(void) {
+	enum { SIZE = 64 };
+	static const unsigned lens[] = { 0, 1, 5, 63, 64, 65, 100, 128, 200, 1000 };
+	char want[SIZE], got[SIZE], src[1000];
+	unsigned h, l, i;
+
+	for (i = 0; i < sizeof(src); ++i)
+		src[i] = (char) (i * 7 + 3);
+	for (h = 0; h < SIZE; ++h)
+		for (l = 0; l < sizeof(lens) / sizeof(lens[0]); ++l) {
+			unsigned head = h, len = lens[l], back;
+
+			memset(want, 0, SIZE);
+			memset(got, 0, SIZE);
+			for (i = 0; i < len; ++i) {
+				want[head] = src[i];
+				head = (head + 1) % SIZE;
+			}
+			back = agent_ring_put(got, SIZE, h, src, len);
+			CHECK(back == head && !memcmp(want, got, SIZE), "head %u, %u bytes: head %u (want %u)%s",
+				  h, len, back, head, memcmp(want, got, SIZE) ? ", other bytes" : "");
+		}
+}
+
+/* A slot menu keeps 0 to 12 items: a negative count is none. */
+static void menu(void) {
+	CHECK(agent_menu_count(-1) == 0 && agent_menu_count(-100000) == 0, "a negative count");
+	CHECK(agent_menu_count(0) == 0 && agent_menu_count(5) == 5 && agent_menu_count(12) == 12,
+		  "0, 5, 12");
+	CHECK(agent_menu_count(13) == 12 && agent_menu_count(1 << 30) == 12, "more than 12");
+}
+
 static const struct {
 	const char *name;
 	void (*run)(void);
@@ -112,6 +146,8 @@ static const struct {
 	{ "prio", prio },
 	{ "jcat", jcat },
 	{ "hbcl", hbcl },
+	{ "ring", ring },
+	{ "menu", menu },
 };
 
 int main(int argc, char **argv) {

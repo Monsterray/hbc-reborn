@@ -129,14 +129,12 @@ static const devoptab_t *log_prev_out, *log_prev_err;
 
 static ssize_t log_write(const devoptab_t *prev, struct _reent *r, void *fd, const char *ptr,
 						 size_t len) {
-	u32 level, i;
+	u32 level;
 
+	// Interrupts off for two memcpy of at most LOG_SIZE bytes in all.
 	_CPU_ISR_Disable(level);
-	for (i = 0; i < len; ++i) {
-		log_ring[log_head] = ptr[i];
-		log_head = (log_head + 1) % LOG_SIZE;
-	}
-	log_len = log_len + len > LOG_SIZE ? LOG_SIZE : log_len + len;
+	log_head = agent_ring_put(log_ring, LOG_SIZE, log_head, ptr, len);
+	log_len = len >= LOG_SIZE || log_len + len > LOG_SIZE ? LOG_SIZE : log_len + len;
 	_CPU_ISR_Restore(level);
 	if (prev && prev->write_r)
 		prev->write_r(r, fd, ptr, len);
@@ -304,7 +302,7 @@ void hbc_agent_set_slot_menu(int slot, const char *label, const char *title,
 	hbc_agent_set_slot(slot, label, NULL, NULL);
 	snprintf(slots[slot].title, sizeof(slots[slot].title), "%s", title ? title : "");
 	slots[slot].items = label ? items : NULL;
-	slots[slot].count = label && items ? (count > 12 ? 12 : count) : 0;
+	slots[slot].count = label && items ? agent_menu_count(count) : 0;
 }
 
 const hbc_agent_item *agent_slot_menu(int slot, const char **title, int *count) {
@@ -479,10 +477,6 @@ static u16 get_u16(const u8 *p) {
 	return (p[0] << 8) | p[1];
 }
 
-static u32 uptime_ms(void) {
-	return agent_uptime_ms();
-}
-
 // Copy src into dst (size bytes) with anything JSON would need to quote
 // replaced by '?'.
 static void json_safe(char *dst, const char *src, size_t size) {
@@ -529,7 +523,7 @@ static int status_json(char *buf, int size) {
 			"\"agent_stack_used\":%u,\"agent_stack_size\":%u,"
 			"\"ip\":\"%u.%u.%u.%u\",\"exit_requested\":%s,\"inserted\":[",
 			CHANNEL_VERSION_STR, HBC_AGENT_VERSION_MAJOR, HBC_AGENT_VERSION_MINOR,
-			HBC_AGENT_VERSION_PATCH, AGENT_PROTO, name, version, uptime_ms(),
+			HBC_AGENT_VERSION_PATCH, AGENT_PROTO, name, version, agent_uptime_ms(),
 			IOS_GetVersion(), IOS_GetRevision(),
 			agent_ahbprot_open() ? "true" : "false",
 			SYS_GetArena1Size(), SYS_GetArena2Size(), heap.fordblks, heap.arena,
@@ -606,7 +600,7 @@ static void set_log_target(u32 ip, u16 port) {
 }
 
 // Leaves the app for HBC, through the reload stub like any other exit().
-static void __attribute__((noreturn)) agent_exit(void) {
+void agent_exit(void) {
 	exit_requested = true;
 
 	if (cfg.app_polls_exit) {
@@ -622,10 +616,6 @@ static void __attribute__((noreturn)) agent_exit(void) {
 	if (cfg.on_exit)
 		cfg.on_exit(cfg.user);
 	exit(0);
-}
-
-void agent_request_exit(void) {
-	agent_exit();
 }
 
 // The Power button (safety.c): the app's on_exit, then libogc powers off,
@@ -665,7 +655,7 @@ static void handle(s32 s, const u8 *hdr, u32 client_ip) {
 		char *reply = malloc(AGENT_HBCL_HEADER + HBC_LASTLOG_SIZE + 1);
 
 		if (reply) {
-			int n = agent_hbcl_header(reply, uptime_ms(), record_name());
+			int n = agent_hbcl_header(reply, agent_uptime_ms(), record_name());
 
 			// the newest HBC_LASTLOG_SIZE bytes
 			n += agent_log_text(reply + n, HBC_LASTLOG_SIZE + 1);
@@ -844,7 +834,7 @@ static void agent_record_kind(u32 kind, u32 code, const char *reason, u32 exid, 
 	b->dar = dar;
 	b->dsisr = dsisr;
 	b->sp = sp;
-	b->uptime_ms = start_ticks ? uptime_ms() : 0;
+	b->uptime_ms = start_ticks ? agent_uptime_ms() : 0;
 	b->kind = kind;
 	b->code = code;
 	if (reason)
@@ -1127,8 +1117,10 @@ static void *watchdog(void *arg) {
 	return NULL;
 }
 
+// Only while the agent runs: it reads cfg (hang_s) as it starts, which
+// hbc_agent_init() sets.
 u32 agent_monitor_start(void) {
-	if (state == AGENT_STOPPED || wd_thread != LWP_THREAD_NULL || wd_stack)
+	if (state != AGENT_RUNNING || wd_thread != LWP_THREAD_NULL || wd_stack)
 		return 0;
 	wd_stack = agent_lasting(AGENT_MEM_WATCHDOG);
 	if (!wd_stack || LWP_CreateThread(&wd_thread, watchdog, (void *) gen, wd_stack,
@@ -1144,7 +1136,7 @@ bool agent_monitor_running(void) {
 }
 
 void hbc_agent_alive(void) {
-	if (state == AGENT_STOPPED)
+	if (state != AGENT_RUNNING)
 		return;
 	alive_at = gettime();
 	if (alive_thread)
@@ -1320,7 +1312,8 @@ s32 hbc_agent_init(const hbc_agent_config *config) {
 
 	// Start the network now, so hbc_agent_net_wait() and hbc_netlog_init()
 	// see a start-up in progress rather than none.
-	if (net_get_status() < 0 && net_get_status() != -EBUSY)
+	res = net_get_status();
+	if (res < 0 && res != -EBUSY)
 		net_init_async(NULL, NULL);
 
 	stack = agent_lasting(AGENT_MEM_STACK);
@@ -1330,15 +1323,16 @@ s32 hbc_agent_init(const hbc_agent_config *config) {
 								   cfg.priority) : -ENOMEM;
 	if (res) {
 		thread = LWP_THREAD_NULL;
-		hbc_agent_stop();   // undo the rest; frees the stack
+		hbc_agent_stop();   // undo the rest; the stack's slice is kept for a new init
 		return res < 0 ? res : -EAGAIN;
 	}
 	return 0;
 }
 
-// Waits up to deadline for a thread of generation `old` to end, then joins
-// it and frees its stack. False if it did not end (blocked in IOS): it is
-// left to end by itself, its stack with it.
+// Waits up to a second from start for a thread of generation `old` to end,
+// then joins it and lets go of its stack (a lasting slice, kept for a new
+// hbc_agent_init()). False if it did not end (blocked in IOS): it is left to
+// end by itself, and that slice comes from the heap from then on.
 static bool end_thread(lwp_t *t, u8 **stk, int slot, volatile u32 *ended, u32 old, u64 start) {
 	bool done;
 

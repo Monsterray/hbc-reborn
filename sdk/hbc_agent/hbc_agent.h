@@ -90,7 +90,8 @@
  * its code afterwards. An app that runs its own server on the Wiiload port
  * for a while calls hbc_agent_listen(false) first, and true after.
  *
- * Define HBC_AGENT_LAYOUT_ONLY to get only the crash block layout.
+ * Define HBC_AGENT_LAYOUT_ONLY to get only the layouts HBC reads back after
+ * the app stops: the crash block and the kept log (at the end of this file).
  */
 
 #ifndef HBC_AGENT_H
@@ -104,129 +105,7 @@
  * marked new calls. HBCS "agent_version" reports it. */
 #define HBC_AGENT_VERSION_MAJOR 1
 #define HBC_AGENT_VERSION_MINOR 0
-#define HBC_AGENT_VERSION_PATCH 2
-
-/* The crash block sits in MEM2 next to hbc_netlog.h's kept copy: IOS clears
- * low memory when the reload stub boots the installed channel, and HBC reads
- * this before its own allocations could reach it. It is written only as the
- * app stops, like the kept log and the log target's copy: the app's MEM2 may
- * cover these addresses while it runs. */
-#define HBC_CRASH_ADDR 0x91800020
-#define HBC_CRASH_MAGIC 0x48424343 /* 'HBCC' */
-#define HBC_CRASH_VERSION 2
-#define HBC_CRASH_FRAMES 12
-#define HBC_CRASH_REASON 64
-
-/* What stopped the app. */
-enum {
-	HBC_CRASH_EXCEPTION = 0, /* a CPU exception; `exception` says which */
-	HBC_CRASH_FATAL = 1,     /* hbc_agent_fatal(): the app's code and reason */
-	HBC_CRASH_HANG = 2,      /* no hbc_agent_alive() for hang_s seconds */
-	HBC_CRASH_ASSERT = 3,    /* assert() failed; the reason is file:line: expression */
-	HBC_CRASH_ABORT = 4,     /* abort() */
-	HBC_CRASH_STACK = 5      /* the main thread overran its stack */
-};
-
-/* How the agent left the app (hbc_crash_block.way_out; see "The way out"
- * below hbc_agent_fatal()). */
-enum {
-	HBC_WAY_NOT_CHECKED = 0, /* the reload stub, unchecked: an exception, a
-	                            check turned off, or an agent before 1.10.18 */
-	HBC_WAY_STUB = 1,        /* IOS closed every descriptor and ES refused every
-	                            HBC title at once: the reload stub */
-	HBC_WAY_ES_LAUNCH = 2,   /* IOS acked every close: HBC launched through ES
-	                            directly, with time limits (1.10.24 on; before,
-	                            only when a close got no reply) */
-	HBC_WAY_RESET = 3,       /* a system reset through HW_RESETS (AHBPROT;
-	                            needs no IOS) */
-	HBC_WAY_STM_RESET = 4,   /* a system reset through /dev/stm/immediate
-	                            (while IOS still answers) */
-	HBC_WAY_STUB_ANYWAY = 5  /* no launch and no reset worked, or a reset
-	                            came in the last 10 minutes: the reload stub
-	                            anyway, which may wait for good */
-};
-
-typedef struct {
-	u32 magic;
-	u32 version;
-	u32 exception;   /* PPC_EXCPT_*, e.g. 3 for DSI; 0 for a fatal or a hang */
-	u32 pc, msr, lr, cr, ctr;
-	u32 dar, dsisr;  /* data address and cause, for DSI and alignment */
-	u32 sp;
-	u32 uptime_ms;   /* since hbc_agent_init() */
-	u32 frames[HBC_CRASH_FRAMES]; /* return addresses from the stack */
-	char app[20];
-	/* Version 2 on; a version 1 block had its check here. */
-	u32 kind;        /* HBC_CRASH_* */
-	u32 code;        /* the app's own, for a fatal; never interpreted */
-	char reason[HBC_CRASH_REASON]; /* ASCII, NUL-terminated */
-	u32 check;       /* hbc_crash_check(): the words above */
-	/* HBC 1.10.18 on: the way out, after version 2's check, so an older HBC
-	 * still reads the block as version 2 and stops at its check. Valid when
-	 * way_magic is HBC_CRASH_WAY_MAGIC and way_check matches. */
-	u32 way_magic;   /* HBC_CRASH_WAY_MAGIC */
-	u32 way_out;     /* HBC_WAY_* */
-	u32 reset_s;     /* when the agent chose a reset: seconds by the Wii's
-	                    clock (libogc's gettime()), for the reset-loop guard */
-	u32 way_check;   /* hbc_crash_way_check() */
-} hbc_crash_block;
-
-#define HBC_CRASH_WAY_MAGIC 0x57415931 /* 'WAY1' */
-#define HBC_CRASH_V1_WORDS 29 /* words before a version 1 block's check */
-#define HBC_CRASH_V2_WORDS 47 /* words before a version 2 block's check */
-
-static inline u32 hbc_check_words(const void *p, u32 words) {
-	const u32 *w = (const u32 *) p;
-	u32 i, x = 0x5a17c0de;
-
-	for (i = 0; i < words; ++i)
-		x = ((x << 5) | (x >> 27)) ^ w[i];
-	return x;
-}
-
-static inline u32 hbc_crash_check(const hbc_crash_block *b) {
-	return hbc_check_words(b, HBC_CRASH_V2_WORDS);
-}
-
-static inline u32 hbc_crash_way_check(const hbc_crash_block *b) {
-	return hbc_check_words(&b->way_magic, 3);
-}
-
-/* The app's last output, kept for HBC across the reload (`hbc.py lastlog`):
- * the end of what it printed to stdout and stderr, written as it stops (an
- * exception, hbc_agent_fatal(), a hang, or exit() and returning from main).
- * Like the crash block it is written only then, since the app's own MEM2
- * may cover this address while it runs. */
-#define HBC_LASTLOG_ADDR 0x91800100
-#define HBC_LASTLOG_MAGIC 0x4842434c /* 'HBCL' */
-#define HBC_LASTLOG_VERSION 1
-#define HBC_LASTLOG_SIZE 4096
-
-/* Why the log was kept. */
-enum {
-	HBC_LASTLOG_EXIT = 0,      /* exit() or a return from main */
-	HBC_LASTLOG_EXCEPTION = 1,
-	HBC_LASTLOG_FATAL = 2,
-	HBC_LASTLOG_HANG = 3,
-	HBC_LASTLOG_ABORT = 4,     /* assert() or abort() */
-	HBC_LASTLOG_STACK = 5,     /* a stack overflow */
-	HBC_LASTLOG_POWER = 6      /* the Power button */
-};
-
-typedef struct {
-	u32 magic;
-	u32 version;
-	u32 why;         /* HBC_LASTLOG_* */
-	u32 len;         /* bytes of text */
-	u32 uptime_ms;   /* since hbc_agent_init() */
-	char app[20];
-	char text[HBC_LASTLOG_SIZE];
-	u32 check;       /* hbc_lastlog_check() */
-} hbc_lastlog_block;
-
-static inline u32 hbc_lastlog_check(const hbc_lastlog_block *b) {
-	return hbc_check_words(b, (sizeof(*b) - sizeof(b->check)) / 4);
-}
+#define HBC_AGENT_VERSION_PATCH 3
 
 #ifndef HBC_AGENT_LAYOUT_ONLY
 
@@ -265,8 +144,8 @@ typedef struct {
 
 	/* For a host with its own network server, such as HBC: no listener
 	   thread and no network start-up. DEV then leaves out the hbc.py
-	   connection and Log to PC switches; hand HBCK and HBCP requests to
-	   hbc_agent_handle() to keep `hbc.py key` and `screen` working. */
+	   connection and Log to PC switches; hand HBCK, HBCP and HBCH requests
+	   to hbc_agent_handle() to keep `hbc.py key`, `screen` and `hw` working. */
 	bool no_network;
 	/* Also read GameCube controllers in the overlay (START closes it, as
 	   HOME does). Set it only if the app called PAD_Init(). On a GameCube
@@ -450,7 +329,8 @@ void hbc_agent_fatal_now(u32 code, const char *fmt, ...)
  * disabled stops it too.
  * It pauses while the HOME overlay is open, and while hbc_agent_hold(true)
  * is in force, for a long wait the app expects (a load, a network listing).
- * Holds nest. */
+ * Holds nest. Before hbc_agent_init() hbc_agent_alive() does nothing: the
+ * first call after it arms the watchdog. */
 void hbc_agent_alive(void);
 void hbc_agent_hold(bool hold);
 
@@ -519,9 +399,10 @@ typedef struct {
 void hbc_agent_set_slot_menu(int slot, const char *label, const char *title,
 							 const hbc_agent_item *items, int count);
 
-/* For hosts with their own server (no_network): answers HBCK (`hbc.py key`)
- * and HBCP (`hbc.py screen`) on an accepted connection whose 16-byte header
- * is hdr, returning false for any other request. The caller closes s. */
+/* For hosts with their own server (no_network): answers HBCK (`hbc.py key`),
+ * HBCP (`hbc.py screen`) and HBCH (`hbc.py hw`, which borrows 8 KiB for its
+ * reply) on an accepted connection whose 16-byte header is hdr, returning
+ * false for any other request. The caller closes s. */
 bool hbc_agent_handle(s32 s, const u8 *hdr);
 
 /* Calibration measured by WiiMote > More > Calibrate, for this session. */
@@ -565,4 +446,131 @@ bool hbc_agent_gc_rumble(void);
 #endif
 
 #endif /* HBC_AGENT_LAYOUT_ONLY */
+
+/* ---- Layouts: what HBC reads back after the app stops ---------------------
+ * The crash block and the kept log, all an app gets with
+ * HBC_AGENT_LAYOUT_ONLY (HBC itself includes this header that way). */
+
+/* The crash block sits in MEM2 next to hbc_netlog.h's kept copy: IOS clears
+ * low memory when the reload stub boots the installed channel, and HBC reads
+ * this before its own allocations could reach it. It is written only as the
+ * app stops, like the kept log and the log target's copy: the app's MEM2 may
+ * cover these addresses while it runs. */
+#define HBC_CRASH_ADDR 0x91800020
+#define HBC_CRASH_MAGIC 0x48424343 /* 'HBCC' */
+#define HBC_CRASH_VERSION 2
+#define HBC_CRASH_FRAMES 12
+#define HBC_CRASH_REASON 64
+
+/* What stopped the app. */
+enum {
+	HBC_CRASH_EXCEPTION = 0, /* a CPU exception; `exception` says which */
+	HBC_CRASH_FATAL = 1,     /* hbc_agent_fatal(): the app's code and reason */
+	HBC_CRASH_HANG = 2,      /* no hbc_agent_alive() for hang_s seconds */
+	HBC_CRASH_ASSERT = 3,    /* assert() failed; the reason is file:line: expression */
+	HBC_CRASH_ABORT = 4,     /* abort() */
+	HBC_CRASH_STACK = 5      /* the main thread overran its stack */
+};
+
+/* How the agent left the app (hbc_crash_block.way_out; see "The way out"
+ * below hbc_agent_fatal()). */
+enum {
+	HBC_WAY_NOT_CHECKED = 0, /* the reload stub, unchecked: an exception, a
+	                            check turned off, or an agent before 1.10.18 */
+	HBC_WAY_STUB = 1,        /* IOS closed every descriptor and ES refused every
+	                            HBC title at once: the reload stub */
+	HBC_WAY_ES_LAUNCH = 2,   /* IOS acked every close: HBC launched through ES
+	                            directly, with time limits (1.10.24 on; before,
+	                            only when a close got no reply) */
+	HBC_WAY_RESET = 3,       /* a system reset through HW_RESETS (AHBPROT;
+	                            needs no IOS) */
+	HBC_WAY_STM_RESET = 4,   /* a system reset through /dev/stm/immediate
+	                            (while IOS still answers) */
+	HBC_WAY_STUB_ANYWAY = 5  /* no launch and no reset worked, or a reset
+	                            came in the last 10 minutes: the reload stub
+	                            anyway, which may wait for good */
+};
+
+typedef struct {
+	u32 magic;
+	u32 version;
+	u32 exception;   /* PPC_EXCPT_*, e.g. 3 for DSI; 0 for a fatal or a hang */
+	u32 pc, msr, lr, cr, ctr;
+	u32 dar, dsisr;  /* data address and cause, for DSI and alignment */
+	u32 sp;
+	u32 uptime_ms;   /* since hbc_agent_init() */
+	u32 frames[HBC_CRASH_FRAMES]; /* return addresses from the stack */
+	char app[20];
+	/* Version 2 on; a version 1 block had its check here. */
+	u32 kind;        /* HBC_CRASH_* */
+	u32 code;        /* the app's own, for a fatal; never interpreted */
+	char reason[HBC_CRASH_REASON]; /* ASCII, NUL-terminated */
+	u32 check;       /* hbc_crash_check(): the words above */
+	/* HBC 1.10.18 on: the way out, after version 2's check, so an older HBC
+	 * still reads the block as version 2 and stops at its check. Valid when
+	 * way_magic is HBC_CRASH_WAY_MAGIC and way_check matches. */
+	u32 way_magic;   /* HBC_CRASH_WAY_MAGIC */
+	u32 way_out;     /* HBC_WAY_* */
+	u32 reset_s;     /* when the agent chose a reset: seconds by the Wii's
+	                    clock (libogc's gettime()), for the reset-loop guard */
+	u32 way_check;   /* hbc_crash_way_check() */
+} hbc_crash_block;
+
+#define HBC_CRASH_WAY_MAGIC 0x57415931 /* 'WAY1' */
+#define HBC_CRASH_V1_WORDS 29 /* words before a version 1 block's check */
+#define HBC_CRASH_V2_WORDS 47 /* words before a version 2 block's check */
+
+static inline u32 hbc_check_words(const void *p, u32 words) {
+	const u32 *w = (const u32 *) p;
+	u32 i, x = 0x5a17c0de;
+
+	for (i = 0; i < words; ++i)
+		x = ((x << 5) | (x >> 27)) ^ w[i];
+	return x;
+}
+
+static inline u32 hbc_crash_check(const hbc_crash_block *b) {
+	return hbc_check_words(b, HBC_CRASH_V2_WORDS);
+}
+
+static inline u32 hbc_crash_way_check(const hbc_crash_block *b) {
+	return hbc_check_words(&b->way_magic, 3);
+}
+
+/* The app's last output, kept for HBC across the reload (`hbc.py lastlog`):
+ * the end of what it printed to stdout and stderr, written as it stops (an
+ * exception, hbc_agent_fatal(), a hang, or exit() and returning from main).
+ * Like the crash block it is written only then, since the app's own MEM2
+ * may cover this address while it runs. */
+#define HBC_LASTLOG_ADDR 0x91800100
+#define HBC_LASTLOG_MAGIC 0x4842434c /* 'HBCL' */
+#define HBC_LASTLOG_VERSION 1
+#define HBC_LASTLOG_SIZE 4096
+
+/* Why the log was kept. */
+enum {
+	HBC_LASTLOG_EXIT = 0,      /* exit() or a return from main */
+	HBC_LASTLOG_EXCEPTION = 1,
+	HBC_LASTLOG_FATAL = 2,
+	HBC_LASTLOG_HANG = 3,
+	HBC_LASTLOG_ABORT = 4,     /* assert() or abort() */
+	HBC_LASTLOG_STACK = 5,     /* a stack overflow */
+	HBC_LASTLOG_POWER = 6      /* the Power button */
+};
+
+typedef struct {
+	u32 magic;
+	u32 version;
+	u32 why;         /* HBC_LASTLOG_* */
+	u32 len;         /* bytes of text */
+	u32 uptime_ms;   /* since hbc_agent_init() */
+	char app[20];
+	char text[HBC_LASTLOG_SIZE];
+	u32 check;       /* hbc_lastlog_check() */
+} hbc_lastlog_block;
+
+static inline u32 hbc_lastlog_check(const hbc_lastlog_block *b) {
+	return hbc_check_words(b, (sizeof(*b) - sizeof(b->check)) / 4);
+}
+
 #endif /* HBC_AGENT_H */
