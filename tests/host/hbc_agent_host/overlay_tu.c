@@ -36,10 +36,17 @@ static void init(void) {
 	stub.wpad_up[0] = true;
 }
 
-// One overlay session; the script presses HOME to end it.
+// One overlay session; the script presses HOME to end it. An overlay that
+// leaves, exits or never closes (stub.vsync_limit) ends it with -1.
 static s32 session(void (*fn)(int)) {
+	int out;
+
 	frame = 0;
 	script = fn;
+	if ((out = setjmp(stub_out))) {
+		printf("  the session ended by longjmp %d (%s) at frame %d\n", out, stub.calls, frame);
+		return -1;
+	}
 	return hbc_agent_home_fb(NULL, (void *) (uintptr_t) 0x80200000u, (void *) (uintptr_t) 0x80300000u);
 }
 
