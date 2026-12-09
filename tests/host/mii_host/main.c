@@ -12,10 +12,14 @@
 //   mii_host db FILE OP...       RFL_DB.dat ops, written back if all attach:
 //     get S | put S MII | add MII | rm S | find ID | count | iso | free | home WORD
 //     hput MII | hrm I | hget I | hlist | hfind ID
+//     pick HOW SEX N SEED (mii_hidden_pick: the count, then the indexes)
+//     xdue M D | xsent M D | xlast | xpick SEED (the daily exchange)
 //   mii_host remote IN OUT OP... a Remote's two copies: get S | getall S (secret
 //     slots too) | put S MII |
 //     rm S | secret HEX | free; OUT gets both copies of the built block
-//   mii_host names               mii_strerror(-17..1), mii_color_name(-1..12)
+//   mii_host names               mii_strerror(-18..1), mii_color_name(-1..12)
+//   mii_host format OUT          mii_db_format into OUT; then its answer to a short buffer
+//   mii_host letter MII ISO      mii_letter_face: the result and the 74 bytes
 //   mii_host ishome ID HOME      1 if the ID is this Wii's own (HOME: its second word)
 //   mii_host checknull         mii_check(NULL, &why): the result and why
 //   mii_host first IN           the copy mii_remote_write writes first, or its refusal
@@ -177,6 +181,35 @@ static int cmd_db(int argc, char **argv) {
 		} else if (!strcmp(op, "home")) {
 			db.home = (uint32_t) strtoul(argv[++i], NULL, 16);
 			printf("home %08x\n", (unsigned) db.home);
+		} else if (!strcmp(op, "pick")) {
+			int how = atoi(argv[i + 1]), sex = atoi(argv[i + 2]), n = atoi(argv[i + 3]), k, out[MII_HIDDEN_SLOTS];
+			uint32_t seed = (uint32_t) strtoul(argv[i + 4], NULL, 0);
+
+			i += 4;
+			r = mii_hidden_pick(&db, how, sex, n, out, &seed);
+			printf("pick %d", r);
+			for (k = 0; k < r; ++k)
+				printf(" %d", out[k]);
+			printf("\n");
+		} else if (!strcmp(op, "xdue") || !strcmp(op, "xsent")) {
+			int mo = atoi(argv[i + 1]), d = atoi(argv[i + 2]);
+
+			i += 2;
+			printf("%s %d\n", op, op[1] == 'd' ? mii_exchange_due(&db, mo, d) : mii_exchange_sent(&db, mo, d));
+		} else if (!strcmp(op, "xlast")) {
+			int mo = 0, d = 0;
+
+			r = mii_exchange_last(&db, &mo, &d);
+			printf("xlast %d %d %d\n", r, mo, d);
+		} else if (!strcmp(op, "xpick")) {
+			uint8_t face[MII_SIZE];
+			uint32_t seed = (uint32_t) strtoul(argv[++i], NULL, 0);
+
+			r = mii_exchange_pick(&db, &seed, face);
+			printf("xpick %d ", r);
+			if (r >= 0)
+				hex(face, sizeof(face));
+			printf("\n");
 		} else if (!strcmp(op, "hlist")) {
 			int k;
 			printf("hlist");
@@ -336,7 +369,7 @@ int main(int argc, char **argv) {
 	if (!strcmp(cmd, "names")) {
 		int k;
 
-		for (k = -17; k <= 1; ++k)
+		for (k = -18; k <= 1; ++k)
 			printf("error %d %s\n", k, mii_strerror(k));
 		for (k = -1; k <= 12; ++k)
 			printf("color %d %s\n", k, mii_color_name(k));
@@ -354,6 +387,25 @@ int main(int argc, char **argv) {
 		int r = mii_check(NULL, &why);
 
 		printf("%d %s\n", r, why ? why : "-");
+		return 0;
+	}
+	if (!strcmp(cmd, "format") && argc == 3) {
+		static uint8_t file[MII_DB_FILE_SIZE];
+		int r = mii_db_format(file, sizeof(file));
+
+		printf("format %d %d\n", r, mii_db_format(file, sizeof(file) - 1));
+		return write_file(argv[2], file, sizeof(file));
+	}
+	if (!strcmp(cmd, "letter") && argc == 4) {
+		uint8_t face[MII_SIZE];
+		int r;
+
+		mii_arg(argv[2], &m);
+		r = mii_letter_face(&m, atoi(argv[3]), face);
+		printf("letter %d ", r);
+		if (r >= 0)
+			hex(face, sizeof(face));
+		printf("\n");
 		return 0;
 	}
 	if (!strcmp(cmd, "first") && argc == 3) {

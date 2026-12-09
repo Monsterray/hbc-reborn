@@ -136,6 +136,43 @@ def mii_with(i, **kw):
     return encode(test_mii(), id=struct.pack(">II", 0x80000000 | (0x100 + i), 0xC0FFEE00), **kw)
 
 
+def seal(f):
+    struct.pack_into(">H", f, DB_CRC, crc(f[:DB_CRC]))
+    return f
+
+
+def hidden_db(miis, f=None):
+    """A database whose hidden Miis are miis at nodes 0.., oldest first, each
+    stored as RFL stores one (no birthday, not favourite); the data is written
+    as given otherwise, so a broken Mii stays broken."""
+    f = f or empty_db()
+    for i, raw in enumerate(miis):
+        f[NODES + i * 12:NODES + i * 12 + 8] = raw[0x18:0x20]
+        struct.pack_into(">HH", f, NODES + i * 12 + 8, decode(raw)["sex"] << 15 | (i + 1 if i < len(miis) - 1 else 0x7fff),
+                         i - 1 if i else 0x7fff)
+        h = bytearray(raw[:0x36]) + bytes(10)
+        struct.pack_into(">H", h, 0, struct.unpack(">H", raw[:2])[0] & ~0x3fe1)
+        f[HDATA + i * 0x40:HDATA + (i + 1) * 0x40] = h
+    struct.pack_into(">hh", f, 0x1D04, 0 if miis else -1, len(miis) - 1)
+    return seal(f)
+
+
+def rfl_shuffle(a, r, add, mul):
+    """The Wii Menu's shuffle (updateHiddenRandom_ 0x814e7698 and
+    makeNWC24MsgforExchange_ 0x814e9630, read in ReVa): each position swaps
+    with one of the others, then the state steps on."""
+    a = list(a)
+    for i in range(len(a) - 1):
+        t = (((r >> 16) + r) & 0xFFFF) % (len(a) - 1)
+        t += t >= i
+        a[t], a[i] = a[i], a[t]
+        r = (r + add) * mul & 0xFFFFFFFF
+    return a, r
+
+
+MIDDLE_LCG, EXCHANGE_LCG = (0x046AC055, 0x04F8BB63), (0x02ED47B1, 0x032ED8B7)
+
+
 @unittest.skipUnless(CC, "no C compiler")
 class MiiLibrary(unittest.TestCase):
     @classmethod
@@ -534,10 +571,10 @@ class MiiLibrary(unittest.TestCase):
     def test_error_and_colour_names(self):
         lines = self.host("names")
         errors = dict(line.split(" ", 2)[1:] for line in lines if line.startswith("error"))
-        named = [errors[str(k)] for k in range(-16, 0)]
+        named = [errors[str(k)] for k in range(-17, 0)]
         self.assertNotIn("unknown error", named, "every MII_E_* has its own text")
-        self.assertEqual(len(set(named)), 16)
-        self.assertEqual((errors["-17"], errors["0"], errors["1"]), ("unknown error", "done", "done"))
+        self.assertEqual(len(set(named)), 17)
+        self.assertEqual((errors["-18"], errors["0"], errors["1"]), ("unknown error", "done", "done"))
         colours = dict(line.split(" ", 2)[1:] for line in lines if line.startswith("color"))
         # RFL's favourite colours, in its order (MII_RED ... MII_BLACK).
         self.assertEqual([colours[str(k)] for k in range(12)],
@@ -611,6 +648,117 @@ class MiiLibrary(unittest.TestCase):
     def test_a_remote_read_too_short(self):
         lines, _ = self.remote(self.built({0: mii_with(1)}) + bytes(BLOCK - 1))
         self.assertEqual(lines[0].split()[:2], ["parse", str(E_ARG)])
+
+    # ---- the Wii Menu's behaviours, mii 2.1.0 (ReVa, 2026-12-08) -----------------------
+    # Each call below is new in 2.1.0: on the old code the harness does not build.
+
+    def test_hidden_picks_as_the_middle_database(self):
+        # updateHiddenRandom_: nodes of that sex (the node's bit), in index
+        # order, shuffled, the first n; broken Miis dropped after. By age
+        # (updateHiddenOld_): the list from either end, no sex filter, so
+        # a sex is refused.
+        miis = [mii_with(i, sex=i % 2) for i in range(12)]
+        miis[4] = encode(miis[4], brow_y=2)                    # broken: RFL drops it
+        f = hidden_db(miis)
+        lines, f = self.db(f, "hrm", 2, "hput", miis[2].hex())  # 2 is now the newest
+        self.assertEqual(lines[1:3], ["hrm 0", "hput 2"])
+        sexes = {i: i % 2 for i in range(12)}
+        for sex in (-1, 0, 1):
+            for seed in (0, 1, 0x12345678, 0xDEADBEEF):
+                nodes = [i for i in range(12) if sex < 0 or sexes[i] == sex]
+                for n in (3, 20):
+                    picked, _ = rfl_shuffle(nodes, seed, *MIDDLE_LCG)
+                    want = [i for i in picked[:n] if i != 4]
+                    lines, _ = self.db(f, "pick", 0, sex, n, seed)
+                    self.assertEqual(lines[1], " ".join(map(str, ["pick", len(want)] + want)), (sex, seed, n))
+        order = [0, 1, 3, 5, 6, 7, 8, 9, 10, 11, 2]            # oldest first, 4 dropped
+        lines, _ = self.db(f, "pick", 1, -1, 4, 0, "pick", 2, -1, 3, 0, "pick", 1, 1, 4, 0, "pick", 2, -1, 99, 0)
+        self.assertEqual(lines[1:5], ["pick 4 0 1 3 5", "pick 3 2 11 10", f"pick {E_ARG}",
+                                      " ".join(map(str, ["pick", 11] + order[::-1])), ])
+        lines, _ = self.db(empty_db(), "pick", 0, -1, 5, 7)
+        self.assertEqual(lines[1], "pick 0")
+
+    def test_a_new_database_is_isolated(self):
+        # RFLiFormatAsync (0x814ea340) sets bit 31 of 0x1CEC: a database the
+        # Menu makes before the Mii Channel ever ran has mingling off.
+        out = self.dir / "formatted"
+        self.assertEqual(self.host("format", out), [f"format {OK} {E_ARG}"])
+        f = bytearray(out.read_bytes())
+        self.assertEqual(f, empty_db(isolation=True))
+        lines, _ = self.db(f, "iso", "count", "xpick", 1)
+        self.assertEqual(lines, ["attach 0", "iso 1", "count 0 0", "xpick -17 ", "dirty"])
+
+    def test_exchange_date(self):
+        # makeNWC24MsgforExchange_ compares OSCalendarTime's mon (0-11) with
+        # byte 0x1CFD and mday with 0x1CFE, and writes them after a send.
+        lines, f = self.db(empty_db(), "xlast", "xdue", 12, 8, "xsent", 12, 8, "xdue", 12, 8, "xdue", 12, 9,
+                           "xdue", 11, 8, "xlast", "xsent", 13, 1, "xdue", 0, 5)
+        self.assertEqual(lines[1:10], [f"xlast {E_EMPTY} 0 0", "xdue 1", "xsent 0", "xdue 0", "xdue 1", "xdue 1",
+                                       "xlast 0 12 8", f"xsent {E_ARG}", f"xdue {E_ARG}"])
+        self.assertEqual((f[0x1CFD], f[0x1CFE]), (11, 8))
+        self.assert_sealed(f)
+        iso = empty_db(isolation=True)
+        lines, _ = self.db(iso, "xdue", 1, 1)
+        self.assertEqual(lines[1], "xdue 0", "isolated: never due")
+
+    @staticmethod
+    def exchange_model(hidden, broken, slots, seed):
+        """What makeNWC24MsgforExchange_ sends: hidden and slots are the raw
+        Miis (a slot None when empty), broken the hidden ones RFL drops."""
+        nodes, r = rfl_shuffle(range(len(hidden)), seed, *MIDDLE_LCG)
+        cand = [("h", i) for i in nodes[:100] if i not in broken and not decode(hidden[i])["local_only"]]
+        used = [s for s, raw in enumerate(slots) if raw and not decode(raw)["local_only"]]
+        used, r = rfl_shuffle(used, r, *EXCHANGE_LCG)
+        cand += [("s", s) for s in used[:20]]
+        kind, i = cand[r % len(cand)]
+        if kind == "h":
+            raw = hidden[i][:0x36] + bytes(20)
+            raw = encode(raw, birth_month=0, birth_day=0)
+        else:
+            raw = slots[i]
+        return encode(raw, favorite=0, local_only=0)
+
+    def test_the_daily_exchange_pick(self):
+        # Up to 100 random hidden Miis (not local only) and up to 20 random
+        # slots (valid, not local only); one of them; sent not favourite and
+        # not local only.
+        hidden = [mii_with(1000 + i, sex=i % 2) for i in range(130)]
+        hidden[7] = encode(hidden[7], brow_y=2)
+        slots = [None] * 100
+        for s in range(0, 100, 3):
+            slots[s] = mii_with(s, favorite=s % 2, local_only=int(s % 9 == 0))
+        f = hidden_db(hidden)
+        for s, raw in enumerate(slots):
+            if raw:
+                f[4 + s * 74:4 + (s + 1) * 74] = raw
+        seal(f)
+        seeds = (0, 1, 2, 77, 0x12345678, 0xDEADBEEF, 0xFFFFFFFF, 5, 10)   # 5 and 10 pick slots 51 and 84
+        lines, after = self.db(f, *sum((["xpick", s] for s in seeds), []))
+        self.assertEqual(after, f, "picking changes nothing")
+        for seed, line in zip(seeds, lines[1:]):
+            self.assertEqual(line, f"xpick 0 {self.exchange_model(hidden, {7}, slots, seed).hex()}", seed)
+        self.assertEqual([lines[-3][-148:], lines[-2][-148:]],
+                         [encode(slots[51], favorite=0).hex(), encode(slots[84], favorite=0).hex()])
+        # Only the slots: local-only ones never go; with none left, nothing.
+        f = empty_db()
+        only = [mii_with(1, local_only=1), mii_with(2, favorite=1)]
+        f[4:4 + 148] = only[0] + only[1]
+        lines, _ = self.db(seal(f), "xpick", 5, "rm", 1, "xpick", 5)
+        self.assertEqual(lines[1:], [f"xpick 0 {encode(only[1], favorite=0).hex()}", "rm 0",
+                                     f"xpick {E_EMPTY} ", "dirty"])
+        f = hidden_db(hidden[:3], empty_db(isolation=True))
+        lines, _ = self.db(f, "xpick", 5)
+        self.assertEqual(lines[1], "xpick -17 ", "isolated: MII_E_ISOLATED")
+
+    def test_a_mii_for_a_letter(self):
+        # RFLiSetOfficial2NWC24Msg: favourite cleared, local only set when
+        # the Wii is isolated, and only then.
+        a = mii_with(1, favorite=1)
+        self.assertEqual(self.host("letter", a.hex(), 0), [f"letter 0 {encode(a, favorite=0).hex()}"])
+        self.assertEqual(self.host("letter", a.hex(), 1), [f"letter 0 {encode(a, favorite=0, local_only=1).hex()}"])
+        lo = mii_with(2, local_only=1)
+        self.assertEqual(self.host("letter", lo.hex(), 0), [f"letter 0 {lo.hex()}"], "local only stays")
+        self.assertEqual(self.host("letter", encode(a, brow_y=2).hex(), 0), [f"letter {E_INVALID} "])
 
     # ---- real data -------------------------------------------------------------------
 

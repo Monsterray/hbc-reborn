@@ -9,6 +9,7 @@
  *   mii_import / mii_store      .mii files: 74 bytes, or 76 with a CRC
  *   mii_db_load / _save         RFL_DB.dat: the Mii Channel's 100 Miis and
  *                               the hidden database of Miis met elsewhere
+ *   mii_exchange_*              the Wii Menu's daily Mii exchange, its Mii
  *   mii_remote_read / _write    the 10 Miis a Wii Remote carries
  *
  * Building:
@@ -57,7 +58,7 @@
 extern "C" {
 #endif
 
-#define MII_VERSION "2.0.1"      /* sdk/mii's data API; 2.0.1: mii_remote_free_slot takes a secret slot; 2.0.0 (HBC 1.16.5): mii_remote_get include_secret, the Wii Menu's RFL conventions (README, "Versions"); 1.1.1 (HBC 1.11.0): a failed MAC lookup is asked again */
+#define MII_VERSION "2.1.0"      /* sdk/mii's data API; 2.1.0: the daily Mii exchange, mii_hidden_pick, mii_db_format, mii_letter_face; 2.0.1: mii_remote_free_slot takes a secret slot; 2.0.0 (HBC 1.16.5): mii_remote_get include_secret, the Wii Menu's RFL conventions (README, "Versions"); 1.1.1 (HBC 1.11.0): a failed MAC lookup is asked again */
 
 enum {
 	MII_OK = 0,
@@ -80,8 +81,10 @@ enum {
 	MII_E_DENIED = -14,     /* IOS refused the file */
 	MII_E_NO_FILE = -15,    /* no RFL_DB.dat: the Mii Channel has never been opened on
 	                           this Wii. The library does not create one. */
-	MII_E_UNSUPPORTED = -16 /* this libogc's Wii Remote table was not found: the Remote
+	MII_E_UNSUPPORTED = -16,/* this libogc's Wii Remote table was not found: the Remote
 	                           calls need devkitPro's libogc (3.x) */
+	MII_E_ISOLATED = -17    /* mingling is off on this Wii (mii_db_isolated): no Mii
+	                           leaves it by the daily exchange */
 };
 
 const char *mii_strerror(int result);
@@ -345,6 +348,54 @@ int mii_hidden_find(const mii_db *db, const uint8_t id[MII_ID_SIZE]);
  * Isolation is not checked. */
 int mii_hidden_put(mii_db *db, const mii *m);
 int mii_hidden_remove(mii_db *db, int index);
+
+/* Up to n hidden Miis, their indexes into out, as RFL's "middle database"
+ * picks them for games (RFLInitMiddleDB, RFLUpdateMiddleDBAsync):
+ *   MII_PICK_RANDOM  n at random from those of that sex (MII_MALE,
+ *                    MII_FEMALE or MII_ANY); *seed is any number and is
+ *                    advanced, as in mii_random
+ *   MII_PICK_OLDEST  the n oldest, MII_PICK_NEWEST the n newest; sex must be
+ *                    MII_ANY (MII_E_ARG): the Wii Menu's RFL filters by sex
+ *                    only its random picks
+ * Returns how many: Miis mii_hidden_get refuses are left out, so it can be
+ * fewer than n even when there are more. */
+enum { MII_PICK_RANDOM, MII_PICK_OLDEST, MII_PICK_NEWEST };
+int mii_hidden_pick(const mii_db *db, int how, int sex, int n, int *out, uint32_t *seed);
+
+/* A new RFL_DB.dat in memory (size MII_DB_FILE_SIZE), as RFL formats one:
+ * no Miis, and isolation on, as the Wii Menu makes a database that a Mii
+ * reaches before the Mii Channel ever ran. mii_db_attach takes it.
+ * mii_db_load never makes the file: it returns MII_E_NO_FILE. */
+int mii_db_format(uint8_t *file, size_t size);
+
+/* ---- The daily Mii exchange ----------------------------------------------------
+ * Once a day the Wii Menu, at start-up, sends one Mii to up to 8 of the Wii's
+ * friends in a letter that the other Wii's Menu reads unseen into its hidden
+ * database. These calls are the Mii's half; sending is the letter's
+ * (sdk/mboard; README, "The daily Mii exchange"). Dates are month 1-12 and
+ * day 1-31, the Wii's local time (localtime(): tm_mon + 1, tm_mday). */
+#define MII_EXCHANGE_APP_ID 0x48414341u   /* "HACA", the letter's application ID */
+#define MII_EXCHANGE_FRIENDS 8            /* at most this many friends, at random */
+
+/* 1 if the Wii Menu would send today: mingling on (not mii_db_isolated) and
+ * no exchange yet on this month and day. */
+int mii_exchange_due(const mii_db *db, int month, int day);
+/* The Mii to send, as the 74 bytes for the letter: one picked at random
+ * from up to 100 random hidden Miis and up to 20 random Miis of the 100
+ * slots, all valid and not local only; sent not favourite and not local
+ * only. *seed as in mii_random. MII_E_ISOLATED if mingling is off,
+ * MII_E_EMPTY if no Mii may go. */
+int mii_exchange_pick(const mii_db *db, uint32_t *seed, uint8_t face[MII_SIZE]);
+/* Record a sent exchange, after the letter is sent; then mii_db_save. */
+int mii_exchange_sent(mii_db *db, int month, int day);
+/* The date of the last exchange; MII_E_EMPTY if none. */
+int mii_exchange_last(const mii_db *db, int *month, int *day);
+
+/* A Mii for any other letter, as the Wii Menu puts it on one
+ * (RFLiSetOfficial2NWC24Msg): not favourite, and local only when isolated
+ * (mii_db_isolated). MII_E_INVALID, nothing written, if it fails mii_check:
+ * the other Wii would drop it. */
+int mii_letter_face(const mii *m, int isolated, uint8_t face[MII_SIZE]);
 
 /* ---- The Miis on a Wii Remote ------------------------------------------------------
  * Ten slots, in the Remote's own memory (EEPROM): the Mii Channel's "Wii

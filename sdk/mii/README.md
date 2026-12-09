@@ -11,8 +11,8 @@
 | **Needs AHBPROT** | No ([below](#what-needs-ahbprot)) |
 | **Since** | HBC 1.10.11 (drawing: 1.10.21) |
 
-Version 2.0.1 (`MII_VERSION`, the data part), drawing 2.1.1
-(`MIIDRAW_VERSION`), in HBC 1.16.6; [Versions](#versions) has the history.
+Version 2.1.0 (`MII_VERSION`, the data part), drawing 2.1.1
+(`MIIDRAW_VERSION`), in HBC 1.16.7; [Versions](#versions) has the history.
 
 **Contents:** [What it does](#what-it-does) · [Quick start](#quick-start) ·
 [Add it to your app](#add-it-to-your-app) · [Reference](#reference) ·
@@ -36,6 +36,10 @@ Version 2.0.1 (`MII_VERSION`, the data part), drawing 2.1.1
 - **The Mii database** (`RFL_DB.dat`). It reads, adds, changes and removes
   the Mii Channel's 100 Miis, and the hidden database of Miis met on letters
   and Remotes. It never writes a database whose CRC is wrong.
+- **The Wii Menu's habits.** It picks the Mii for the Menu's daily Mii
+  exchange between friends and keeps its date, picks hidden Miis at random
+  or by age as games get them, and prepares a Mii for a letter as the Menu
+  does. Sending a letter is [sdk/mboard](../mboard)'s.
 - **A Wii Remote's Miis.** It reads and writes the 10 Miis a Remote carries
   (`mii_remote_read()` and `mii_remote_write()`).
 - **Drawing.** It draws a Mii with GX: the head as the Wii draws it, from the
@@ -285,6 +289,50 @@ emptied; read its fields only through these calls.
 | `int mii_hidden_find(db, id)` | The index holding that creation ID. |
 | `int mii_hidden_put(db, m)` | Adds or updates a copy, as RFL does: in its own place if there, else in a free one, else in place of the oldest. Returns the index. `MII_E_INVALID` if it fails `mii_check`, has a temporary ID or is local only; `MII_E_EXISTS` if it is in the 100 slots, or is one of this Wii's own (`db->home`) already there, which RFL never updates. Isolation is not checked: the Wii Menu refuses a Mii that comes on a letter while `mii_db_isolated` (RFLiNWC24Msg2HiddenAsync), so do the same for Miis from letters. |
 | `int mii_hidden_remove(db, index)` | Removes a hidden Mii. |
+| `int mii_hidden_pick(db, how, sex, n, int *out, uint32_t *seed)` | Up to `n` hidden Miis' indexes into `out`, as RFL's "middle database" gives them to games: `MII_PICK_RANDOM` picks at random among those of `sex` (`MII_MALE`, `MII_FEMALE` or `MII_ANY`; `*seed` is any number and is advanced, as in `mii_random`); `MII_PICK_OLDEST` and `MII_PICK_NEWEST` take them from either end and want `sex` `MII_ANY` (`MII_E_ARG` otherwise): the Wii Menu's RFL filters by sex only its random picks. Returns how many; Miis `mii_hidden_get` refuses are left out, so it can be fewer than `n`. |
+| `int mii_db_format(uint8_t *file, size_t size)` | A new database in memory (`MII_DB_FILE_SIZE` bytes) as RFL formats one: no Miis, and isolation on, as the Wii Menu makes a database that a Mii reaches before the Mii Channel ever ran. `mii_db_attach` takes it. `mii_db_load` never makes the file. |
+
+### The daily Mii exchange
+
+Once a day, when it starts, the Wii Menu sends one Mii to up to 8 of the
+Wii's friends, and the other Wiis' Menus read it, unseen, into their hidden
+databases: this is how Miis travel from friend to friend. These calls are
+the Mii's half of it, as the Menu 4.3's RFL does it
+(`makeNWC24MsgforExchange_`); dates are month 1-12 and day 1-31 in the
+Wii's local time (`localtime()`: `tm_mon + 1`, `tm_mday`).
+
+| Name | What it does |
+| --- | --- |
+| `int mii_exchange_due(db, month, day)` | 1 if the Menu would send today: mingling on (not `mii_db_isolated`) and no exchange yet on this month and day. |
+| `int mii_exchange_pick(db, uint32_t *seed, uint8_t face[MII_SIZE])` | The Mii to send, as the letter's 74 bytes: one picked at random from up to 100 random hidden Miis and up to 20 random Miis of the 100 slots, all valid and not local only; sent not favourite and not local only, a hidden one without a birthday or a creator's name. `*seed` as in `mii_random`. `MII_E_ISOLATED` if mingling is off, `MII_E_EMPTY` if no Mii may go. |
+| `int mii_exchange_sent(db, month, day)` | Records the exchange as sent (database bytes `0x1CFD`, the month 0-11, and `0x1CFE`, the day); then `mii_db_save`. |
+| `int mii_exchange_last(db, int *month, int *day)` | The date of the last exchange; `MII_E_EMPTY` if none. |
+| `MII_EXCHANGE_APP_ID`, `MII_EXCHANGE_FRIENDS` | `0x48414341` ("HACA"), the letter's application ID, by which the other Wii's Menu knows it; 8, the most friends it goes to. |
+
+The letter is [sdk/mboard](../mboard)'s; it cannot send this one yet
+(issue in "Wii Menu behaviours not implemented"). The Menu sends one letter
+of its own type (`NWC24_MSGTYPE_WII_MENU`, application ID "HACA", no text)
+with the Mii as its face, to every Address Book contact that is a Wii and
+confirmed, or to 8 of them at random when there are more, and only then
+records the date. An app doing it in the Menu's place would:
+
+```c
+time_t now = time(NULL);
+struct tm *t = localtime(&now);
+uint32_t seed = (uint32_t) gettime();
+uint8_t face[MII_SIZE];
+
+if (mii_exchange_due(&db, t->tm_mon + 1, t->tm_mday) == 1 &&
+    mii_exchange_pick(&db, &seed, face) == MII_OK &&
+    /* mboard: the HACA letter with face to up to 8 confirmed Wii friends */
+    send_exchange_letter(face) == 0) {
+	mii_exchange_sent(&db, t->tm_mon + 1, t->tm_mday);
+	mii_db_save(&db);
+}
+```
+
+Leave it to the Wii Menu unless your app replaces it: both keep the same
+date, so a Wii sends at most once a day whichever does it.
 
 ### A Wii Remote's Miis
 
@@ -360,6 +408,7 @@ Declared in `miidraw.h`, built from `miifx.c`.
 | `MII_E_DENIED` | IOS refused the file. |
 | `MII_E_NO_REMOTE`, `MII_E_TIMEOUT` | Wake the Remote and try again. libogc drops a Remote left idle for 5 minutes. |
 | `MII_E_UNSUPPORTED` | The Remote calls need devkitPro's libogc 3.x. |
+| `MII_E_ISOLATED` | Mingling is off on this Wii (`mii_db_isolated`): no Mii leaves it by the daily exchange. |
 
 Limits that the structs carry: `MII_SIZE` 74, `MII_STORE_SIZE` 76,
 `MII_NAME_MAX` 10 UTF-16 units (also the creator's name), `MII_NAME_UTF8_MAX`
@@ -433,7 +482,10 @@ before putting it on a Remote, as RFL does.
 #include "mboard.h"                        // sdk/mboard
 
 uint8_t face[MII_SIZE];
-mii_pack(&m, face);                        // m passed mii_check, or the icon is dropped
+// As the Wii Menu puts a Mii on a letter: not favourite, local only when
+// mingling is off. MII_E_INVALID if the other Wii would drop it.
+if (mii_letter_face(&m, mii_db_isolated(&db), face) < 0)
+	return;
 mboard_msg msg = { 0 };
 msg.title = "My App";
 msg.body = "Hello from my Mii.";
@@ -441,7 +493,9 @@ msg.face = face;
 mboard_post_msg(&msg);
 ```
 
-See [sdk/mboard](../mboard) for the letter side.
+`int mii_letter_face(const mii *m, int isolated, uint8_t face[MII_SIZE])` is
+the Menu's `RFLiSetOfficial2NWC24Msg`. See [sdk/mboard](../mboard) for the
+letter side.
 
 ### Drawing Miis (miidraw)
 
@@ -839,22 +893,16 @@ mii_draw(&crowd[i], &pose, view, place);
 What the Wii Menu 4.3's RFL does that this library leaves to the app, from
 a read of the Menu's own code (2026-12-08):
 
-- **The daily Mii exchange by mail.** Once a day (the date in database
-  bytes `0x1CFD` and `0x1CFE`) the Menu sends one Mii, picked from the
-  hidden Miis and the plaza's Miis with mingling on, to up to 8 of the
-  Wii's friends, and refuses while isolation is on. The library keeps those
-  bytes as it reads them and sends nothing.
+- **Sending the daily Mii exchange.** The library picks the Mii and keeps
+  the date ([The daily Mii exchange](#the-daily-mii-exchange), 2.1.0);
+  the letter itself is sdk/mboard's, which cannot send it yet (issue #51).
 - **Isolation on a Mii arriving by letter.** The Menu drops a Mii that
   comes on a letter while `mii_db_isolated`. `mii_hidden_put` does not check
   it: do so before you call it for a Mii from a letter.
-- **A new database.** When the file is missing, the Menu makes an empty
-  database with isolation on. `mii_db_load` returns `MII_E_NO_FILE` instead
-  and never creates one.
-- **The Menu's lists of hidden Miis.** RFL keeps in memory a list of hidden
-  Miis picked at random or by age, newest or oldest first (its "middle
-  database"); only the random kind is filtered by sex.
-  `mii_hidden_first` and `mii_hidden_next` walk them oldest
-  first; any picking is the app's.
+- **Making the database file.** When the file is missing, the Menu makes an
+  empty database with isolation on. `mii_db_load` returns `MII_E_NO_FILE`
+  instead and never creates the file; `mii_db_format` (2.1.0) makes one in
+  memory, isolated as the Menu's.
 - **A shorter database file.** The Menu reads the first `0x1F1E0` bytes and
   checks only the CRC; `mii_db_attach` also wants the whole
   `MII_DB_FILE_SIZE` and both magic words. No Wii's file has been seen
@@ -896,7 +944,7 @@ outside those files.
 
 | Part | Version | History |
 | --- | --- | --- |
-| `mii.h`, `mii.c` (`MII_VERSION`) | 2.0.1 | First shipped with HBC 1.10.11 ([CHANGELOG.md](../../CHANGELOG.md)) and proven on a real Wii Remote in 1.10.12; `MII_VERSION` began at 1.1.0 with the 1.10.13 audit. See below. |
+| `mii.h`, `mii.c` (`MII_VERSION`) | 2.1.0 | First shipped with HBC 1.10.11 ([CHANGELOG.md](../../CHANGELOG.md)) and proven on a real Wii Remote in 1.10.12; `MII_VERSION` began at 1.1.0 with the 1.10.13 audit. See below. |
 | `miidraw.h` and the drawing files (`MIIDRAW_VERSION`) | 2.1.1 | See below. |
 
 The two parts have their own version numbers. "sdk/mii 2.0" in the
@@ -919,6 +967,12 @@ The data part:
   for a new entry; `mii_check(NULL, &why)` clears `why`.
 - **2.0.1** (HBC 1.16.5): `mii_remote_free_slot` gives a secret slot when no
   slot is empty, as the Mii Channel treats them (issue #47).
+- **2.1.0** (HBC 1.16.7): what the Wii Menu 4.3 does with the database, read
+  from its code: the daily Mii exchange's Mii and date (`mii_exchange_due`,
+  `mii_exchange_pick`, `mii_exchange_sent`, `mii_exchange_last`,
+  `MII_E_ISOLATED`); `mii_hidden_pick`, hidden Miis at random (by sex) or by
+  age, as RFL's middle database; `mii_db_format`, a new database, isolated;
+  `mii_letter_face`, a Mii as the Menu puts it on a letter (for issue #45).
 
 The drawing code first shipped with HBC 1.10.21. Its history, from
 `miidraw.h`:

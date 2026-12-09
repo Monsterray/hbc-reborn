@@ -74,6 +74,7 @@ const char *mii_strerror(int result) {
 	case MII_E_DENIED: return "IOS refused the file";
 	case MII_E_NO_FILE: return "no Mii database: the Mii Channel has never been opened";
 	case MII_E_UNSUPPORTED: return "this libogc's Wii Remote table was not found";
+	case MII_E_ISOLATED: return "mingling is off on this Wii";
 	}
 	return result >= 0 ? "done" : "unknown error";
 }
@@ -502,8 +503,9 @@ int mii_import(const void *file, size_t size, mii *m) {
  *   0x00000  "RNOD"
  *   0x00004  100 Miis, 0x4A bytes each
  *   0x01CEC  bit 31: isolation (mingling off)
- *   0x01CFD  the month, and 0x01CFE the day, of the Wii Menu's last daily
- *            Mii exchange by mail (makeNWC24MsgforExchange_); kept as read
+ *   0x01CFD  the month (0-11), and 0x01CFE the day (1-31), of the Wii
+ *            Menu's last daily Mii exchange by mail (makeNWC24MsgforExchange_,
+ *            OSCalendarTime's mon and mday; 0 and 0 for never)
  *   0x01D00  "RNHD", then the hidden database's head and tail (s16, -1 for
  *            none) and 10,000 table nodes of 12 bytes: a creation ID, then
  *            u16 sex:1 next:15 and u16 pad:1 prev:15 (signed 15-bit indexes;
@@ -879,6 +881,186 @@ int mii_hidden_remove(mii_db *db, int index) {
 		return MII_E_EMPTY;
 	unlink_hidden(db, index);   /* RFL leaves the 0x40 bytes of data */
 	seal(db);
+	return MII_OK;
+}
+
+/* RFL's shuffle (updateHiddenRandom_, makeNWC24MsgforExchange_; the Wii
+ * Menu's code): position i swaps with one of the others, picked from the
+ * time-base tick and stepped on by a linear congruence, each its own. */
+static void shuffle(uint16_t *a, int count, uint32_t *r, uint32_t add, uint32_t mul) {
+	int i;
+
+	for (i = 0; i < count - 1; ++i) {
+		int t = (int) (((*r >> 16) + *r) & 0xffff) % (count - 1);
+		uint16_t tmp;
+
+		if (t >= i)
+			++t;
+		tmp = a[t];
+		a[t] = a[i];
+		a[i] = tmp;
+		*r = (*r + add) * mul;
+	}
+}
+
+/* updateHiddenRandom_ and updateHiddenOld_ (the Wii Menu 4.3's RFL): the
+ * random kind shuffles every node of that sex (the node's sex bit), in
+ * index order, and takes the first n; both drop Miis RFL finds broken
+ * (checkHiddenData_). The by-age kind has no sex filter in the Menu's
+ * build. */
+int mii_hidden_pick(const mii_db *db, int how, int sex, int n, int *out, uint32_t *seed) {
+	static uint16_t all[MII_HIDDEN_SLOTS];
+	uint32_t s = 0;
+	int i, count = 0, got = 0;
+	mii m;
+
+	if (!db || !db->file || n < 0 || (n && !out) || (sex != MII_ANY && sex != MII_MALE && sex != MII_FEMALE))
+		return MII_E_ARG;
+	if (how == MII_PICK_OLDEST || how == MII_PICK_NEWEST) {
+		if (sex != MII_ANY)
+			return MII_E_ARG;
+		/* Bounded, so a broken chain cannot loop. */
+		for (i = how == MII_PICK_OLDEST ? head(db) : tail(db); i >= 0 && got < n && count++ < MII_HIDDEN_SLOTS;
+		     i = how == MII_PICK_OLDEST ? node_next(db, i) : node_prev(db, i))
+			if (mii_hidden_get(db, i, &m) == MII_OK)
+				out[got++] = i;
+		return got;
+	}
+	if (how != MII_PICK_RANDOM)
+		return MII_E_ARG;
+	if (!seed)
+		seed = &s;
+	for (i = 0; i < MII_HIDDEN_SLOTS; ++i)
+		if (hidden_ok(db, i) && (sex == MII_ANY || (int) (get16(node_at(db, i) + 8) >> 15) == sex))
+			all[count++] = (uint16_t) i;
+	shuffle(all, count, seed, 0x046ac055u, 0x04f8bb63u);
+	for (i = 0; i < count && i < n; ++i)
+		if (mii_hidden_get(db, all[i], &m) == MII_OK)
+			out[got++] = all[i];
+	return got;
+}
+
+/* RFLiFormatAsync: the magics, the hidden table empty (head, tail and every
+ * link -1), and bit 31 of 0x1CEC, isolation. */
+int mii_db_format(uint8_t *file, size_t size) {
+	mii_db db;
+	int i;
+
+	if (!file || size != MII_DB_FILE_SIZE)
+		return MII_E_ARG;
+	memset(file, 0, size);
+	db.file = file;
+	put32(file, 0x524e4f44);
+	put32(file + DB_ISOLATION, 0x80000000u);
+	put32(file + DB_HIDDEN, 0x524e4844);
+	set_head(&db, -1);
+	set_tail(&db, -1);
+	for (i = 0; i < MII_HIDDEN_SLOTS; ++i)
+		clear_node(&db, i);
+	seal(&db);
+	return MII_OK;
+}
+
+/* ---- The daily Mii exchange ---------------------------------------------------------
+ * makeNWC24MsgforExchange_ (the Wii Menu 4.3, 0x814e9630; RFL_NWC24.c with
+ * RFL_BUILD < 20080306). */
+
+#define DB_EXCHANGE_MONTH 0x1CFD
+#define DB_EXCHANGE_DAY 0x1CFE
+#define EXCHANGE_HIDDEN 100
+#define EXCHANGE_SLOTS 20
+
+static int date_ok(int month, int day) {
+	return month >= 1 && month <= 12 && day >= 1 && day <= 31;
+}
+
+int mii_exchange_due(const mii_db *db, int month, int day) {
+	if (!db || !db->file || !date_ok(month, day))
+		return MII_E_ARG;
+	if (mii_db_isolated(db))
+		return 0;
+	return !(db->file[DB_EXCHANGE_MONTH] == month - 1 && db->file[DB_EXCHANGE_DAY] == day);
+}
+
+int mii_exchange_sent(mii_db *db, int month, int day) {
+	if (!db || !db->file || !date_ok(month, day))
+		return MII_E_ARG;
+	db->file[DB_EXCHANGE_MONTH] = (uint8_t) (month - 1);
+	db->file[DB_EXCHANGE_DAY] = (uint8_t) day;
+	seal(db);
+	return MII_OK;
+}
+
+int mii_exchange_last(const mii_db *db, int *month, int *day) {
+	int mo, d;
+
+	if (!db || !db->file || !month || !day)
+		return MII_E_ARG;
+	mo = db->file[DB_EXCHANGE_MONTH] + 1;
+	d = db->file[DB_EXCHANGE_DAY];
+	if (!date_ok(mo, d))
+		return MII_E_EMPTY;
+	*month = mo;
+	*day = d;
+	return MII_OK;
+}
+
+/* The candidates: the hidden ones first (up to 100 random, not local only),
+ * then up to 20 of the slots' valid, not local only Miis in random order;
+ * then one of them at random. Hidden ones go without a birthday or a
+ * creator's name (RFLiConvertHRaw2Raw). */
+int mii_exchange_pick(const mii_db *db, uint32_t *seed, uint8_t face[MII_SIZE]) {
+	int hidden[EXCHANGE_HIDDEN], cand[EXCHANGE_HIDDEN + EXCHANGE_SLOTS];
+	uint16_t slots[MII_DB_SLOTS];
+	uint32_t s = 0;
+	int i, n, total = 0, nslots = 0;
+	mii m;
+
+	if (!db || !db->file || !face)
+		return MII_E_ARG;
+	if (mii_db_isolated(db))
+		return MII_E_ISOLATED;
+	if (!seed)
+		seed = &s;
+	n = mii_hidden_pick(db, MII_PICK_RANDOM, MII_ANY, EXCHANGE_HIDDEN, hidden, seed);
+	for (i = 0; i < n; ++i)
+		if (mii_hidden_get(db, hidden[i], &m) == MII_OK && !m.local_only)
+			cand[total++] = hidden[i];
+	for (i = 0; i < MII_DB_SLOTS; ++i)
+		if (mii_db_get(db, i, &m) == MII_OK && mii_check(&m, NULL) == MII_OK && !m.local_only)
+			slots[nslots++] = (uint16_t) i;
+	shuffle(slots, nslots, seed, 0x02ed47b1u, 0x032ed8b7u);
+	for (i = 0; i < nslots && i < EXCHANGE_SLOTS; ++i)
+		cand[total++] = -1 - slots[i];       /* a slot */
+	if (!total)
+		return MII_E_EMPTY;
+	i = cand[*seed % (uint32_t) total];
+	if (i >= 0) {
+		mii_hidden_get(db, i, &m);
+		m.birth_month = m.birth_day = 0;
+	} else {
+		mii_db_get(db, -1 - i, &m);
+	}
+	m.favorite = 0;
+	m.local_only = 0;
+	mii_pack(&m, face);
+	return MII_OK;
+}
+
+/* RFLiSetOfficial2NWC24Msg: favourite off (bit 0 of the first halfword),
+ * local only (bit 2 of the halfword at 0x20) when isolated. */
+int mii_letter_face(const mii *m, int isolated, uint8_t face[MII_SIZE]) {
+	mii copy;
+
+	if (!m || !face)
+		return MII_E_ARG;
+	if (mii_check(m, NULL) < 0)
+		return MII_E_INVALID;
+	copy = *m;
+	copy.favorite = 0;
+	if (isolated)
+		copy.local_only = 1;
+	mii_pack(&copy, face);
 	return MII_OK;
 }
 
