@@ -8,7 +8,7 @@
 //     UTC and LOCAL as above; TITLE and BODY as hex UTF-8. OPT: face=FILE
 //     jpeg=FILE board=FILE reply=1 delay=HOURS date=YYYY-MM-DD (mboard_msg);
 //     to=WII-NUMBER: to another Wii, CTL and MBX being the send box;
-//     isolated=1: mboard_env.isolated.
+//     isolated=1: mboard_env.isolated; icon=HEX: mboard_msg.icon_new.
 //     CTL is written back only when the post succeeds, as mboard_post() does.
 //   mboard_host strerror CODE...   mboard_strerror's text, a line each
 // Prints the result code; play and post print "reads N writes N" (the
@@ -203,6 +203,8 @@ static int post(int argc, char **argv) {
 			m.delay_hours = atoi(argv[i] + 6);
 		} else if (!strncmp(argv[i], "isolated=", 9)) {
 			env.isolated = atoi(argv[i] + 9);
+		} else if (!strncmp(argv[i], "icon=", 5)) {
+			m.icon_new = (uint32_t) strtoul(argv[i] + 5, NULL, 16);
 		} else if (!strncmp(argv[i], "to=", 3)) {
 			/* read above */
 		} else if (sscanf(argv[i], "date=%d-%d-%d", &y, &mo, &d) == 3) {
@@ -224,6 +226,48 @@ static int post(int argc, char **argv) {
 	fclose(fm);
 	printf("%d\n", res);
 	fprintf(stderr, "reads %u writes %u\n", reads, writes);
+	return 0;
+}
+
+// App messages: mboard_host take CTL MBX CODE-HEX MAX (a receive box). Prints
+// the result, then a line per message taken (up to MAX): id, the sender's Wii
+// number, the time (seconds since 1970) and the text as hex UTF-8 ("-" for
+// none). CTL is written back when the result is > 0.
+static int take(int argc, char **argv) {
+	static uint8_t ctl[MBOARD_RECV_CTL_SIZE];
+	static mboard_app_msg out[8];
+	mboard_io io;
+	FILE *fc, *fm;
+	int res, max, i;
+	const char *t;
+
+	if (argc != 6) {
+		fprintf(stderr, "usage: mboard_host take CTL MBX CODE-HEX MAX\n");
+		return 2;
+	}
+	fc = fopen(argv[2], "r+b");
+	fm = fopen(argv[3], "r+b");
+	if (!fc || !fm || fread(ctl, 1, sizeof(ctl), fc) != sizeof(ctl)) {
+		fprintf(stderr, "cannot read %s or %s\n", argv[2], argv[3]);
+		return 2;
+	}
+	max = atoi(argv[5]);
+	max = max > 8 ? 8 : max;
+	io.ctx = fm;
+	io.read = file_read;
+	io.write = file_write;
+	res = mboard_take_box(ctl, &io, (uint32_t) strtoul(argv[4], NULL, 16), max >= 0 ? out : NULL, max);
+	if (res > 0 && (fseek(fc, 0, SEEK_SET) || fwrite(ctl, 1, sizeof(ctl), fc) != sizeof(ctl)))
+		res = MBOARD_E_IO;
+	fclose(fc);
+	fclose(fm);
+	printf("%d\n", res);
+	for (i = 0; i < res && i < max; ++i) {
+		printf("%u %016llu %lld ", out[i].id, (unsigned long long) out[i].from, (long long) out[i].utc);
+		for (t = out[i].text; *t; ++t)
+			printf("%02x", (unsigned char) *t);
+		printf("%s\n", out[i].text[0] ? "" : "-");
+	}
 	return 0;
 }
 
@@ -354,6 +398,8 @@ int main(int argc, char **argv) {
 		return friends(argc, argv);
 	if (argc > 1 && !strcmp(argv[1], "exchange"))
 		return exchange(argc, argv);
+	if (argc > 1 && !strcmp(argv[1], "take"))
+		return take(argc, argv);
 	if (argc > 2 && (!strcmp(argv[1], "wiiid") || !strcmp(argv[1], "number")))
 		return small(argc, argv);
 	if (argc > 2 && !strcmp(argv[1], "strerror")) {
@@ -363,6 +409,6 @@ int main(int argc, char **argv) {
 			puts(mboard_strerror(atoi(argv[i])));
 		return 0;
 	}
-	fprintf(stderr, "usage: mboard_host play|post|friends|exchange|wiiid|number|strerror ...\n");
+	fprintf(stderr, "usage: mboard_host play|post|take|friends|exchange|wiiid|number|strerror ...\n");
 	return 2;
 }

@@ -206,6 +206,7 @@ Through the bench queue (see [CONTRIBUTING.md](../CONTRIBUTING.md#testing)). Tes
 | [`slotled_app/`](apps/slotled_app/) | Test app for sdk/slotled on a Wii (tests/wii/wii_slotled.py drives it). |
 | [`usbguard_app/`](apps/usbguard_app/) | Test app for sdk/usbguard on a Wii or in Dolphin (tests/dolphin/dolphin_usbguard.py drives the check; the stuck run is attended). |
 | [`wadinstall/`](apps/wadinstall/) | Install a WAD from the SD card through ES, for putting a fakesigned HBC build on the bench Wii without a WAD manager and a Wii Remote. |
+| [`wc24new/`](apps/wc24new/) | Test app for sdk/mboard's app messages: a channel's "New" on the Wii Menu (mboard_msg.icon_new, mboard_app_take; docs/mboard/README.md, "A channel's New"). |
 | [`wpad_queue_app/`](apps/wpad_queue_app/) | Starts WPAD and waits, for tests/dolphin/dolphin_wpad_queue.py to read the Wii Remotes' command queues from memory. |
 
 ## lib/: Imported by the tests

@@ -33,6 +33,7 @@ mboard_log_play("Final Fantasy VII", "WSFF7", 42 * 60);   // needs AHBPROT
 | `mboard_post(title, text)` | a message on this Wii's board, shown when the Wii Menu next starts | `/shared2/wc24/mbox/wc24recv.{ctl,mbx}` | the Wii's Wii number (any Wii set up has one) | no |
 | `mboard_post_msg(&msg)` | the same, with a Mii, a photo, stationery or a channel button, Reply, a delay or a filing date | the same | the same | no |
 | `mboard_send_msg(number, &msg)` | that message to another Wii | `/shared2/wc24/mbox/wc24send.{ctl,mbx}`, then KD uploads it | a WiiConnect24 account on both Wiis (WiiLink's today), each in the other's Address Book | yes |
+| `msg.icon_new`, `mboard_app_take(code, out, max)` | an app message that makes a channel's icon say "New"; the channel takes (reads and deletes) its own | `/shared2/wc24/mbox/wc24recv.{ctl,mbx}` | the same as a post | no |
 | `mboard_log_play(name, id, seconds)` | a line in today's "Today's Play History", at once | `/title/00000001/00000002/data/cdb.vff` | AHBPROT (`<ahb_access/>` in meta.xml) | no |
 | `mboard_mii(slot, face)` | one Mii from this Wii's Mii database | nothing | | no |
 | `mboard_friends`, `mboard_friend_add`, `_set`, `_remove` | the Address Book: every contact; add a Wii; change a nickname or Mii; remove one | `/shared2/wc24/nwc24fl.bin` | | no |
@@ -213,6 +214,50 @@ makes five examples, drawn and scored in code:
 | `forest` | 69,280 bytes | none |
 | `nightsky` | 95,200 bytes | 7.0 s, an original dreamy tune with an echo |
 | `arcade` | 60,768 bytes | 2.0 s, a chiptune |
+
+## A channel's New
+
+A message with `mboard_msg.icon_new` set to a title code (a title ID's low
+32 bits, e.g. `0x4c554c5a` "LULZ") is an app message, not a letter. The
+channel takes its own with `mboard_app_take(code, out, max)`: each one's
+text, then the message deleted. Take deletes only the app messages for its
+code.
+
+**What the Wii Menu does.** Every 60 s it scans the receive box's messages
+of type 1 (app) and type 3 (app-hidden), reads the word at +0x78 of each one's
+control entry and compares it with each channel's title code. For a match it
+shows the channel banner's `New` group and plays its `icon_New.brlan`, and it
+keeps showing it until the Menu restarts, even after the message is taken.
+It never deletes app messages itself.
+
+**What mboard writes.** The control entry's flags are 0x200325 in the
+receive box (a post) and 0x200315 in the send box (a send): bit 2 set
+(for an app) and bit 3 clear (not for the Wii Menu), so the Menu does not
+file it on the board. The word at +0x78 is the title code. The message
+carries `X-Wii-AppId: 1-` (type 1, where a letter has `2-`) and
+`X-Wii-IconNew: <code>` (eight hex digits).
+
+**Proven:** the format, against the Wii Menu 4.3U disassembly, and the host
+tests
+(`tests/host/test_mboard.py`: post, send and take on PC images).
+
+**Not proven yet:**
+
+- the blink on a real Wii Menu;
+- that KD keeps an app message posted on this Wii (rather than deleting or
+  rewriting it);
+- that KD, receiving mail, turns `X-Wii-AppId: 1-` and `X-Wii-IconNew` into
+  flag bit 2 and the word at +0x78.
+
+A channel blinks only when its banner has a `New` group (and
+`icon_New.brlan`); most homebrew banners have none. forward-reborn's banner
+tool now adds one.
+
+[`tests/apps/wc24new`](../../tests/apps/wc24new/main.c) tries it on a Wii:
+`list` (every receive-box entry: its id, flags, type, +0x78 word and app
+ID), `post CODE TEXT`, `send WIINUMBER CODE TEXT` and `take CODE` (CODE as
+four letters, `LULZ`, or hex, `0x4c554c5a`). It prints to the TV and to
+`sd:/wc24new/result.txt`.
 
 ## The play history
 

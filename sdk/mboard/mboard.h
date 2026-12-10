@@ -9,6 +9,7 @@
  *   mboard_log_play(name, id, s)    a line in today's play history (AHBPROT)
  *   mboard_mii(slot, face)          a Mii from this Wii's Mii database
  *   mboard_send_exchange(face, &s)  the Wii Menu's daily Mii exchange letter
+ *   msg.icon_new, mboard_app_take   a channel's "New" on the Wii Menu: raise, clear
  *   mboard_friends(...)            the Address Book: read, add, change, remove
  *
  * Posting writes into this Wii's WiiConnect24 receive box, as a game's
@@ -43,7 +44,7 @@
 #ifndef MBOARD_H
 #define MBOARD_H
 
-#define MBOARD_VERSION "2.1.0"
+#define MBOARD_VERSION "2.2.0"
 
 #include <stdint.h>
 
@@ -111,17 +112,50 @@ typedef struct {
 	int delay_hours;            /* 0, or hold it back this long before it shows (1-240) */
 	uint16_t file_year;         /* 0, or the date it is filed under: 2000-2035, */
 	uint8_t file_month, file_day;  /* month 1-12 */
+	uint32_t icon_new;          /* 0, or a title code (a title ID's low 32 bits, e.g.
+	                               0x4c554c5a "LULZ"): an app message instead of a
+	                               letter, which makes that channel's icon say "New"
+	                               on the Wii Menu until the app takes it
+	                               (mboard_app_take). 0x80000000 is MBOARD_E_ARG. */
 } mboard_msg;
 
-/* A message on this Wii's board, with everything in msg. */
+/* A message on this Wii's board, with everything in msg. With msg->icon_new it
+ * is an app message instead: the Wii Menu does not file it on the board, it
+ * makes the icon_new channel blink "New" (docs/mboard/README.md, "A channel's
+ * New"). */
 int mboard_post_msg(const mboard_msg *msg);
 
 /* The same message to another Wii, by its 16-digit Wii number. MBOARD_OK when
  * KD took the upload request, MBOARD_QUEUED when it waits for KD's next round.
  * The other Wii files it when it next fetches mail, if each Wii has the other
  * in its Address Book. The Mii goes as the Wii Menu sends one: not a
- * favourite, and "don't mingle" when this Wii's Miis do not mingle. */
+ * favourite, and "don't mingle" when this Wii's Miis do not mingle. With
+ * msg->icon_new, an app message with the header X-Wii-IconNew (whether the
+ * other Wii's KD turns that into "New" is untested). */
 int mboard_send_msg(uint64_t to_wii_number, const mboard_msg *msg);
+
+/* ---- A channel's "New": app messages --------------------------------------- */
+
+#define MBOARD_TEXT_MAX (3 * MBOARD_BODY_MAX)  /* UTF-8 bytes of a taken text */
+
+typedef struct {
+	uint32_t id;                     /* its id in the receive box */
+	uint64_t from;                   /* the sender's Wii number */
+	int64_t utc;                     /* sent, seconds since 1970-01-01 UTC (whole minutes) */
+	char text[MBOARD_TEXT_MAX + 1];  /* UTF-8, NUL-terminated, '\n' between lines; cut
+	                                    at MBOARD_TEXT_MAX; "" when the file is gone or
+	                                    its text is in a form not decoded */
+} mboard_app_msg;
+
+/* Takes this Wii's receive-box app messages (app or app-hidden type) whose
+ * icon_new is code, oldest first: each one's text into out (up to max of
+ * them; out NULL or max 0: none), then deletes it, as the SDK's
+ * NWC24DeleteMsg() does. code 0: the running title's own code (ES), as a
+ * channel clears its own "New". Returns how many it deleted, all of them,
+ * also past max. A message the Wii Menu cannot read either (its flags or LED
+ * word, NWC24iIsMsgObjReadable()) stays. The Wii Menu shows "New" until it
+ * next starts. MBOARD_E_BUSY when KD will not let go of the mailbox. */
+int mboard_app_take(uint32_t code, mboard_app_msg *out, int max);
 
 /* 1 when a Wii number passes the Wii Menu's check (NWC24CheckUserId): a
  * mistyped one fails it. mboard_send_msg and mboard_friend_add refuse one
@@ -235,6 +269,11 @@ int mboard_post_box(uint8_t *ctl, const mboard_io *mbx, const mboard_env *env,
  * sends it, with env->isolated. */
 int mboard_send_box(uint8_t *ctl, const mboard_io *mbx, const mboard_env *env, uint64_t to,
 					const mboard_msg *msg);
+
+/* mboard_app_take's core: ctl the whole wc24recv.ctl, updated in place (the
+ * caller writes it back when the result is > 0), mbx wc24recv.mbx. code: a
+ * title code, not 0 or 0x80000000 (MBOARD_E_ARG). */
+int mboard_take_box(uint8_t *ctl, const mboard_io *mbx, uint32_t code, mboard_app_msg *out, int max);
 
 /* A title's name in the play history: two lines of MBOARD_PLAY_LINE units,
  * each NUL-padded, the second shown only when it has text. */

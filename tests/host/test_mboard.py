@@ -142,6 +142,8 @@ DOMAIN = "@wii.com"
 APP, GROUP = 0x4F484243, 0x3031  # 'OHBC', "01"
 UTC, LOCAL = "2026-10-22T18:30:05", "2026-10-22T11:30:05"
 E_IO, E_FORMAT, E_FULL, E_ARG, E_NO_ID, E_TOO_BIG = -1, -2, -3, -5, -7, -9
+F_FOR_APP, F_FOR_MENU = 0x4, 0x8   # the control entry's flags: an app message, a Wii Menu letter
+LULZ = int.from_bytes(b"LULZ", "big")   # a title code: the Homebrew Channel's
 
 
 def empty_ctl():
@@ -428,10 +430,12 @@ def b64_lines(data, step):
 
 
 def expected_full(msg_id, title, body, face=None, jpeg=None, board=None, reply=False,
-                  delay=0, date=None, utc=UTC, to=WII):
+                  delay=0, date=None, utc=UTC, to=WII, icon=None):
     """NWC24CommitMsg()'s bytes for a WII_MENU message to the Wii itself (or,
     with `to`, to another Wii: then the send box's, with its SMTP envelope),
-    from its format strings. Returns (bytes, minutes, offsets)."""
+    from its format strings; with `icon`, an app message with that IconNew
+    (X-Wii-AppId's type digit 1, X-Wii-IconNew after the face, as
+    NWC24CommitMsgInternal writes them). Returns (bytes, minutes, offsets)."""
     t = datetime.datetime.strptime(utc, "%Y-%m-%dT%H:%M:%S")
     unix = int(t.replace(tzinfo=datetime.timezone.utc).timestamp())
     minutes = (unix + 2208988800) // 60
@@ -440,10 +444,12 @@ def expected_full(msg_id, title, body, face=None, jpeg=None, board=None, reply=F
     h += (f"Date: {t.day:02d} {t.strftime('%b')} {t.year} {t:%H:%M:%S} -0000\r\n"
          f"From: {addr}\r\nTo: {to_addr}\r\n"
          f"Message-Id: <{msg_id:05X}{WII >> 32:08X}{WII & 0xffffffff:08X}{minutes:08X}{DOMAIN}>\r\n"
-         f"X-Wii-AppId: 2-{APP:08X}-{GROUP:04X}\r\nX-Wii-Cmd: 00040001\r\n")
+         f"X-Wii-AppId: {1 if icon else 2}-{APP:08X}-{GROUP:04X}\r\nX-Wii-Cmd: 00040001\r\n")
     h += "X-Wii-AltName:" + "".join(f" {l}\r\n" for l in b64_lines(title.encode("utf-16-be") + b"\0\0", 42))
     if face:
         h += "X-WiiFace:" + "".join(f" {l}\r\n" for l in b64_lines(face, 42))
+    if icon:
+        h += f"X-Wii-IconNew: {icon:08X}\r\n"
     if not reply:
         h += "X-Wii-MB-NoReply: -\r\n"
     if date:
@@ -817,6 +823,8 @@ class MboardTest(unittest.TestCase):
             args.append(f"to={opts['to']}")
         if opts.get("isolated"):
             args.append("isolated=1")
+        if opts.get("icon") is not None:
+            args.append(f"icon={opts['icon']:x}")
         def utf8(text):   # bytes go as they are: UTF-8 that may be malformed
             return (text if isinstance(text, bytes) else text.encode()).hex()
         args = ["post", c, m, wii, domain, f"{APP:08x}", f"{GROUP:04x}", utc, LOCAL,
@@ -1254,6 +1262,8 @@ class MboardTest(unittest.TestCase):
         f = struct.unpack(">8IQIIBBH5I2I8I3II", e)
         atts = at["atts"]
         flags = 0x200329 | (0x10000 if atts else 0) | (0x1000000 if opts.get("delay") else 0)
+        if opts.get("icon"):
+            flags ^= F_FOR_MENU | F_FOR_APP     # an app message
         text = len(body.encode("utf-16-be"))
         self.assertEqual(f[0:8], (msg_id, flags, len(want), APP, at["start"], 0, 0x40001, 0))
         self.assertEqual(f[8:14], (WII, minutes, minutes + 60 * opts.get("delay", 0) if opts.get("delay") else 0,
@@ -1262,7 +1272,7 @@ class MboardTest(unittest.TestCase):
         pad = [(0, 0, 0, 0x10000)] * (2 - len(atts))
         a = atts + pad
         self.assertEqual(f[21:29], (a[0][0], a[0][1], a[1][0], a[1][1], a[0][2], a[1][2], a[0][3], a[1][3]))
-        self.assertEqual(f[29:33], (text, 0, 0x80000000, 0))
+        self.assertEqual(f[29:33], (text, 0, opts.get("icon") or 0x80000000, 0))
         return want
 
     def test_full_message(self):
@@ -1339,6 +1349,202 @@ class MboardTest(unittest.TestCase):
                 before = (c.read_bytes(), m.read_bytes())
                 self.assertEqual(self.post(c, m, **opts), want)
                 self.assertEqual((c.read_bytes(), m.read_bytes()), before)
+
+    # ---- A channel's "New": app messages ----------------------------------
+
+    def take(self, c, m, code, max_=8):
+        """mboard_take_box: (result, [(id, from, utc, text)]); max_ -1 passes no out."""
+        out = subprocess.run([str(self.exe), "take", c, m, f"{code:x}", str(max_)], check=True,
+                             capture_output=True, text=True).stdout.splitlines()
+        msgs = []
+        for line in out[1:]:
+            i, frm, utc, text = line.split()
+            msgs.append((int(i), int(frm), int(utc), "" if text == "-" else bytes.fromhex(text).decode()))
+        return int(out[0]), msgs
+
+    def test_app_message(self):
+        """msg.icon_new makes an app message (NWC24GetMsgType 1), the kind the
+        Wii Menu 4.3U reads for a channel's "New": FOR_RECIPIENT and FOR_APP,
+        no FOR_MENU, the title code at +0x78, X-Wii-AppId's type digit 1 and
+        X-Wii-IconNew after the face, as NWC24CommitMsgInternal writes them;
+        the rest as a letter. To another Wii, the same in the send box."""
+        c, m = self.box()
+        self.assertEqual(self.post(c, m, body="New from WiiStation", face=FACE, icon=LULZ), 0)
+        want = self.check_full(c.read_bytes(), m.read_bytes(), 1, 1, "WiiStation", "New from WiiStation",
+                               face=FACE, icon=LULZ)
+        msg = email.message_from_bytes(want, policy=email.policy.compat32)
+        self.assertEqual((msg["X-Wii-AppId"], msg["X-Wii-IconNew"]), (f"1-{APP:08X}-{GROUP:04X}", "4C554C5A"))
+        self.assertLess(want.index(b"X-WiiFace:"), want.index(b"X-Wii-IconNew:"))
+        self.assertLess(want.index(b"X-Wii-IconNew:"), want.index(b"X-Wii-MB-NoReply:"))
+        ctl0, mbx0 = empty_send()
+        c, m = self.box(ctl0, mbx0, name="send_app")
+        self.assertEqual(self.post(c, m, body="New for you", to=OTHER, icon=LULZ), 0)
+        ctl, mbx = c.read_bytes(), m.read_bytes()
+        want, _, _ = expected_full(1, "WiiStation", "New for you", to=OTHER, icon=LULZ)
+        fat = Fat12(mbx)
+        mb = next(e for e in fat.entries(0) if e["short"] == b"MB         ")
+        sent = next(e for e in fat.entries(mb["cluster"]) if e["long"] == "s0000001.msg")
+        self.assertEqual(fat.read(sent), want + bytes(-len(want) % 32))
+        self.assertEqual(struct.unpack_from(">2I", ctl, 0x80), (1, 0x200315))   # TO_SEND, FOR_APP
+        self.assertEqual(struct.unpack_from(">I", ctl, 0x80 + 0x78)[0], LULZ)
+        # 0x80000000 is the SDK's "none": refused, and nothing written.
+        c, m = self.box(name="refused")
+        before = (c.read_bytes(), m.read_bytes())
+        self.assertEqual(self.post(c, m, icon=0x80000000), E_ARG)
+        self.assertEqual((c.read_bytes(), m.read_bytes()), before)
+
+    def test_take_leaves_a_box_as_if_never_posted(self):
+        """mboard_take_box takes every readable app message for its code,
+        oldest first, and only those: a letter, another code's message and
+        one NWC24iIsMsgObjReadable() refuses (a flag in 0xfe000000) stay. The
+        box is then as if they were never posted: the count, total, oldest
+        id and free space a box with only the others has, the freed entries
+        first on the free list (ClearMBCEntry), the files' long-name and 8.3
+        entries marked deleted (0xe5) and their clusters free. A later post
+        takes the last freed entry and still works."""
+        def unreadable(c):
+            ctl = bytearray(c.read_bytes())
+            struct.pack_into(">I", ctl, 0x200 + 4, struct.unpack_from(">I", ctl, 0x204)[0] | 0x2000000)
+            c.write_bytes(ctl)
+
+        c, m = self.box()
+        posts = [("a letter", {}), ("New 1", dict(icon=LULZ)), ("theirs", dict(icon=APP)),
+                 ("unreadable", dict(icon=LULZ)), ("New 2", dict(icon=LULZ))]
+        for body, opts in posts:
+            self.assertEqual(self.post(c, m, body=body, **opts), 0)
+        unreadable(c)   # id 4, in the entry at 0x200
+        ref_c, ref_m = self.box(name="ref")
+        for body, opts in posts:
+            if body not in ("New 1", "New 2"):
+                self.assertEqual(self.post(ref_c, ref_m, body=body, **opts), 0)
+        sizes = {i: struct.unpack_from(">I", c.read_bytes(), 0x80 * i + 8)[0] for i in range(1, 6)}
+        res, msgs = self.take(c, m, LULZ)
+        self.assertEqual(res, 2)
+        minutes = (int(datetime.datetime.fromisoformat(UTC).replace(tzinfo=datetime.timezone.utc).timestamp())
+                   + 2208988800) // 60
+        utc = minutes * 60 - 2208988800
+        self.assertEqual(msgs, [(2, WII, utc, "New 1"), (5, WII, utc, "New 2")])
+        ctl, mbx = c.read_bytes(), m.read_bytes()
+        num, cap, tot, size, nxt, free, oldest, space = struct.unpack_from(">8I", ctl, 8)
+        self.assertEqual((num, tot, nxt, oldest), (3, sizes[1] + sizes[3] + sizes[4], 6, 1))
+        self.assertEqual(ctl[0x100:0x180], bytes(12) + struct.pack(">I", 0x300) + bytes(0x70))
+        self.assertEqual(ctl[0x280:0x300], bytes(12) + struct.pack(">I", 0x100) + bytes(0x70))
+        self.assertEqual(free, 0x280)
+        self.assertEqual(mbx[FAT1:FAT1 + FAT_LEN], mbx[FAT2:FAT2 + FAT_LEN])
+        fat = Fat(mbx)
+        self.assertEqual(fat.free(), Fat(ref_m.read_bytes()).free())
+        self.assertEqual(space, (fat.free() - 1) * CL)
+        names = sorted(e["long"] for e in fat.entries(2) if e["attr"] == 0x20)
+        self.assertEqual(names, ["r0000001.msg", "r0000003.msg", "r0000004.msg"])
+        for gone in (2, 5):
+            at = mbx.index(b"\xe5" + b"%07dMSG" % gone, DATA)
+            self.assertEqual((mbx[at - 32], mbx[at - 32 + 11]), (0xe5, 0x0f), "its long name deleted too")
+        # Nothing more for that code; the others' messages are still there.
+        self.assertEqual(self.take(c, m, LULZ), (0, []))
+        self.assertEqual((c.read_bytes(), m.read_bytes()), (ctl, mbx))
+        self.assertEqual(self.post(c, m, body="later", icon=LULZ), 0)
+        ctl = c.read_bytes()
+        self.assertEqual(struct.unpack_from(">2I", ctl, 0x280), (6, 0x200325))
+        self.assertEqual(struct.unpack_from(">I", ctl, 0x08)[0], 4)
+        self.assertEqual(struct.unpack_from(">I", ctl, 0x1c)[0], 0x100)
+        self.assertIn("r0000006.msg", [e["long"] for e in Fat(m.read_bytes()).entries(2)])
+        self.assertEqual(self.take(c, m, APP), (1, [(3, WII, utc, "theirs")]))
+        # Without out: deleted all the same, nothing given back.
+        self.assertEqual(self.take(c, m, LULZ, -1), (1, []))
+        self.assertEqual(struct.unpack_from(">I", c.read_bytes(), 0x08)[0], 2)   # the letter, the unreadable one
+
+    def received(self, c, m, text, charset, encoding):
+        """A mail from another Wii in the receive box, as KD would file it: an
+        app message for LULZ posted first, then its file and its control
+        entry's sender, size and text fields rewritten in place (the fields
+        the SDK's reader takes the text from; that KD fills them so is not
+        proven)."""
+        self.assertEqual(self.post(c, m, body="x" * 400, icon=LULZ), 0)
+        ctl, mbx = bytearray(c.read_bytes()), bytearray(m.read_bytes())
+        msg_id = struct.unpack_from(">I", ctl, 0x18)[0] - 1
+        slot = next(o for o in range(0x80, CTL_SIZE, 0x80) if struct.unpack_from(">I", ctl, o)[0] == msg_id)
+        head = (f"Date: 22 Oct 2026 18:30:05 -0000\r\nFrom: w{OTHER:016d}{DOMAIN}\r\nTo: w{WII:016d}{DOMAIN}\r\n"
+                f"X-Wii-AppId: 1-{APP:08X}-{GROUP:04X}\r\nX-Wii-IconNew: {LULZ:08X}\r\nMIME-Version: 1.0\r\n"
+                f"Content-Type: text/plain; charset={charset}\r\nContent-Transfer-Encoding: {encoding}\r\n\r\n")
+        data = head.encode() + text
+        ct, te, body = data.index(charset.encode()), data.index(b"Encoding: ") + 10, len(head)
+        padded = data + bytes(-len(data) % 32)
+        entry = mbx.index(b"R%07dMSG" % msg_id, DATA)
+        chain = Fat(mbx).chain(struct.unpack_from("<H", mbx, entry + 26)[0])
+        self.assertLessEqual(len(padded), len(chain) * CL)
+        padded += bytes(len(chain) * CL - len(padded))
+        for i, cl in enumerate(chain):
+            mbx[DATA + (cl - 2) * CL:DATA + (cl - 1) * CL] = padded[i * CL:(i + 1) * CL]
+        struct.pack_into("<I", mbx, entry + 28, len(data) + (-len(data) % 32))
+        old = struct.unpack_from(">I", ctl, slot + 8)[0]
+        struct.pack_into(">I", ctl, slot + 8, len(data))
+        struct.pack_into(">I", ctl, 0x10, struct.unpack_from(">I", ctl, 0x10)[0] - old + len(data))
+        struct.pack_into(">Q", ctl, slot + 0x20, OTHER)
+        struct.pack_into(">4I", ctl, slot + 0x40, ct | (len(charset) + 1) << 20,
+                         te | (len(encoding) + 1) << 20, body, len(text))
+        c.write_bytes(ctl)
+        m.write_bytes(mbx)
+        return msg_id
+
+    def test_take_received_mail(self):
+        """Text as it may arrive from another Wii: UTF-16 in base64 (as
+        mboard_send_msg sends it, 57 bytes a line), us-ascii in 7bit with
+        CRLF line ends (taken as "\\n"), UTF-8 in 8bit; the sender's Wii
+        number from the entry. A message whose file is gone is still taken,
+        with no text. After all of them the box has none left."""
+        long_text = "Hi from the living room Wii ✓\n" + "and more " * 20
+        raw = long_text.encode("utf-16-be")
+        b64 = "".join(l + "\r\n" for l in b64_lines(raw, 57)).encode()
+        c, m = self.box()
+        ids = [self.received(c, m, b64, "utf-16be", "base64"),
+               self.received(c, m, b"Plain\r\nline 2", "us-ascii", "7bit"),
+               self.received(c, m, "Grüße 🦊".encode(), "UTF-8", "8bit")]
+        self.assertEqual(self.post(c, m, body="gone soon", icon=LULZ), 0)
+        mbx = bytearray(m.read_bytes())
+        at = mbx.index(b"R0000004MSG", DATA)
+        mbx[at] = 0xe5
+        m.write_bytes(mbx)
+        res, msgs = self.take(c, m, LULZ)
+        self.assertEqual(res, 4)
+        self.assertEqual([(i, f, t) for i, f, _, t in msgs],
+                         [(ids[0], OTHER, long_text), (ids[1], OTHER, "Plain\nline 2"),
+                          (ids[2], OTHER, "Grüße 🦊"), (4, WII, "")])
+        ctl = c.read_bytes()
+        self.assertEqual(struct.unpack_from(">3I", ctl, 8)[0::2], (0, 0))   # no message, no bytes
+        self.assertEqual(struct.unpack_from(">I", ctl, 0x20)[0], 0)          # no oldest
+
+    def test_take_refusals_change_nothing(self):
+        c, m = self.box()
+        self.assertEqual(self.post(c, m, body="New", icon=LULZ), 0)
+        before = (c.read_bytes(), m.read_bytes())
+        self.assertEqual(self.take(c, m, 0), (E_ARG, []))
+        self.assertEqual(self.take(c, m, 0x80000000), (E_ARG, []))
+        bad = bytearray(before[0])
+        bad[0] ^= 1
+        c.write_bytes(bad)
+        self.assertEqual(self.take(c, m, LULZ), (E_FORMAT, []))
+        c.write_bytes(before[0])
+        m.write_bytes(bytearray(BOX_SIZE))
+        self.assertEqual(self.take(c, m, LULZ), (E_FORMAT, []))
+        self.assertEqual(c.read_bytes(), before[0])
+
+    def test_wii_take(self):
+        """mboard_app_take through the Wii half: code 0 is the title's own
+        (ES: OHBC in the stub), KD suspended (2) and resumed (3) around it,
+        and the box ends as mboard_take_box leaves it on the PC."""
+        nand = self.nand("nand_take", {NAND_CFG: nwc24_cfg(), NAND_RECV[0]: empty_ctl(),
+                                       NAND_RECV[1]: empty_mbx()})
+        for opt in (f"icon={APP:x}", f"icon={LULZ:x}", f"icon={APP:x}"):
+            self.assertEqual(self.wii(nand, "post", "WiiStation", "New.", opt)[0], 0)
+        c, m = self.box((nand / NAND_RECV[0][1:]).read_bytes(), (nand / NAND_RECV[1][1:]).read_bytes(),
+                        name="pc_take")
+        res, _, trace = self.wii(nand, "take", "0")
+        self.assertEqual(res, 2)
+        self.assertEqual(self.kd_requests(trace), [2, 3])
+        self.assertEqual(self.take(c, m, APP)[0], 2)
+        self.assertEqual((nand / NAND_RECV[0][1:]).read_bytes(), c.read_bytes())
+        self.assertEqual((nand / NAND_RECV[1][1:]).read_bytes(), m.read_bytes())
+        self.assertEqual(self.wii(nand, "take", "80000000")[0], E_ARG)
 
     # ---- To another Wii: the send box ------------------------------------
 

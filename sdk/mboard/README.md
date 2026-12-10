@@ -16,7 +16,11 @@ Only sending needs the internet; only the play history needs AHBPROT. It
 writes the WiiConnect24 mail boxes, the Address Book and the Wii Menu's
 `cdb.vff` on the NAND, and never deletes anything already on the board
 ([below](#what-it-changes-on-the-wii)).
-Version 2.1.0 (`MBOARD_VERSION`): sends the Wii Menu's daily Mii exchange
+Version 2.2.0 (`MBOARD_VERSION`): a channel's New (`icon_new`,
+`mboard_app_take`): a message can be an app message that makes a channel's
+icon say "New" on the Wii Menu, and a channel takes its own app messages
+([below](#a-channels-new)).
+2.1.0 sends the Wii Menu's daily Mii exchange
 letter (`mboard_send_exchange`), and the play history's permission patch
 puts back only what it lifted (a play-history line 336 ms to 184 ms on the
 bench Wii, [Speed](#speed)). First shipped with HBC 1.10.9 and numbered
@@ -165,6 +169,7 @@ The limits are the Nintendo SDK's `NWC24SetMsgAttached()` ones.
 | `reply` | Nonzero: a Reply button. |
 | `delay_hours` | 0, or hold it back this long before it shows (1-`MBOARD_DELAY_MAX`). |
 | `file_year`, `file_month`, `file_day` | 0, or the date it is filed under: year 2000-2035, month 1-12. |
+| `icon_new` | 0, or a title code (a title ID's low 32 bits, e.g. `0x4c554c5a` "LULZ"): an app message instead of a letter. The Wii Menu does not file it on the board; it makes that channel's icon say "New" ([below](#a-channels-new)). `0x80000000` is `MBOARD_E_ARG`. |
 
 Stationery (a letter's border, its icon on the board, and music) is made on
 the PC with [tools/msgboard/stationery.py](../../tools/msgboard/stationery.py);
@@ -195,6 +200,24 @@ keeps the date ([its README](../mii/README.md#the-daily-mii-exchange));
 
 It mails other people's Wiis: the host tests check its bytes, and no test
 sends one from a Wii.
+
+#### A channel's New
+
+A message with `icon_new` set is an app message: the Wii Menu reads its
+title code and makes that channel's icon say "New" (the banner's `New`
+group), until the Menu next starts. The Menu never deletes app messages; the
+channel takes them.
+
+| Name | What it is |
+| --- | --- |
+| `MBOARD_TEXT_MAX` | 3000 (`3 * MBOARD_BODY_MAX`): the UTF-8 bytes of a taken text at most. |
+| `mboard_app_msg` | A taken app message: `id` (its id in the receive box), `from` (the sender's Wii number), `utc` (sent, seconds since 1970 UTC, whole minutes), `text` (UTF-8, NUL-terminated, `\n` between lines, cut at `MBOARD_TEXT_MAX`; `""` when the file is gone or its text is in a form not decoded). |
+| `int mboard_app_take(code, out, max)` | Takes this Wii's receive-box app messages (app or app-hidden type) whose `icon_new` is `code`, oldest first: each one's text into `out` (up to `max` of them; `out` NULL or `max` 0: none), then deletes it, as the SDK's `NWC24DeleteMsg()` does. `code` 0: the running title's own code (from ES), as a channel clears its own "New". Returns how many it deleted, all of them, also past `max`. A message the Wii Menu cannot read either (its flags or LED word, `NWC24iIsMsgObjReadable()`) stays. `MBOARD_E_BUSY` when KD will not let go of the mailbox. |
+
+Take deletes only the app messages for its code: letters on the board and
+other channels' app messages stay. The icon keeps saying "New" until the Wii
+Menu next starts. How the Menu finds them, and what is proven:
+[docs/mboard/README.md, "A channel's New"](../../docs/mboard/README.md#a-channels-new).
 
 ### The play history
 
@@ -242,12 +265,14 @@ and `tests/host/mboard_host` runs them on PC images).
 | `mboard_book_parse`, `_add`, `_set`, `_remove` | The Address Book on a whole `nwc24fl.bin` image, changed in place; write it back when the result is 0 or more. `mii_id`: a Mii's creation ID (8 bytes at RFLCharData 0x18), or NULL. |
 | `int mboard_exchange_to(fl, &seed, to)` | The exchange letter's recipients from a whole `nwc24fl.bin` image: their Wii numbers (0-8 of them), as `mboard_send_exchange` picks them. |
 | `int mboard_exchange_box(ctl, &mbx, &env, fl, face, &seed)` | The exchange letter into a whole `wc24send.ctl` and `wc24send.mbx`, as `mboard_send_box`. `env`'s `app_id` and `group_id` are not used (the letter is the Wii Menu's); `env->isolated` refuses it. |
+| `int mboard_take_box(ctl, &mbx, code, out, max)` | `mboard_app_take`'s core on a whole `wc24recv.ctl` (updated in place: write it back when the result is more than 0) and `wc24recv.mbx`. `code`: a title code; 0 or `0x80000000` is `MBOARD_E_ARG`. |
 
 ### What it changes on the Wii
 
 | Part | What changes | How long it lasts |
 | --- | --- | --- |
 | Posting | Writes into this Wii's WiiConnect24 receive box (`/shared2/wc24/mbox/wc24recv.*`), as a game's message to its own Wii is delivered. The Wii Menu files it on the board the next time it starts. | On the board like any other message. The library never deletes one; a full receive box refuses the post (`MBOARD_E_FULL`) rather than dropping old mail as the Wii Menu would. |
+| Taking app messages | Deletes the receive box's app messages for one title code (`mboard_app_take`), never a letter or another code's. | For good. |
 | Sending, the Mii exchange | Writes into the send box (`wc24send.*`) and asks KD to upload it now; the exchange also reads the Address Book. | Until KD has sent it. |
 | Play history | Writes the Wii Menu's own `cdb.vff`. IOS's NAND permission check is lifted for the write and put back. Needs AHBPROT. | For good. |
 | Address Book | Reads and edits `/shared2/wc24/nwc24fl.bin`, with KD paused around the file. | For good. |
@@ -278,6 +303,7 @@ the Address Book.
 | `tests/host/test_mboard.py` (with `tests/host/mboard_host`) | The cores on PC images: posting, sending, the play history (against `tools/msgboard/cdb_log.py`, the reference writer), the Address Book, the Mii exchange letter, damaged and full files. |
 | `tests/dolphin/dolphin_mboard.py` | A post and a play-log line in Dolphin, filed by the real Wii Menu 4.3U (`--full`: with a Mii, a photo and board data). |
 | `tests/wii/wii_mboard.py` | The same on the bench Wii as queue steps (backup, post, play, full, ...), checked byte for byte. |
+| `tests/apps/wc24new` | A test DOL for a channel's New: `list`, `post CODE TEXT`, `send WIINUMBER CODE TEXT`, `take CODE`. |
 | `tests/host/test_sdk_cxx.py` | `mboard.h` compiles as C++. |
 
 ## Design notes

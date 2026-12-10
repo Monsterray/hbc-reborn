@@ -10,8 +10,9 @@
 //        post TITLE BODY [OPT...]       mboard_post; with OPT mboard_post_msg
 //        send TO TITLE BODY [OPT...]    mboard_send_msg
 //        exchange FACE-OPT SEED         mboard_send_exchange
+//        take CODE-HEX                  mboard_app_take (0: the title's own)
 //     TITLE and BODY ASCII. OPT: face=slot:N (mboard_mii), face=FILE (74
-//     bytes), jpeg=FILE.
+//     bytes), jpeg=FILE, icon=HEX (mboard_msg.icon_new).
 // Prints the result and how many calls of each kind it made; every IOS call
 // on a file or device goes to stderr, one line each:
 //   open PATH FD | seek PATH OFFSET | read PATH LEN | write PATH LEN | ioctl PATH CMD
@@ -204,6 +205,10 @@ static int parts(mboard_msg *m, int n, char **opt) {
 			m->face = face;
 			continue;
 		}
+		if (!strncmp(opt[i], "icon=", 5)) {
+			m->icon_new = (uint32_t) strtoul(opt[i] + 5, NULL, 16);
+			continue;
+		}
 		is_face = !strncmp(opt[i], "face=", 5);
 		if (!is_face && strncmp(opt[i], "jpeg=", 5)) {
 			fprintf(stderr, "unknown option %s\n", opt[i]);
@@ -256,6 +261,10 @@ int main(int argc, char **argv) {
 		m.body = argv[8];
 		if ((res = parts(&m, argc - 9, argv + 9)) == MBOARD_OK)
 			res = mboard_send_msg(strtoull(argv[6], NULL, 10), &m);
+	} else if (!strcmp(argv[5], "take") && argc == 7) {
+		static mboard_app_msg out[4];
+
+		res = mboard_app_take((uint32_t) strtoul(argv[6], NULL, 16), out, 4);
 	} else if (!strcmp(argv[5], "exchange") && argc == 8) {
 		uint32_t seed = (uint32_t) strtoul(argv[7], NULL, 0);
 

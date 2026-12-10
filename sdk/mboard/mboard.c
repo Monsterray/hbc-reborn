@@ -935,6 +935,8 @@ typedef struct {
 /* NWC24iMsgObj flags, as NWC24InitMsgObj(NWC24_MSGTYPE_WII_MENU) and
  * NWC24CommitMsg() leave them for a message delivered to the receive box. */
 #define F_FOR_RECIPIENT 0x1u
+#define F_PUBLIC 0x2u
+#define F_FOR_APP 0x4u    /* with F_FOR_RECIPIENT, no F_FOR_MENU: an app message */
 #define F_FOR_MENU 0x8u
 #define F_TO_SEND 0x10u
 #define F_TO_RECV 0x20u
@@ -1051,7 +1053,8 @@ typedef struct {
 	int reply, delay_hours;
 	int b64_text;                /* to another Wii: the text part in base64 */
 	int exchange;                /* the daily Mii exchange: no text, alt name, LED or NoReply */
-	uint16_t reg_date;           /* the SDK's: (year - 2000) << 9 | month << 5 | day */
+	uint32_t icon_new;           /* 0, or an app message for this title code */
+	uint16_t reg_date;         /* the SDK's: (year - 2000) << 9 | month << 5 | day */
 	int n_att;
 	const uint8_t *att[ATTACH_MAX];
 	uint32_t att_size[ATTACH_MAX], att_type[ATTACH_MAX];
@@ -1163,7 +1166,9 @@ static uint32_t compose(buf *b, offsets *o, const mboard_env *env, const uint64_
 	put_str(b, env->domain);
 	put_str(b, ">\r\n");
 
-	put_str(b, "X-Wii-AppId: 2-");
+	/* WriteXWiiAppIdField(): the digit is the type, (flags & 4 ? 1 : 0) |
+	 * (flags & 8 ? 2 : 0): 2 a Wii Menu letter, 1 an app message. */
+	put_str(b, p->icon_new ? "X-Wii-AppId: 1-" : "X-Wii-AppId: 2-");
 	put_hex(b, env->app_id, 8);
 	put_str(b, "-");
 	put_hex(b, env->group_id, 4);
@@ -1183,6 +1188,13 @@ static uint32_t compose(buf *b, offsets *o, const mboard_env *env, const uint64_
 	}
 	if (p->face)
 		put_b64_field(b, "X-WiiFace:", p->face, MBOARD_FACE_SIZE);
+	/* NWC24CommitMsgInternal() writes it after the face, only when it is not
+	 * 0 or 0x80000000 (the Wii Menu 4.3U at 0x814a6b60). */
+	if (p->icon_new) {
+		put_str(b, "X-Wii-IconNew: ");
+		put_hex(b, p->icon_new, 8);
+		put_str(b, "\r\n");
+	}
 	if (!p->reply && !p->exchange)
 		put_str(b, "X-Wii-MB-NoReply: -\r\n");
 	if (p->reg_date) {
@@ -1257,18 +1269,11 @@ static uint32_t compose(buf *b, offsets *o, const mboard_env *env, const uint64_
 	return b->n;
 }
 
-/* The receive box's message file, written as the VF library does: one
- * long-name entry ("r0000001.msg") and its 8.3 entry, in /mb. */
-static int box_file(vff *v, char letter, uint32_t msg_id, const uint8_t *data, uint32_t len,
-					stamp st) {
-	char lfn[13], n11[11];
-	uint32_t where[2], off;
-	uint16_t mb;
+/* A message's file names: "r0000001.msg" (the SDK's "@24:/mb/r%07d.msg")
+ * and its 8.3 name. */
+static void msg_names(char letter, uint32_t msg_id, char lfn[13], char n11[11]) {
 	int i;
 
-	mb = subdir(v, 0, "MB         ", st, "mb");
-	if (!mb)
-		return v->err ? v->err : MBOARD_E_FULL;
 	lfn[0] = letter;
 	for (i = 7; i >= 1; --i, msg_id /= 10)
 		lfn[i] = (char) ('0' + msg_id % 10);
@@ -1277,6 +1282,20 @@ static int box_file(vff *v, char letter, uint32_t msg_id, const uint8_t *data, u
 	n11[0] = (char) (letter - 'a' + 'A');
 	memcpy(n11 + 1, lfn + 1, 7);
 	memcpy(n11 + 8, "MSG", 3);
+}
+
+/* The receive box's message file, written as the VF library does: one
+ * long-name entry ("r0000001.msg") and its 8.3 entry, in /mb. */
+static int box_file(vff *v, char letter, uint32_t msg_id, const uint8_t *data, uint32_t len,
+					stamp st) {
+	char lfn[13], n11[11];
+	uint32_t where[2], off;
+	uint16_t mb;
+
+	mb = subdir(v, 0, "MB         ", st, "mb");
+	if (!mb)
+		return v->err ? v->err : MBOARD_E_FULL;
+	msg_names(letter, msg_id, lfn, n11);
 
 	/* A file left by a post that failed after writing it (its control
 	 * entry never written) is reused. */
@@ -1329,6 +1348,9 @@ static int check_msg(const mboard_msg *m, parts *p, uint16_t *title, uint16_t *b
 	if (m->face && !creation_id(m->face + 0x18))
 		return MBOARD_E_ARG;
 	p->face = m->face;
+	if (m->icon_new == ICON_NEW_NONE)
+		return MBOARD_E_ARG;
+	p->icon_new = m->icon_new;
 	p->reply = m->reply != 0;
 	if (m->delay_hours < 0 || m->delay_hours > MBOARD_DELAY_MAX)
 		return MBOARD_E_ARG;
@@ -1482,7 +1504,8 @@ static int box_put(uint8_t *ctl, const mboard_io *mbx, const mboard_env *env, co
 		free_space = free_clusters(&v) * CL;
 
 		/* CopyMsgObjToMBCFmt(), then AddMBCEntry()'s header update. */
-		flags = F_FOR_RECIPIENT | F_FOR_MENU | k->flag | F_INITIALIZED | F_DELIVERING | F_21;
+		flags = F_FOR_RECIPIENT | (p->icon_new ? F_FOR_APP : F_FOR_MENU) | k->flag | F_INITIALIZED |
+				F_DELIVERING | F_21;
 		if (p->n_att)
 			flags |= F_MULTIPART;
 		if (p->delay_hours)
@@ -1516,7 +1539,8 @@ static int box_put(uint8_t *ctl, const mboard_io *mbx, const mboard_env *env, co
 			put32(e + 0x68 + 4 * i, i < p->n_att ? p->att_type[i] : TXT_PLAIN);
 		}
 		put32(e + 0x70, o.body_raw);        /* the text's size before encoding */
-		put32(e + 0x78, ICON_NEW_NONE);
+		/* The Wii Menu's "New" table reads this word (msgObj iconNew). */
+		put32(e + 0x78, p->icon_new ? p->icon_new : ICON_NEW_NONE);
 
 		/* DuplicationCheck() recomputes the oldest id. */
 		oldest = 0;
@@ -1548,6 +1572,268 @@ int mboard_send_box(uint8_t *ctl, const mboard_io *mbx, const mboard_env *env, u
 	if (to == env->wii_number || !mboard_wii_number_ok(to))
 		return MBOARD_E_ARG;
 	return box_commit(ctl, mbx, env, to, msg, &SEND_BOX);
+}
+
+/* ---- App messages: a channel's "New" ----------------------------------------
+ * The Wii Menu 4.3U (ipl::nwc24::Manager::receive, every 60 s) collects the
+ * icon_new word (+0x78) of every receive-box message of type app or
+ * app-hidden that NWC24GetMsgObj() gives it, and a channel blinks "New"
+ * while its title code is among them. It never deletes those messages: the
+ * app takes them. */
+
+#define F_NOT_READABLE 0xfe000000u    /* NWC24iIsMsgObjReadable(): none of these, */
+#define LED_NOT_READABLE 0xfff80000u  /* and none of these in the LED word */
+#define TAKE_READ 8192u               /* bytes of a message's text read at most */
+
+/* An app or app-hidden message (NWC24GetMsgType() 1 or 3) for code, one the
+ * Wii Menu can read. */
+static int app_msg(const uint8_t *e, uint32_t code) {
+	uint32_t f = get32(e + 4), id = get32(e);
+
+	return id >= 1 && id <= MSG_ID_MAX && (f & (F_FOR_RECIPIENT | F_PUBLIC | F_FOR_MENU)) == F_FOR_RECIPIENT &&
+		   (f & F_21) && !(f & F_NOT_READABLE) && !(get32(e + 0x18) & LED_NOT_READABLE) &&
+		   get32(e + 0x78) == code;
+}
+
+/* len bytes at pos in the file whose 8.3 entry is at off. MBOARD_E_FORMAT
+ * (v->err left alone) when they are not all there. */
+static int file_at(vff *v, uint32_t off, uint32_t pos, uint8_t *out, uint32_t len) {
+	uint8_t e[32];
+	uint32_t size, k, n;
+	uint16_t c;
+
+	if (rd(v, off, e, 32))
+		return v->err;
+	size = e[28] | e[29] << 8 | e[30] << 16 | (uint32_t) e[31] << 24;
+	if (pos > size || len > size - pos)
+		return MBOARD_E_FORMAT;
+	c = le16(e + 26);
+	for (k = pos / CL; k && is_cluster(v, c); --k)
+		c = fat_get(v, c);
+	for (; len; c = fat_get(v, c)) {
+		if (!is_cluster(v, c))
+			return MBOARD_E_FORMAT;
+		n = CL - pos % CL < len ? CL - pos % CL : len;
+		if (rd(v, at(v, c) + pos % CL, out, n))
+			return v->err;
+		out += n;
+		pos += n;
+		len -= n;
+	}
+	return 0;
+}
+
+/* A header value the control entry points to (offset | length << 20, the
+ * length with its NUL), lower case, cut at ';' or a space. */
+static int field_at(vff *v, uint32_t off, uint32_t packed, char out[16]) {
+	uint32_t len = packed >> 20, i;
+
+	len = len > 15 ? 15 : len;
+	memset(out, 0, 16);
+	if (file_at(v, off, packed & 0xfffff, (uint8_t *) out, len))
+		return -1;
+	for (i = 0; i < len; ++i) {
+		if (out[i] == ';' || out[i] == ' ' || out[i] == '\r')
+			out[i] = 0;
+		else if (out[i] >= 'A' && out[i] <= 'Z')
+			out[i] = (char) (out[i] - 'A' + 'a');
+	}
+	return 0;
+}
+
+/* Base64 in place, skipping line ends; returns the bytes. */
+static uint32_t unbase64(uint8_t *p, uint32_t n) {
+	uint32_t i, o = 0, acc = 0;
+	int bits = 0, c, v;
+
+	for (i = 0; i < n; ++i) {
+		c = p[i];
+		if (c >= 'A' && c <= 'Z')
+			v = c - 'A';
+		else if (c >= 'a' && c <= 'z')
+			v = c - 'a' + 26;
+		else if (c >= '0' && c <= '9')
+			v = c - '0' + 52;
+		else if (c == '+' || c == '/')
+			v = c == '+' ? 62 : 63;
+		else if (c == '=')
+			break;
+		else
+			continue;
+		acc = acc << 6 | (uint32_t) v;
+		bits += 6;
+		if (bits >= 8) {
+			bits -= 8;
+			p[o++] = (uint8_t) (acc >> bits);
+		}
+	}
+	return o;
+}
+
+/* UTF-16 to UTF-8 into out (MBOARD_TEXT_MAX bytes and a NUL), up to a NUL;
+ * "\r\n" becomes "\n", half a surrogate pair U+FFFD. */
+static void put_utf8(char *out, const uint16_t *u, uint32_t n) {
+	uint32_t i, o = 0, c, need;
+
+	for (i = 0; i < n && u[i]; ++i) {
+		c = u[i];
+		if (c == '\r' && i + 1 < n && u[i + 1] == '\n')
+			continue;
+		if ((c & 0xfc00) == 0xd800 && i + 1 < n && (u[i + 1] & 0xfc00) == 0xdc00)
+			c = 0x10000 + ((c & 0x3ff) << 10 | (u[++i] & 0x3ff));
+		else if ((c & 0xf800) == 0xd800)
+			c = 0xfffd;
+		need = c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+		if (o + need > MBOARD_TEXT_MAX)
+			break;
+		if (need == 1) {
+			out[o++] = (char) c;
+			continue;
+		}
+		out[o++] = (char) (need == 2 ? 0xc0 | c >> 6 : need == 3 ? 0xe0 | c >> 12 : 0xf0 | c >> 18);
+		if (need == 4)
+			out[o++] = (char) (0x80 | (c >> 12 & 63));
+		if (need >= 3)
+			out[o++] = (char) (0x80 | (c >> 6 & 63));
+		out[o++] = (char) (0x80 | (c & 63));
+	}
+	out[o] = 0;
+}
+
+/* A message's text as UTF-8, as NWC24ReadMsgText() finds it: the control
+ * entry's charset (+0x40), transfer encoding (+0x44) and text (+0x48,
+ * +0x4c) in its file at off. utf-16be (a post's, a letter's), utf-8, or
+ * one byte a character (us-ascii; other bytes U+FFFD); 7bit, 8bit or
+ * base64. "" when it cannot be read. work: TAKE_WORK bytes. */
+#define TAKE_WORK (TAKE_READ + 2 + 2 * TAKE_READ)
+static void take_text(vff *v, uint32_t off, const uint8_t *e, char *out, uint8_t *work) {
+	uint8_t *raw = work;
+	uint16_t *units = (uint16_t *) (work + TAKE_READ + 2);   /* past raw's NUL, aligned */
+	uint32_t len = get32(e + 0x4c), n, i;
+	char charset[16], te[16];
+
+	out[0] = 0;
+	if (!off || !work || field_at(v, off, get32(e + 0x40), charset) || field_at(v, off, get32(e + 0x44), te))
+		return;
+	len = len < TAKE_READ ? len : TAKE_READ;
+	if (file_at(v, off, get32(e + 0x48), raw, len))
+		return;
+	if (!strcmp(te, "base64"))
+		len = unbase64(raw, len);
+	if (!strcmp(charset, "utf-16be")) {
+		for (n = 0; 2 * n + 1 < len; ++n)
+			units[n] = (uint16_t) (raw[2 * n] << 8 | raw[2 * n + 1]);
+	} else if (!strcmp(charset, "utf-8")) {
+		raw[len] = 0;
+		n = (uint32_t) mboard_utf16(units, TAKE_READ, (const char *) raw);
+	} else {
+		for (n = 0, i = 0; i < len; ++i)
+			units[n++] = raw[i] < 0x80 ? raw[i] : 0xfffd;
+	}
+	put_utf8(out, units, n);
+}
+
+/* Deletes the file whose 8.3 entry is at off in /mb (mb): its long-name
+ * entries and the entry marked deleted (0xe5), as the VF library leaves
+ * them, then its chain freed. A failure part way leaves at most clusters
+ * nothing points to. */
+static int unlink_msg(vff *v, uint16_t mb, uint32_t off) {
+	static const uint8_t deleted = 0xe5;
+	uint32_t lfn[20], at_, guard;
+	uint8_t e[32];
+	uint16_t c, next;
+	int i, n = 0;
+
+	for (i = 0; (at_ = dir_at(v, mb, i)) && at_ != off && !rd(v, at_, e, 32) && e[0]; ++i) {
+		if (e[0] != 0xe5 && e[11] == 0x0f && n < 20)
+			lfn[n++] = at_;
+		else
+			n = 0;
+	}
+	if (at_ != off || rd(v, off, e, 32))
+		return v->err ? v->err : (v->err = MBOARD_E_FORMAT);
+	c = le16(e + 26);
+	for (i = 0; i < n; ++i)
+		wr(v, lfn[i], &deleted, 1);
+	wr(v, off, &deleted, 1);
+	for (guard = 0; is_cluster(v, c) && guard < v->nclusters && !v->err; ++guard) {
+		next = fat_get(v, c);
+		fat_set(v, c, 0);
+		c = next;
+	}
+	return vff_flush(v);
+}
+
+int mboard_take_box(uint8_t *ctl, const mboard_io *mbx, uint32_t code, mboard_app_msg *out, int max) {
+	const box_kind *k = &RECV_BOX;
+	uint32_t free_at = get32(ctl + 0x1c), off, best, oldest, id, len, fo;
+	char lfn[13], n11[11];
+	uint16_t mb;
+	uint8_t *e, *work = NULL;
+	int taken = 0, res;
+	vff v;
+
+	if (!code || code == ICON_NEW_NONE)
+		return MBOARD_E_ARG;
+	if (!out)
+		max = 0;
+	if (get32(ctl) != BOX_MAGIC || get32(ctl + 4) != 4 || get32(ctl + 0x0c) != k->capacity ||
+			get32(ctl + 0x14) != k->ctl_size || get32(ctl + 0x08) > k->capacity ||
+			(free_at && (free_at < BOX_ENTRY || free_at >= k->ctl_size || (free_at - BOX_ENTRY) % BOX_ENTRY)))
+		return MBOARD_E_FORMAT;
+	for (off = BOX_ENTRY; off < k->ctl_size && !app_msg(ctl + off, code); off += BOX_ENTRY)
+		;
+	if (off >= k->ctl_size)
+		return 0;   /* nothing to take: the mailbox is not even opened */
+	if (max > 0 && !(work = malloc(TAKE_WORK)))
+		return MBOARD_E_MEM;
+	res = vff_open(&v, mbx, k->mbx_size);
+	mb = res ? 0 : cd(&v, 0, "MB         ");
+	while (!res && !v.err) {
+		/* The oldest left, as the SDK lists them. */
+		for (best = 0, off = BOX_ENTRY; off < k->ctl_size; off += BOX_ENTRY)
+			if (app_msg(ctl + off, code) && (!best || compare_id(get32(ctl + best), get32(ctl + off)) > 0))
+				best = off;
+		if (!best)
+			break;
+		e = ctl + best;
+		id = get32(e);
+		msg_names(k->letter, id, lfn, n11);
+		/* A message whose file is gone is taken all the same: a failure
+		 * between deleting the file and writing the control file back must
+		 * not leave a "New" no one can clear. */
+		fo = mb ? find(&v, mb, n11) : 0;
+		if (taken < max) {
+			out[taken].id = id;
+			out[taken].from = get64(e + 0x20);
+			out[taken].utc = (int64_t) get32(e + 0x28) * 60 - 2208988800ll;
+			take_text(&v, fo, e, out[taken].text, work);
+		}
+		if (v.err || (fo && unlink_msg(&v, mb, fo)))
+			break;
+		/* ClearMBCEntry(): the entry zeroed and put first on the free list. */
+		len = get32(e + 0x08);
+		put32(ctl + 0x08, get32(ctl + 0x08) - 1);
+		put32(ctl + 0x10, get32(ctl + 0x10) > len ? get32(ctl + 0x10) - len : 0);
+		memset(e, 0, BOX_ENTRY);
+		put32(e + 0x0c, get32(ctl + 0x1c));
+		put32(ctl + 0x1c, best);
+		++taken;
+	}
+	if (taken) {
+		/* DeleteMsg(): the oldest id of those left, and the free space as
+		 * the VF library counts it when it unmounts (its last cluster
+		 * unused, as box_put counts it). */
+		for (oldest = 0, off = BOX_ENTRY; off < k->ctl_size; off += BOX_ENTRY)
+			if ((id = get32(ctl + off)) && (!oldest || compare_id(oldest, id) > 0))
+				oldest = id;
+		put32(ctl + 0x20, oldest);
+		v.nclusters -= 1;
+		put32(ctl + 0x24, free_clusters(&v) * CL);
+	}
+	vff_close(&v);
+	free(work);
+	return taken ? taken : res ? res : v.err;
 }
 
 /* ---- The address book ------------------------------------------------------ */
@@ -2124,6 +2410,55 @@ static int commit(uint64_t to, const mboard_msg *msg, const exchange_arg *x) {
 	 * will not, the message waits for the next (MBOARD_QUEUED). */
 	if (send && res == MBOARD_OK && kd_call(kd, KD_SEND_MAIL_NOW) < 0)
 		res = MBOARD_QUEUED;
+	IOS_Close(kd);
+	return res;
+}
+
+int mboard_app_take(uint32_t code, mboard_app_msg *out, int max) {
+	u8 *ctl = NULL;
+	mboard_io io;
+	s32 kd, fd, box;
+	u16 group;
+	int res;
+
+	if (!code)
+		app_identity(&code, &group);
+	if (code == ICON_NEW_NONE)
+		return MBOARD_E_ARG;
+	ISFS_Initialize();
+	/* KD lets go of the mailboxes first, as for a post. */
+	kd = IOS_Open(kd_path, 0);
+	if (kd < 0)
+		return MBOARD_E_BUSY;
+	if (kd_call(kd, KD_TRY_SUSPEND) < 0) {
+		IOS_Close(kd);
+		return MBOARD_E_BUSY;
+	}
+	ctl = memalign(32, MBOARD_RECV_CTL_SIZE);
+	fd = IOS_Open(ctl_path, IPC_OPEN_RW);
+	if (!ctl) {
+		res = MBOARD_E_MEM;
+	} else if (fd < 0) {
+		res = nand_error(fd);
+	} else if (IOS_Read(fd, ctl, MBOARD_RECV_CTL_SIZE) != (s32) MBOARD_RECV_CTL_SIZE) {
+		res = MBOARD_E_FORMAT;
+	} else if ((box = IOS_Open(mbx_path, IPC_OPEN_RW)) < 0) {
+		res = nand_error(box);
+	} else {
+		io.ctx = (void *) box;
+		io.read = ios_read;
+		io.write = ios_write;
+		res = mboard_take_box(ctl, &io, code, out, max);
+		IOS_Close(box);
+		/* The files are gone; the control file says so last. */
+		if (res > 0 && (IOS_Seek(fd, 0, SEEK_SET) != 0 ||
+				IOS_Write(fd, ctl, MBOARD_RECV_CTL_SIZE) != (s32) MBOARD_RECV_CTL_SIZE))
+			res = MBOARD_E_IO;
+	}
+	if (fd >= 0)
+		IOS_Close(fd);
+	free(ctl);
+	kd_call(kd, KD_RESUME);
 	IOS_Close(kd);
 	return res;
 }
