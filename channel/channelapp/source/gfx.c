@@ -561,8 +561,6 @@ void gfx_restore (void) {
 					  vmode->vfilter);
 	GX_SetCopyClear ((GXColor) { 0, 0, 0, 0xff }, 0x00ffffff);
 	GX_SetCullMode (GX_CULL_NONE);
-	GX_SetZCompLoc (GX_TRUE);
-	GX_SetAlphaCompare (GX_ALWAYS, 0, GX_AOP_AND, GX_ALWAYS, 0);
 	GX_SetDstAlpha (GX_FALSE, 0);
 	GX_SetZMode (GX_TRUE, GX_LEQUAL, GX_TRUE);
 
@@ -598,7 +596,12 @@ void gfx_diag_token (u16 token) {
 }
 #endif
 
-// The TEV, texture coordinate and blend state every entity draws with.
+// The TEV, texture coordinate, blend and depth state every entity draws
+// with. A clear texel (alpha 0) is dropped before the Z buffer: with the Z
+// test before texturing (GX_Init's, GX_SetZCompLoc TRUE) and no alpha test,
+// a picture's clear corners wrote its depth, and whatever was queued after
+// it further back went missing there. The Updated light, queued after its
+// pill, showed the button without the light in the pill's square corners.
 static void frame_state (void) {
 	GX_SetNumChans (1);
 	GX_SetNumTexGens (1);
@@ -609,6 +612,8 @@ static void frame_state (void) {
 
 	GX_SetBlendMode (GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA,
 						GX_LO_NOOP);
+	GX_SetZCompLoc (GX_FALSE);
+	GX_SetAlphaCompare (GX_GREATER, 0, GX_AOP_AND, GX_ALWAYS, 0);
 }
 
 void gfx_frame_start (void) {

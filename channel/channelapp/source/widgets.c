@@ -495,6 +495,11 @@ static void widget_new_badge(widget *w, const app_entry *entry, badge_glow *glow
 	count = 1 + glyphs + (glow ? 1 : 0);
 	l->gfx_entry_count = count;
 	l->gfx_entries = pmalloc(count * sizeof(gfx_queue_entry));
+	// Back to front: the light (under the name) before the pill or picture
+	// and its text, so the pill's soft edge blends over the light instead of
+	// its depth keeping the light out.
+	if (glow)
+		gfx_qe_entity(&l->gfx_entries[n++], (gfx_entity *) &glow->entity, 0, 0, GLOW_Z, colors->fill);
 	if (image)
 		gfx_qe_entity(&l->gfx_entries[n++], image, bx, by, 2, COL_DEFAULT);
 	else
@@ -511,8 +516,6 @@ static void widget_new_badge(widget *w, const app_entry *entry, badge_glow *glow
 				l->gfx_entries[n + i].entity.color = colors->text;
 		n += glyphs;
 	}
-	if (glow)
-		gfx_qe_entity(&l->gfx_entries[n++], (gfx_entity *) &glow->entity, 0, 0, GLOW_Z, colors->fill);
 }
 
 void widget_grid_app_entry(widget *w, s16 x, s16 y, s16 z,
