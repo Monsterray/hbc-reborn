@@ -724,7 +724,7 @@ static void avatar_draw(void *ctx, const gfx_rect *r) {
 	int i;
 
 	(void) ctx;
-	if (state != AV_READY || mii_view(&model, &pose, box_w / box_h, 0.04f, proj, view) < 0)
+	if (state != AV_READY || mii_view(&model, &pose, box_w / box_h, 0.04f, MII_VIEW_FOVY, proj, view) < 0)
 		return;
 	// The camera frames the Mii in its box; the viewport is the whole
 	// entity. So the box is moved and scaled to its place in it (in clip
@@ -913,6 +913,7 @@ void avatar_get_info(avatar_info *info) {
 	strcpy(info->name, state == AV_READY ? shown_name : "");
 	info->slot = state == AV_READY ? shown_slot : -1;
 	info->frame_us = frame_us + draw_us;   // posing and drawing
+	info->draw_us = draw_us;
 	info->interval_us = interval_us;
 	info->frames = frames;
 	info->bad = bad;

@@ -90,7 +90,7 @@ typedef float Mtx44[4][4];
 extern "C" {
 #endif
 
-#define MIIDRAW_VERSION "2.1.1"   /* 2.1.1 (HBC 1.16.6): mii_anim_cues_from, where each frame's cues start (a loop begun again as a one-shot, no lap back); 2.1.0 (HBC 1.16.6): the Mii Channel's timing: mii_fade_weight its 10-frame fade (the eased one is mii_fade_smooth), mii_anim_rate, mii_anim_speed, mii_anim_cues, mii_face (mii_anim_face in place of mii_anim_expression), mii_body.empty; 2.0.1: the declarations in the order an app calls them (resource, build, faces, body, pose, camera, draw, icons, effects), mii_view and mii_pixels_tall build on a PC; 2.0.0 (HBC 1.16.5): mii_body_attach refers to the caller's copy, mii_art_read, the TEV stage-1 order sent back, mii_anim_frame(NULL); 1.6.0 (HBC 1.16.2): the files in sd:/wiimenu/mii, with sd:/mii as the fallback (mii_art_fopen); 1.1.0 (HBC 1.11.0): the Wii's body, mii_view; 1.1.1: its depth; 1.2.0 (HBC 1.12.0): crowds; 1.2.1: levels by eye, hair whole; 1.3.0: animations loop or play once (mii_anim_frame), 4-byte rotation keys (bodyWallow); 1.4.0: the Mii Channel's look (env shading, the shadow, faces for the animations); 1.4.1: the C matrix product, not libogc's paired-single one; 1.5.0: Z writes left on (the effects, GPU faces: a crowd in the clear colour), mii_fx_place_in, mii_fx_state.replaced, pose.reuse for mii_body_pose and mii_fx_place; 1.5.1: the shadow on the floor at every height and build, not lifted with the feet */
+#define MIIDRAW_VERSION "2.2.0"   /* 2.2.0: mii_view takes fovy (MII_VIEW_FOVY, MII_ICON_FOVY); as RFL: straight face-mask colour, its icon light, late Z after mii_fx_draw, no dither in the offscreen passes; 2.1.1 (HBC 1.16.6): mii_anim_cues_from, where each frame's cues start (a loop begun again as a one-shot, no lap back); 2.1.0 (HBC 1.16.6): the Mii Channel's timing: mii_fade_weight its 10-frame fade (the eased one is mii_fade_smooth), mii_anim_rate, mii_anim_speed, mii_anim_cues, mii_face (mii_anim_face in place of mii_anim_expression), mii_body.empty; 2.0.1: the declarations in the order an app calls them (resource, build, faces, body, pose, camera, draw, icons, effects), mii_view and mii_pixels_tall build on a PC; 2.0.0 (HBC 1.16.5): mii_body_attach refers to the caller's copy, mii_art_read, the TEV stage-1 order sent back, mii_anim_frame(NULL); 1.6.0 (HBC 1.16.2): the files in sd:/wiimenu/mii, with sd:/mii as the fallback (mii_art_fopen); 1.1.0 (HBC 1.11.0): the Wii's body, mii_view; 1.1.1: its depth; 1.2.0 (HBC 1.12.0): crowds; 1.2.1: levels by eye, hair whole; 1.3.0: animations loop or play once (mii_anim_frame), 4-byte rotation keys (bodyWallow); 1.4.0: the Mii Channel's look (env shading, the shadow, faces for the animations); 1.4.1: the C matrix product, not libogc's paired-single one; 1.5.0: Z writes left on (the effects, GPU faces: a crowd in the clear colour), mii_fx_place_in, mii_fx_state.replaced, pose.reuse for mii_body_pose and mii_fx_place; 1.5.1: the shadow on the floor at every height and build, not lifted with the feet */
 /* Where HBC's HOME > HBC > Save Wii Menu art puts the Wii's own Mii files
  * (HBC 1.16.2 on). Older HBCs used MII_OLD_DIR: mii_art_fopen falls back to
  * it, so a card saved before still works. */
@@ -729,8 +729,14 @@ void mii_model_bounds(const mii_model *model, int head_only, float *top, float *
  * buffer they break up on a real Wii (Dolphin hides it; HBC 1.11.1). Set
  * your viewport to that area, load `proj` with GX_PERSPECTIVE, then
  * mii_draw(model, pose, view, NULL). This is how to draw a Mii each frame:
- * no copies, no pixel-format change. */
-int mii_view(const mii_model *model, const mii_pose *pose, float aspect, float margin, Mtx44 proj,
+ * no copies, no pixel-format change. `fovy`: the field of view, in degrees,
+ * top to bottom; the camera stands as far back as that needs. MII_VIEW_FOVY
+ * is the SDK's (and mii_capture's), MII_ICON_FOVY RFL's icon camera
+ * (mii_icon's, 2 atan2(43.2, 500)): nearly twice as far back, so the Mii
+ * looks flatter, less like it is seen from close up. */
+#define MII_VIEW_FOVY 20.0f
+#define MII_ICON_FOVY 9.8761843f
+int mii_view(const mii_model *model, const mii_pose *pose, float aspect, float margin, float fovy, Mtx44 proj,
 			 Mtx view);
 
 /* How many pixels tall the Mii stands on screen, drawn with this camera

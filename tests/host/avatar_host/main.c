@@ -242,8 +242,8 @@ void mii_body_skin(mii_model *m, const mii_pose *p) {
 	(void) m, (void) p;
 }
 
-int mii_view(const mii_model *m, const mii_pose *p, float aspect, float margin, Mtx44 proj, Mtx view) {
-	(void) m, (void) p, (void) aspect, (void) margin;
+int mii_view(const mii_model *m, const mii_pose *p, float aspect, float margin, float fovy, Mtx44 proj, Mtx view) {
+	(void) m, (void) p, (void) aspect, (void) margin, (void) fovy;
 	memset(proj, 0, sizeof(Mtx44));
 	memset(view, 0, sizeof(Mtx));
 	return 0;

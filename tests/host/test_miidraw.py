@@ -42,6 +42,9 @@ ARCHIVES = [("beard", 4), ("eye", 50), ("eyebrow", 24), ("faceline", 8), ("facet
 TAGS = {"beard": b"berd", "faceline": b"face", "forehead": b"frhd", "glass": b"glas",
         "hair": b"hair", "mask": b"mask", "nose": b"nose", "nline": b"nsln", "cap": b"cap_"}
 NO_TEXCOORDS = {"nose", "forehead", "hair", "beard"}
+# miidraw.c's hair_colors (the eyebrows' too), opaque.
+HAIR = [(30, 26, 24), (56, 32, 21), (85, 38, 23), (112, 64, 36), (114, 114, 120), (73, 54, 26),
+        (122, 89, 40), (193, 159, 100)]
 
 
 def shape(name, empty=False):
@@ -81,6 +84,8 @@ def resource(cut=None):
                 files.append(texture(5, 16, 16, struct.pack(">H", 0x83FF)))
             elif name == "glasstex":
                 files.append(texture(2, 8, 8, b"\xff", wrap=2))
+            elif name == "eyebrow":   # half see-through (I4 8: alpha 136)
+                files.append(texture(0, 8, 8, b"\x88"))
             else:
                 files.append(texture(0, 8, 8, b"\xff"))
         offs, at = [], 0
@@ -262,6 +267,12 @@ class MiiDrawTest(unittest.TestCase):
             self.assertTrue(covered, e)
             self.assertGreater(min(covered), 20, e)
             self.assertLess(max(covered), 100, e)
+            # Straight colour, as RFL's capture (issue #58): the half
+            # see-through eyebrows keep their hair colour, not times alpha.
+            soft = {tuple(px[i:i + 4]) for i in range(0, len(px), 4) if px[i + 3] == 136}
+            self.assertTrue(soft, e)
+            self.assertTrue(all(any(all(abs(a - b) <= 1 for a, b in zip(p, c)) for c in HAIR) for p in soft),
+                            (e, soft))
         self.assertTrue((out / "mii.obj").stat().st_size > 1000)
         # mii_model_opts: the normal face and those asked for, at their size.
         self.assertIn("opts: expressions 0x21, 32 px", r.stdout)
@@ -990,13 +1001,14 @@ class MiiGXTest(unittest.TestCase):
         # the mouth and eye read their texture's red, green and blue through
         # tables 1 to 3. Per primitive: the stages' count, each stage's
         # raster/texture swap table and its konstant select (k12 = K0,
-        # k13 = K1), for the mouth, a flat brow and the eye. Then it leaves
+        # k13 = K1), for the mouth, a flat brow and the eye (straight colour,
+        # no stage multiplying it by alpha: issue #58). Then it leaves
         # stages 0 to 3 on swap table 0, as the drawing after it expects, and
         # the tables as GX_Init set them.
         self.assertEqual(self.code, 0, self.out)
         self.assertEqual(self.line("faces made setups:"),
-                         "faces made setups: 4: 0/1 k12, 0/2 k13, 0/3, 0/0 | 1: 0/0 k12 | "
-                         "4: 0/1 k12, 0/3 k13, 0/2, 0/0")
+                         "faces made setups: 3: 0/1 k12, 0/2 k13, 0/3 | 1: 0/0 k12 | "
+                         "3: 0/1 k12, 0/3 k13, 0/2")
         self.assertEqual(self.line("faces left:"), "faces left: swaps 0/0 0/0 0/0 0/0, tables RGBA RRRA GGGA BBBA")
 
     def test_fx_draw_tev_setup(self):

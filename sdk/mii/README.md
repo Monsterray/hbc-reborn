@@ -11,7 +11,7 @@
 | **Needs AHBPROT** | No ([below](#what-needs-ahbprot)) |
 | **Since** | HBC 1.10.11 (drawing: 1.10.21) |
 
-Version 2.1.0 (`MII_VERSION`, the data part), drawing 2.1.1
+Version 2.1.0 (`MII_VERSION`, the data part), drawing 2.2.0
 (`MIIDRAW_VERSION`), in HBC 1.16.7; [Versions](#versions) has the history.
 
 **Contents:** [What it does](#what-it-does) · [Quick start](#quick-start) ·
@@ -167,7 +167,7 @@ void draw_mii(const GXRModeObj *rmode, int x, int y, int w, int h, float seconds
     pose.frame = mii_anim_frame(&body, anim, seconds, NULL);
     pose.expression = MII_EXPR_SMILE;
     GX_SetViewport(x, y, w, h, 0, 1);
-    mii_view(&model, &pose, aspect, 0.04f, proj, view);
+    mii_view(&model, &pose, aspect, 0.04f, MII_VIEW_FOVY, proj, view);
     GX_LoadProjectionMtx(proj, GX_PERSPECTIVE);
     mii_draw(&model, &pose, view, NULL);
 }
@@ -544,7 +544,9 @@ whole program, and [Quick start](#quick-start) the calls.
   (`CONF_GetAspectRatio()`), so the whole screen is 16/9 on a 16:9 Wii and
   4/3 on a 4:3 one, whatever the framebuffer's size. Pass the pixels' `w / h`
   and a 16:9 Wii draws the Mii a third too wide. [miidraw.h](miidraw.h) has
-  the formula for part of the screen. Give the Mii a wide depth range: its face's layers break up on a
+  the formula for part of the screen. `fovy` picks the lens: `MII_VIEW_FOVY`
+  (20 degrees) or `MII_ICON_FOVY` (about 9.9, the Wii Menu's icon camera,
+  nearly twice as far back: a flatter Mii, the same size on screen). Give the Mii a wide depth range: its face's layers break up on a
   real Wii in a thin one (Dolphin hides it). HBC's avatar does this: the
   whole range in front of its slot, then its rectangle's depth put back.
 - **`mii_capture()`** into a texture with alpha, framed whole (or the head:
@@ -948,7 +950,7 @@ outside those files.
 | Part | Version | History |
 | --- | --- | --- |
 | `mii.h`, `mii.c` (`MII_VERSION`) | 2.1.0 | First shipped with HBC 1.10.11 ([CHANGELOG.md](../../CHANGELOG.md)) and proven on a real Wii Remote in 1.10.12; `MII_VERSION` began at 1.1.0 with the 1.10.13 audit. See below. |
-| `miidraw.h` and the drawing files (`MIIDRAW_VERSION`) | 2.1.1 | See below. |
+| `miidraw.h` and the drawing files (`MIIDRAW_VERSION`) | 2.2.0 | See below. |
 
 The two parts have their own version numbers. "sdk/mii 2.0" in the
 changelog (HBC 1.11.2 and 1.11.3) is the name of a plan for the drawing
@@ -1022,6 +1024,13 @@ The drawing code first shipped with HBC 1.10.21. Its history, from
 - **2.1.1** (HBC 1.16.6): `mii_anim_cues_from` gives where each frame's
   `mii_anim_cues` starts; a loop the app begins again starts over like a
   one-shot, so last time round's cues do not come again.
+- **2.2.0**: `mii_view` takes the field of view (`fovy`): `MII_VIEW_FOVY`
+  (20 degrees, as before) or RFL's icon camera, `MII_ICON_FOVY`. As the
+  Wii Menu's RFL draws: the face mask's colour is straight, not times its
+  alpha (its edges were drawn darker: issue #58); one white light at
+  (1600, 1500, 6000) and a 160 grey ambient, its icon light (#59);
+  `mii_fx_draw` leaves Z after the alpha compare, as `mii_draw` does (#60);
+  the GPU faces and the captures draw without dither (#61).
 
 ## Docs and tests
 

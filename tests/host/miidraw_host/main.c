@@ -464,7 +464,7 @@ int main(int argc, char **argv) {
 			return 2;
 		memset(&pose, 0, sizeof(pose));
 		pose.head_only = head_only;
-		r = mii_view(&md, &pose, aspect, margin, proj, view);
+		r = mii_view(&md, &pose, aspect, margin, MII_VIEW_FOVY, proj, view);
 		mii_model_bounds(&md, head_only, &top, &half);
 		printf("view %d bounds %.9g %.9g\n", r, top, half);
 		for (k = 0; k < 4; ++k)

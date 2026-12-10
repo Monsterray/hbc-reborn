@@ -100,7 +100,7 @@ typedef struct {
 	const char *state, *bad_at;
 	char name[22];
 	int slot;
-	u32 frame_us, interval_us, frames, bad;
+	u32 frame_us, draw_us, interval_us, frames, bad;
 } avatar_info;
 static void avatar_get_info(avatar_info *av) {
 	memset(av, 0, sizeof(*av));

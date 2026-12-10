@@ -723,8 +723,10 @@ static int face_layout(const mii *m, int e, int size, face_part *p, const mii_te
 
 /* The mask texture for one expression on the CPU (RFLiSetFaceParts,
  * RFLiCapture). RFL draws front to back (mustache, mouth, eyebrows, eyes,
- * mole) with the destination alpha as coverage; this composites the same
- * parts back to front, which comes to the same. */
+ * mole) with the destination alpha as coverage, colour in one pass and
+ * alpha in a second, which leaves the colour straight (not times alpha);
+ * this composites the same parts back to front and divides the colour by
+ * the coverage, which comes to the same but where two soft edges cross. */
 static int make_mask(const mii_res *res, const mii *m, int e, int size, mii_tex *out) {
 	expr_face f = expression(m, e);
 	float *buf;
@@ -756,7 +758,9 @@ static int make_mask(const mii_res *res, const mii *m, int e, int size, mii_tex 
 	for (i = 0; i < n; ++i)
 		composite(buf, size, &p[i]);
 	for (i = 0; i < size * size * 4; ++i) {
-		float v = buf[i] * 255.0f + 0.5f;
+		/* Straight colour, as RFL's capture leaves it and the face's
+		 * SRCALPHA blend reads it: the "over" sum divided by its coverage. */
+		float a = buf[i | 3], v = ((i & 3) == 3 || a <= 0 ? buf[i] : buf[i] / a) * 255.0f + 0.5f;
 
 		out->rgba[i] = (uint8_t) (v > 255 ? 255 : v < 0 ? 0 : v);
 	}
@@ -1883,18 +1887,20 @@ static GXColor kcolor(const float c[3]) {
 }
 
 /* Draws one expression's face into the EFB's top-left size x size and
- * copies it out to dst (RGB5A3) as RFL does: the parts front to back, each
- * coloured by TEV from its texture's channels (the eye's red, blue and
- * green: colour 0, the eye's colour, white; the mouth's red, green, blue:
- * its two colours, white; the rest one colour), premultiplied by its alpha
- * and added under what is there (GX_BL_INVDSTALPHA, GX_BL_ONE), which is
- * the CPU's back-to-front "over". */
+ * copies it out to dst (RGB5A3) as RFL does (RFLiCapture): the parts front
+ * to back, each coloured by TEV from its texture's channels (the eye's red,
+ * blue and green: colour 0, the eye's colour, white; the mouth's red,
+ * green, blue: its two colours, white; the rest one colour), its alpha the
+ * texture's. Two passes: the colour, under what is there by the coverage
+ * so far (GX_BL_INVDSTALPHA, GX_BL_DSTALPHA), which leaves it straight, not
+ * times alpha; then, with only the alpha cleared, the alpha alone, added
+ * under (GX_BL_INVDSTALPHA, GX_BL_ONE): the CPU's back-to-front "over". */
 static void gpu_face(const mii *m, int e, int size, gx_part *tx, void *dst) {
 	static const mii_tex ids[5];   /* tokens: which of tx a part uses */
 	face_part p[8];
 	Mtx44 proj;
 	Mtx id;
-	int n = face_layout(m, e, size, p, ids + 0, ids + 1, ids + 2, ids + 3, ids + 4), i, k;
+	int n = face_layout(m, e, size, p, ids + 0, ids + 1, ids + 2, ids + 3, ids + 4), i, k, pass;
 
 	guOrtho(proj, 0, (f32) size, 0, (f32) size, 0, 1);   /* pixels, y down */
 	GX_LoadProjectionMtx(proj, GX_ORTHOGRAPHIC);
@@ -1903,51 +1909,59 @@ static void gpu_face(const mii *m, int e, int size, gx_part *tx, void *dst) {
 	GX_SetCurrentMtx(GX_PNMTX0);
 	GX_SetViewport(0, 0, (f32) size, (f32) size, 0, 1);
 	GX_SetScissor(0, 0, size, size);
-	for (i = n - 1; i >= 0; --i) {   /* front to back */
-		const face_part *q = &p[i];
-		gx_part *g = &tx[q->tex - ids];
-		float a = q->angle * (float) M_PI / 180.0f, ca = cosf(a), sa = sinf(a);
-		float xo = q->origin == O_CENTER ? -0.5f : q->origin == O_RIGHT ? -1.0f : 0.0f;
-		static const float tx_ = 0.88961464f, ty_ = 0.9276675f;
-
-		if (!g->data || q->w <= 0 || q->h <= 0)
-			continue;
-		GX_LoadTexObj(&g->obj, GX_TEXMAP0);
-		GX_SetTevKColor(GX_KCOLOR0, kcolor(q->c0));
-		GX_SetTevKColor(GX_KCOLOR1, kcolor(q->c1));
-		if (q->kind == K_FLAT) {   /* colour 0 times the texture's alpha */
-			GX_SetNumTevStages(1);
-			tev(GX_TEVSTAGE0, GX_TEV_SWAP0, GX_CC_ZERO, GX_CC_KONST, GX_CC_TEXA, GX_CC_ZERO, GX_CA_TEXA,
-				GX_TEV_KCSEL_K0);
-		} else {
-			int second = q->kind == K_EYE ? GX_TEV_SWAP3 : GX_TEV_SWAP2;   /* the eye's blue, the mouth's green */
-			int third = q->kind == K_EYE ? GX_TEV_SWAP2 : GX_TEV_SWAP3;
-
-			GX_SetNumTevStages(4);
-			tev(GX_TEVSTAGE0, GX_TEV_SWAP1, GX_CC_ZERO, GX_CC_KONST, GX_CC_TEXC, GX_CC_ZERO, GX_CA_TEXA,
-				GX_TEV_KCSEL_K0);
-			tev(GX_TEVSTAGE1, second, GX_CC_ZERO, GX_CC_KONST, GX_CC_TEXC, GX_CC_CPREV, GX_CA_APREV,
-				GX_TEV_KCSEL_K1);
-			tev(GX_TEVSTAGE2, third, GX_CC_ZERO, GX_CC_ONE, GX_CC_TEXC, GX_CC_CPREV, GX_CA_APREV,
-				GX_TEV_KCSEL_K0);
-			tev(GX_TEVSTAGE3, GX_TEV_SWAP0, GX_CC_ZERO, GX_CC_CPREV, GX_CC_APREV, GX_CC_ZERO, GX_CA_APREV,
-				GX_TEV_KCSEL_K0);   /* premultiplied */
-		}
-		GX_Begin(GX_QUADS, GX_VTXFMT0, 4);
-		for (k = 0; k < 4; ++k) {
-			int c = k == 0 ? 0 : k == 1 ? 1 : k == 2 ? 3 : 2;   /* round the quad */
-			float u = (c & 1 ? 1.0f : 0.0f) + xo, v = c & 2 ? 0.5f : -0.5f;
-			float lx = u * q->w, ly = v * q->h;
-			float s = q->origin == O_LEFT ? 1.0f - u : q->origin == O_RIGHT ? u + 1.0f : u + 0.5f;
-
-			GX_Position3f32((lx * ca - ly * sa) * tx_ + q->x, (lx * sa + ly * ca) * ty_ + q->y, 0);
-			GX_TexCoord2f32(s, v + 0.5f);
-		}
-		GX_End();
-	}
 	GX_SetTexCopySrc(0, 0, size, size);
 	GX_SetTexCopyDst(size, size, GX_TF_RGB5A3, GX_FALSE);
-	GX_CopyTex(dst, GX_TRUE);   /* and clears the corner for the next */
+	for (pass = 0; pass < 2; ++pass) {
+		if (pass) {   /* a copy that clears the alpha only (into dst, which the last copy overwrites) */
+			GX_SetColorUpdate(GX_FALSE);
+			GX_CopyTex(dst, GX_TRUE);
+			GX_SetBlendMode(GX_BM_BLEND, GX_BL_INVDSTALPHA, GX_BL_ONE, GX_LO_CLEAR);
+		} else {
+			GX_SetBlendMode(GX_BM_BLEND, GX_BL_INVDSTALPHA, GX_BL_DSTALPHA, GX_LO_CLEAR);
+		}
+		for (i = n - 1; i >= 0; --i) {   /* front to back */
+			const face_part *q = &p[i];
+			gx_part *g = &tx[q->tex - ids];
+			float a = q->angle * (float) M_PI / 180.0f, ca = cosf(a), sa = sinf(a);
+			float xo = q->origin == O_CENTER ? -0.5f : q->origin == O_RIGHT ? -1.0f : 0.0f;
+			static const float tx_ = 0.88961464f, ty_ = 0.9276675f;
+
+			if (!g->data || q->w <= 0 || q->h <= 0)
+				continue;
+			GX_LoadTexObj(&g->obj, GX_TEXMAP0);
+			GX_SetTevKColor(GX_KCOLOR0, kcolor(q->c0));
+			GX_SetTevKColor(GX_KCOLOR1, kcolor(q->c1));
+			if (q->kind == K_FLAT) {   /* colour 0 */
+				GX_SetNumTevStages(1);
+				tev(GX_TEVSTAGE0, GX_TEV_SWAP0, GX_CC_ZERO, GX_CC_ZERO, GX_CC_ZERO, GX_CC_KONST, GX_CA_TEXA,
+					GX_TEV_KCSEL_K0);
+			} else {
+				int second = q->kind == K_EYE ? GX_TEV_SWAP3 : GX_TEV_SWAP2;   /* the eye's blue, the mouth's green */
+				int third = q->kind == K_EYE ? GX_TEV_SWAP2 : GX_TEV_SWAP3;
+
+				GX_SetNumTevStages(3);
+				tev(GX_TEVSTAGE0, GX_TEV_SWAP1, GX_CC_ZERO, GX_CC_KONST, GX_CC_TEXC, GX_CC_ZERO, GX_CA_TEXA,
+					GX_TEV_KCSEL_K0);
+				tev(GX_TEVSTAGE1, second, GX_CC_ZERO, GX_CC_KONST, GX_CC_TEXC, GX_CC_CPREV, GX_CA_APREV,
+					GX_TEV_KCSEL_K1);
+				tev(GX_TEVSTAGE2, third, GX_CC_ZERO, GX_CC_ONE, GX_CC_TEXC, GX_CC_CPREV, GX_CA_APREV,
+					GX_TEV_KCSEL_K0);
+			}
+			GX_Begin(GX_QUADS, GX_VTXFMT0, 4);
+			for (k = 0; k < 4; ++k) {
+				int c = k == 0 ? 0 : k == 1 ? 1 : k == 2 ? 3 : 2;   /* round the quad */
+				float u = (c & 1 ? 1.0f : 0.0f) + xo, v = c & 2 ? 0.5f : -0.5f;
+				float lx = u * q->w, ly = v * q->h;
+				float s = q->origin == O_LEFT ? 1.0f - u : q->origin == O_RIGHT ? u + 1.0f : u + 0.5f;
+
+				GX_Position3f32((lx * ca - ly * sa) * tx_ + q->x, (lx * sa + ly * ca) * ty_ + q->y, 0);
+				GX_TexCoord2f32(s, v + 0.5f);
+			}
+			GX_End();
+		}
+	}
+	GX_SetColorUpdate(GX_TRUE);   /* so the copy clears the colour too: none is left to bleed into the next */
+	GX_CopyTex(dst, GX_TRUE);     /* and clears the corner for the next */
 }
 
 int mii_model_make_faces(mii_model *model, const mii_res *res, GXColor clear) {
@@ -1960,17 +1974,19 @@ int mii_model_make_faces(mii_model *model, const mii_res *res, GXColor clear) {
 		return MII_E_ARG;
 	size = mii_tex_rgb5a3_size(model->mask_size, model->mask_size);
 	memset(fresh, 0, sizeof(fresh));
-	/* GX: the EFB with alpha, no Z, no culling, quads with positions and
-	 * texture coordinates, one texture coordinate, no lighting. */
+	/* GX: the EFB with alpha, no Z, no culling, no dither (RFL's 2D set-up:
+	 * the copy is RGB5A3, a dithered EFB would put a pattern in it),
+	 * texels with no alpha drawing nothing, quads with positions and texture
+	 * coordinates, one texture coordinate, no lighting. */
 	GX_SetPixelFmt(GX_PF_RGBA6_Z24, GX_ZC_LINEAR);
 	GX_PixModeSync();
 	GX_SetCopyFilter(GX_FALSE, NULL, GX_FALSE, NULL);
 	GX_SetColorUpdate(GX_TRUE);
 	GX_SetAlphaUpdate(GX_TRUE);
+	GX_SetDither(GX_FALSE);
 	GX_SetZMode(GX_FALSE, GX_ALWAYS, GX_FALSE);
 	GX_SetCullMode(GX_CULL_NONE);
-	GX_SetAlphaCompare(GX_ALWAYS, 0, GX_AOP_AND, GX_ALWAYS, 0);
-	GX_SetBlendMode(GX_BM_BLEND, GX_BL_INVDSTALPHA, GX_BL_ONE, GX_LO_CLEAR);
+	GX_SetAlphaCompare(GX_GREATER, 0, GX_AOP_AND, GX_ALWAYS, 0);
 	GX_SetDstAlpha(GX_FALSE, 0);
 	GX_SetNumChans(1);
 	GX_SetChanCtrl(GX_COLOR0A0, GX_DISABLE, GX_SRC_REG, GX_SRC_REG, GX_LIGHTNULL, GX_DF_NONE, GX_AF_NONE);
@@ -2016,11 +2032,13 @@ int mii_model_make_faces(mii_model *model, const mii_res *res, GXColor clear) {
 		for (k = 0; k < 5; ++k)
 			free(tx[k].data);
 	}
-	/* Back to the defaults mii_draw and most apps expect, RGB8 and Z writes
-	 * on (a copy clears Z only while they are on), and the corner in the
-	 * caller's clear colour (a clearing copy into a scratch buffer). */
-	for (k = 0; k < 4; ++k)
+	/* Back to the defaults mii_draw and most apps expect (GX_Init's dither
+	 * on, RGB8, Z writes on: a copy clears Z only while they are on), and
+	 * the corner in the caller's clear colour (a clearing copy into a
+	 * scratch buffer). */
+	for (k = 0; k < 3; ++k)
 		GX_SetTevSwapMode(GX_TEVSTAGE0 + k, GX_TEV_SWAP0, GX_TEV_SWAP0);
+	GX_SetDither(GX_TRUE);
 	GX_SetZMode(GX_TRUE, GX_LEQUAL, GX_TRUE);
 	GX_SetPixelFmt(GX_PF_RGB8_Z24, GX_ZC_LINEAR);
 	GX_PixModeSync();
@@ -2412,13 +2430,13 @@ void mii_model_bounds(const mii_model *model, int head_only, float *top, float *
 
 /* ---- The camera (portable: tests/host/test_miidraw.py checks it) ------------ */
 
-/* The whole Mii in view, from the front: fovy 20 degrees, the distance that
+/* The whole Mii in view, from the front: fovy degrees, the distance that
  * fits its height and width (with margin on each side) in aspect. The eye
  * looks down -Z at the Mii's middle. Returns more than the Mii reaches from
  * its centre, in any pose. */
-static float frame(const mii_model *model, int head_only, float aspect, float margin, float eye[3],
+static float frame(const mii_model *model, int head_only, float aspect, float margin, float fovy, float eye[3],
 				   float target[3]) {
-	float top, half, t = tanf(20 * (float) M_PI / 360), need_h, need_w;
+	float top, half, t = tanf(fovy * (float) M_PI / 360), need_h, need_w;
 
 	mii_model_bounds(model, head_only, &top, &half);
 	need_h = top * (1 + 2 * margin) / 2;
@@ -2430,24 +2448,24 @@ static float frame(const mii_model *model, int head_only, float aspect, float ma
 	return top + half;
 }
 
-int mii_view(const mii_model *model, const mii_pose *pose, float aspect, float margin, Mtx44 proj,
+int mii_view(const mii_model *model, const mii_pose *pose, float aspect, float margin, float fovy, Mtx44 proj,
 			 Mtx view) {
 	float eye[3], target[3], r, n, f;
 
-	if (!model || !proj || !view || !(aspect > 0))
+	if (!model || !proj || !view || !(aspect > 0) || !(fovy > 0 && fovy < 180))
 		return MII_E_ARG;
 	/* Near and far just around the Mii, so a depth range of any size spends
 	 * its precision on the Mii: with 10 and 4000 a Mii 400 away had about
 	 * 0.4% of the range, and a narrow viewport depth band left the face's
 	 * layers (mask, nose line, glasses) a few dozen Z steps to fight over. */
-	r = frame(model, pose ? pose->head_only : 0, aspect, margin, eye, target);
+	r = frame(model, pose ? pose->head_only : 0, aspect, margin, fovy, eye, target);
 	n = eye[2] - r > 1 ? eye[2] - r : 1;
 	f = eye[2] + r;
 #ifndef MII_NO_OGC
 	{
 		guVector e = { eye[0], eye[1], eye[2] }, t = { target[0], target[1], target[2] }, up = { 0, 1, 0 };
 
-		guPerspective(proj, 20, aspect, n, f);
+		guPerspective(proj, fovy, aspect, n, f);
 		guLookAt(view, &e, &up, &t);
 	}
 #else
@@ -2456,7 +2474,7 @@ int mii_view(const mii_model *model, const mii_pose *pose, float aspect, float m
 	 * (libogc's DegToRad, its 1/(f-n) product and, on the Wii, the paired-
 	 * single normalize round differently), so the Wii keeps libogc's calls.
 	 * test_miidraw.py compares the two. */
-	float cot = 1 / tanf(20 * (float) M_PI / 360);
+	float cot = 1 / tanf(fovy * (float) M_PI / 360);
 	int i;
 
 	memset(proj, 0, sizeof(Mtx44));
@@ -2597,7 +2615,7 @@ static void draw_mesh_lod(const mii_mesh *mesh, const GXTexObj *tex, int lod) {
 
 static void setup(Mtx view) {
 	GXLightObj light;
-	guVector pos = { -900, 1100, 1400 }, vpos;
+	guVector pos = { 1600, 1500, 6000 }, vpos;
 
 	GX_InvVtxCache();   /* the arrays may be new at an address a freed model used */
 	if (tex_freed) {    /* and the textures */
@@ -2605,17 +2623,18 @@ static void setup(Mtx view) {
 		tex_freed = 0;
 	}
 
-	/* One white light from the front, upper left, as RFL's icons light a
-	 * head, in view space; a grey ambient. */
+	/* RFL's icon light (RFLiMakeIcon): one white light far in front, up and
+	 * to the Mii's left (the viewer's right), at (1600, 1500, 6000) taken
+	 * into view space; a grey ambient, 160. */
 	guVecMultiply(view, &pos, &vpos);
 	GX_InitLightPos(&light, vpos.x, vpos.y, vpos.z);
-	GX_InitLightColor(&light, (GXColor) { 170, 170, 170, 255 });
+	GX_InitLightColor(&light, (GXColor) { 255, 255, 255, 255 });
 	GX_InitLightAttn(&light, 1, 0, 0, 1, 0, 0);
 	GX_LoadLightObj(&light, GX_LIGHT0);
 	GX_SetNumChans(1);
 	GX_SetChanCtrl(GX_COLOR0, GX_ENABLE, GX_SRC_REG, GX_SRC_REG, GX_LIGHT0, GX_DF_CLAMP, GX_AF_NONE);
 	GX_SetChanCtrl(GX_ALPHA0, GX_DISABLE, GX_SRC_REG, GX_SRC_REG, GX_LIGHTNULL, GX_DF_NONE, GX_AF_NONE);
-	GX_SetChanAmbColor(GX_COLOR0A0, (GXColor) { 112, 112, 112, 255 });
+	GX_SetChanAmbColor(GX_COLOR0A0, (GXColor) { 160, 160, 160, 255 });
 
 	GX_SetNumTexGens(1);
 	GX_SetTexCoordGen(GX_TEXCOORD0, GX_TG_MTX2x4, GX_TG_TEX0, GX_IDENTITY);
@@ -3172,10 +3191,12 @@ static int capture(const mii_model *model, const mii_pose *pose, const mii_fx_st
 	if (!model || !dst || w <= 0 || h <= 0 || w % 4 || h % 4 || ew > 640 || eh > 528 ||
 			((uintptr_t) dst & 31))
 		return MII_E_ARG;
-	/* The capture needs alpha: RGBA6. A pixel-format change takes effect
-	 * only after GX_PixModeSync(), so one follows each change. */
+	/* The capture needs alpha: RGBA6, not dithered (RFL's icon: a dithered
+	 * RGBA6 EFB leaves its pattern in the RGBA8 copy). A pixel-format change
+	 * takes effect only after GX_PixModeSync(), so one follows each change. */
 	GX_SetPixelFmt(GX_PF_RGBA6_Z24, GX_ZC_LINEAR);
 	GX_PixModeSync();
+	GX_SetDither(GX_FALSE);
 	GX_SetCopyFilter(GX_FALSE, NULL, GX_FALSE, NULL);
 	GX_SetViewport(0, 0, ew, eh, 0, 1);
 	GX_SetScissor(0, 0, ew, eh);
@@ -3209,6 +3230,7 @@ static int capture(const mii_model *model, const mii_pose *pose, const mii_fx_st
 	GX_PixModeSync();
 	GX_SetPixelFmt(GX_PF_RGB8_Z24, GX_ZC_LINEAR);
 	GX_PixModeSync();   /* back to the caller's format before it draws again */
+	GX_SetDither(GX_TRUE);   /* and GX_Init's dither */
 	GX_InvalidateTexAll();
 	return MII_OK;
 }
@@ -3223,8 +3245,8 @@ int mii_capture(const mii_model *model, const mii_pose *pose, int w, int h, floa
 		pose = &still;
 	if (stretch_x <= 0)
 		stretch_x = 1;
-	frame(model, pose->head_only, (float) w * stretch_x / h, margin, e, t);
-	return capture(model, pose, NULL, w, h, 20, (guVector) { e[0], e[1], e[2] }, (guVector) { t[0], t[1], t[2] },
+	frame(model, pose->head_only, (float) w * stretch_x / h, margin, MII_VIEW_FOVY, e, t);
+	return capture(model, pose, NULL, w, h, MII_VIEW_FOVY, (guVector) { e[0], e[1], e[2] }, (guVector) { t[0], t[1], t[2] },
 				   stretch_x, (GXColor) { 0, 0, 0, 0 }, clear, dst);
 }
 
@@ -3242,7 +3264,7 @@ int mii_icon_fx(const mii_model *model, int expression, const mii_fx_state *fx, 
 	memset(&pose, 0, sizeof(pose));
 	pose.head_only = 1;
 	pose.expression = expression;
-	return capture(model, &pose, fx, size, size, 2 * atan2f(43.2f, 500) * 180 / (float) M_PI, eye, target,
+	return capture(model, &pose, fx, size, size, MII_ICON_FOVY, eye, target,
 				   1, background, (GXColor) { 0, 0, 0, 255 }, dst);
 }
 

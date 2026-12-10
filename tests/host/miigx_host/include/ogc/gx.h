@@ -136,6 +136,7 @@
 #define GX_BL_ONE 1
 #define GX_BL_SRCALPHA 4
 #define GX_BL_INVSRCALPHA 5
+#define GX_BL_DSTALPHA 6
 #define GX_BL_INVDSTALPHA 7
 #define GX_LO_CLEAR 0
 
@@ -236,6 +237,7 @@ void GX_SetAlphaCompare(u8 comp0, u8 ref0, u8 aop, u8 comp1, u8 ref1);
 void GX_SetBlendMode(u8 type, u8 src_fact, u8 dst_fact, u8 op);
 void GX_SetColorUpdate(u8 enable);
 void GX_SetAlphaUpdate(u8 enable);
+void GX_SetDither(u8 dither);
 void GX_SetDstAlpha(u8 enable, u8 a);
 void GX_SetPixelFmt(u8 pix_fmt, u8 z_fmt);
 

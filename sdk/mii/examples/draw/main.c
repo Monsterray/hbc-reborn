@@ -139,7 +139,7 @@ int main(void) {
 		// The camera that frames the Mii in this viewport (the whole
 		// screen), then the Mii.
 		GX_SetViewport(0, 0, mode->fbWidth, mode->efbHeight, 0, 1);
-		mii_view(&model, &pose, aspect, 0.05f, proj, view);
+		mii_view(&model, &pose, aspect, 0.05f, MII_VIEW_FOVY, proj, view);
 		GX_LoadProjectionMtx(proj, GX_PERSPECTIVE);
 		mii_draw(&model, &pose, view, NULL);
 		GX_CopyDisp(xfb[back], GX_TRUE);

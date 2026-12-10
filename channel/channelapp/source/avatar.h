@@ -39,12 +39,13 @@ void avatar_choose(const char *mii_id);
 const char *avatar_mii_id(void);
 
 // For HBCS: "loading", "ready" or "none"; the Mii's name and slot; the
-// CPU time avatar_frame takes and the time between frames, averaged.
+// CPU time avatar_frame takes (posing and drawing), of it the drawing's
+// (avatar_draw: mii_draw's GX calls), and the time between frames, averaged.
 typedef struct {
 	const char *state;
 	char name[32];
 	int slot;
-	u32 frame_us, interval_us, frames;
+	u32 frame_us, draw_us, interval_us, frames;
 	u32 bad;              // frames whose posed body had a wild vertex (HBC_DIAG_GPU)
 	char bad_at[96];      // the first: animation, frame, vertex, value
 } avatar_info;

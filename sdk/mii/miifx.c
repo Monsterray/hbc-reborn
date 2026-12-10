@@ -1384,9 +1384,11 @@ void mii_fx_draw(const mii_fx_state *s, Mtx view) {
 	/* Z writes back on, as mii_draw leaves them: a copy clears Z only while
 	 * they are on. An emitter's Z mode without writes, left to the frame's
 	 * copy, kept that frame's Z: the next frame's ground hidden where the
-	 * Miis had stood, who showed in the clear colour. */
+	 * Miis had stood, who showed in the clear colour. And Z after the alpha
+	 * compare, as mii_draw leaves it: with early Z a clear texel drawn after
+	 * (a sprite's corner) writes Z and hides what is behind it. */
 	GX_SetZMode(GX_TRUE, GX_LEQUAL, GX_TRUE);
-	GX_SetZCompLoc(GX_TRUE);
+	GX_SetZCompLoc(GX_FALSE);
 }
 
 #endif

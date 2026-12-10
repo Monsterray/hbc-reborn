@@ -175,7 +175,7 @@ static int run(const char *name, int head_only, int lod, int on_body, int faces)
 		faces_left(name);
 	}
 	GX_SetTevOrder(GX_TEVSTAGE1, GX_TEXCOORD1, GX_TEXMAP2, GX_COLOR0A0);   /* the app's stage 1 */
-	mii_view(&md, &pose, 4.0f / 3, 0.05f, proj, view);
+	mii_view(&md, &pose, 4.0f / 3, 0.05f, MII_VIEW_FOVY, proj, view);
 	mii_draw(&md, &pose, view, NULL);
 	report(name, 1, &md);
 	GX_SetTevOrder(GX_TEVSTAGE1, GX_TEXCOORD3, GX_TEXMAP5, GX_COLOR0A0);   /* changed between draws */

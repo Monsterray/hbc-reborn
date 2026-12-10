@@ -298,6 +298,10 @@ void GX_SetAlphaUpdate(u8 enable) {
 	set(GXR_AUPDATE, enable);
 }
 
+void GX_SetDither(u8 dither) {
+	(void) dither;
+}
+
 void GX_SetDstAlpha(u8 enable, u8 a) {
 	set(GXR_DSTALPHA, (u32) enable << 8 | a);
 }

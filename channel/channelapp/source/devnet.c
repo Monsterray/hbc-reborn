@@ -309,9 +309,10 @@ static s32 status_json(char *buf, size_t bufsize) {
 		avatar_get_info(&av);
 		json_text(name, av.name, sizeof(name));
 		n = grow(n, size, snprintf(buf + n, size - n, ",\"avatar\":{\"state\":\"%s\",\"mii\":\"%s\","
-					  "\"slot\":%d,\"frame_us\":%u,\"interval_us\":%u,\"frames\":%u,\"bad\":%u,"
-					  "\"bad_at\":\"%s\"",
-					  av.state, name, av.slot, (unsigned) av.frame_us, (unsigned) av.interval_us,
+					  "\"slot\":%d,\"frame_us\":%u,\"draw_us\":%u,\"interval_us\":%u,\"frames\":%u,"
+					  "\"bad\":%u,\"bad_at\":\"%s\"",
+					  av.state, name, av.slot, (unsigned) av.frame_us, (unsigned) av.draw_us,
+					  (unsigned) av.interval_us,
 					  (unsigned) av.frames, (unsigned) av.bad, av.bad_at));
 		n = grow(n, size, avatar_anims_json(buf + n, size - n));
 		n = whole(&mark, n, size, snprintf(buf + n, size - n, "}"));
