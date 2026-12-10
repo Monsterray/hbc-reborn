@@ -241,13 +241,14 @@ carries `X-Wii-AppId: 1-` (type 1, where a letter has `2-`) and
 tests
 (`tests/host/test_mboard.py`: post, send and take on PC images).
 
-**Not proven yet:**
+**On a Wii** (devwii, 2026-12-09, `tests/apps/wc24new`): a local post landed
+as flags 0x200325 with +0x78 = the code, and KD left it alone; mail from
+lrwii (`mboard_send_msg` with `icon_new`) arrived about 6 minutes later as
+flags 0x200225 (KD sets 0x4 from `X-Wii-AppId: 1-`, leaves 0x100 clear) with
++0x78 = the code from `X-Wii-IconNew`.
 
-- the blink on a real Wii Menu;
-- that KD keeps an app message posted on this Wii (rather than deleting or
-  rewriting it);
-- that KD, receiving mail, turns `X-Wii-AppId: 1-` and `X-Wii-IconNew` into
-  flag bit 2 and the word at +0x78.
+**Not proven yet:** the blink on a real Wii Menu (it needs a person at the
+TV; the Wii Menu in Dolphin shows it).
 
 A channel blinks only when its banner has a `New` group (and
 `icon_New.brlan`); most homebrew banners have none. forward-reborn's banner
