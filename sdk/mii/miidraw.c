@@ -2618,6 +2618,7 @@ int mii_mask_size_for(const mii_model *model, float pixels_tall) {
 
 /* ---- Drawing (RFL_Model.c: RFLDrawOpaCore, RFLDrawXluCore) ------------------- */
 
+#include <ogc/irq.h>            /* IRQ_Disable: the draw-sync callback swapped */
 #include <ogc/lwp_watchdog.h>   /* gettime: the profile, the GPU's time */
 
 #ifdef MII_PROFILE
@@ -3388,12 +3389,14 @@ void mii_draw(const mii_model *model, const mii_pose *pose, Mtx view, Mtx place)
 static volatile uint64_t gpu_began;
 static volatile int gpu_have_begin;
 static volatile uint32_t gpu_ticks;
-static int gpu_cb_set;
+static volatile GXDrawSyncCallback gpu_prev;   /* the app's: every other token */
 
 /* The pixel engine's token interrupt. Two tokens close together can come
- * as one interrupt that reads the second: an end without its begin, dropped. */
+ * as one interrupt that reads the second: an end without its begin, dropped.
+ * Any other token is the app's: passed to the callback it had set. */
 static void gpu_token(u16 token) {
 	uint64_t now = gettime();
+	GXDrawSyncCallback prev;
 
 	if (token == GPU_TOKEN_BEGIN) {
 		gpu_began = now;
@@ -3402,14 +3405,21 @@ static void gpu_token(u16 token) {
 		if (gpu_have_begin)
 			gpu_ticks = (uint32_t) (now - gpu_began);
 		gpu_have_begin = 0;
-	}
+	} else if ((prev = gpu_prev))
+		prev(token);
 }
 
 void mii_gpu_begin(void) {
-	if (!gpu_cb_set) {
-		GX_SetDrawSyncCallback(gpu_token);
-		gpu_cb_set = 1;
-	}
+	/* Ours in front of whatever the app set since the last call (GX returns
+	 * it): set again each time, so an app's callback set later is chained
+	 * too, not left to take the place of ours. With interrupts off, so no
+	 * token of the app's comes between the swap and gpu_prev. */
+	u32 level = IRQ_Disable();
+	GXDrawSyncCallback prev = GX_SetDrawSyncCallback(gpu_token);
+
+	if (prev != gpu_token)
+		gpu_prev = prev;
+	IRQ_Restore(level);
 	GX_SetDrawSync(GPU_TOKEN_BEGIN);
 }
 
@@ -3462,8 +3472,8 @@ static int capture_with(const mii_model *model, const mii_pose *pose, const mii_
 	xlu_alpha = 1;
 	mii_draw(model, pose, view, NULL);
 	xlu_alpha = 0;
-	if (fx)
-		mii_fx_draw(fx, view);
+	if (fx)   /* blended particles keep their alpha too (issue #62) */
+		mii_fx_draw_alpha(fx, view);
 	GX_SetDstAlpha(GX_FALSE, 0);
 
 	GX_SetCopyClear(clear, 0x00FFFFFF);

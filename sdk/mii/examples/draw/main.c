@@ -7,9 +7,14 @@
 // on the Mii Channel's body if it is there, turning slowly. A: the next
 // expression. HOME: leave. A text console says what it loads, and stays when
 // something is missing. Public domain, like the library.
+//
+// Wiiload arguments: SECONDS leaves by itself after that long, for a run
+// nobody watches (wiiload mii_draw.dol 20); a crash then goes back to the
+// loader too.
 
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <fat.h>
@@ -20,17 +25,25 @@
 #include "mii.h"
 #include "miidraw.h"
 
+extern void __exception_setreload(int seconds);   // libogc's, not in its headers
+
 static GXRModeObj *mode;
+static float leave_after;   // seconds, from Wiiload's arguments; 0: only HOME
+static u64 started;
 
 static u32 buttons(void) {
 	WPAD_ScanPads();
 	return WPAD_ButtonsDown(0);
 }
 
+static int leave(u32 down) {
+	return (down & WPAD_BUTTON_HOME) || (leave_after > 0 && diff_usec(started, gettime()) / 1e6f > leave_after);
+}
+
 // The console stays on the TV until HOME.
 static int stop(const char *what, int r) {
 	printf("%s: %s\n\nHOME: leave.\n", what, mii_strerror(r));
-	while (!(buttons() & WPAD_BUTTON_HOME))
+	while (!leave(buttons()))
 		VIDEO_WaitVSync();
 	return 0;
 }
@@ -72,7 +85,7 @@ static void gx_init(void) {
 	GX_SetZMode(GX_TRUE, GX_LEQUAL, GX_TRUE);   // Z writes on at the copy, so it clears Z
 }
 
-int main(void) {
+int main(int argc, char **argv) {
 	static mii_res res;
 	static mii_model model;
 	static mii_body body;
@@ -83,6 +96,9 @@ int main(void) {
 	float aspect;
 	u64 start;
 
+	started = gettime();
+	if (argc > 1 && (leave_after = strtof(argv[1], NULL)) > 0)
+		__exception_setreload(8);
 	VIDEO_Init();
 	WPAD_Init();
 	mode = VIDEO_GetPreferredMode(NULL);
@@ -126,7 +142,7 @@ int main(void) {
 		Mtx44 proj;
 		Mtx view;
 
-		if (down & WPAD_BUTTON_HOME)
+		if (leave(down))
 			break;
 		if (down & WPAD_BUTTON_A)
 			expression = (expression + 1) % MII_EXPR_COUNT;

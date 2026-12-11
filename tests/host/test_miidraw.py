@@ -1084,6 +1084,18 @@ class MiiGXTest(unittest.TestCase):
             self.assertEqual(self.line(f"light {name}:"), f"light {name}: ambient {amb:#x}")
         self.assertGreater(int(self.line("gpu ticks:").split()[-1]), 0, self.out)
 
+    def test_gpu_time_keeps_apps_draw_sync(self):
+        """mii_gpu_begin chains to the app's draw-sync callback: it puts its
+        own in front of the one GX_SetDrawSyncCallback hands back and passes
+        on every token not its own (0x4d49, 0x4d4a). The app's first
+        callback, set before a begin, gets its 0x1234; a second one set
+        after (in place of sdk/mii's) gets its 0x5678 at once and its 0x9abc
+        after the next begin, never sdk/mii's tokens, and the GPU's time
+        still comes back. Before, the first callback saw nothing and the
+        second sdk/mii's tokens."""
+        self.assertEqual(self.code, 0, self.out)
+        self.assertEqual(self.line("gpu sync:"), "gpu sync: first 1234, second 5678 9abc; ticks 1")
+
     def test_icon_keeps_translucent_alpha(self):
         """Round 2: in an icon the opaque parts write alpha 255
         (GX_SetDstAlpha), but the translucent layers (the face's mask, the
@@ -1211,6 +1223,23 @@ class MiiGXTest(unittest.TestCase):
         self.assertEqual(self.code, 0, self.out)
         st = self.state("fx left")
         self.assertEqual((st["zmode"], st["zcomploc"]), (self.ZMODE_ON, 0), self.out)
+
+    def test_icon_fx_particles_keep_alpha(self):
+        """Issue #62: mii_icon_fx draws the effects with mii_fx_draw_alpha. A
+        blended particle (the test emitter: SRCALPHA, INVSRCALPHA) goes twice:
+        its alpha alone first (colour writes off, ONE, INVSRCALPHA, no
+        destination alpha), then its colour (alpha writes off, its own
+        blend). Drawn once with GX_SetDstAlpha(255) still on from the head,
+        every particle pixel was opaque in the icon, its fading edge dark.
+        After: both writes on, the destination alpha off."""
+        self.assertEqual(self.code, 0, self.out)
+        m = re.fullmatch(r"icon fx: (.*); after: (.*)", self.line("icon fx: "))
+        self.assertTrue(m, self.out)
+        alpha, colour = f"o c0 a1 b{self.BLEND_UNDER:x} d0 x1", f"o c1 a0 b{self.BLEND_OVER:x} d0 x1"
+        runs = m[1].split(" | ")
+        self.assertGreater(len(runs), 0, m[1])
+        self.assertEqual(runs, [alpha, colour] * (len(runs) // 2), m[1])
+        self.assertEqual(m[2], "c1 a1 d0", self.out)
 
     def test_offscreen_passes_turn_dither_off_and_back(self):
         # Issue #61: the passes that copy the EFB out with alpha (the GPU's

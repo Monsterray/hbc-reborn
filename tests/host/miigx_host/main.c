@@ -31,8 +31,10 @@
  *   fx: N particles, mismatches: ...
  *   fx setups: SETUP | ...
  *
- * and "light ...: ambient A" and "gpu ticks: N" (run_light), "icon: ..."
- * (run_icon), "smooth ..." (run_smooth, with BODY) and "fx left: STATE";
+ * and "light ...: ambient A" and "gpu ticks: N" (run_light), "gpu sync: ..."
+ * (run_gpu_sync), "icon: ..."
+ * (run_icon), "smooth ..." (run_smooth, with BODY), "fx left: STATE" and
+ * "icon fx: ..." (run_icon_fx, with BREFF and BREFT);
  * "faces dither:", "icon dither:" and "smooth dither:" give the dither the
  * offscreen pass drew with and left ("drawn off, after on").
  *
@@ -341,6 +343,43 @@ static int run_light(void) {
 	return 0;
 }
 
+/* mii_gpu_begin beside an app's own draw-sync callback: the tokens each of
+ * two callbacks the app sets saw, the first set before a mii_gpu_begin, the
+ * second after one (taking the place of sdk/mii's), each followed by a
+ * begin/end pair and a token of the app's:
+ *
+ *   gpu sync: first T ..., second T ...; ticks N */
+static char sync_seen[2][64];
+
+static void sync_note(int which, u16 token) {
+	size_t len = strlen(sync_seen[which]);
+
+	snprintf(sync_seen[which] + len, sizeof(sync_seen[which]) - len, " %x", (unsigned) token);
+}
+
+static void sync_first(u16 token) {
+	sync_note(0, token);
+}
+
+static void sync_second(u16 token) {
+	sync_note(1, token);
+}
+
+static int run_gpu_sync(void) {
+	GX_SetDrawSyncCallback(sync_first);
+	mii_gpu_begin();
+	mii_gpu_end();
+	GX_SetDrawSync(0x1234);
+	GX_SetDrawSyncCallback(sync_second);
+	GX_SetDrawSync(0x5678);
+	mii_gpu_begin();
+	mii_gpu_end();
+	GX_SetDrawSync(0x9abc);
+	GX_SetDrawSyncCallback(NULL);
+	printf("gpu sync: first%s, second%s; ticks %u\n", sync_seen[0], sync_seen[1], (unsigned) mii_gpu_ticks());
+	return 0;
+}
+
 /* mii_icon of a Mii with glasses: each run of primitives drawn alike, in
  * order, as "KIND cC aA bB dD xN": KIND o for an opaque part (stage 0's
  * alpha its konstant) or t for a translucent layer (its texture's alpha),
@@ -484,8 +523,56 @@ static int run_smooth(void) {
 	return r < 0;
 }
 
+/* mii_icon_fx with the effect's particles (issue #62): the particles'
+ * primitives as icon runs ("o": the fx stage, K1 and C0 by the texture),
+ * and the writes and destination alpha it leaves:
+ *
+ *   icon fx: RUN | ...; after: cC aA dD */
+static void fx_icon_seen(void) {
+	u32 c = gxr_hw[GXR_TEVC0];
+
+	if (gxr_hw[GXR_NUMTEV] == 1 && (c >> 12 & 15) == GX_CC_KONST && (c >> 8 & 15) == GX_CC_C0) {
+		u32 now[5] = { 0, gxr_hw[GXR_CUPDATE], gxr_hw[GXR_AUPDATE], gxr_hw[GXR_BLEND], gxr_hw[GXR_DSTALPHA] };
+
+		if (icon_n && !memcmp(now, icon_last, sizeof(now))) {
+			++icon_n;
+			return;
+		}
+		icon_flush();
+		memcpy(icon_last, now, sizeof(now));
+		icon_n = 1;
+	}
+}
+
+static int run_icon_fx(const mii_fx_state *s) {
+	mii m;
+	mii_model md;
+	uint8_t *buf = malloc(64 * 64 * 4 + 32), *dst = (uint8_t *) (((uintptr_t) buf + 31) & ~(uintptr_t) 31);
+	int r;
+
+	mii_default(&m, MII_MALE);
+	if (!buf || (r = mii_model_make(&res, &m, 64, &md)) < 0) {
+		printf("icon fx: model failed\n");
+		free(buf);
+		return 1;
+	}
+	app_init();
+	icon_runs[0] = 0;
+	icon_n = 0;
+	gxr_draw_hook = fx_icon_seen;
+	r = mii_icon_fx(&md, MII_EXPR_NORMAL, s, 64, (GXColor) { 0, 0, 0, 0 }, dst);
+	icon_flush();
+	printf("icon fx: %s; after: c%u a%u d%x\n", r < 0 ? mii_strerror(r) : icon_runs, (unsigned) gxr_hw[GXR_CUPDATE],
+		   (unsigned) gxr_hw[GXR_AUPDATE], (unsigned) gxr_hw[GXR_DSTALPHA]);
+	gxr_draw_hook = NULL;
+	mii_model_free(&md);
+	free(buf);
+	return r < 0;
+}
+
 /* Emitter "a" of the files, played two frames at the origin, drawn from
- * 100 in front, after the app has set stage 0's konstant select its own way. */
+ * 100 in front, after the app has set stage 0's konstant select its own way;
+ * then in an icon (run_icon_fx). */
 static int run_fx(const char *breff, const char *breft) {
 	static mii_fx fx;
 	static mii_fx_state s;
@@ -515,8 +602,9 @@ static int run_fx(const char *breff, const char *breft) {
 	print_setups("fx", "");
 	print_state("fx left");
 	gxr_draw_hook = NULL;
+	r = run_icon_fx(&s);
 	mii_fx_free(&fx);
-	return 0;
+	return r;
 }
 
 int main(int argc, char **argv) {
@@ -545,6 +633,7 @@ int main(int argc, char **argv) {
 	dressed = 1;
 	bad |= run("dressed", 1, 0, 0, 0);
 	bad |= run_light();
+	bad |= run_gpu_sync();
 	bad |= run_icon();
 	if (have_body) {
 		bad |= run("body lod 0", 0, 0, 1, 0);

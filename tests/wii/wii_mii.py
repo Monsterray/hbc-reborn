@@ -20,9 +20,12 @@
             of data may differ (RFL leaves them too)
   draw [SLOT [GLASSES]]
             sdk/mii's drawing: the Mii's icons (96 and 256 px, normal and
-            smiling) and a full-body capture, checked by mii_app and saved
-            as PNGs in the run folder (needs sd:/wiimenu/mii/RFL_Res.dat);
-            GLASSES 1-8 puts those glasses on it, in memory only
+            smiling; with the Mii Channel's effects saved, one with
+            sparkles, icon_fx) and a full-body capture, checked by mii_app and
+            saved as PNGs in the run folder (needs sd:/wiimenu/mii/RFL_Res.dat);
+            the face level the GPU and CPU draw most differently, as
+            face_worst_cpu/gpu.rgb5a3; GLASSES 1-8 puts those glasses on it,
+            in memory only
   crowd COUNTS [SECONDS] [MASK]
             sdk/mii's cost: COUNTS (e.g. 20,40,60) random Miis walking with the
             Mii Channel's bodies, SECONDS each, faces MASK px (64, 128): memory a
@@ -191,16 +194,18 @@ def main():
         # from sd:/wiimenu/mii/RFL_Res.dat (Save Wii Menu art), as PNGs in the run folder.
         ok = app_ok(run_app(out, "draw", *sys.argv[2:4], label="draw"))
         for name in ("icon_normal", "icon_smile", "icon_large", "body", *(f"body_lod{k}" for k in range(5)),
-                     *(f"head_lod{k}" for k in range(5)), "face_cpu", "face_gpu"):
+                     *(f"head_lod{k}" for k in range(5)), "face_cpu", "face_gpu", "icon_fx"):
             raw = out / f"{name}.rgba"
             if wm.tool("get", f"sd:/mii_test/{name}.rgba", str(raw), check=False).returncode:
-                ok = False
+                ok = ok and name == "icon_fx"   # only with the Mii Channel's effects saved
                 continue
             head, body = raw.read_bytes().split(b"\n", 1)
             w, h = map(int, head.split()[:2])
             rows = [[tuple(body[4 * (y * w + x):4 * (y * w + x) + 4]) for x in range(w)] for y in range(h)]
             (out / f"{name}.png").write_bytes(mii_res.png(w, h, rows))
             print(f"{name}.png: {w} x {h}", flush=True)
+        for name in ("face_worst_cpu", "face_worst_gpu"):   # the level that differs most, RGB5A3
+            wm.tool("get", f"sd:/mii_test/{name}.rgb5a3", str(out / f"{name}.rgb5a3"), check=False)
     elif step == "gpuprobe" and len(sys.argv) > 2:
         ok = app_ok(run_app(out, step, *sys.argv[2:4], label=step, wait_s=900))
     elif step in ("crowd", "walk", "parade", "sizes") and (len(sys.argv) > 2 or step in ("parade", "sizes")):

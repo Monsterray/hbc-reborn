@@ -135,7 +135,9 @@
 #define GX_ALWAYS 7
 #define GX_AOP_AND 0
 
+#define GX_BM_NONE 0
 #define GX_BM_BLEND 1
+#define GX_BM_SUBTRACT 3
 #define GX_BL_ONE 1
 #define GX_BL_SRCALPHA 4
 #define GX_BL_INVSRCALPHA 5

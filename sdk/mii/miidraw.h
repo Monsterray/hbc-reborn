@@ -846,9 +846,17 @@ void mii_draw(const mii_model *model, const mii_pose *pose, Mtx view, Mtx place)
  * behind), 0 before the first. A pair whose interrupts came as one (under a
  * few microseconds apart) is dropped. If the GPU runs out of commands
  * between the two, waiting for the CPU to send more counts too: compare it
- * with the CPU's time for the same calls. mii_gpu_begin sets GX's draw-sync
- * callback (GX_SetDrawSyncCallback): only for an app without one of its
- * own. */
+ * with the CPU's time for the same calls.
+ *
+ * Beside your own draw-sync tokens: mii_gpu_begin puts its callback in
+ * front of yours (GX_SetDrawSyncCallback hands yours back), keeps its two
+ * tokens (0x4D49 and 0x4D4A: use others) and passes every other token on.
+ * It does so at each call, so a callback you set later is chained at the
+ * next mii_gpu_begin; until then yours gets sdk/mii's two tokens (ignore
+ * them). Taking yours out again: GX_SetDrawSyncCallback(NULL), then
+ * mii_gpu_begin chains to none. A token of yours that the pixel engine
+ * reports in one interrupt with one of sdk/mii's (under a few microseconds
+ * apart) is lost, as two of yours would be. */
 void mii_gpu_begin(void);
 void mii_gpu_end(void);
 uint32_t mii_gpu_ticks(void);
@@ -945,7 +953,8 @@ void mii_smooth_draw(const mii_smooth *sm);
 int mii_icon(const mii_model *model, int expression, int size, GXColor background, void *dst);
 /* The same with effects (miifx.c) drawn over the head, as they are now in
  * fx (NULL: none): play them placed by mii_fx_place on a head_only pose,
- * scaled down (by about half) to stay inside the icon. */
+ * scaled down (by about half) to stay inside the icon. They are drawn with
+ * mii_fx_draw_alpha: a sparkle's soft edge keeps its alpha in the icon. */
 int mii_icon_fx(const mii_model *model, int expression, const mii_fx_state *fx, int size, GXColor background,
 				void *dst);
 
@@ -1180,6 +1189,15 @@ int mii_fx_particles(const mii_fx_state *s, mii_fx_particle *out, int max);
  * keep that frame's Z, the next frame drawing nothing where it stood. It
  * assumes the default TEV swap tables, no indirect stages and no fog. */
 void mii_fx_draw(const mii_fx_state *s, Mtx view);
+/* The same into a pass you copy out with alpha (an RGBA6 EFB, as
+ * mii_icon_fx): a blended particle keeps its own alpha (its alpha drawn
+ * alone first, colour writes off, ONE, INVSRCALPHA: a + (1 - a) dst; then
+ * its colour, alpha writes off), so its fading edge is not opaque over a
+ * clear background; an unblended one (the dust) writes alpha 255 where it
+ * is drawn (GX_SetDstAlpha); a subtracting one leaves the alpha. It changes
+ * what mii_fx_draw changes and leaves colour and alpha writes on and the
+ * destination alpha off. */
+void mii_fx_draw_alpha(const mii_fx_state *s, Mtx view);
 #endif /* MII_NO_OGC */
 
 #ifdef __cplusplus

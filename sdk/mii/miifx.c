@@ -1293,8 +1293,18 @@ int mii_fx_particles(const mii_fx_state *s, mii_fx_particle *out, int max) {
 
 #ifndef MII_NO_OGC
 
-void mii_fx_draw(const mii_fx_state *s, Mtx view) {
-	int idx[MII_FX_PARTICLES], n, i, j, last_e = -1, last_t = -1;
+/* One particle's alpha in a pass copied out with alpha (mii_fx_draw_alpha),
+ * by its emitter's blend: 0 none (subtract and logic ops leave it), 1
+ * opaque where drawn (no blending: GX_SetDstAlpha 255), 2 its own (blended:
+ * first alone, colour off, ONE, INVSRCALPHA, a + (1 - a) dst, as the head's
+ * translucent layers in a capture; then its colour, alpha writes off). The
+ * alpha pass writes no Z, so the colour pass after it sees the same Z. */
+static int alpha_kind(const mii_fx_emitter *e) {
+	return e->blend[0] == GX_BM_BLEND ? 2 : e->blend[0] == GX_BM_NONE;
+}
+
+static void fx_draw(const mii_fx_state *s, Mtx view, int alpha) {
+	int idx[MII_FX_PARTICLES], n, i, j, pass, kind, last_e = -1, last_t = -1;
 	Mtx id;
 	GXTexObj obj;
 	float u = 1, v = 1;
@@ -1333,11 +1343,19 @@ void mii_fx_draw(const mii_fx_state *s, Mtx view) {
 		t = &s->fx->tex[p->tex];
 		if (!t->gx)
 			continue;
+		kind = alpha ? alpha_kind(e) : 0;
 		if (p->emitter != last_e) {
 			GX_SetBlendMode(e->blend[0], e->blend[1], e->blend[2], e->blend[3]);
 			GX_SetAlphaCompare(e->cmp[0], e->ref[0], e->cmp[2], e->cmp[1], e->ref[1]);
 			GX_SetZMode(e->draw & 1 ? GX_TRUE : GX_FALSE, e->zfunc, e->draw & 2 ? GX_TRUE : GX_FALSE);
 			GX_SetZCompLoc(e->draw & 4 ? GX_TRUE : GX_FALSE);
+			if (alpha) {
+				GX_SetAlphaUpdate(kind == 1 ? GX_TRUE : GX_FALSE);
+				if (kind == 1)
+					GX_SetDstAlpha(GX_TRUE, 255);
+				else
+					GX_SetDstAlpha(GX_FALSE, 0);
+			}
 			last_t = -1;
 		}
 		if (p->emitter != last_e || p->tex != last_t) {   /* mirror wrap: the quad runs over the image twice */
@@ -1374,12 +1392,25 @@ void mii_fx_draw(const mii_fx_state *s, Mtx view) {
 		x[1] = w; y[1] = h;
 		x[2] = w; y[2] = -h;
 		x[3] = -w; y[3] = -h;
-		GX_Begin(GX_QUADS, GX_VTXFMT2, 4);
-		for (j = 0; j < 4; ++j) {
-			GX_Position3f32(c[0] + x[j] * ca - y[j] * sa, c[1] + x[j] * sa + y[j] * ca, c[2]);
-			GX_TexCoord2f32(j == 1 || j == 2 ? u : 0, j >= 2 ? v : 0);
+		for (pass = kind == 2 ? 0 : 1; pass < 2; ++pass) {
+			if (kind == 2 && pass == 0) {   /* its alpha alone, no Z written */
+				GX_SetColorUpdate(GX_FALSE);
+				GX_SetAlphaUpdate(GX_TRUE);
+				GX_SetBlendMode(GX_BM_BLEND, GX_BL_ONE, GX_BL_INVSRCALPHA, GX_LO_CLEAR);
+				GX_SetZMode(e->draw & 1 ? GX_TRUE : GX_FALSE, e->zfunc, GX_FALSE);
+			} else if (kind == 2) {   /* its colour, as mii_fx_draw draws it */
+				GX_SetColorUpdate(GX_TRUE);
+				GX_SetAlphaUpdate(GX_FALSE);
+				GX_SetBlendMode(e->blend[0], e->blend[1], e->blend[2], e->blend[3]);
+				GX_SetZMode(e->draw & 1 ? GX_TRUE : GX_FALSE, e->zfunc, e->draw & 2 ? GX_TRUE : GX_FALSE);
+			}
+			GX_Begin(GX_QUADS, GX_VTXFMT2, 4);
+			for (j = 0; j < 4; ++j) {
+				GX_Position3f32(c[0] + x[j] * ca - y[j] * sa, c[1] + x[j] * sa + y[j] * ca, c[2]);
+				GX_TexCoord2f32(j == 1 || j == 2 ? u : 0, j >= 2 ? v : 0);
+			}
+			GX_End();
 		}
-		GX_End();
 	}
 	/* Z writes back on, as mii_draw leaves them: a copy clears Z only while
 	 * they are on. An emitter's Z mode without writes, left to the frame's
@@ -1389,6 +1420,19 @@ void mii_fx_draw(const mii_fx_state *s, Mtx view) {
 	 * (a sprite's corner) writes Z and hides what is behind it. */
 	GX_SetZMode(GX_TRUE, GX_LEQUAL, GX_TRUE);
 	GX_SetZCompLoc(GX_FALSE);
+	if (alpha) {   /* both writes on, no destination alpha */
+		GX_SetColorUpdate(GX_TRUE);
+		GX_SetAlphaUpdate(GX_TRUE);
+		GX_SetDstAlpha(GX_FALSE, 0);
+	}
+}
+
+void mii_fx_draw(const mii_fx_state *s, Mtx view) {
+	fx_draw(s, view, 0);
+}
+
+void mii_fx_draw_alpha(const mii_fx_state *s, Mtx view) {
+	fx_draw(s, view, 1);
 }
 
 #endif

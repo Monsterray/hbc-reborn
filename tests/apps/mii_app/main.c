@@ -25,7 +25,7 @@
 //   mii_app.dol draw [SLOT]        sdk/mii's drawing: the Mii in SLOT (or the
 //                                  next one there) built from sd:/wiimenu/mii/
 //                                  RFL_Res.dat, its icon (normal, smiling;
-//                                  and 256 px)
+//                                  and 256 px; with sparkles, icon_fx)
 //                                  and a full-body capture, saved as
 //                                  sd:/mii_test/*.rgba and checked
 //   mii_app.dol walk COUNTS|max [SECONDS]
@@ -616,6 +616,99 @@ static int save_rgba8(const char *name, const u8 *tex, int w, int h, int *corner
 	return n;
 }
 
+/* The particles drawn (not hidden) in s. */
+static int fx_shown(const mii_fx_state *s) {
+	static mii_fx_particle list[MII_FX_PARTICLES];
+	int n = mii_fx_particles(s, list, MII_FX_PARTICLES), i, shown = 0;
+
+	for (i = 0; i < n && i < MII_FX_PARTICLES; ++i)
+		shown += !list[i].hidden;
+	return shown;
+}
+
+/* Issue #62: an icon with effects (mii_icon_fx) over a clear background:
+ * each emitter played alone at the head; the blended one with the most
+ * particles shown, at its frame with the most. Where they are over the
+ * background (clear in the icon without them), its soft edges keep their
+ * own alpha (0 < alpha < 255); they were all opaque, their edges dark.
+ * Saved as sd:/mii_test/icon_fx.rgba. */
+static void icon_fx_test(const mii_model *model, u8 *icon) {
+	static mii_fx fx;
+	static mii_fx_state fs;
+	u8 *plain = memalign(32, 96 * 96 * 4);
+	mii_pose hp;
+	float at[3][4];
+	int r, em = -1, best = 0, best_f = 0, i, j, f, n, corners, over = 0, partial = 0, opaque = 0;
+
+	if (!plain)
+		return;
+	if ((r = mii_fx_load(&fx, NULL, NULL)) < 0) {
+		say("icon fx: the effects: %s (no icon_fx)\n", mii_strerror(r));
+		free(plain);
+		return;
+	}
+	memset(&hp, 0, sizeof(hp));
+	hp.head_only = 1;
+	mii_fx_place(model, &hp, 1, at);
+	for (i = 0; i < 3; ++i)   /* about half size, inside the icon (miidraw.h) */
+		for (j = 0; j < 3; ++j)
+			at[i][j] *= 0.5f;
+	for (i = 0; i < fx.nemitters; ++i) {
+		int most = 0, most_f = 0;
+
+		mii_fx_init(&fs, &fx, 1);
+		mii_fx_play(&fs, i, at);
+		for (f = 1; f <= 60; ++f) {
+			mii_fx_step(&fs, 1);
+			if ((n = fx_shown(&fs)) > most) {
+				most = n;
+				most_f = f;
+			}
+		}
+		say("icon fx: %s blend %d %d %d: up to %d particles (frame %d)\n", fx.emitter[i].name,
+			fx.emitter[i].blend[0], fx.emitter[i].blend[1], fx.emitter[i].blend[2], most, most_f);
+		if (fx.emitter[i].blend[0] == GX_BM_BLEND && most > best) {
+			em = i;
+			best = most;
+			best_f = most_f;
+		}
+	}
+	if (em < 0) {
+		say("icon fx: no blended emitter shows a particle\n");
+		goto out;
+	}
+	mii_fx_init(&fs, &fx, 1);
+	mii_fx_play(&fs, em, at);
+	for (f = 0; f < best_f; ++f)
+		mii_fx_step(&fs, 1);
+	say("icon fx: %s, %d particles at frame %d\n", fx.emitter[em].name, fx_shown(&fs), best_f);
+	r = mii_icon(model, MII_EXPR_NORMAL, 96, (GXColor) { 0, 0, 0, 0 }, plain);
+	if (r == MII_OK)
+		r = mii_icon_fx(model, MII_EXPR_NORMAL, &fs, 96, (GXColor) { 0, 0, 0, 0 }, icon);
+	GX_DrawDone();
+	result("mii_icon_fx", r);
+	if (r < 0)
+		goto out;
+	DCInvalidateRange(plain, 96 * 96 * 4);
+	DCInvalidateRange(icon, 96 * 96 * 4);
+	n = save_rgba8("icon_fx", icon, 96, 96, &corners);
+	for (i = 0; i < 96 * 96; ++i) {   /* alpha: the first byte of each texel's AR pair */
+		int at_ = (i / 16) * 64 + 2 * (i % 16);
+
+		if (plain[at_] || !icon[at_])
+			continue;
+		++over;
+		partial += icon[at_] < 255;
+		opaque += icon[at_] == 255;
+	}
+	say("icon fx: %d pixels drawn; over the clear background %d, %d see-through, %d opaque\n", n, over, partial,
+		opaque);
+	result("icon fx: blended particles keep their alpha over the background", over && partial ? MII_OK : MII_E_VERIFY);
+out:
+	mii_fx_free(&fx);
+	free(plain);
+}
+
 static void draw_test(int slot, int glasses) {
 	static u8 fifo[256 * 1024] ATTRIBUTE_ALIGN(32);
 	static mii_db db;
@@ -675,6 +768,7 @@ static void draw_test(int slot, int glasses) {
 	}
 	say("model %u bytes with its head's display lists (made by the first draw)\n",
 		(unsigned) (mallinfo().uordblks - heap0));
+	icon_fx_test(&model, icon);
 	/* A large one, as an app would show a Mii picked from a list. */
 	{
 		u8 *big = memalign(32, 256 * 256 * 4);
@@ -873,6 +967,28 @@ static void draw_test(int slot, int glasses) {
 
 			for (l = 0; l < w_l; ++l)
 				base += (128 >> l) * (128 >> l);
+			/* That level whole, both ways (RGB5A3 texels, big-endian, row by
+			 * row), and the face's fields that place its parts: to draw it
+			 * again on a PC. */
+			for (j = 0; j < 2; ++j) {
+				const u8 *src = j ? gm.mask[w_e].gx : cm.mask[w_e].gx;
+				char path[64];
+				FILE *f;
+				int x, y;
+
+				snprintf(path, sizeof(path), "sd:/mii_test/face_worst_%s.rgb5a3", j ? "gpu" : "cpu");
+				if (!(f = fopen(path, "wb")))
+					continue;
+				fprintf(f, "%d %d %d %d\n", s, s, w_e, w_l);
+				for (y = 0; y < s; ++y)
+					for (x = 0; x < s; ++x)
+						fwrite(src + 2 * (base + ((y / 4) * (s / 4) + x / 4) * 16 + (y % 4) * 4 + x % 4), 1, 2, f);
+				fclose(f);
+			}
+			say("faces: brow %d rot %d scale %d y %d x %d colour %d; eye %d rot %d scale %d y %d x %d; "
+				"mouth %d scale %d y %d; mustache %d; mole %d\n", m.brow_type, m.brow_rotate, m.brow_scale,
+				m.brow_y, m.brow_x, m.brow_color, m.eye_type, m.eye_rotate, m.eye_scale, m.eye_y, m.eye_x,
+				m.mouth_type, m.mouth_scale, m.mouth_y, m.mustache, m.mole);
 			for (dy = -2; dy <= 2; ++dy) {
 				char line[160];
 				int n = 0;
