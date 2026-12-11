@@ -310,10 +310,11 @@ static s32 status_json(char *buf, size_t bufsize) {
 		json_text(name, av.name, sizeof(name));
 		n = grow(n, size, snprintf(buf + n, size - n, ",\"avatar\":{\"state\":\"%s\",\"mii\":\"%s\","
 					  "\"slot\":%d,\"frame_us\":%u,\"draw_us\":%u,\"gpu_us\":%u,\"interval_us\":%u,"
-					  "\"light\":\"%s\",\"pinned\":%s,\"mask\":%d,\"frames\":%u,\"bad\":%u,\"bad_at\":\"%s\"",
+					  "\"light\":\"%s\",\"pinned\":%s,\"mask\":%d,\"smooth\":%s,\"frames\":%u,\"bad\":%u,"
+					  "\"bad_at\":\"%s\"",
 					  av.state, name, av.slot, (unsigned) av.frame_us, (unsigned) av.draw_us,
 					  (unsigned) av.gpu_us, (unsigned) av.interval_us, av.light,
-					  av.pinned ? "true" : "false", av.mask,
+					  av.pinned ? "true" : "false", av.mask, av.smooth ? "true" : "false",
 					  (unsigned) av.frames, (unsigned) av.bad, av.bad_at));
 		n = grow(n, size, avatar_anims_json(buf + n, size - n));
 		n = whole(&mark, n, size, snprintf(buf + n, size - n, "}"));
@@ -518,10 +519,11 @@ bool devnet_handle(s32 s, const u8 *hdr, u32 client_ip) {
 		return true;
 	}
 
-	// HBCG: the avatar's light (byte 4), pin (5) and face size (6-7), each 0
-	// to keep it (avatar_set, `hbc.py avatar`).
+	// HBCG: the avatar's light (byte 4), pin (5), face size (6-7: 1 picks it)
+	// and edges (8), each 0 to keep it (avatar_set, `hbc.py avatar`).
 	if (!memcmp(hdr, "HBCG", 4)) {
-		devfile_reply(s, avatar_set((char) hdr[4], (char) hdr[5], get_u16(hdr + 6)) ? 0 : -EINVAL, NULL, 0);
+		devfile_reply(s, avatar_set((char) hdr[4], (char) hdr[5], get_u16(hdr + 6), (char) hdr[8]) ? 0 : -EINVAL,
+					  NULL, 0);
 		return true;
 	}
 

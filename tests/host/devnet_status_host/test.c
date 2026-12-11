@@ -100,7 +100,7 @@ typedef struct {
 	const char *state, *bad_at, *light;
 	char name[22];
 	int slot, mask;
-	bool pinned;
+	bool pinned, smooth;
 	u32 frame_us, draw_us, gpu_us, interval_us, frames, bad;
 } avatar_info;
 static void avatar_get_info(avatar_info *av) {

@@ -34,11 +34,14 @@ void avatar_ask_picker(void);
 void avatar_play(const char *name);
 
 // From the PC (HBCG, `hbc.py avatar`), for comparing looks and timing:
-// light 'i', 'm' or 's' (sdk/mii's MII_LIGHT_ICON, _MID, the default, or
-// _SOFT; 0 keeps it); pin 'p' holds the Mii as it is now (its clock stops:
+// light 'i', 'm' or 's' (sdk/mii's MII_LIGHT_ICON, _MID, or _SOFT, the
+// default; 0 keeps it); pin 'p' holds the Mii as it is now (its clock stops:
 // pose, face, look), 'r' runs it again (0 keeps it); mask the face
-// texture's side, 32 to 256, built again (0 keeps it). False for a bad value.
-bool avatar_set(char light, char pin, int mask);
+// texture's side, 32 to 256, built again, or 1: the size sdk/mii picks for
+// it on screen (mii_mask_size_for, the default; 0 keeps it); edges 's'
+// smoothed (sdk/mii's mii_smooth), 'j' drawn in place (0 keeps it). False
+// for a bad value.
+bool avatar_set(char light, char pin, int mask, char edges);
 
 // Shows the Mii with this creation ID (hex), chosen in the picker.
 void avatar_choose(const char *mii_id);
@@ -49,7 +52,9 @@ const char *avatar_mii_id(void);
 // CPU time avatar_frame takes (posing and drawing), of it the drawing's
 // (avatar_draw: mii_draw's GX calls), the GPU's time for mii_draw
 // (mii_gpu_ticks), and the time between frames, averaged; the light
-// ("icon", "mid", "soft"), pinned, and the face texture's side.
+// ("icon", "mid", "soft"), pinned, the face texture's side, and whether its
+// edges are smoothed this frame. Smoothed, draw_us and gpu_us are the
+// capture's (mii_smooth_capture) and its texture's draw.
 typedef struct {
 	const char *state;
 	char name[32];
@@ -58,6 +63,7 @@ typedef struct {
 	const char *light;
 	bool pinned;
 	int mask;
+	bool smooth;
 	u32 bad;              // frames whose posed body had a wild vertex (HBC_DIAG_GPU)
 	char bad_at[96];      // the first: animation, frame, vertex, value
 } avatar_info;

@@ -460,6 +460,17 @@ static int mask_levels(int size) {
 	return n;
 }
 
+/* A channel as the GPU's face copy gives it (gpu_face, RFLiCapture): kept
+ * in the EFB's 6 bits (RGBA6), widened back to 8, then the copy's top
+ * `bits` (Dolphin's EFB copy encoder: floor(v * 2^bits / 256)). Rounding
+ * to nearest instead put a CPU face a step off the GPU's at many edges,
+ * up to 110 of 255 in a 3-bit alpha (2.5.0). */
+static int efb_bits(int v, int bits) {
+	int v6 = v >> 2;
+
+	return (v6 << 2 | v6 >> 4) >> (8 - bits);
+}
+
 void mii_tex_rgb5a3(const mii_tex *t, uint8_t *out) {
 	const uint8_t *rgba = t->rgba;
 	int l;
@@ -472,15 +483,13 @@ void mii_tex_rgb5a3(const mii_tex *t, uint8_t *out) {
 				for (k = 0; k < 16; ++k) {
 					int x = tx * 4 + k % 4, y = ty * 4 + k / 4;
 					const uint8_t *p = x < w && y < h ? rgba + 4 * (y * w + x) : (const uint8_t *) "\0\0\0\0";
-					int a = (p[3] * 7 + 127) / 255;
+					int a = efb_bits(p[3], 3);
 					uint16_t v;
 
 					if (a == 7)   /* opaque: 5 bits a colour */
-						v = (uint16_t) (0x8000 | (p[0] * 31 + 127) / 255 << 10 | (p[1] * 31 + 127) / 255 << 5 |
-										(p[2] * 31 + 127) / 255);
+						v = (uint16_t) (0x8000 | efb_bits(p[0], 5) << 10 | efb_bits(p[1], 5) << 5 | efb_bits(p[2], 5));
 					else
-						v = (uint16_t) (a << 12 | (p[0] * 15 + 127) / 255 << 8 | (p[1] * 15 + 127) / 255 << 4 |
-										(p[2] * 15 + 127) / 255);
+						v = (uint16_t) (a << 12 | efb_bits(p[0], 4) << 8 | efb_bits(p[1], 4) << 4 | efb_bits(p[2], 4));
 					out[2 * k] = (uint8_t) (v >> 8);
 					out[2 * k + 1] = (uint8_t) v;
 				}
@@ -2567,6 +2576,44 @@ float mii_pixels_tall(const mii_model *model, Mtx view, Mtx place, Mtx44 proj, f
 	return top * up * proj[1][1] * viewport_h / 2 / z;
 }
 
+float mii_face_pixels(const mii_model *model, float pixels_tall) {
+	const mii_mesh *mk;
+	const int16_t *pos, *st;
+	float y0 = 1e9f, y1 = -1e9f, t0 = 1e9f, t1 = -1e9f, top, half;
+	int i;
+
+	if (!model || !(pixels_tall > 0))
+		return 0;
+	mk = &model->part[MII_PART_MASK];
+	if (!mk->pack || mk->nverts < 3)
+		return 0;
+	/* The texture's height in the Mii's units: the face layer's height over
+	 * the part of the texture (t) it covers, from its packed vertices. */
+	pos = (const int16_t *) mk->pack;
+	st = (const int16_t *) (mk->pack + mk->pack_st);
+	for (i = 0; i < mk->nverts; ++i) {
+		float y = pos[3 * i + 1] / (float) (1 << mk->pos_frac), t = st[2 * i + 1] / (float) (1 << mk->st_frac);
+
+		y0 = y < y0 ? y : y0;
+		y1 = y > y1 ? y : y1;
+		t0 = t < t0 ? t : t0;
+		t1 = t > t1 ? t : t1;
+	}
+	if (!(t1 > t0))
+		return 0;
+	mii_model_bounds(model, 0, &top, &half);
+	return pixels_tall * (y1 - y0) / (t1 - t0) / top;
+}
+
+int mii_mask_size_for(const mii_model *model, float pixels_tall) {
+	float face = mii_face_pixels(model, pixels_tall);
+	int size = 32;
+
+	while (size < 256 && size < face)
+		size *= 2;
+	return size;
+}
+
 #ifndef MII_NO_OGC
 
 /* ---- Drawing (RFL_Model.c: RFLDrawOpaCore, RFLDrawXluCore) ------------------- */
@@ -3370,14 +3417,12 @@ uint32_t mii_gpu_ticks(void) {
 
 /* ---- Capture ------------------------------------------------------------------ */
 
-static int capture(const mii_model *model, const mii_pose *pose, const mii_fx_state *fx, int w, int h,
-				   float fovy, guVector eye, guVector target, float stretch_x, GXColor bg, GXColor clear,
-				   void *dst) {
-	int ss = 2 * w <= 640 && 2 * h <= 528 ? 2 : 1;   /* supersampled, box-filtered down */
+/* The Mii (and fx) drawn with proj and view into the EFB's top-left ss times
+ * w x h pixels and copied to dst, w x h RGBA8, box-filtered when ss is 2;
+ * the area first cleared to bg (with clear_first) and after to `clear`. */
+static int capture_with(const mii_model *model, const mii_pose *pose, const mii_fx_state *fx, int w, int h, int ss,
+						Mtx44 proj, Mtx view, int clear_first, GXColor bg, GXColor clear, void *dst) {
 	int ew = w * ss, eh = h * ss;
-	Mtx44 proj;
-	Mtx view;
-	guVector up = { 0, 1, 0 };
 
 	if (!model || !dst || w <= 0 || h <= 0 || w % 4 || h % 4 || ew > 640 || eh > 528 ||
 			((uintptr_t) dst & 31))
@@ -3397,15 +3442,14 @@ static int capture(const mii_model *model, const mii_pose *pose, const mii_fx_st
 	 * the real copy overwrites below), Z too whatever the caller left (a
 	 * copy clears Z only while Z writes are on). */
 	GX_SetZMode(GX_TRUE, GX_LEQUAL, GX_TRUE);
-	GX_SetCopyClear(bg, 0x00FFFFFF);
-	GX_SetTexCopySrc(0, 0, ew, eh);
-	GX_SetTexCopyDst(w, h, GX_TF_RGBA8, ss > 1 ? GX_TRUE : GX_FALSE);
-	GX_CopyTex(dst, GX_TRUE);
-	GX_PixModeSync();
-
-	guPerspective(proj, fovy, (float) w * stretch_x / h, 10, 4000);
+	if (clear_first) {
+		GX_SetCopyClear(bg, 0x00FFFFFF);
+		GX_SetTexCopySrc(0, 0, ew, eh);
+		GX_SetTexCopyDst(w, h, GX_TF_RGBA8, ss > 1 ? GX_TRUE : GX_FALSE);
+		GX_CopyTex(dst, GX_TRUE);
+		GX_PixModeSync();
+	}
 	GX_LoadProjectionMtx(proj, GX_PERSPECTIVE);
-	guLookAt(view, &eye, &up, &target);
 	/* Every pixel the Mii's opaque parts cover is opaque in the copy; its
 	 * translucent layers keep their own alpha (xlu_alpha). */
 	GX_SetDstAlpha(GX_TRUE, 255);
@@ -3427,6 +3471,99 @@ static int capture(const mii_model *model, const mii_pose *pose, const mii_fx_st
 	GX_SetDither(GX_TRUE);   /* and GX_Init's dither */
 	GX_InvalidateTexAll();
 	return MII_OK;
+}
+
+static int capture(const mii_model *model, const mii_pose *pose, const mii_fx_state *fx, int w, int h,
+				   float fovy, guVector eye, guVector target, float stretch_x, GXColor bg, GXColor clear,
+				   void *dst) {
+	int ss = 2 * w <= 640 && 2 * h <= 528 ? 2 : 1;   /* supersampled, box-filtered down */
+	Mtx44 proj;
+	Mtx view;
+	guVector up = { 0, 1, 0 };
+
+	guPerspective(proj, fovy, (float) w * stretch_x / h, 10, 4000);
+	guLookAt(view, &eye, &up, &target);
+	return capture_with(model, pose, fx, w, h, ss, proj, view, 1, bg, clear, dst);
+}
+
+/* ---- Smooth edges (mii_smooth) ------------------------------------------------- */
+
+int mii_smooth_init(mii_smooth *sm, int w, int h) {
+	if (!sm)
+		return MII_E_ARG;
+	memset(sm, 0, sizeof(*sm));
+	w = (w + 3) & ~3;
+	h = (h + 3) & ~3;
+	if (w <= 0 || h <= 0 || w > 320 || h > 264)
+		return MII_E_ARG;
+	if (!(sm->tex = memalign(32, (size_t) w * h * 4)))
+		return MII_E_MEM;
+	sm->w = w;
+	sm->h = h;
+	/* The GPU writes it (the copy) and reads it; the CPU never touches it,
+	 * but a dirty line of the allocator's must not land on it later. */
+	DCInvalidateRange(sm->tex, (u32) w * h * 4);
+	GX_InitTexObj(&sm->obj, sm->tex, w, h, GX_TF_RGBA8, GX_CLAMP, GX_CLAMP, GX_FALSE);
+	GX_InitTexObjLOD(&sm->obj, GX_LINEAR, GX_LINEAR, 0, 0, 0, GX_FALSE, GX_FALSE, GX_ANISO_1);
+	return MII_OK;
+}
+
+void mii_smooth_free(mii_smooth *sm) {
+	if (!sm)
+		return;
+	free(sm->tex);
+	memset(sm, 0, sizeof(*sm));
+}
+
+int mii_smooth_capture(mii_smooth *sm, const mii_model *model, const mii_pose *pose, Mtx44 proj, Mtx view) {
+	if (!sm || !sm->tex || !proj || !view)
+		return MII_E_ARG;
+	/* Cleared to 0 after: black with alpha 0 in RGBA6 is all bits clear, so
+	 * black in the caller's RGB8 too (and an efb_clear caller's next copy
+	 * finds the corner as it left it). */
+	return capture_with(model, pose ? pose : &still, NULL, sm->w, sm->h, 2, proj, view, !sm->efb_clear,
+						(GXColor) { 0, 0, 0, 0 }, (GXColor) { 0, 0, 0, 0 }, sm->tex);
+}
+
+void mii_smooth_draw(const mii_smooth *sm) {
+	Mtx44 p;
+	Mtx m;
+
+	if (!sm || !sm->tex)
+		return;
+	guOrtho(p, 1, -1, -1, 1, 0.5f, 1.5f);
+	GX_LoadProjectionMtx(p, GX_ORTHOGRAPHIC);
+	guMtxIdentity(m);
+	GX_LoadPosMtxImm(m, GX_PNMTX0);
+	GX_SetCurrentMtx(GX_PNMTX0);
+	GX_ClearVtxDesc();
+	GX_SetVtxDesc(GX_VA_POS, GX_DIRECT);
+	GX_SetVtxDesc(GX_VA_TEX0, GX_DIRECT);
+	GX_SetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
+	GX_SetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0, GX_TEX_ST, GX_F32, 0);
+	GX_SetNumChans(0);
+	GX_SetNumTexGens(1);
+	GX_SetTexCoordGen(GX_TEXCOORD0, GX_TG_MTX2x4, GX_TG_TEX0, GX_IDENTITY);
+	GX_LoadTexObj((GXTexObj *) &sm->obj, GX_TEXMAP0);
+	GX_SetNumTevStages(1);
+	GX_SetTevOrder(GX_TEVSTAGE0, GX_TEXCOORD0, GX_TEXMAP0, GX_COLORNULL);
+	GX_SetTevOp(GX_TEVSTAGE0, GX_REPLACE);
+	/* Colour times alpha already: add it over what is there. */
+	GX_SetBlendMode(GX_BM_BLEND, GX_BL_ONE, GX_BL_INVSRCALPHA, GX_LO_CLEAR);
+	GX_SetAlphaCompare(GX_GREATER, 0, GX_AOP_AND, GX_ALWAYS, 0);
+	GX_SetZCompLoc(GX_FALSE);
+	GX_SetZMode(GX_TRUE, GX_LEQUAL, GX_TRUE);
+	GX_SetCullMode(GX_CULL_NONE);
+	GX_Begin(GX_QUADS, GX_VTXFMT0, 4);
+	GX_Position3f32(-1, 1, -1);
+	GX_TexCoord2f32(0, 0);
+	GX_Position3f32(1, 1, -1);
+	GX_TexCoord2f32(1, 0);
+	GX_Position3f32(1, -1, -1);
+	GX_TexCoord2f32(1, 1);
+	GX_Position3f32(-1, -1, -1);
+	GX_TexCoord2f32(0, 1);
+	GX_End();
 }
 
 int mii_capture(const mii_model *model, const mii_pose *pose, int w, int h, float margin,

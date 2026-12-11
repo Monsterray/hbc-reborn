@@ -768,8 +768,11 @@ static void draw_test(int slot, int glasses) {
 		mii_model_opts oc = { 128, 0, NULL, 0, 0 }, og = { 128, 0, NULL, 0, 1 };
 		mii_model cm, gm;
 		u64 t1, t2, t3;
-		int e, worst = 0, rc, rg;
+		int e, worst = 0, rc, rg, big = 0;
 		long sum = 0, texels = 0;
+		/* The worst texel: which face, level, where, which channel, both values. */
+		int w_e = -1, w_l = 0, w_x = 0, w_y = 0, w_c = 0, w_a = 0, w_b = 0;
+		long lv_sum[3] = { 0 }, lv_big[3] = { 0 }, lv_n[3] = { 0 };   /* by level: 128, 64, 32 px */
 
 		t1 = gettime();
 		rc = mii_model_build(&res, &m, &oc, &cm);
@@ -807,8 +810,28 @@ static void draw_test(int slot, int glasses) {
 				for (c = 0; c < 4; ++c) {
 					int d = abs(ca[c] - cb[c]);
 
+					int l = 0, at = k, s = 128;   /* the level k falls in, its tile and texel */
+
+					while (l < 2 && at >= s * s) {
+						at -= s * s;
+						s /= 2;
+						++l;
+					}
 					sum += d;
-					worst = d > worst ? d : worst;
+					big += d > 32;
+					lv_sum[l] += d;
+					lv_big[l] += d > 32;
+					lv_n[l]++;
+					if (d > worst) {
+						worst = d;
+						w_e = e;
+						w_l = l;
+						w_x = (at / 16) % (s / 4) * 4 + at % 4;
+						w_y = (at / 16) / (s / 4) * 4 + at % 16 / 4;
+						w_c = c;
+						w_a = va;
+						w_b = vb;
+					}
 				}
 				texels += 4;
 			}
@@ -840,6 +863,42 @@ static void draw_test(int slot, int glasses) {
 		}
 		say("faces: GPU against CPU, mean difference %.2f, largest %d (of 255, each channel)\n",
 			texels ? (double) sum / texels : -1.0, worst);
+		say("faces: largest at expression %d level %d (%d px) texel (%d, %d) channel %c: CPU %04x GPU %04x; "
+			"%d channels off by over 32\n", w_e, w_l, 128 >> w_l, w_x, w_y, "RGBA"[w_c], w_a, w_b, big);
+		for (e = 0; e < 3; ++e)
+			say("faces: level %d (%d px): mean difference %.3f, %ld channels of %ld off by over 32\n", e, 128 >> e,
+				lv_n[e] ? (double) lv_sum[e] / lv_n[e] : -1.0, lv_big[e], lv_n[e]);
+		if (w_e >= 0 && rc == MII_OK && rg == MII_OK) {   /* the 5 x 5 texels round it, CPU | GPU */
+			int s = 128 >> w_l, base = 0, l, dy, dx, j;
+
+			for (l = 0; l < w_l; ++l)
+				base += (128 >> l) * (128 >> l);
+			for (dy = -2; dy <= 2; ++dy) {
+				char line[160];
+				int n = 0;
+
+				for (j = 0; j < 2; ++j) {
+					const u8 *src = j ? gm.mask[w_e].gx : cm.mask[w_e].gx;
+
+					for (dx = -2; dx <= 2; ++dx) {
+						int x = w_x + dx, y = w_y + dy;
+
+						if (x < 0 || y < 0 || x >= s || y >= s) {
+							n += snprintf(line + n, sizeof(line) - n, " ----");
+							continue;
+						}
+						{
+							int at = base + ((y / 4) * (s / 4) + x / 4) * 16 + (y % 4) * 4 + x % 4;
+
+							n += snprintf(line + n, sizeof(line) - n, " %04x", src[2 * at] << 8 | src[2 * at + 1]);
+						}
+					}
+					if (!j)
+						n += snprintf(line + n, sizeof(line) - n, "  |");
+				}
+				say("faces: %s\n", line);
+			}
+		}
 		result("the GPU's faces match the CPU's", rc == MII_OK && rg == MII_OK && texels &&
 			   (double) sum / texels < 3 ? MII_OK : MII_E_VERIFY);
 		if (rc == MII_OK)

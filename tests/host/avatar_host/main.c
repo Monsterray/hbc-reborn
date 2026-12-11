@@ -108,6 +108,31 @@ void mii_fx_draw(const mii_fx_state *s, Mtx view);
 static void mii_gpu_begin(void) {}
 static void mii_gpu_end(void) {}
 static uint32_t mii_gpu_ticks(void) { return 0; }
+/* Smoothed edges and the face's size: the Wii's half, and a size picked
+ * without a face to measure. */
+typedef struct {
+	int w, h, efb_clear;
+	void *tex;
+} mii_smooth;
+static int mii_smooth_init(mii_smooth *s, int w, int h) {
+	s->w = (w + 3) & ~3;
+	s->h = (h + 3) & ~3;
+	s->tex = s;
+	return 0;
+}
+static void mii_smooth_free(mii_smooth *s) { memset(s, 0, sizeof(*s)); }
+static int mii_smooth_capture(mii_smooth *s, const mii_model *m, const mii_pose *p, Mtx44 proj, Mtx view) {
+	(void) s, (void) m, (void) p, (void) proj, (void) view;
+	return 0;
+}
+static void mii_smooth_draw(const mii_smooth *s) { (void) s; }
+static void gfx_get_efb_size(u16 *x, u16 *y) {
+	*x = 640;
+	*y = 480;
+}
+static void gfx_restore(void) {}
+#define mii_model_set_mask_size(m, r, s) ((m)->mask_size = (s), 0)
+#define mii_mask_size_for(m, px) 128
 
 #include "../../../channel/channelapp/source/avatar.c"
 

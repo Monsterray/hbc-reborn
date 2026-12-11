@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
-"""HBC's avatar under each of sdk/mii's lights, and the GPU's time for it, as
-a queue job. This tree's HBC (channel DOL, through the installed HBC), the
-Wii's own Mii and the faces on its SD card. The avatar is pinned (`hbc.py
-avatar pin`: one frame of its idle) and pictured under MII_LIGHT_ICON, _MID
-and _SOFT (HBC's default); then, running again under SOFT, HBCS's "gpu_us"
-(the GPU's time for mii_draw) and "draw_us" (the CPU's) with a 128 and a
-256 face:
+"""HBC's avatar under each of sdk/mii's lights, its edges drawn in place and
+smoothed, and the GPU's time for it, as a queue job. This tree's HBC
+(channel DOL, through the installed HBC), the Wii's own Mii and the faces on
+its SD card. The avatar is pinned (`hbc.py avatar pin`: one frame of its
+idle) and pictured under MII_LIGHT_ICON, _MID and _SOFT (HBC's default),
+then under SOFT drawn in place (`jagged`) and smoothed (`smooth`, sdk/mii's
+mii_smooth, HBC's default); then, running again, HBCS's "gpu_us" (the
+GPU's time for mii_draw, or smoothed for the capture) and "draw_us" (the
+CPU's) in place with a 128 and a 256 face, and smoothed with the face
+size sdk/mii picks (mask=auto, HBC's default):
 
   light_NAME.png          HBC's own picture of the avatar's corner
   lights_side_by_side.png the three, labelled
+  edges_jagged.png, edges_smooth.png  the corner in place and smoothed
+  edges_3x.png            the two side by side at 3x, pixel for pixel
   lights.txt              the times, five readings a second apart each
 
 Ends in the installed HBC. --dol PATH runs that channel DOL in place of
@@ -94,18 +99,43 @@ def main():
             sheet.paste(im.resize((cw * 2, ch * 2), Image.NEAREST), (i * cw * 2, 24))
             draw.text((i * cw * 2 + 8, 6), f"MII_LIGHT_{name.upper()}", fill="yellow")
         sheet.save(out / "lights_side_by_side.png")
-        hbc.set_avatar(wii, ["soft", "run"])
-        g128 = times(wii, "mask 128", notes)
+        # The same pinned frame drawn in place and smoothed, side by side at 3x.
+        hbc.set_avatar(wii, ["soft"])
+        edges = []
+        for name in ("jagged", "smooth"):
+            hbc.set_avatar(wii, [name])
+            time.sleep(0.5)
+            check(hbc.status(wii)["avatar"].get("smooth") == (name == "smooth"), f"edges {name}")
+            im = picture(wii)
+            im.save(out / f"edges_{name}.png")
+            edges.append((name, im))
+        sheet = Image.new("RGB", (2 * cw * 3, ch * 3 + 24), "black")
+        draw = ImageDraw.Draw(sheet)
+        for i, (name, im) in enumerate(edges):
+            sheet.paste(im.resize((cw * 3, ch * 3), Image.NEAREST), (i * cw * 3, 24))
+            draw.text((i * cw * 3 + 8, 6), "in place (jagged)" if name == "jagged" else "mii_smooth", fill="yellow")
+        sheet.save(out / "edges_3x.png")
+        check(edges[0][1].tobytes() != edges[1][1].tobytes(), "smoothed edges differ from those in place")
+        auto = avatar(wii).get("mask")
+        notes.append(f"mask=auto picked {auto}")
+        print(f"mask=auto picked {auto}", flush=True)
+        check(auto in (32, 64, 128, 256), f"a face size picked ({auto})")
+        hbc.set_avatar(wii, ["run", "jagged", "mask=128"])
+        time.sleep(2)
+        check(avatar(wii).get("mask") == 128, "built again with a 128 face")
+        g128 = times(wii, "in place, mask 128", notes)
         check(all(g > 0 for g, _ in g128), "gpu_us measured at 128")
         hbc.set_avatar(wii, ["mask=256"])
         time.sleep(2)
         av = avatar(wii)
         check(av.get("state") == "ready" and av.get("mask") == 256, "built again with a 256 face")
-        g256 = times(wii, "mask 256", notes)
+        g256 = times(wii, "in place, mask 256", notes)
         check(all(g > 0 for g, _ in g256), "gpu_us measured at 256")
-        hbc.set_avatar(wii, ["mask=128"])
+        hbc.set_avatar(wii, ["mask=auto", "smooth"])
         time.sleep(2)
-        check(avatar(wii).get("mask") == 128, "back to a 128 face")
+        check(avatar(wii).get("mask") == auto, f"back to the size picked ({auto})")
+        gs = times(wii, f"smoothed, mask {auto}", notes)
+        check(all(g > 0 for g, _ in gs), "gpu_us measured smoothed")
     except (OSError, hbc.HBCError, KeyError) as exc:
         check(False, f"error: {exc!r}")
     finally:

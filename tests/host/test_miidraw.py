@@ -407,7 +407,9 @@ class MiiDrawTest(unittest.TestCase):
 
     def check_pack(self, stdout):
         # Packed meshes: fewer vertices than corners, each within its fixed
-        # point's step; RGB5A3 within its bits (4-bit colour: 8; alpha 3 bits: 18).
+        # point's step; RGB5A3 within its bits, cut as the GPU's copy cuts
+        # them (2.5.0: through 6 bits, then truncated: 4-bit colour 17,
+        # alpha 3 bits 37; rounded, they were 8 and 18).
         m = re.search(r"pack: (\d+) corners, (\d+) vertices; largest error: position ([\d.]+), "
                       r"normal ([\d.]+), coordinate ([\d.]+); rgb5a3 colour (\d+), alpha (\d+)", stdout)
         self.assertTrue(m, stdout)
@@ -416,8 +418,8 @@ class MiiDrawTest(unittest.TestCase):
         self.assertLess(float(m[3]), 0.01)
         self.assertLess(float(m[4]), 0.01)
         self.assertLess(float(m[5]), 0.001)
-        self.assertLessEqual(int(m[6]), 8)
-        self.assertLessEqual(int(m[7]), 19)
+        self.assertLessEqual(int(m[6]), 17)
+        self.assertLessEqual(int(m[7]), 37)
         return corners, verts
 
     def test_view_frames_the_mii(self):
@@ -479,6 +481,33 @@ class MiiDrawTest(unittest.TestCase):
                 # further and 30 to the side, ez + 500; in a 480-line viewport.
                 self.assertAlmostEqual(tall, full_top / t * 240 / ez, delta=1e-4 * tall)
                 self.assertAlmostEqual(placed, 2 * full_top / t * 240 / (ez + 500), delta=1e-4 * placed)
+
+    def test_face_size_for_pixels(self):
+        """mii_face_pixels and mii_mask_size_for (2.5.0): the face texture's
+        height on screen scales with the Mii's, and the size picked for a Mii
+        25, 50, ... 3200 px tall is the smallest of 32 to 256 with a texel
+        for each of those pixels (256 past that). With MII_REAL_RES, the
+        texture spans a third to three fifths of a short, middling and tall
+        Mii (its features in the middle of it)."""
+        res = self.dir / "RFL_Res.dat"
+        res.write_bytes(resource())
+        cases = [(str(res), [])]
+        if os.environ.get("MII_REAL_RES"):
+            cases += [(os.environ["MII_REAL_RES"], ["-d", "0", h, "64", "0"]) for h in ("0", "64", "127")]
+        for path, mii in cases:
+            with self.subTest(res=path, mii=mii):
+                r = subprocess.run([str(self.exe), path, *mii, str(self.dir)], capture_output=True, text=True,
+                                   timeout=60, env=dict(os.environ, MII_VIEW="0.6 0.04 0"))
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                row = next(line.split() for line in r.stdout.splitlines() if line.startswith("face "))
+                face, sizes = float(row[1]), [int(x) for x in row[3:]]
+                self.assertGreater(face, 0)
+                for k, size in enumerate(sizes):
+                    need = face * 25 * 2 ** k / 100
+                    self.assertGreaterEqual(size, min(need, 256), (k, sizes))
+                    self.assertTrue(size == 32 or size / 2 < need, (k, sizes))
+                if mii:
+                    self.assertTrue(33 <= face <= 62, face)
 
     def test_view_matches_libogc(self):
         """The PC's mii_view against libogc's own guPerspective and guLookAt

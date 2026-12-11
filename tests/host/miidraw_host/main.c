@@ -473,6 +473,11 @@ int main(int argc, char **argv) {
 			printf("view %.9g %.9g %.9g %.9g\n", view[k][0], view[k][1], view[k][2], view[k][3]);
 		printf("tall %.9g placed %.9g\n", mii_pixels_tall(&md, view, NULL, proj, 480),
 			   mii_pixels_tall(&md, view, place, proj, 480));
+		/* mii_face_pixels and mii_mask_size_for at a Mii 100 px tall and on. */
+		printf("face %.9g sizes", mii_face_pixels(&md, 100));
+		for (k = 25; k <= 3200; k *= 2)
+			printf(" %d", mii_mask_size_for(&md, (float) k));
+		printf("\n");
 		mii_model_free(&md);
 		mii_res_free(&res);
 		return 0;

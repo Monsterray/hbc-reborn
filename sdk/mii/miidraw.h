@@ -785,6 +785,21 @@ int mii_view(const mii_model *model, const mii_pose *pose, float aspect, float m
  * behind the camera is as near as can be. */
 float mii_pixels_tall(const mii_model *model, Mtx view, Mtx place, Mtx44 proj, float viewport_h);
 
+/* The face texture's side for a Mii this many pixels tall on screen
+ * (mii_pixels_tall): the smallest of 32, 64, 128 and 256 with a texel for
+ * each pixel the texture spans there, at most 256. Larger draws no sharper
+ * (the GPU samples the face's levels by its size on screen) and takes four
+ * times the memory. For a Mii drawn smoothed (mii_smooth) pass its size as
+ * shown, not as drawn twice the size: the box filter averages what is
+ * finer. Build with it (mii_model_opts.mask_size) or pass it to
+ * mii_model_set_mask_size. */
+int mii_mask_size_for(const mii_model *model, float pixels_tall);
+/* The face texture's height on screen, in pixels, for a Mii this many pixels
+ * tall: the whole texture as its face layer (MII_PART_MASK) maps it, the
+ * features in its middle. A third (a tall Mii) to three fifths (a short
+ * one) of the Mii's height. */
+float mii_face_pixels(const mii_model *model, float pixels_tall);
+
 #ifndef MII_NO_OGC
 
 /* ---- Drawing ----------------------------------------------------------------- */
@@ -861,6 +876,61 @@ extern mii_profile_ticks mii_profile;
  * mii_view and mii_draw: no copies, no pixel-format change. */
 int mii_capture(const mii_model *model, const mii_pose *pose, int w, int h, float margin,
 				float stretch_x, GXColor clear, void *dst);
+
+/* Smooth edges for a Mii drawn each frame (opt-in). Drawn in place, a Mii's
+ * outline and hair are jagged: the EFB has one sample a pixel, and its
+ * anti-aliased format is for the whole screen only. mii_smooth_capture,
+ * between frames, draws the Mii at twice the size in the EFB's corner and
+ * box-filters it down into a texture, as mii_capture does; in the frame,
+ * mii_smooth_draw draws that texture where the Mii goes: each edge pixel
+ * the mean of four samples.
+ *
+ *   mii_smooth sm;
+ *   mii_smooth_init(&sm, w, h);              // the Mii's area in EFB pixels
+ *   // each frame, after your last screen copy, before the next frame:
+ *   mii_view(&model, &pose, aspect, margin, MII_VIEW_FOVY, proj, view);
+ *   mii_smooth_capture(&sm, &model, &pose, proj, view);
+ *   // ... set your GX state again; in the frame, where the Mii goes:
+ *   GX_SetViewport(x, y, sm.w, sm.h, z, z);   // the depth it sits at
+ *   mii_smooth_draw(&sm);
+ *   mii_fx_draw(&fxs, view);                 // effects in place, over it
+ *
+ * Costs, beside a draw in place: the Mii's pixels four times over, a copy
+ * that clears the corner first (none with efb_clear) and the copy down, two
+ * pixel-format changes, and the texture's pixels again in the frame
+ * (sdk/mii's README has the Wii's figures). The texture holds colour times
+ * alpha (drawn over clear black), so mii_smooth_draw blends ONE,
+ * INVSRCALPHA: no dark fringe. Effects drawn in place sit over the Mii, not
+ * behind any part of it. */
+typedef struct {
+	int w, h;           /* the area, in EFB pixels: multiples of 4, at most 320 x 264 */
+	/* 1: your last screen copy cleared the EFB to black (RGB8, alpha 0
+	 * when read as RGBA6) and far Z, and nothing drew in the corner since:
+	 * the clearing copy is skipped. */
+	int efb_clear;
+	void *tex;          /* w x h RGBA8, 32-byte aligned: colour times alpha */
+	GXTexObj obj;
+} mii_smooth;
+
+/* The area's width and height in EFB pixels, each rounded up to a multiple of
+ * 4 (sm->w, sm->h after); MII_E_ARG past 320 x 264 (twice that must fit the
+ * EFB), MII_E_MEM. */
+int mii_smooth_init(mii_smooth *sm, int w, int h);
+void mii_smooth_free(mii_smooth *sm);
+/* Between frames (as mii_capture): the Mii drawn at twice sm->w x sm->h with
+ * your projection and camera, as mii_draw would draw it in a sm->w x sm->h
+ * viewport (mii_view's for that aspect, say), then box-filtered into
+ * sm->tex. It changes what mii_capture changes. */
+int mii_smooth_capture(mii_smooth *sm, const mii_model *model, const mii_pose *pose, Mtx44 proj, Mtx view);
+/* In the frame: sm->tex over your viewport (set it to sm->w x sm->h pixels
+ * where the Mii goes, near and far at the depth it sits at), Z tested and
+ * written where it is not clear. It changes the projection (orthographic),
+ * GX_PNMTX0 and the current matrix, the vertex descriptor and GX_VTXFMT0
+ * (F32 positions and coordinates), the colour channels (none), one texture
+ * coordinate from TEX0, GX_TEXMAP0, the TEV (one stage, the texture), the
+ * blend (ONE, INVSRCALPHA), the alpha compare (alpha > 0), Z (on, LEQUAL,
+ * update, compared after texturing) and culling (none). */
+void mii_smooth_draw(const mii_smooth *sm);
 
 /* A head icon, as the Wii Menu's: size x size, the head framed as RFL frames
  * it and lit by its light (MII_LIGHT_ICON), on `background` (alpha 0 for

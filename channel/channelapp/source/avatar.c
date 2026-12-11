@@ -12,7 +12,8 @@
 //      with HOME > HBC > Save Wii Menu art (miires.c), and every app reads that.
 //   2. mii_db_load and mii_db_get: the Mii, from the Mii Channel's database.
 //   3. mii_model_build: shapes, face textures for all seven expressions
-//      (the playground shows each), a body; then mii_body_load and
+//      (the playground shows each) at the size mii_mask_size_for picks for
+//      the Mii as the list shows it, a body; then mii_body_load and
 //      mii_model_set_body: the Mii Channel's own body for the Mii's sex
 //      (saved beside the faces), with its animations. About 0.1 s, so a
 //      background thread does 1 to 3.
@@ -21,8 +22,13 @@
 //      viewport to that rectangle and a thin band of depth (gfx.c's
 //      plot_draw), mii_view frames the Mii, and mii_draw draws it; HBC's GX
 //      state is then put back. So it stands under the app list and any
-//      dialog, with no copy and no pixel-format change (1.10.21 captured it
-//      into a texture each frame with mii_capture instead).
+//      dialog.
+//   5. Smoothed edges (sdk/mii's mii_smooth, on by default beside the list):
+//      avatar_frame, before HBC's frame, draws the Mii at twice the size in
+//      the EFB's corner and box-filters it into a texture
+//      (mii_smooth_capture); avatar_draw then draws that texture where the
+//      Mii goes (mii_smooth_draw) and the effects in place over it. In the
+//      playground the Mii is drawn in place (step 4).
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -85,7 +91,19 @@ static u32 frame_us64, draw_us64, gpu_us64, interval_us64, frames;
 static const mii_light *light = MII_LIGHT_SOFT;
 static volatile bool pinned;
 static u64 pin_last;   // avatar_frame's last start
-static volatile int mask_size = 128;
+// The face's size asked for: 32 to 256, or 1: the size sdk/mii picks for
+// the Mii as the list shows it (mii_mask_size_for). mask_built: the model's.
+static volatile int mask_size = 1;
+static int mask_built;
+// Smoothed edges (sdk/mii's mii_smooth): beside the list, the Mii is drawn
+// at twice the size into a texture between frames (avatar_frame), and the
+// texture is what the frame shows (avatar_draw). In the playground, where
+// the Mii goes anywhere and can be larger than twice fits, it is drawn in
+// place. smoothed: this frame's was captured.
+static volatile bool smooth = true;
+static mii_smooth sm;
+static bool smoothed;
+static u32 capture_us;   // the CPU's time for this frame's capture
 static u64 last_frame;
 static lwp_t thread = LWP_THREAD_NULL;
 static u8 stack[AV_STACK] ATTRIBUTE_ALIGN(32);
@@ -198,9 +216,31 @@ static void *loader_body(void *arg) {
 		return NULL;
 	}
 	{
-		mii_model_opts o = { mask_size, 0, NULL, 0, 0 };   // every expression
+		int ask = mask_size;
+		mii_model_opts o = { ask > 1 ? ask : 128, 0, NULL, 0, 0 };   // every expression
 
 		r = mii_model_build(&res, &m, &o, &model);
+		// The face's size for the Mii as it stands beside the list: a texel
+		// for each of its pixels there (smoothed too: as shown, not as drawn).
+		if (r >= 0 && ask == 1) {
+			u16 efb_w, efb_h;
+			Mtx44 proj;
+			Mtx view;
+			float px;
+			int size;
+
+			gfx_get_efb_size(&efb_w, &efb_h);
+			mii_view(&model, NULL, AV_W * (widescreen ? WIDESCREEN_RATIO : 1.0f) / AV_H, 0.04f, MII_VIEW_FOVY,
+					 proj, view);
+			px = mii_pixels_tall(&model, view, NULL, proj, (float) AV_H * efb_h / view_height);
+			size = mii_mask_size_for(&model, px);
+			hlog("Avatar: %d px tall, face %d px: %d px face texture\n", (int) px, (int) mii_face_pixels(&model, px),
+				 size);
+			if (size != model.mask_size && mii_model_set_mask_size(&model, &res, size) < 0)
+				hlog("Avatar: no memory for %d px faces\n", size);
+		}
+		if (r >= 0)
+			mask_built = model.mask_size;
 	}
 	mii_res_free(&res);   // the model keeps all it needs
 	if (r < 0) {
@@ -283,6 +323,8 @@ void avatar_deinit(void) {
 		mii_fx_free(&fx);
 		fx_ok = false;
 	}
+	mii_smooth_free(&sm);   // the last frame is drawn: HBC's frame waits for the GPU
+	smoothed = false;
 	LWP_MutexUnlock(lock);
 }
 
@@ -309,14 +351,16 @@ void avatar_play(const char *name) {
 	++play_asked;
 }
 
-bool avatar_set(char light_c, char pin, int mask) {
+bool avatar_set(char light_c, char pin, int mask, char edges) {
 	if ((light_c && !strchr("ims", light_c)) || (pin && pin != 'p' && pin != 'r') ||
-			(mask && (mask < 32 || mask > 256 || (mask & (mask - 1)))))
+			(mask > 1 && (mask < 32 || mask > 256 || (mask & (mask - 1)))) || (edges && edges != 's' && edges != 'j'))
 		return false;
 	if (light_c)
 		light = light_c == 'i' ? MII_LIGHT_ICON : light_c == 's' ? MII_LIGHT_SOFT : MII_LIGHT_MID;
 	if (pin)
 		pinned = pin == 'p';
+	if (edges)
+		smooth = edges == 's';
 	if (mask && mask != mask_size) {
 		mask_size = mask;
 		avatar_reload();
@@ -737,6 +781,48 @@ static void fit_depth(Mtx44 proj, Mtx view) {
 	proj[2][3] = -hi * lo / (hi - lo);
 }
 
+// Before the frame, beside the list: the Mii at twice the size into sm's
+// texture (sdk/mii's mii_smooth), framed as avatar_draw frames it in place,
+// for a box w x h view units. HBC's last screen copy cleared the EFB to
+// black, but the picker's icons draw in its corner between frames too and
+// leave it opaque black (miipick.c, mii_icon), so the corner is cleared
+// first (sm.efb_clear 0).
+static void capture(float w, float h) {
+	u64 t = gettime();
+	u16 efb_w, efb_h;
+	float cw, ch, sx, sy;
+	Mtx44 proj;
+	Mtx view;
+	int i;
+
+	smoothed = false;
+	gfx_get_efb_size(&efb_w, &efb_h);
+	cw = w * efb_w / view_width;   // the box in EFB pixels
+	ch = h * efb_h / view_height;
+	if (!sm.tex || sm.w != (((int) (cw + 0.5f) + 3) & ~3) || sm.h != (((int) (ch + 0.5f) + 3) & ~3)) {
+		mii_smooth_free(&sm);
+		if (mii_smooth_init(&sm, (int) (cw + 0.5f), (int) (ch + 0.5f)) < 0)
+			return;   // too large to draw twice the size, or no memory: in place
+	}
+	if (mii_view(&model, &pose, w / h, 0.04f, MII_VIEW_FOVY, proj, view) < 0)
+		return;
+	// The box in the texture's top-left corner (it is rounded up to 4).
+	sx = cw / sm.w;
+	sy = ch / sm.h;
+	for (i = 0; i < 4; ++i) {
+		proj[0][i] = proj[0][i] * sx + proj[3][i] * (sx - 1);
+		proj[1][i] = proj[1][i] * sy + proj[3][i] * (1 - sy);
+	}
+	fit_depth(proj, view);
+	mii_gpu_begin();   // the GPU's time for the capture, a frame or so behind
+	smoothed = mii_smooth_capture(&sm, &model, &pose, proj, view) >= 0;
+	mii_gpu_end();
+	gfx_restore();
+	if (smoothed)
+		AVERAGE(gpu_us64, (u32) ticks_to_microsecs(mii_gpu_ticks()));
+	capture_us = diff_usec(t, gettime());
+}
+
 // HBC's frame reached the avatar: the Mii in its rectangle, a 3D scene of
 // its own in a thin band of depth just in front of where a sprite would be.
 static void avatar_draw(void *ctx, const gfx_rect *r) {
@@ -766,17 +852,25 @@ static void avatar_draw(void *ctx, const gfx_rect *r) {
 	// layers (a thin band left its face a few dozen Z steps: the mask,
 	// nose line and glasses broke up on a real Wii); then the rectangle's
 	// depth is put back to the sprite's (gfx_depth_fill).
-	GX_SetViewport(r->x, r->y, r->w, r->h, 0, r->z_far);
 	GX_SetScissor((u32) r->x, (u32) r->y, (u32) (r->w + 0.5f), (u32) (r->h + 0.5f));
-	GX_LoadProjectionMtx(proj, GX_PERSPECTIVE);
 #ifdef HBC_DIAG_GPU
 	gfx_diag_token(0x1001);
 #endif
-	pose.light = light;
-	mii_gpu_begin();   // the GPU's time for the Mii, a frame or so behind
-	mii_draw(&model, &pose, view, NULL);
-	mii_gpu_end();
-	AVERAGE(gpu_us64, (u32) ticks_to_microsecs(mii_gpu_ticks()));
+	if (smoothed) {
+		// The Mii avatar_frame captured, pixel for pixel, at the sprite's
+		// depth; its effects in place over it, as below.
+		GX_SetViewport((int) (r->x + 0.5f), (int) (r->y + 0.5f), sm.w, sm.h, r->z_far, r->z_far);
+		mii_smooth_draw(&sm);
+		GX_SetViewport(r->x, r->y, r->w, r->h, 0, r->z_far);
+		GX_LoadProjectionMtx(proj, GX_PERSPECTIVE);
+	} else {
+		GX_SetViewport(r->x, r->y, r->w, r->h, 0, r->z_far);
+		GX_LoadProjectionMtx(proj, GX_PERSPECTIVE);
+		mii_gpu_begin();   // the GPU's time for the Mii, a frame or so behind
+		mii_draw(&model, &pose, view, NULL);
+		mii_gpu_end();
+		AVERAGE(gpu_us64, (u32) ticks_to_microsecs(mii_gpu_ticks()));
+	}
 	if (fx_ok)
 		mii_fx_draw(&fxs, view);   // after the Mii: see-through over it
 	gfx_depth_fill(r);
@@ -784,7 +878,7 @@ static void avatar_draw(void *ctx, const gfx_rect *r) {
 	gfx_diag_token(0x1002);
 	check_pose(&pose);
 #endif
-	AVERAGE(draw_us64, diff_usec(t, gettime()));
+	AVERAGE(draw_us64, diff_usec(t, gettime()) + (smoothed ? capture_us : 0));
 }
 
 // The playground's Mii, each frame: taken hold of with A and B on it (the
@@ -926,9 +1020,14 @@ const gfx_queue_entry *avatar_frame(bool pointer, s32 px, s32 py, u32 down, u32 
 	}
 	box_w = w;
 	box_h = h;
+	pose.light = light;
 
-	// Drawn in its place in HBC's frame (avatar_draw()), not into a texture
-	// first: no copy, no pixel-format change.
+	// Smoothed, beside the list: captured now, before HBC's frame, and its
+	// texture drawn in the frame. Else drawn in its place in HBC's frame
+	// (avatar_draw()): no copy, no pixel-format change.
+	smoothed = false;
+	if (smooth && !pg.on)
+		capture(w, h);
 	entity.type = GFXE_DRAW;
 	entity.draw.fn = avatar_draw;
 	entity.draw.ctx = NULL;
@@ -950,7 +1049,8 @@ void avatar_get_info(avatar_info *info) {
 	info->gpu_us = gpu_us64 / 64;
 	info->light = light == MII_LIGHT_ICON ? "icon" : light == MII_LIGHT_SOFT ? "soft" : "mid";
 	info->pinned = pinned;
-	info->mask = mask_size;
+	info->mask = mask_built;
+	info->smooth = smoothed;
 	info->interval_us = interval_us64 / 64;
 	info->frames = frames;
 	info->bad = bad;
