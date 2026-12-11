@@ -12,7 +12,7 @@
 | **Since** | HBC 1.10.11 (drawing: 1.10.21) |
 
 Version 2.1.0 (`MII_VERSION`, the data part), drawing 2.6.0
-(`MIIDRAW_VERSION`), after HBC 1.16.10; [Versions](#versions) has the history.
+(`MIIDRAW_VERSION`), after HBC 1.16.11; [Versions](#versions) has the history.
 
 **Contents:** [What it does](#what-it-does) · [Quick start](#quick-start) ·
 [Add it to your app](#add-it-to-your-app) · [Reference](#reference) ·
@@ -1173,18 +1173,18 @@ The drawing code first shipped with HBC 1.10.21. Its history, from
 - **2.1.1** (HBC 1.16.6): `mii_anim_cues_from` gives where each frame's
   `mii_anim_cues` starts; a loop the app begins again starts over like a
   one-shot, so last time round's cues do not come again.
-- **2.2.0**: `mii_view` takes the field of view (`fovy`): `MII_VIEW_FOVY`
+- **2.2.0** (HBC 1.16.11): `mii_view` takes the field of view (`fovy`): `MII_VIEW_FOVY`
   (20 degrees, as before) or RFL's icon camera, `MII_ICON_FOVY`. As the
   Wii Menu's RFL draws: the face mask's colour is straight, not times its
   alpha (its edges were drawn darker: issue #58); one white light at
   (1600, 1500, 6000) and a 160 grey ambient, its icon light (#59);
   `mii_fx_draw` leaves Z after the alpha compare, as `mii_draw` does (#60);
   the GPU faces and the captures draw without dither (#61).
-- **2.3.0**: the light is the app's (`mii_light`, `pose.light`):
+- **2.3.0** (HBC 1.16.11): the light is the app's (`mii_light`, `pose.light`):
   `MII_LIGHT_ICON` (2.2.0's, and NULL's), `MII_LIGHT_MID` and
   `MII_LIGHT_SOFT` (before 2.2.0); the GPU's time for a draw
   (`mii_gpu_begin`, `mii_gpu_end`, `mii_gpu_ticks`).
-- **2.4.0**: coloured as RFL colours (`RFLDrawOpaCore`, `RFLDrawXluCore`):
+- **2.4.0** (HBC 1.16.11): coloured as RFL colours (`RFLDrawOpaCore`, `RFLDrawXluCore`):
   each part's colour a TEV konstant, its texture kept in `RFL_Res.dat`'s
   own format (`mii_tex.fmt`, `mii_tex_size`), two TEV stages, s16 normals;
   nothing baked any more. The faces have RFL's smaller levels down to
@@ -1192,13 +1192,13 @@ The drawing code first shipped with HBC 1.10.21. Its history, from
   `mii_tex_rgb5a3_size` takes a level count). Icons and captures keep the
   translucent layers' own alpha (a glasses' soft edge over a clear
   background).
-- **2.5.0**: smooth edges for a Mii drawn each frame, opt-in
+- **2.5.0** (HBC 1.16.11): smooth edges for a Mii drawn each frame, opt-in
   (`mii_smooth`, `mii_smooth_init`, `mii_smooth_capture`,
   `mii_smooth_draw`, `mii_smooth_free`); the face size for a Mii's size on
   screen (`mii_mask_size_for`, `mii_face_pixels`); the CPU's faces and
   `mii_tex_rgb5a3` cut each channel to its bits as the GPU's copy does
   (they rounded: a step off the GPU's faces at many edges).
-- **2.6.0**: effects in an icon keep their alpha (`mii_fx_draw_alpha`,
+- **2.6.0** (HBC 1.16.11): effects in an icon keep their alpha (`mii_fx_draw_alpha`,
   which `mii_icon_fx` uses: a sparkle's fading edge was opaque over a
   clear background, issue #62); `mii_gpu_begin` chains the app's
   draw-sync callback instead of replacing it; the Wii body's shadow keeps
