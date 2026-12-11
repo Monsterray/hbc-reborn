@@ -605,7 +605,8 @@ whole program, and [Quick start](#quick-start) the calls.
   `tests/wii/wii_avatar_lights.py`, HBC's avatar about 155 pixels tall,
   128 face) the capture took 522-550 µs and the textured quad 83 µs,
   against 97-99 µs for the Mii in place; the CPU 111-116 µs against
-  73-75. So HBC's avatar draws in place unless `hbc.py avatar smooth`.
+  73-75. HBC's avatar is smoothed: it is the centrepiece and the frame has room
+  (`hbc.py avatar jagged` draws it in place).
 - **`mii_icon()`**: a head icon framed as the Wii Menu's.
 
 **`mii_pose`**: the whole Mii's turn, head yaw/pitch/roll, the expression,

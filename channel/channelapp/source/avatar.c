@@ -23,7 +23,7 @@
 //      plot_draw), mii_view frames the Mii, and mii_draw draws it; HBC's GX
 //      state is then put back. So it stands under the app list and any
 //      dialog.
-//   5. Smoothed edges (sdk/mii's mii_smooth, off by default, beside the list):
+//   5. Smoothed edges (sdk/mii's mii_smooth, on by default, beside the list):
 //      avatar_frame, before HBC's frame, draws the Mii at twice the size in
 //      the EFB's corner and box-filters it into a texture
 //      (mii_smooth_capture); avatar_draw then draws that texture where the
@@ -99,11 +99,12 @@ static int mask_built;
 // at twice the size into a texture between frames (avatar_frame), and the
 // texture is what the frame shows (avatar_draw). In the playground, where
 // the Mii goes anywhere and can be larger than twice fits, it is drawn in
-// place. Off by default: on devwii the capture took the GPU about 530 us a
-// frame against about 98 us for the Mii drawn in place (2026-12-10,
-// tests/wii/wii_avatar_lights.py); `hbc.py avatar smooth` turns it on.
+// place. On by default (Monty: the avatar is a centrepiece, and the frame has
+// room): on devwii the capture took the GPU about 530 us a frame against
+// about 98 us in place (2026-12-10, tests/wii/wii_avatar_lights.py), 3.7%
+// of a 60 Hz frame; `hbc.py avatar jagged` draws it in place.
 // smoothed: this frame's was captured.
-static volatile bool smooth = false;
+static volatile bool smooth = true;
 static mii_smooth sm;
 static bool smoothed;
 static u32 capture_us;   // the CPU's time for this frame's capture
