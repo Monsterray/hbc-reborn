@@ -4,8 +4,8 @@ smoothed, and the GPU's time for it, as a queue job. This tree's HBC
 (channel DOL, through the installed HBC), the Wii's own Mii and the faces on
 its SD card. The avatar is pinned (`hbc.py avatar pin`: one frame of its
 idle) and pictured under MII_LIGHT_ICON, _MID and _SOFT (HBC's default),
-then under SOFT drawn in place (`jagged`) and smoothed (`smooth`, sdk/mii's
-mii_smooth, HBC's default); then, running again, HBCS's "gpu_us" (the
+then under SOFT drawn in place (`jagged`, HBC's default) and smoothed
+(`smooth`, sdk/mii's mii_smooth); then, running again, HBCS's "gpu_us" (the
 GPU's time for mii_draw, or smoothed for the capture) and "draw_us" (the
 CPU's) in place with a 128 and a 256 face, and smoothed with the face
 size sdk/mii picks (mask=auto, HBC's default):
@@ -81,6 +81,7 @@ def main():
         check(av.get("state") == "ready", f"the avatar stands ({av})")
         if "--dol" not in sys.argv:
             check(av.get("light") == "soft", f"lit soft, HBC's default ({av.get('light')})")
+            check(av.get("smooth") is False, f"drawn in place, HBC's default ({av.get('smooth')})")
         time.sleep(4)
         hbc.set_avatar(wii, ["pin"])
         time.sleep(0.5)

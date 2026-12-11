@@ -11,7 +11,7 @@
 | **Needs AHBPROT** | No ([below](#what-needs-ahbprot)) |
 | **Since** | HBC 1.10.11 (drawing: 1.10.21) |
 
-Version 2.1.0 (`MII_VERSION`, the data part), drawing 2.4.0
+Version 2.1.0 (`MII_VERSION`, the data part), drawing 2.5.0
 (`MIIDRAW_VERSION`), after HBC 1.16.10; [Versions](#versions) has the history.
 
 **Contents:** [What it does](#what-it-does) · [Quick start](#quick-start) ·
@@ -373,10 +373,12 @@ Declared in `miidraw.h`. Described under [Drawing Miis](#drawing-miis-miidraw).
 | `mii_anim_cues(&body, anim, from, to, out, max)`, `mii_anim_cues_from(last_anim, last_frame, anim, frame, step)` | The frames the Mii Channel acts on that an animation passed: steps, thuds, effects; and where each frame's window starts. |
 | `mii_anim_face(&body, anim)`, `mii_face_mode`, `mii_face_step` | The face as the Mii Channel moves it: blinking, talking, eyes shut. |
 | `mii_body_make_lods`, `mii_body_lod_for`, `mii_pixels_tall` | Coarser levels for Miis far off, and the choice of level. |
+| `mii_mask_size_for(&model, px)`, `mii_face_pixels(&model, px)` | The face size for a Mii `px` pixels tall on screen, and the face texture's height there. |
 | `mii_view`, `mii_draw` | A camera that frames the Mii; draw it into your scene. |
 | `MII_LIGHT_ICON`, `MII_LIGHT_MID`, `MII_LIGHT_SOFT` | The lights for `pose.light` (a `mii_light`). |
 | `mii_gpu_begin`, `mii_gpu_end`, `mii_gpu_ticks` | The GPU's time for a draw, with no wait. |
 | `mii_capture`, `mii_icon`, `mii_icon_fx` | Draw into a texture with alpha; a head icon (with effects). |
+| `mii_smooth_init`, `mii_smooth_capture`, `mii_smooth_draw`, `mii_smooth_free` | Smooth edges for a Mii drawn each frame: twice the size between frames, then that texture in the frame (opt-in; costly on the GPU). |
 | `mii_body_pose`, `mii_body_world`, `mii_body_matrices`, `mii_body_matrices_posed`, `mii_body_skin`, `mii_body_shadow`, `mii_model_bounds`, `mii_strips`, `mii_tex_size`, `mii_tex_rgb5a3`, `mii_tex_rgb5a3_size` | The posed bones and matrices, the shadow's placement, bounds, triangle strips, a texture's bytes (every level, in its GX format) and the faces' RGB5A3 packing, for tests and your own drawing. |
 
 ### Effects
@@ -555,6 +557,20 @@ whole program, and [Quick start](#quick-start) the calls.
   normal one only, a Mii takes about 73 KB; with 32 px, about 33 KB (the
   2.3.0 figures, 67 and 37 KB, with the levels added and the baked
   textures gone).
+- **The face size by the size on screen.** `mii_mask_size_for(&model, px)`
+  gives the smallest of 32, 64, 128 and 256 with a texel for each pixel
+  the face texture spans for a Mii `px` pixels tall (`mii_pixels_tall`);
+  `mii_face_pixels` gives that span. The texture covers the whole face
+  layer (`MII_PART_MASK`), about 0.43 of a default Mii's height with
+  `mii_view`'s camera (a third for a tall Mii, three fifths for a short
+  one). HBC's avatar, about 155 pixels tall beside the list, gets a 67
+  pixel face and a 128 texture. Larger is no sharper (the GPU samples the
+  level for the size on screen) and takes four times the memory: seven 256
+  px faces are 1,218,560 bytes, seven 128 px ones 301,056. On devwii a
+  256 face drawn at that size cost the GPU the same as a 128 one (96-100
+  against 97-99 µs). Build with it (`mii_model_opts.mask_size`) or pass it
+  to `mii_model_set_mask_size`; for a Mii drawn smoothed (`mii_smooth`)
+  pass the size as shown, not as drawn twice the size.
 
 #### Ways to draw it
 
@@ -574,6 +590,22 @@ whole program, and [Quick start](#quick-start) the calls.
 - **`mii_capture()`** into a texture with alpha, framed whole (or the head:
   `pose.head_only`). It draws twice the size and box-filters down, so the
   edges are smooth. For icons and stills.
+- **`mii_smooth`** (opt-in): smooth edges for a Mii drawn each frame. Drawn
+  in place, its outline and hair are jagged (the EFB has one sample a
+  pixel). `mii_smooth_init(&sm, w, h)` once for the Mii's area in EFB
+  pixels (at most 320 x 264); each frame, between frames as `mii_capture`,
+  `mii_smooth_capture` draws it at twice the size in the EFB's corner and
+  box-filters it into `sm.tex`; in the frame, `mii_smooth_draw` draws that
+  texture where the Mii goes (set the viewport to `sm.w` x `sm.h` there,
+  near and far at its depth), then `mii_fx_draw` puts the effects in place
+  over it. The texture holds colour times alpha, so there is no dark
+  fringe. `sm.efb_clear = 1` skips the clearing copy when your last screen
+  copy cleared the EFB and nothing drew in the corner since. It costs the
+  GPU about six times a draw in place: on devwii (2026-12-10,
+  `tests/wii/wii_avatar_lights.py`, HBC's avatar about 155 pixels tall,
+  128 face) the capture took 522-550 µs and the textured quad 83 µs,
+  against 97-99 µs for the Mii in place; the CPU 111-116 µs against
+  73-75. So HBC's avatar draws in place unless `hbc.py avatar smooth`.
 - **`mii_icon()`**: a head icon framed as the Wii Menu's.
 
 **`mii_pose`**: the whole Mii's turn, head yaw/pitch/roll, the expression,
@@ -606,7 +638,8 @@ avatar reports it as `gpu_us` (`hbc.py status`), beside `draw_us`, the
 CPU's time to send the same draw. On devwii (2026-12-10,
 `tests/wii/wii_avatar_lights.py`: a whole Mii on the Wii body, about 250
 pixels tall) the GPU took 97-98 µs with a 128 face and 135-140 µs with a
-256 one, the CPU 72-74 µs to send it.
+256 one, the CPU 72-74 µs to send it; with 2.4.0's face levels a 256 face
+costs what a 128 one does (96-100 µs, HBC's avatar about 155 pixels tall).
 
 #### The Wii's own bodies
 
@@ -785,7 +818,10 @@ part is small. What helps, all measured on the bench Wii
   `-DMII_PROFILE` to see where (`mii_profile`).
 - `mii_model_opts.gpu_faces = 1`: faces drawn by the GPU, as RFL draws them
   (`RFLiMakeTexture`): about 0.08 ms each against 1 to 6 ms on the CPU,
-  within 0.1 of 255 of the CPU's on average. They use the EFB, so call
+  within 0.06 of 255 of the CPU's on average (2.5.0: the CPU's faces cut
+  each channel to its bits as the GPU's copy does, not rounded). A few
+  texels still differ, at most by 110 in a thin, turned line at 32 px
+  (an eyebrow the GPU draws opaque, the CPU partly). They use the EFB, so call
   `mii_model_make_faces` between frames on the thread that draws.
 - Faces by distance: `mii_model_set_mask_size` (32 px far, 128 near); with
   GPU faces it marks them, and `mii_model_make_faces` draws them between
@@ -997,7 +1033,7 @@ outside those files.
 | Part | Version | History |
 | --- | --- | --- |
 | `mii.h`, `mii.c` (`MII_VERSION`) | 2.1.0 | First shipped with HBC 1.10.11 ([CHANGELOG.md](../../CHANGELOG.md)) and proven on a real Wii Remote in 1.10.12; `MII_VERSION` began at 1.1.0 with the 1.10.13 audit. See below. |
-| `miidraw.h` and the drawing files (`MIIDRAW_VERSION`) | 2.4.0 | See below. |
+| `miidraw.h` and the drawing files (`MIIDRAW_VERSION`) | 2.5.0 | See below. |
 
 The two parts have their own version numbers. "sdk/mii 2.0" in the
 changelog (HBC 1.11.2 and 1.11.3) is the name of a plan for the drawing
@@ -1090,6 +1126,12 @@ The drawing code first shipped with HBC 1.10.21. Its history, from
   `mii_tex_rgb5a3_size` takes a level count). Icons and captures keep the
   translucent layers' own alpha (a glasses' soft edge over a clear
   background).
+- **2.5.0**: smooth edges for a Mii drawn each frame, opt-in
+  (`mii_smooth`, `mii_smooth_init`, `mii_smooth_capture`,
+  `mii_smooth_draw`, `mii_smooth_free`); the face size for a Mii's size on
+  screen (`mii_mask_size_for`, `mii_face_pixels`); the CPU's faces and
+  `mii_tex_rgb5a3` cut each channel to its bits as the GPU's copy does
+  (they rounded: a step off the GPU's faces at many edges).
 
 ## Docs and tests
 

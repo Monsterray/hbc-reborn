@@ -2153,7 +2153,7 @@ with sdk/mii's MII_LIGHT_ICON, _MID or _SOFT (HBC's); pin holds the Mii as
 it is (its pose, face and look), run lets it go on; mask=N builds it again
 with an N x N face (32 to 256), mask=auto with the size sdk/mii picks for
 it on screen (HBC's); smooth draws it with smoothed edges (sdk/mii's
-mii_smooth: twice the size, between frames), jagged in place. `hbc.py
+mii_smooth: twice the size, between frames), jagged in place (HBC's). `hbc.py
 status` shows them under "avatar" ("light", "pinned", "mask", "smooth"),
 with "gpu_us", the GPU's time for the Mii, beside "draw_us", the CPU's.
 Until HBC restarts.
