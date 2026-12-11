@@ -7,7 +7,8 @@
  *   GX_EndDispList, into the list's bytes;
  * - GX_SetTevOrder keeps stages 2n and 2n+1 in one register (RAS1_TREF n)
  *   and sends both from its copy, as libogc's does; so do
- *   GX_SetTevKColorSel and GX_SetTevSwapModeTable (TEV_KSEL n), and the
+ *   GX_SetTevKColorSel, GX_SetTevKAlphaSel and GX_SetTevSwapModeTable
+ *   (TEV_KSEL n), and the
  *   TEV combiners are packed as libogc packs them;
  * - GX_EndDispList puts libogc's copy back as it was at GX_BeginDispList
  *   (saveDLctx), so state set in a list is in the list, not in the copy;
@@ -238,6 +239,16 @@ void GX_SetTevKColorSel(u8 stage, u8 sel) {
 		set(r, (gxr_shadow[r] & ~0x7C000u) | (u32) (sel & 31) << 14);
 	else
 		set(r, (gxr_shadow[r] & ~0x1F0u) | (u32) (sel & 31) << 4);
+}
+
+/* Its konstant alpha selects: stage 2n's in bits 9-13, 2n+1's in 19-23. */
+void GX_SetTevKAlphaSel(u8 stage, u8 sel) {
+	int r = GXR_KSEL0 + ((stage & 15) >> 1);
+
+	if (stage & 1)
+		set(r, (gxr_shadow[r] & ~0xF80000u) | (u32) (sel & 31) << 19);
+	else
+		set(r, (gxr_shadow[r] & ~0x3E00u) | (u32) (sel & 31) << 9);
 }
 
 /* The swap tables a stage uses: in its TEVA's bits 0-3. */

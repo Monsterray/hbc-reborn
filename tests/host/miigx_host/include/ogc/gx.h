@@ -101,12 +101,14 @@
 #define GX_CA_A0 1
 #define GX_CA_TEXA 4
 #define GX_CA_RASA 5
+#define GX_CA_KONST 6
 #define GX_CA_ZERO 7
 
 #define GX_TEV_ADD 0
 #define GX_TEV_SUB 1
 #define GX_TB_ZERO 0
 #define GX_CS_SCALE_1 0
+#define GX_CS_DIVIDE_2 3
 #define GX_TEVPREV 0
 #define GX_TEVREG0 1
 
@@ -114,6 +116,7 @@
 #define GX_KCOLOR1 1
 #define GX_TEV_KCSEL_K0 0x0C
 #define GX_TEV_KCSEL_K1 0x0D
+#define GX_TEV_KASEL_1 0x00
 
 #define GX_TEV_SWAP0 0
 #define GX_TEV_SWAP1 1
@@ -146,6 +149,7 @@
 
 #define GX_CLAMP 0
 #define GX_LINEAR 1
+#define GX_LIN_MIP_LIN 5
 #define GX_ANISO_1 0
 
 #define GX_TF_I4 0x0
@@ -230,6 +234,7 @@ void GX_SetTevAlphaOp(u8 tevstage, u8 tevop, u8 tevbias, u8 tevscale, u8 clamp, 
 void GX_SetTevColor(u8 tev_regid, GXColor color);
 void GX_SetTevKColor(u8 sel, GXColor col);
 void GX_SetTevKColorSel(u8 tevstage, u8 sel);
+void GX_SetTevKAlphaSel(u8 tevstage, u8 sel);
 void GX_SetTevSwapMode(u8 tevstage, u8 ras_sel, u8 tex_sel);
 void GX_SetTevSwapModeTable(u8 swapid, u8 r, u8 g, u8 b, u8 a);
 

@@ -479,7 +479,37 @@ int main(int argc, char **argv) {
 	}
 	for (e = 0; e < MII_EXPR_COUNT; ++e)
 		write_tex(dir, "mask", e, &md.mask[e]);
-	{   /* The packed meshes give back the floats; RGB5A3 the texels, to its bits. */
+	/* The shapes' textures as RFL_Res.dat holds them (the Wii keeps them in
+	 * that format, mii_tex_size bytes), and a face's. */
+	for (i = 0; i < MII_TEX_COUNT + 1; ++i) {
+		const mii_tex *t = i < MII_TEX_COUNT ? &md.tex[i] : &md.mask[MII_EXPR_NORMAL];
+
+		if (t->rgba)
+			printf("tex %d: fmt %d %dx%d wrap %d/%d levels %d bytes %u\n", i, t->fmt, t->w, t->h, t->wrap_s,
+				   t->wrap_t, t->levels, (unsigned) mii_tex_size(t));
+	}
+	{   /* mii_tex_size: each format RFL uses (I4, I8, IA4, IA8, RGB5A3),
+		 * whole tiles, at sizes off a tile and with smaller levels. */
+		static const int sizes[][3] = { { 8, 8, 1 }, { 7, 5, 1 }, { 16, 16, 1 }, { 128, 128, 3 }, { 64, 32, 2 } };
+		static const int fmts[] = { 0, 1, 2, 3, 5, 4 };
+		unsigned s, f;
+
+		printf("texsize:");
+		for (f = 0; f < sizeof(fmts) / sizeof(fmts[0]); ++f)
+			for (s = 0; s < sizeof(sizes) / sizeof(sizes[0]); ++s) {
+				mii_tex t;
+
+				memset(&t, 0, sizeof(t));
+				t.fmt = fmts[f];
+				t.w = sizes[s][0];
+				t.h = sizes[s][1];
+				t.levels = sizes[s][2];
+				printf(" %d/%dx%dx%d=%u", t.fmt, t.w, t.h, t.levels, (unsigned) mii_tex_size(&t));
+			}
+		printf("; rgb5a3 %u %u\n", (unsigned) mii_tex_rgb5a3_size(128, 128, 1),
+			   (unsigned) mii_tex_rgb5a3_size(128, 128, 3));
+	}
+	{   /* The packed meshes give back the floats; RGB5A3 the faces' texels, to its bits. */
 		float pe = 0, ne = 0, se = 0;
 		long corners = 0, verts = 0;
 		int te = 0, ae = 0;
@@ -487,7 +517,7 @@ int main(int argc, char **argv) {
 		for (i = 0; i < MII_PARTS; ++i) {
 			const mii_mesh *p = &md.part[i];
 			const int16_t *pos = (const int16_t *) p->pack, *st = (const int16_t *) (p->pack + p->pack_st);
-			const int8_t *nrm = (const int8_t *) (p->pack + p->pack_nrm);
+			const int16_t *nrm = (const int16_t *) (p->pack + p->pack_nrm);
 			int k, j;
 
 			corners += p->count;
@@ -498,7 +528,7 @@ int main(int argc, char **argv) {
 
 				for (j = 0; j < 3; ++j) {
 					float d = fabsf(pos[3 * x + j] / (float) (1 << p->pos_frac) - v[j]);
-					float n = fabsf(nrm[3 * x + j] / 64.0f - v[3 + j]);
+					float n = fabsf(nrm[3 * x + j] / 16384.0f - v[3 + j]);   /* s16, 14 fraction bits */
 
 					pe = d > pe ? d : pe;
 					ne = n > ne ? n : ne;
@@ -510,14 +540,14 @@ int main(int argc, char **argv) {
 				}
 			}
 		}
-		for (i = 0; i < MII_TEX_COUNT + MII_EXPR_COUNT; ++i) {
-			const mii_tex *t = i < MII_TEX_COUNT ? &md.tex[i] : &md.mask[i - MII_TEX_COUNT];
+		for (i = 0; i < MII_EXPR_COUNT; ++i) {
+			const mii_tex *t = &md.mask[i];
 			uint8_t *g;
 			int x, y;
 
 			if (!t->rgba)
 				continue;
-			g = malloc(mii_tex_rgb5a3_size(t->w, t->h));
+			g = malloc(mii_tex_rgb5a3_size(t->w, t->h, 1));
 			mii_tex_rgb5a3(t, g);
 			for (y = 0; y < t->h; ++y)
 				for (x = 0; x < t->w; ++x) {
@@ -623,39 +653,44 @@ int main(int argc, char **argv) {
 		}
 		mii_model_free(&lm);
 	}
-	{   /* The skin: the forehead and the nose, plain colours, are the face
-		 * texture's own as the Wii draws it (RGB5A3), for every skin colour. */
+	{   /* The skin: the forehead, the nose and the faceline (under its
+		 * make-up) take one konstant, the skin's colour at full precision, for
+		 * every skin colour (RFLDrawOpaCore's cFacelineColor). */
 		int c, same = 0;
 
+		printf("skin:");
 		for (c = 0; c < 6; ++c) {
 			mii sk = m;
 			mii_model sm;
-			uint8_t *g;
-			const mii_tex *f;
+			uint32_t k;
 
 			sk.face_color = (uint8_t) c;
-			sk.face_tex = 0;   /* no make-up: the texture is the skin */
 			if (mii_model_make(&res, &sk, 32, &sm) < 0)
 				return 1;
-			f = &sm.tex[MII_TEX_FACE];
-			g = malloc(mii_tex_rgb5a3_size(f->w, f->h));
-			if (g && f->rgba) {
-				int x = f->w / 2, y = f->h / 2, v;
-				const uint8_t *q;
-				uint32_t col;
-
-				mii_tex_rgb5a3(f, g);
-				q = g + 32 * ((y / 4) * ((f->w + 3) / 4) + x / 4) + 2 * (4 * (y % 4) + x % 4);
-				v = q[0] << 8 | q[1];
-				col = (uint32_t) ((v >> 10 & 31) << 3 | (v >> 12 & 7)) << 24 |
-					  (uint32_t) ((v >> 5 & 31) << 3 | (v >> 7 & 7)) << 16 |
-					  (uint32_t) ((v & 31) << 3 | (v >> 2 & 7)) << 8 | 255;
-				same += (v & 0x8000) && sm.part[MII_PART_FOREHEAD].color == col && sm.part[MII_PART_NOSE].color == col;
-			}
-			free(g);
+			k = sm.part[MII_PART_FACELINE].color;
+			same += sm.part[MII_PART_FOREHEAD].color == k && sm.part[MII_PART_NOSE].color == k;
+			printf(" %08x", (unsigned) k);
 			mii_model_free(&sm);
 		}
-		printf("skin: %d of 6 the face texture's colour\n", same);
+		printf("; %d of 6 one konstant\n", same);
+	}
+	{   /* The other konstants: the cap's the favourite colour, the glasses'
+		 * their colour, the hair's and beard's their colours. */
+		mii g = m;
+		mii_model gm;
+
+		g.fav_color = 3;
+		g.glass_type = 1;
+		g.glass_color = 2;
+		g.hair_color = 4;
+		g.beard_type = 1;
+		g.beard_color = 5;
+		if (mii_model_make(&res, &g, 32, &gm) < 0)
+			return 1;
+		printf("konst: cap %08x glass %08x hair %08x beard %08x\n", (unsigned) gm.part[MII_PART_CAP].color,
+			   (unsigned) gm.part[MII_PART_GLASS].color, (unsigned) gm.part[MII_PART_HAIR].color,
+			   (unsigned) gm.part[MII_PART_BEARD].color);
+		mii_model_free(&gm);
 	}
 	{   /* mii_model_opts: only the expressions asked for (and the normal one), at 32 px */
 		mii_model_opts o = { 32, MII_EXPR_BIT(MII_EXPR_BLINK), NULL, 0, 0 };

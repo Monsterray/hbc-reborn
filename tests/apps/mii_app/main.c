@@ -626,6 +626,7 @@ static void draw_test(int slot) {
 	mii_pose pose;
 	u64 t0;
 	int r, n, corners, e;
+	size_t heap0;
 
 	DCFlushRange(fifo, sizeof(fifo));   // .bss's zeros, cached: not over the commands later
 	GX_Init(fifo, sizeof(fifo));
@@ -645,12 +646,14 @@ static void draw_test(int slot) {
 		return;
 	}
 	say("slot %d\n", slot);
+	heap0 = mallinfo().uordblks;
 	t0 = gettime();
 	r = mii_model_make(&res, &m, 128, &model);
 	result("mii_model_make", r);
 	if (r < 0)
 		return;
-	say("built in %llu ms\n", ticks_to_millisecs(gettime() - t0));
+	say("built in %llu ms; model %u bytes (heap, 128 px faces, all seven)\n", ticks_to_millisecs(gettime() - t0),
+		(unsigned) (mallinfo().uordblks - heap0));
 	for (e = 0; e < 2; ++e) {
 		char name[16];
 		static const char *names[] = { "normal", "smile" };
@@ -664,6 +667,8 @@ static void draw_test(int slot) {
 		result("an icon with a head in it and clear corners",
 			   n > 96 * 96 / 4 && !corners ? MII_OK : MII_E_VERIFY);
 	}
+	say("model %u bytes with its head's display lists (made by the first draw)\n",
+		(unsigned) (mallinfo().uordblks - heap0));
 	/* A large one, as an app would show a Mii picked from a list. */
 	{
 		u8 *big = memalign(32, 256 * 256 * 4);
@@ -773,7 +778,7 @@ static void draw_test(int slot) {
 			const u8 *a = cm.mask[e].gx, *b = gm.mask[e].gx;
 			int k, c;
 
-			DCInvalidateRange((void *) b, mii_tex_rgb5a3_size(128, 128));
+			DCInvalidateRange((void *) b, mii_tex_size(&gm.mask[e]));
 			for (k = 0; k < 128 * 128; ++k) {
 				int va = a[2 * k] << 8 | a[2 * k + 1], vb = b[2 * k] << 8 | b[2 * k + 1], ca[4], cb[4];
 				const int *pv[2] = { ca, cb };

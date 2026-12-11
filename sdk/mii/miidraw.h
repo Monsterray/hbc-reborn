@@ -30,10 +30,12 @@
  *     the Mii's sizes and positions, coloured from RFL's tables.
  *   - The face (eyes, eyebrows, mouth, mustache, mole) is one texture per
  *     expression, laid out as RFL lays them out: composited on the CPU, or
- *     drawn by the GPU (gpu_faces) as RFL does. The parts RFL colours with
- *     TEV tricks (skin under make-up, the cap) are baked into plain
- *     textures. So drawing needs only "texture times light": no EFB format
- *     change, no TEV state beyond one stage.
+ *     drawn by the GPU (gpu_faces) as RFL does, with smaller levels
+ *     (mipmaps) down to 32 px as RFL's "M" resolutions. The parts are
+ *     coloured by TEV as RFLDrawOpaCore and RFLDrawXluCore colour them:
+ *     each part's colour a konstant (skin under make-up, the cap, glasses,
+ *     hair), its texture in RFL_Res.dat's own format, then the light: two
+ *     TEV stages, no EFB format change.
  *   - The body: RFL has none. With the Mii Channel's own (maleBody.brres,
  *     femaleBody.brres, which Save Wii Menu art copies beside RFL_Res.dat:
  *     mii_body_load, mii_model_set_body) it is the Wii's, posed by the Mii
@@ -164,13 +166,13 @@ typedef struct mii_cache mii_cache;   /* below: parts shared between Miis */
 typedef struct {
 	int count;             /* vertices, three to a triangle */
 	float *v;              /* as floats (on the Wii, freed once packed) */
-	uint32_t color;        /* 0xRRGGBBAA, for a part without a texture */
-	int tex;               /* MII_TEX_*, or -1 */
+	uint32_t color;        /* 0xRRGGBBAA: the konstant its texture is coloured with (RFL's table) */
+	int tex;               /* MII_TEX_*, MII_TEX_COUNT for the face (mask), or -1: the colour alone */
 	int flip;              /* mirrored: its triangles wind the other way */
 	/* Packed, as the GPU draws it (RFL keeps its shapes as s16 too): the
 	 * distinct vertices, each array 32-byte aligned in one block: positions
-	 * s16 x 3 with pos_frac fraction bits, normals s8 x 3 (6), texture
-	 * coordinates s16 x 2 (st_frac); and each corner's vertex. */
+	 * s16 x 3 with pos_frac fraction bits, normals s16 x 3 (14, as RFL's),
+	 * texture coordinates s16 x 2 (st_frac); and each corner's vertex. */
 	int nverts;
 	int pos_frac, st_frac;
 	uint8_t *pack;
@@ -191,24 +193,32 @@ typedef struct {
 
 enum { MII_TEX_FACE, MII_TEX_CAP, MII_TEX_NOSELINE, MII_TEX_GLASS, MII_TEX_COUNT };
 
-/* A texture: on the Wii, GX's RGB5A3 tiles (rgba NULL once built); on a PC,
- * linear RGBA bytes. */
+/* A texture: on the Wii, GX's tiles (rgba NULL once built); on a PC,
+ * linear RGBA bytes (a shape's texture as RFL_Res.dat holds it: TEV
+ * colours it when it is drawn). With levels > 1 each smaller level, half
+ * the last each way, follows the one before in the same buffer. */
 typedef struct {
 	int w, h;
+	int fmt;               /* GX_TF_*: a shape's texture's own (RFL_Res.dat: I4, I8, IA4, IA8,
+							* RGB5A3), RGB5A3 for the faces */
+	int levels;            /* 1, or with the smaller levels (a face: down to 32 px) */
 	int wrap_s, wrap_t;    /* 0 clamp, 1 repeat, 2 mirror (GX's values) */
 	uint8_t *rgba;
 #ifndef MII_NO_OGC
-	void *gx;              /* GX_TF_RGB5A3, 32-byte aligned */
+	void *gx;              /* in fmt, 32-byte aligned: mii_tex_size bytes */
 	GXTexObj obj;
 #endif
 	void *shared;          /* a mii_cache entry holding gx (on a PC, rgba), or NULL */
 } mii_tex;
 
+/* Its bytes on the GPU (fmt, w, h and levels), on a PC too. */
+uint32_t mii_tex_size(const mii_tex *t);
 /* The texture as GX's RGB5A3 (RFL's format for its faces): 4 x 4 tiles of
  * big-endian 16-bit texels, opaque ones 1RRRRRGGGGGBBBBB, the rest
- * 0AAARRRRGGGGBBBB; mii_tex_rgb5a3_size bytes. What the Wii uploads;
- * portable, for tests. */
-uint32_t mii_tex_rgb5a3_size(int w, int h);
+ * 0AAARRRRGGGGBBBB, each level after the one before;
+ * mii_tex_rgb5a3_size(w, h, levels) bytes. What the Wii uploads for a face
+ * the CPU composited; portable, for tests. */
+uint32_t mii_tex_rgb5a3_size(int w, int h, int levels);
 void mii_tex_rgb5a3(const mii_tex *t, uint8_t *out);
 
 /* Head parts, in drawing order: opaque, then (from MII_PART_MASK) the
@@ -269,7 +279,8 @@ typedef struct {
 } mii_model;
 
 /* Which expressions' faces to build: MII_EXPR_BIT(MII_EXPR_SMILE) | ...
- * Each is a texture of its own (128 px: 32 KB on the GPU), so build only
+ * Each is a texture of its own (128 px: 42 KiB on the GPU with its 64 and
+ * 32 px levels), so build only
  * those you draw, as RFLInitCharModel's expression flags do. The normal
  * face is always built; drawing one not built draws it. */
 #define MII_EXPR_BIT(e) (1u << (e))
@@ -784,20 +795,25 @@ float mii_pixels_tall(const mii_model *model, Mtx view, Mtx place, Mtx44 proj, f
  *
  * It changes, so set yours again after: the vertex descriptor, the
  * position, normal and texture coordinate arrays, and the formats of
- * GX_VTXFMT0 (indexed s16 positions, s8 normals, s16 coordinates) and, with
- * a Wii body, GX_VTXFMT1 (its own); GX_LIGHT0; one colour
- * channel (COLOR0 lit by GX_LIGHT0, ALPHA0 unlit) and its ambient and
- * material colours; one texture coordinate generation (TEXCOORD0 from TEX0,
- * identity); one TEV stage, its order and operation (stage 0's order sent
- * through libogc after the head's display lists, which also sends stage 1's,
- * the two sharing one register); GX_TEXMAP0; the
+ * GX_VTXFMT0 (indexed s16 positions, s16 normals with 14 fraction bits,
+ * s16 coordinates) and, with a Wii body, GX_VTXFMT1 (its own); GX_LIGHT0;
+ * one colour channel (COLOR0 lit by GX_LIGHT0, ALPHA0 unlit) and its
+ * ambient and material (white) colours; one texture coordinate generation
+ * (TEXCOORD0 from TEX0, identity); konstant colour 0; the TEV: it draws
+ * with two stages (stage 0 a part's colour from konstant 0 and its texture,
+ * stage 1 that times the light) and leaves one, as GX_Init does: stage 0
+ * GX_MODULATE with order (TEXCOORD0, TEXMAP0, COLOR0A0) and swap tables 0,
+ * its konstant selects K0 and 1, stage 1 as it drew (order (none, none,
+ * COLOR0A0), CPREV times RASC), swap table 1 back to R R R A; each register
+ * sent through libogc after the head's display lists, so libogc's copy is
+ * the GPU's; GX_TEXMAP0; the
  * position and normal matrices of GX_PNMTX0 and, for a coarser head
  * (pose.lod), GX_PNMTX1 and GX_PNMTX2, and the current matrix (GX_PNMTX0);
  * with a Wii body, the GX_POSMTXARRAY, GX_NRMMTXARRAY and GX_TEXMTXARRAY
  * arrays; Z (on, LEQUAL, update) and its compare after texturing
  * (GX_SetZCompLoc false);
  * blending (source alpha) and the alpha compare (alpha > 0); culling.
- * It assumes the default TEV swap tables, no indirect stages and no fog.
+ * It assumes GX_Init's TEV swap tables, no indirect stages and no fog.
  *
  * It writes the model's skinning arrays: draw one model from one thread at
  * a time. */

@@ -65,8 +65,25 @@ def shape(name, empty=False):
     return out + bytes([1, 3, 0x90] + verts)
 
 
+# GX's texture formats RFL uses (I4, I8, IA4, IA8, RGB5A3): a tile's texels
+# across and down, and the bits a texel.
+TILES = {0: (8, 8, 4), 1: (8, 4, 8), 2: (8, 4, 8), 3: (4, 4, 16), 5: (4, 4, 16)}
+# The synthetic resource's shape textures: (format, w, h, wrap), as
+# MII_TEX_FACE, CAP, NOSELINE, GLASS.
+SHAPE_TEX = {"facetex": (5, 16, 16, 0), "captex": (1, 8, 8, 0), "nlinetex": (3, 8, 8, 0), "glasstex": (2, 8, 8, 2)}
+
+
+def tex_bytes(fmt, w, h, levels=1):
+    bw, bh, bits = TILES[fmt]
+    n = 0
+    for level in range(levels):
+        lw, lh = max(w >> level, 1), max(h >> level, 1)
+        n += ((lw + bw - 1) // bw) * ((lh + bh - 1) // bh) * bw * bh * bits // 8
+    return n
+
+
 def texture(fmt, w, h, fill, wrap=0):
-    bw, bh, bits = {0: (8, 8, 4), 2: (8, 4, 8), 5: (4, 4, 16)}[fmt]
+    bw, bh, bits = TILES[fmt]
     size = ((w + bw - 1) // bw) * ((h + bh - 1) // bh) * bw * bh * bits // 8
     head = struct.pack(">BBHHBB", fmt, 1, w, h, wrap, 0) + bytes(0x1C - 8) + struct.pack(">I", 0x20)
     return head + (fill * size)[:size]
@@ -79,11 +96,13 @@ def resource(cut=None):
         for i in range(n):
             if name in TAGS:
                 files.append(shape(name, empty=(name in ("beard", "cap") and i == 0)))
-            elif name in ("eye", "mouth", "facetex"):
+            elif name in ("eye", "mouth"):
                 # RGB5A3 opaque: red 0, green full, blue full (white and colour 1)
                 files.append(texture(5, 16, 16, struct.pack(">H", 0x83FF)))
-            elif name == "glasstex":
-                files.append(texture(2, 8, 8, b"\xff", wrap=2))
+            elif name in SHAPE_TEX:
+                fmt, w, h, wrap = SHAPE_TEX[name]
+                fill = {5: struct.pack(">H", 0x83FF), 3: b"\xff\x80"}.get(fmt, b"\xff")
+                files.append(texture(fmt, w, h, fill, wrap=wrap))
             elif name == "eyebrow":   # half see-through (I4 8: alpha 136)
                 files.append(texture(0, 8, 8, b"\x88"))
             else:
@@ -278,6 +297,7 @@ class MiiDrawTest(unittest.TestCase):
         self.assertIn("opts: expressions 0x21, 32 px", r.stdout)
         self.check_pack(r.stdout)
         self.check_head_lods(r.stdout, real=False)
+        self.check_konst(r.stdout)
         # The cache: the same Mii twice shares everything (each part, the
         # face); faces rebuilt at 32 px replace the 128 px ones in it; with
         # both models freed, nothing is left.
@@ -322,9 +342,52 @@ class MiiDrawTest(unittest.TestCase):
             self.assertEqual(m[4], "0", r.stdout)
             self.assertLess(int(m[2]), int(m[3]) * 0.6, r.stdout)
             print("strips:", m[0])
-            # The forehead and nose are the face texture's colour as the Wii
-            # draws it, so they do not stand apart from the face.
-            self.assertIn("skin: 6 of 6 the face texture's colour", r.stdout)
+            self.check_konst(r.stdout)
+
+    def check_konst(self, stdout):
+        # Round 2 (RFLDrawOpaCore): each part's colour is a TEV konstant at
+        # RFL's full precision. The forehead, nose and faceline share the
+        # skin's (before, the forehead and nose took the skin at RGB5A3's 5
+        # bits to match a face texture baked with it); the cap the favourite
+        # colour, the glasses theirs, hair and beard theirs.
+        skin = [(240, 216, 196), (255, 188, 128), (216, 136, 80), (255, 176, 144), (152, 80, 48), (82, 46, 28)]
+        m = re.search(r"skin:((?: [0-9a-f]{8}){6}); (\d) of 6 one konstant", stdout)
+        self.assertTrue(m, stdout)
+        self.assertEqual(m[1].split(), [f"{r:02x}{g:02x}{b:02x}ff" for r, g, b in skin], stdout)
+        self.assertEqual(m[2], "6", stdout)
+        fav3, glass2, hair4, hair5 = (128, 200, 40), (152, 24, 16), (114, 114, 120), (73, 54, 26)
+        want = " ".join(f"{name} {r:02x}{g:02x}{b:02x}ff" for name, (r, g, b) in
+                        (("cap", fav3), ("glass", glass2), ("hair", hair4), ("beard", hair5)))
+        self.assertIn(f"konst: {want}", stdout)
+
+    def test_shape_textures_keep_their_format(self):
+        """Round 2: the face, cap, nose line and glasses textures stay as
+        RFL_Res.dat holds them (RFLiInitTexRes: its format, size and wrap;
+        the Wii uploads those bytes, TEV colours them), here I8, IA8 and
+        RGB5A3 from the synthetic resource; a face is RGB5A3. mii_tex_size
+        counts whole tiles of each format RFL uses, each smaller level half
+        the last (at least 1 texel), and 0 for a format RFL does not use."""
+        res = self.dir / "RFL_Res.dat"
+        res.write_bytes(resource())
+        r, _ = self.run_host(res)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        tex = {int(m[1]): m.groups()[1:] for m in re.finditer(
+            r"^tex (\d): fmt (\d+) (\d+)x(\d+) wrap (\d)/(\d) levels (\d+) bytes (\d+)$", r.stdout, re.M)}
+        want = {0: SHAPE_TEX["facetex"], 1: SHAPE_TEX["captex"], 2: SHAPE_TEX["nlinetex"]}   # no glasses
+        for i, (fmt, w, h, wrap) in want.items():
+            self.assertEqual(tex.get(i), tuple(map(str, (fmt, w, h, wrap, 0, 1, tex_bytes(fmt, w, h)))), r.stdout)
+        self.assertNotIn(3, tex, r.stdout)
+        self.assertEqual(tex.get(4), tuple(map(str, (5, 128, 128, 0, 0, 1, 128 * 128 * 2))), r.stdout)
+        sizes = re.search(r"^texsize: (.*); rgb5a3 (\d+) (\d+)$", r.stdout, re.M)
+        self.assertTrue(sizes, r.stdout)
+        for item in sizes[1].split():
+            fmt, rest = item.split("/")
+            dims, got = rest.split("=")
+            w, h, levels = map(int, dims.split("x"))
+            fmt = int(fmt)
+            self.assertEqual(int(got), tex_bytes(fmt, w, h, levels) if fmt in TILES else 0, item)
+        self.assertEqual((int(sizes[2]), int(sizes[3])), (tex_bytes(5, 128, 128), tex_bytes(5, 128, 128, 3)))
+        self.assertEqual(int(sizes[3]), 32768 + 8192 + 2048)   # 128, 64 and 32 px: 42 KiB
 
     def check_pack(self, stdout):
         # Packed meshes: fewer vertices than corners, each within its fixed
@@ -987,12 +1050,17 @@ class MiiGXTest(unittest.TestCase):
         # 1 (TREF0 hw 0x4a040 shadow 0x5d040). Each case: the head's two
         # lists recorded at the first draw at the level asked for, called
         # once a draw, and every register the drawing sets as libogc thinks;
-        # "faces" is a model whose faces the GPU draws (gpu_faces). Every
-        # primitive of a draw uses one TEV stage, swap tables 0, no konstant.
+        # "faces" is a model whose faces the GPU draws (gpu_faces). Since
+        # round 2 every head primitive uses two TEV stages (head_tev): stage
+        # 0 reads konstant K0 but for the mask and nose line, the faceline's
+        # texture through swap table 1; stage 1 reads none. A Wii body is
+        # drawn with one stage first. The lists and draw_head's end send all
+        # of it through libogc: still no mismatch.
         self.assertEqual(self.code, 0, self.out)
         cases = (("whole lod 0", 0), ("head lod 0", 0), ("whole lod 1", 1), ("head lod 2", 2), ("faces", 0),
-                 ("body lod 0", 0), ("body lod 1", 1))
-        self.assertEqual(len([line for line in self.lines if " draw " in line]), 4 * len(cases), self.out)
+                 ("dressed", 0), ("body lod 0", 0), ("body lod 1", 1))
+        head = "2: 0/0 k12, 0/0 | 2: 0/1 k12, 0/0 | 2: 0/0, 0/0"
+        self.assertEqual(len([line for line in self.lines if " draw " in line]), 6 * len(cases), self.out)
         for name, level in cases:
             for n, called in ((1, 2), (2, 4)):
                 line = self.line(f"{name} draw {n}: ")
@@ -1002,7 +1070,34 @@ class MiiGXTest(unittest.TestCase):
                 self.assertEqual((int(m[1]), int(m[2]), int(m[3])), (level, 2, called), line)
                 self.assertGreater(int(m[4]), 0, line)
                 self.assertEqual(m[5], "none", line)
-                self.assertEqual(self.line(f"{name} draw {n} setups:"), f"{name} draw {n} setups: 1: 0/0")
+                self.assertEqual(self.line(f"{name} draw {n} setups:"),
+                                 f"{name} draw {n} setups: {'1: 0/0 | ' if name.startswith('body') else ''}{head}")
+
+    def test_head_tev_setups(self):
+        """Round 2: each kind of head part is drawn as RFLDrawOpaCore and
+        RFLDrawXluCore draw it (RFL_Model.c 461-598): stage 0 makes its
+        colour from konstant 0 (K0, alpha select 1) and its texture, stage 1
+        multiplies that by the lit colour channel (material white), alpha
+        through. "dressed" (a cap, glasses, a beard) shows all six kinds, in
+        the order first drawn; the default Mii (no glasses) all but the
+        glasses, its built body's parts plain; a Wii body's one-stage
+        primitives are not listed."""
+        self.assertEqual(self.code, 0, self.out)
+        lit = "C=ZERO,CPREV,RASC,ZERO A=ZERO,ZERO,ZERO,APREV sw0/0 ras; mat ffffffff"
+        kinds = {
+            "plain": "C=ZERO,ZERO,ZERO,KONST A=ZERO,ZERO,ZERO,KONST k12/0 sw0/0 -",
+            "cap": "C=ZERO,KONST,TEXC,KONST/2 A=ZERO,ZERO,ZERO,KONST k12/0 sw0/0 tex",
+            "face": "C=KONST,TEXC,TEXA,ZERO A=ZERO,ZERO,ZERO,KONST k12/0 sw0/1=RABG tex",
+            "mask": "C=ZERO,ZERO,ZERO,TEXC A=ZERO,ZERO,ZERO,TEXA sw0/0 tex",
+            "noseline": "C=ZERO,ZERO,ZERO,ZERO A=ZERO,ZERO,ZERO,TEXA sw0/0 tex",
+            "glasses": "C=ZERO,KONST,TEXC,ZERO A=ZERO,ZERO,ZERO,TEXA k12/0 sw0/0 tex",
+        }
+        order = ["plain", "cap", "face", "mask", "noseline", "glasses"]
+        for name in ("dressed", "head lod 0", "whole lod 1", "faces", "body lod 0"):
+            want = order if name == "dressed" else order[:-1]
+            for n in (1, 2):
+                self.assertEqual(self.line(f"{name} draw {n} tev:"), f"{name} draw {n} tev: " +
+                                 " | ".join(f"2: {kinds[k]}; {lit}" for k in want))
 
     def test_gpu_faces_tev_setups(self):
         # mii_model_make_faces (miidraw.c's tev() and gpu_face) draws each face

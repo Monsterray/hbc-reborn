@@ -82,7 +82,7 @@ static char shown_name[MII_NAME_UTF8_MAX + 1];
 static u32 frame_us64, draw_us64, gpu_us64, interval_us64, frames;
 #define AVERAGE(x64, v) ((x64) = (x64) - (x64) / 64 + (v))
 // The PC's settings (avatar_set): the light, the clock held, the face's size.
-static const mii_light *light = MII_LIGHT_MID;
+static const mii_light *light = MII_LIGHT_SOFT;
 static volatile bool pinned;
 static u64 pin_last;   // avatar_frame's last start
 static volatile int mask_size = 128;

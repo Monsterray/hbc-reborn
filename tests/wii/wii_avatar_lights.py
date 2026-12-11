@@ -3,16 +3,18 @@
 a queue job. This tree's HBC (channel DOL, through the installed HBC), the
 Wii's own Mii and the faces on its SD card. The avatar is pinned (`hbc.py
 avatar pin`: one frame of its idle) and pictured under MII_LIGHT_ICON, _MID
-and _SOFT; then, running again, HBCS's "gpu_us" (the GPU's time for
-mii_draw) and "draw_us" (the CPU's) with a 128 and a 256 face:
+and _SOFT (HBC's default); then, running again under SOFT, HBCS's "gpu_us"
+(the GPU's time for mii_draw) and "draw_us" (the CPU's) with a 128 and a
+256 face:
 
   light_NAME.png          HBC's own picture of the avatar's corner
   lights_side_by_side.png the three, labelled
   lights.txt              the times, five readings a second apart each
 
-Ends in the installed HBC.
+Ends in the installed HBC. --dol PATH runs that channel DOL in place of
+this tree's (a build kept from before a change, for a before/after pair).
 
-queue: wiibench.py add --wii devwii --name avatar-lights --cwd REPO -- <venv python> tests/wii/wii_avatar_lights.py
+queue: wiibench.py add --wii devwii --name avatar-lights --cwd REPO -- <venv python> tests/wii/wii_avatar_lights.py [--dol PATH]
 """
 
 import io
@@ -59,7 +61,8 @@ def main():
     wii = wm.bench_wii()
     out = pathlib.Path(os.environ.get("WII_BENCH_OUT", "."))
     snap = pathlib.Path(tempfile.mkdtemp(prefix="hbc-lights-")) / "hbc-lights.dol"
-    shutil.copy(root / "channel/channelapp/channelapp-channel.dol", snap)
+    dol = sys.argv[sys.argv.index("--dol") + 1] if "--dol" in sys.argv else root / "channel/channelapp/channelapp-channel.dol"
+    shutil.copy(dol, snap)
     failed, notes = [], []
 
     def check(ok, what):
@@ -70,7 +73,9 @@ def main():
     try:
         wii_checks.ensure_hbc(wii, str(snap), fresh=True)
         av = avatar(wii)
-        check(av.get("state") == "ready" and av.get("light") == "mid", f"the avatar stands, lit mid ({av})")
+        check(av.get("state") == "ready", f"the avatar stands ({av})")
+        if "--dol" not in sys.argv:
+            check(av.get("light") == "soft", f"lit soft, HBC's default ({av.get('light')})")
         time.sleep(4)
         hbc.set_avatar(wii, ["pin"])
         time.sleep(0.5)
@@ -89,7 +94,7 @@ def main():
             sheet.paste(im.resize((cw * 2, ch * 2), Image.NEAREST), (i * cw * 2, 24))
             draw.text((i * cw * 2 + 8, 6), f"MII_LIGHT_{name.upper()}", fill="yellow")
         sheet.save(out / "lights_side_by_side.png")
-        hbc.set_avatar(wii, ["mid", "run"])
+        hbc.set_avatar(wii, ["soft", "run"])
         g128 = times(wii, "mask 128", notes)
         check(all(g > 0 for g, _ in g128), "gpu_us measured at 128")
         hbc.set_avatar(wii, ["mask=256"])

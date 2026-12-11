@@ -57,6 +57,9 @@
             put a backup's RFL_DB.dat back (tests/apps/nandput: same size only,
             read back and compared), then compare a new copy with it
 
+MII_APP_DOL in the environment: run that mii_app DOL in place of this
+tree's (a build kept from before a change, for a before/after pair).
+
 usage: tests/wii/wii_mii.py backup | check | draw [SLOT] | party [SECONDS [MAX]] | sizes [SECONDS] | add [--name NAME] | remove ID | edit ID FIELD=N... | hidden | remote-add ID | remote-remove ID | remote-rewrite | restore BACKUP_DIR
 queue: wiibench.py add --wii devwii --name mii-STEP --cwd REPO --timeout 1200 -- python tests/wii/wii_mii.py STEP
 """
@@ -75,7 +78,7 @@ import testenv  # noqa: E402,F401  tools/ and every test layer on sys.path
 import wii_mboard as wm  # noqa: E402  (bench_wii, tool, launch, snapshot, check)
 import mii_res  # noqa: E402  (png)
 
-APP = root / "tests" / "apps" / "mii_app" / "mii_app.dol"
+APP = pathlib.Path(os.environ.get("MII_APP_DOL", root / "tests" / "apps" / "mii_app" / "mii_app.dol"))
 NANDPUT = root / "tests" / "apps" / "nandput" / "nandput.dol"
 FACELIB = wm.FACELIB
 DB = "RFL_DB.dat"
@@ -138,7 +141,7 @@ def main():
     step = sys.argv[1] if len(sys.argv) > 1 else ""
     wm.bench_wii()
     need = [APP, wm.NANDGET] + ([NANDPUT] if step == "restore" else [])
-    missing = [str(p.relative_to(root)) for p in need if not p.exists()]
+    missing = [str(p) for p in need if not p.exists()]
     if missing:
         sys.exit(f"build {', '.join(missing)} first (make -C its folder): nothing was run")
     out = pathlib.Path(os.environ.get("WII_BENCH_OUT", "."))

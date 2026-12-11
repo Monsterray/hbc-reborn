@@ -570,8 +570,8 @@ so there is no Nintendo light for a whole Mii; pick one:
 | Preset | Light | Ambient | From | Looks |
 | --- | --- | --- | --- | --- |
 | `MII_LIGHT_ICON` (NULL) | white 255 | 160 | (1600, 1500, 6000): in front, up, the viewer's right | RFL's icon light (`mii_icon`). On a whole Mii most of what faces you is lit to full: flat, bright |
-| `MII_LIGHT_MID` | grey 170 | 128 | the same | HBC's avatar: shaded, from RFL's side |
-| `MII_LIGHT_SOFT` | grey 170 | 112 | (-900, 1100, 1400): up, the viewer's left | sdk/mii before 2.2.0: nothing facing you reaches full |
+| `MII_LIGHT_MID` | grey 170 | 128 | the same | shaded, from RFL's side |
+| `MII_LIGHT_SOFT` | grey 170 | 112 | (-900, 1100, 1400): up, the viewer's left | HBC's avatar, and sdk/mii before 2.2.0: nothing facing you reaches full |
 
 A part's colour is times (ambient + light × cos of the angle to it),
 clamped at full. Over the half of a Mii that faces the camera that sum

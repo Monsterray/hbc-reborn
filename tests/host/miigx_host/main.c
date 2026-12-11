@@ -13,7 +13,10 @@
  *   CASE draw N: level L, recorded R, called C, primitives P, mismatches: none
  *   CASE draw N: level L, recorded R, called C, primitives P, mismatches: REG hw H shadow S ...
  *   CASE draw N setups: SETUP | SETUP ...
+ *   CASE draw N tev: STAGES | STAGES ...
  *
+ * (the last: each two-stage set-up in full, stage_text). "dressed" is the
+ * head alone of a Mii with a cap, glasses and a beard.
  * Cases: the whole Mii and the head alone at head levels 0, 1 and 2; with
  * BODY (a body file, as test_miidraw.body() writes), the whole Mii on it;
  * "faces", a model whose faces the GPU draws (mii_model_make_faces) first:
@@ -52,11 +55,67 @@ static int have_body;
 
 static char setups[SETUPS][256];   /* 16 stages: "16:" and 16 ", 3/3 k31" fit */
 static int nsetups;
+static char tevs[SETUPS][256];     /* the head's: two stages in full */
+static int ntevs;
+
+/* A stage in full: its colour and alpha inputs (a, b, c, d: d + (1 - c) a
+ * + c b), the colour's scale, the konstant selects (colour/alpha) when it
+ * reads one, the swap tables (raster/texture; a texture table other than 0
+ * as its channel letters), and what its order enables:
+ * "tex" a texture, "ras" a colour channel. */
+static int stage_text(char *s, size_t n, int st) {
+	static const char *const cin[16] = { "CPREV", "APREV", "C0", "A0", "C1", "A1", "C2", "A2",
+										  "TEXC", "TEXA", "RASC", "RASA", "ONE", "HALF", "KONST", "ZERO" };
+	static const char *const ain[8] = { "APREV", "A0", "A1", "A2", "TEXA", "RASA", "KONST", "ZERO" };
+	static const char *const scale[4] = { "", "*2", "*4", "/2" };
+	u32 c = gxr_hw[GXR_TEVC0 + st], a = gxr_hw[GXR_TEVA0 + st], k = gxr_hw[GXR_KSEL0 + st / 2];
+	u32 o = gxr_hw[GXR_TREF0 + st / 2] >> (st & 1 ? 12 : 0);
+	int konst = 0, i, len;
+
+	for (i = 0; i < 4; ++i)
+		konst |= (c >> 4 * i & 15) == GX_CC_KONST || (a >> (4 + 3 * i) & 7) == GX_CA_KONST;
+	len = snprintf(s, n, "C=%s,%s,%s,%s%s A=%s,%s,%s,%s", cin[c >> 12 & 15], cin[c >> 8 & 15], cin[c >> 4 & 15],
+				   cin[c & 15], scale[c >> 20 & 3], ain[a >> 13 & 7], ain[a >> 10 & 7], ain[a >> 7 & 7],
+				   ain[a >> 4 & 7]);
+	if (konst)
+		len += snprintf(s + len, n - (size_t) len, " k%u/%u", (unsigned) (k >> (st & 1 ? 14 : 4) & 31),
+						(unsigned) (k >> (st & 1 ? 19 : 9) & 31));
+	len += snprintf(s + len, n - (size_t) len, " sw%u/%u", (unsigned) (a & 3), (unsigned) (a >> 2 & 3));
+	if (a >> 2 & 3) {   /* the texture's swap table, as channel letters */
+		u32 lo = gxr_hw[GXR_KSEL0 + 2 * (a >> 2 & 3)], hi = gxr_hw[GXR_KSEL0 + 2 * (a >> 2 & 3) + 1];
+
+		len += snprintf(s + len, n - (size_t) len, "=%c%c%c%c", "RGBA"[lo & 3], "RGBA"[lo >> 2 & 3],
+						"RGBA"[hi & 3], "RGBA"[hi >> 2 & 3]);
+	}
+	len += snprintf(s + len, n - (size_t) len, " %s%s%s",
+					o >> 6 & 1 ? "tex" : "", (o >> 6 & 1) && (o >> 7 & 7) != 7 ? "+" : "",
+					(o >> 7 & 7) != 7 ? "ras" : (o >> 6 & 1) ? "" : "-");
+	return len;
+}
+
+static void tev_seen(void) {
+	char s[sizeof(tevs[0])];
+	int n = (int) gxr_hw[GXR_NUMTEV], i, len;
+
+	if (n != 2)
+		return;
+	len = snprintf(s, sizeof(s), "2: ");
+	len += stage_text(s + len, sizeof(s) - (size_t) len, 0);
+	len += snprintf(s + len, sizeof(s) - (size_t) len, "; ");
+	len += stage_text(s + len, sizeof(s) - (size_t) len, 1);
+	snprintf(s + len, sizeof(s) - (size_t) len, "; mat %08x", (unsigned) gxr_hw[GXR_MAT0]);
+	for (i = 0; i < ntevs; ++i)
+		if (!strcmp(tevs[i], s))
+			return;
+	if (ntevs < SETUPS)
+		strcpy(tevs[ntevs++], s);
+}
 
 static void setup_seen(void) {
 	char s[sizeof(setups[0])];
 	int n = (int) gxr_hw[GXR_NUMTEV], st, i, len;
 
+	tev_seen();
 	len = snprintf(s, sizeof(s), "%d:", n);
 	for (st = 0; st < n && st < 16; ++st) {
 		u32 c = gxr_hw[GXR_TEVC0 + st], a = gxr_hw[GXR_TEVA0 + st];
@@ -87,6 +146,16 @@ static void print_setups(const char *name, const char *what) {
 	nsetups = 0;
 }
 
+static void print_tevs(const char *name, const char *what) {
+	int i;
+
+	printf("%s%s tev:", name, what);
+	for (i = 0; i < ntevs; ++i)
+		printf("%s %s", i ? " |" : "", tevs[i]);
+	printf("\n");
+	ntevs = 0;
+}
+
 /* The app's GX as GX_Init leaves the swap tables: RGBA, RRRA, GGGA, BBBA. */
 static void app_init(void) {
 	gxr_reset();
@@ -94,7 +163,7 @@ static void app_init(void) {
 	GX_SetTevSwapModeTable(GX_TEV_SWAP1, GX_CH_RED, GX_CH_RED, GX_CH_RED, GX_CH_ALPHA);
 	GX_SetTevSwapModeTable(GX_TEV_SWAP2, GX_CH_GREEN, GX_CH_GREEN, GX_CH_GREEN, GX_CH_ALPHA);
 	GX_SetTevSwapModeTable(GX_TEV_SWAP3, GX_CH_BLUE, GX_CH_BLUE, GX_CH_BLUE, GX_CH_ALPHA);
-	nsetups = 0;
+	nsetups = ntevs = 0;
 	gxr_draw_hook = setup_seen;
 }
 
@@ -121,6 +190,7 @@ static void report(const char *name, int n, const mii_model *md) {
 	mismatches();
 	snprintf(what, sizeof(what), " draw %d", n);
 	print_setups(name, what);
+	print_tevs(name, what);
 }
 
 /* What mii_model_make_faces leaves: stages 0 to 3's swap tables and the
@@ -143,6 +213,8 @@ static void faces_left(const char *name) {
 	printf("\n");
 }
 
+static int dressed;   /* the next run's Mii wears a cap and glasses, and a beard */
+
 static int run(const char *name, int head_only, int lod, int on_body, int faces) {
 	mii m;
 	mii_model md;
@@ -153,6 +225,12 @@ static int run(const char *name, int head_only, int lod, int on_body, int faces)
 	int r;
 
 	mii_default(&m, MII_MALE);
+	if (dressed) {
+		m.hair_type = 1;   /* the synthetic resource's cap 0 is empty */
+		m.glass_type = 1;
+		m.beard_type = 1;
+		dressed = 0;
+	}
 	memset(&md, 0, sizeof(md));
 	if ((r = mii_model_build(&res, &m, &o, &md)) < 0) {
 		printf("%s: model: %s\n", name, mii_strerror(r));
@@ -283,6 +361,8 @@ int main(int argc, char **argv) {
 	bad |= run("whole lod 1", 0, 1, 0, 0);
 	bad |= run("head lod 2", 1, 2, 0, 0);
 	bad |= run("faces", 0, 0, 0, 1);
+	dressed = 1;
+	bad |= run("dressed", 1, 0, 0, 0);
 	bad |= run_light();
 	if (have_body) {
 		bad |= run("body lod 0", 0, 0, 1, 0);
