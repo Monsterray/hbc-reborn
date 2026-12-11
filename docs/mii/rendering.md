@@ -184,9 +184,11 @@ pixels (mipmapped for the `...M` resolutions). That texture is mapped onto the
 `RFLDrawOpaCore` and `RFLDrawXluCore` (`RFL_Model.c`):
 
 - One vertex format: indexed `s16` position, normal and texcoord.
-- One TEV stage with a constant colour (`GXSetTevKColor`), lit by colour
-  channel 0 (`RFLLoadDrawSetting`: a light mask, diffuse function and
-  ambient).
+- Two TEV stages (`RFLLoadMaterialSetting`, `RFLLoadDrawSetting` with the
+  light on): stage 0 makes a part's colour from its konstant colour
+  (`GXSetTevKColor`) and its texture, stage 1 multiplies that by colour
+  channel 0 (a light mask, diffuse function and ambient; material white),
+  the alpha passed through.
 - **Opaque pass**: beard (beard colour), nose and forehead (skin colour), hair
   (hair colour), cap (texture modulated by the favourite colour), then the
   faceline with the face texture over skin colour.
@@ -414,8 +416,11 @@ read the SD copy and never lift the check themselves.
 
 **Done in HBC 1.10.21** (`sdk/mii/miidraw.c`): steps 1 to 4, a little
 differently: the face is composited on the CPU (no EFB format change for
-it), the TEV-coloured parts are baked into plain textures, `mii_icon` and
-`mii_capture` copy RGBA8 with alpha, and each part is a display list.
+it; the GPU draws it as RFL does with `mii_model_opts.gpu_faces`), `mii_icon`
+and `mii_capture` copy RGBA8 with alpha, and each part is a display list.
+The TEV-coloured parts were first baked into plain textures; since sdk/mii
+2.4.0 they keep `RFL_Res.dat`'s own textures and are coloured by TEV
+konstants with RFL's two stages (1.5 above), nothing baked.
 Step 5 (a placeholder) is left: without the file, HBC shows no avatar.
 The plan as first written:
 

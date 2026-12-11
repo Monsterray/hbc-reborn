@@ -1195,6 +1195,58 @@ class MiiGXTest(unittest.TestCase):
         self.assertEqual(m[2], "none", self.out)
         self.assertEqual(self.line("fx setups:"), "fx setups: 1: 0/0 k13")
 
+    def state(self, prefix):
+        """main.c's print_state line as {name: int}."""
+        words = self.line(prefix + ":")[len(prefix) + 1:].split()
+        return {k: int(v, 16) for k, v in zip(words[::2], words[1::2])}
+
+    ZMODE_ON = 1 | 3 << 1 | 1 << 4                      # on, GX_LEQUAL, update (gxrec.c's packing)
+    BLEND_OVER, BLEND_UNDER = 1 | 4 << 2 | 5 << 5, 1 | 1 << 2 | 5 << 5   # SRCALPHA/INV; ONE/INV
+    ACMP_GREATER_0 = 4 | 7 << 13                        # alpha > 0, AND, always
+
+    def test_fx_draw_leaves_late_z(self):
+        # Issue #60: after an app's early Z (GX_Init's GX_SetZCompLoc TRUE),
+        # mii_fx_draw leaves Z on, LEQUAL, update and compared after
+        # texturing, as mii_draw leaves it (miidraw.h).
+        self.assertEqual(self.code, 0, self.out)
+        st = self.state("fx left")
+        self.assertEqual((st["zmode"], st["zcomploc"]), (self.ZMODE_ON, 0), self.out)
+
+    def test_offscreen_passes_turn_dither_off_and_back(self):
+        # Issue #61: the passes that copy the EFB out with alpha (the GPU's
+        # faces, an icon, mii_smooth_capture) draw into RGBA6 undithered, so
+        # no dither pattern lands in the copy, and leave the dither on, as
+        # GX_Init has it (the app's next frame is dithered as before).
+        self.assertEqual(self.code, 0, self.out)
+        for name in ("faces", "icon", "smooth"):
+            self.assertEqual(self.line(f"{name} dither:"), f"{name} dither: drawn off, after on")
+
+    def test_smooth_shadow_keeps_alpha(self):
+        """The Wii body's shadow in mii_smooth_capture: drawn twice as the
+        head's translucent layers are (xlu_pass), its colour first (alpha
+        writes off, no destination alpha), then its alpha alone (colour off,
+        ONE, INVSRCALPHA). Drawn once with GX_SetDstAlpha(255) it was opaque
+        in the texture, and its fading edge came out near black over the
+        screen (mii_smooth_draw blends ONE, INVSRCALPHA)."""
+        self.assertEqual(self.code, 0, self.out)
+        self.assertEqual(self.line("smooth shadow:"), "smooth shadow: "
+                         f"o c1 a0 b{self.BLEND_OVER:x} d0 x1 | o c0 a1 b{self.BLEND_UNDER:x} d0 x1")
+
+    def test_smooth_leaves_state(self):
+        # What mii_smooth_capture leaves (miidraw.h: mii_capture's and
+        # mii_draw's): RGB8_Z24 (pixfmt 0), dithered, both writes on, no
+        # destination alpha, SRCALPHA blending, Z on and late, alpha > 0,
+        # back culling, one stage, one channel. mii_smooth_draw: ONE,
+        # INVSRCALPHA, Z on, LEQUAL, update and late, no culling, no
+        # channels. Each through libogc: no mismatch.
+        self.assertEqual(self.code, 0, self.out)
+        common = {"dither": 1, "pixfmt": 0, "cupdate": 1, "aupdate": 1, "dstalpha": 0, "zmode": self.ZMODE_ON,
+                  "zcomploc": 0, "acmp": self.ACMP_GREATER_0, "tev": 1, "texgens": 1}
+        self.assertEqual(self.state("smooth capture"), dict(common, blend=self.BLEND_OVER, cull=2, chans=1))
+        self.assertEqual(self.state("smooth drawn"), dict(common, blend=self.BLEND_UNDER, cull=0, chans=0))
+        self.assertEqual(self.line("smooth capture mismatches:"), "smooth capture mismatches: none")
+        self.assertEqual(self.line("smooth drawn mismatches:"), "smooth drawn mismatches: none")
+
     PACK = root / "tests/host/miigx_host"
     PACK_FLAGS = ["-std=gnu99", "-O2", "-Wall", "-Wextra", "-Werror", "-D_CRT_SECURE_NO_WARNINGS"]
 

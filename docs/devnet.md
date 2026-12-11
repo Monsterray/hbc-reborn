@@ -54,6 +54,8 @@ Error numbers are newlib's, not the host's: for example `EBADMSG` is 77 and
 | `HBCM` | zero | none | HOME > HBC > Save Wii Menu art: copies the Wii Menu's `RFL_Res.dat` to `sd:/wiimenu/mii/RFL_Res.dat`, and (1.10.26) the Mii Channel's `maleBody.brres` and `femaleBody.brres` beside it (1.12.2: and its `effect_nigaoe.breff` and `.breft`, when it has them), and (1.16.2) the Wii Menu's `layout/common/cursor.ash` to `sd:/wiimenu/pointer/cursor.ash`, and its `sofkeybd.ash` and the system font `wbf1.brfna` to `sd:/wiimenu/keyboard` and `sd:/wiimenu/font`, and from the shared contents both regions' keyboard dictionaries (`eZTSystem*.arc`, `eZTNintendo*.arc`) to `sd:/wiimenu/keyboard/dict`, the HOME Menu library's content as `sd:/wiimenu/home/HomeButton.arc` and the globe `earth.brres.LZ` to `sd:/wiimenu/globe`, when found (the faces save without them; before 1.16.2 everything went to `sd:/mii`, and a save removes those old copies); the reply body is the message the toast shows, with status 0 or the error (HBC 1.10.20; [mii/README.md](mii/README.md#the-face-models-rfl_resdat)) |
 | `HBCX` | zero | none | empty; an [agent](#in-app-agent) app then exits to HBC (protocol 3) |
 | `HBCH` | pages (u16 at 4: bit 0 System, 1 Video, 2 Storage, 3 USB, 4 Network; 0 for all) | none | JSON: the hardware and settings DEV > Info shows, `{"System":{"Console":"...",...},"Video":{...},"Storage":{...},"USB":{...},"Network":{...}}` (HBC 1.9.6 and its agent). In an app that never started libogc's USB, the USB page starts it and leaves it running. |
+| `HBCD` | name length (u16 at 4) | the name, up to 23 bytes | empty; the avatar plays the Mii Channel body's animation of that name once (`hbc.py anim`; `EINVAL` for a bad length) |
+| `HBCG` | light (4), pin (5), face size (u16 at 6), edges (8); 0 keeps each | none | empty; sets the avatar for comparing looks and timing until HBC restarts (`hbc.py avatar`): light `i`, `m` or `s` (sdk/mii's `MII_LIGHT_ICON`, `_MID`, `_SOFT`, HBC's), pin `p` holds the Mii as it is, `r` runs it again, face size 32 to 256 builds the face texture again at that side, 1 the size sdk/mii picks for it on screen (HBC's), edges `s` smoothed (`mii_smooth`), `j` drawn in place (HBC's); `EINVAL` for a bad value. `avatar` in the status shows them |
 
 ### Status
 
@@ -115,6 +117,18 @@ sits for minutes keeps HBC from accepting, and the port goes quiet while
 ping still answers. `crash` is `null`,
 or the crash an agent app reported before it returned to this HBC (see
 [Crash reports](#crash-reports)).
+
+`avatar` is the Mii beside the app list (source/avatar.c): `state`
+(`loading`, `ready` or `none`), the Mii's `mii` name and `slot`; averaged
+over 64 frames, `frame_us` (the CPU's time for posing and drawing it),
+`draw_us` (of it, the drawing's GX calls), `gpu_us` (the GPU's time for its
+`mii_draw`, from sdk/mii's `mii_gpu_ticks`) and `interval_us` (the time
+between frames); `light` (`icon`, `mid` or `soft`, HBC's), `pinned` (held
+by `HBCG`), `mask` (the face texture's side) and `smooth` (its edges drawn
+with `mii_smooth` this frame; then `draw_us` and `gpu_us` are the capture's
+and its texture's draw). `frames` counts its frames, `bad` the frames whose
+posed body had a wild vertex (`bad_at` the first), `anim` the animation
+shown and `anims` its body's animations (`hbc.py anim`, `HBCD`).
 
 `usb_drives` has one entry per USB slot (`usb`, then `usb2`): its drive's
 `vid`, `pid`, `lun` and whether it runs at USB 2 speed, or `why` there is

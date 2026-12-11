@@ -355,7 +355,8 @@ int mii_strips(const uint16_t *tri, int ntri, uint16_t *out, uint16_t *lens);
  * TEV, copied out as RGB5A3. Call it between frames, on the thread that
  * draws: after your last copy, before you draw the next frame. It leaves
  * the corner in `clear` (your clear colour), the copy clear colour at
- * `clear` (Z 0xFFFFFF), the pixel format RGB8_Z24, Z on (LEQUAL, update),
+ * `clear` (Z 0xFFFFFF), the pixel format RGB8_Z24, the dither on (it draws
+ * undithered; on is GX_Init's, whatever yours was), Z on (LEQUAL, update),
  * TEV swap tables 1 to 3 at GX's defaults, and changes the viewport,
  * scissor, projection, copy filter, vertex format, channels, TEV, blending
  * and culling: set yours again. */
@@ -626,10 +627,11 @@ typedef struct {
  * whole Mii. */
 extern const mii_light mii_light_icon;
 /* sdk/mii's before 2.2.0: grey 170 from (-900, 1100, 1400), up and to the
- * viewer's left; ambient 112. Nothing facing the viewer reaches full. */
+ * viewer's left; ambient 112. Nothing facing the viewer reaches full.
+ * HBC's avatar. */
 extern const mii_light mii_light_soft;
 /* Between them, from RFL's side: grey 170 from (1600, 1500, 6000), ambient
- * 128. HBC's avatar. */
+ * 128. */
 extern const mii_light mii_light_mid;
 #define MII_LIGHT_ICON (&mii_light_icon)
 #define MII_LIGHT_SOFT (&mii_light_soft)
@@ -814,14 +816,16 @@ float mii_face_pixels(const mii_model *model, float pixels_tall);
  * s16 coordinates) and, with a Wii body, GX_VTXFMT1 (its own); GX_LIGHT0;
  * one colour channel (COLOR0 lit by GX_LIGHT0, ALPHA0 unlit) and its
  * ambient and material (white) colours; one texture coordinate generation
- * (TEXCOORD0 from TEX0, identity); konstant colour 0; the TEV: it draws
+ * (TEXCOORD0 from TEX0, identity); konstant colour 0; with a Wii body, TEV
+ * colour register 0 (GX_TEVREG0: the clothes' colour with its env texture,
+ * the shadow's after; not set back); the TEV: it draws
  * with two stages (stage 0 a part's colour from konstant 0 and its texture,
  * stage 1 that times the light) and leaves one, as GX_Init does: stage 0
  * GX_MODULATE with order (TEXCOORD0, TEXMAP0, COLOR0A0) and swap tables 0,
  * its konstant selects K0 and 1, stage 1 as it drew (order (none, none,
  * COLOR0A0), CPREV times RASC), swap table 1 back to R R R A; each register
- * sent through libogc after the head's display lists, so libogc's copy is
- * the GPU's; GX_TEXMAP0; the
+ * sent through libogc after the head's display lists and after the Wii
+ * body's shadow, so libogc's copy is the GPU's; GX_TEXMAP0; the
  * position and normal matrices of GX_PNMTX0 and, for a coarser head
  * (pose.lod), GX_PNMTX1 and GX_PNMTX2, and the current matrix (GX_PNMTX0);
  * with a Wii body, the GX_POSMTXARRAY, GX_NRMMTXARRAY and GX_TEXMTXARRAY
@@ -862,7 +866,7 @@ extern mii_profile_ticks mii_profile;
 /* Draws the Mii into the EFB's top-left w x h pixels and copies that, with
  * alpha (clear where there is no Mii; opaque where its opaque parts are; a
  * translucent layer's own alpha where it is over the background, as a
- * glasses' soft edge), to `dst` as GX_TF_RGBA8 (w*h*4 bytes,
+ * glasses' soft edge or the Wii body's shadow), to `dst` as GX_TF_RGBA8 (w*h*4 bytes,
  * 32-byte aligned; w and h multiples of 4, at most 640 x 528), clearing the
  * area to `clear` afterwards. The camera frames the whole Mii, or the head
  * for head_only, with `margin` (0.05 is a little room) around it;
@@ -870,8 +874,10 @@ extern mii_profile_ticks mii_profile;
  *
  * Call it between frames: after your last copy to the screen, before you
  * draw the next frame. It changes the EFB pixel format (RGBA6 while it
- * draws, then RGB8_Z24), the viewport, scissor, projection, copy filter and
- * everything mii_draw changes: set yours again after (or at frame start).
+ * draws, then RGB8_Z24), the dither (off while it draws, then on, as
+ * GX_Init has it, whatever yours was), the viewport, scissor, projection,
+ * copy filter and everything mii_draw changes: set yours again after (or
+ * at frame start).
  * For icons and stills; to show a Mii every frame, draw it in place with
  * mii_view and mii_draw: no copies, no pixel-format change. */
 int mii_capture(const mii_model *model, const mii_pose *pose, int w, int h, float margin,
@@ -1168,7 +1174,8 @@ int mii_fx_particles(const mii_fx_state *s, mii_fx_particle *out, int max);
  * operation and konstant selection (K1), GX_TEVREG0 and GX_KCOLOR1;
  * GX_TEXMAP0; blending and the alpha compare as the last emitter's file
  * says; culling (none). Z goes as each emitter's file says and is left on
- * (LEQUAL, update, compared before texturing): a copy clears Z only while
+ * (LEQUAL, update, compared after texturing, GX_SetZCompLoc false, as
+ * mii_draw leaves it): a copy clears Z only while
  * Z writes are on, so an emitter's mode left to the frame's copy would
  * keep that frame's Z, the next frame drawing nothing where it stood. It
  * assumes the default TEV swap tables, no indirect stages and no fog. */

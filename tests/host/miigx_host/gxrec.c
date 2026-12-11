@@ -35,7 +35,7 @@
 static const char *const names[GXR_COUNT - GXR_CULL] = {
 	"CULL", "ZMODE", "ZCOMPLOC", "ACMP", "BLEND", "CUPDATE", "AUPDATE", "DSTALPHA",
 	"CURMTX", "VCD", "NUMTEV", "NUMTEXGEN", "NUMCHANS",
-	"CHAN0", "CHAN1", "CHAN2", "CHAN3", "MAT0", "MAT1", "AMB0", "AMB1",
+	"CHAN0", "CHAN1", "CHAN2", "CHAN3", "MAT0", "MAT1", "AMB0", "AMB1", "DITHER", "PIXFMT",
 };
 
 u32 gxr_shadow[GXR_COUNT], gxr_hw[GXR_COUNT];
@@ -310,7 +310,7 @@ void GX_SetAlphaUpdate(u8 enable) {
 }
 
 void GX_SetDither(u8 dither) {
-	(void) dither;
+	set(GXR_DITHER, dither);
 }
 
 void GX_SetDstAlpha(u8 enable, u8 a) {
@@ -318,7 +318,7 @@ void GX_SetDstAlpha(u8 enable, u8 a) {
 }
 
 void GX_SetPixelFmt(u8 pix, u8 z) {
-	(void) pix, (void) z;
+	set(GXR_PIXFMT, (u32) pix | (u32) z << 3);
 }
 
 /* ---- Vertices, matrices, lighting, texture coordinates --------------------------- */

@@ -3061,14 +3061,17 @@ static void draw_head(const mii_model *model, int expression, Mtx view, Mtx head
 
 /* The Wii body's shadow (mii_body_shadow): the Mii Channel's mt_shadow, a
  * quad of its colour whose alpha is the texture's intensity, blended over
- * what is under it, testing Z but not writing it, after the Mii. */
+ * what is under it, testing Z but not writing it, after the Mii. In a
+ * capture it goes twice, as the head's translucent layers (xlu_pass): its
+ * fading edge keeps its alpha in the copy, not opaque over the clear black.
+ * Stage 0 back as head_tev_end leaves it. */
 static void draw_shadow(const mii_model *model, const mii_pose *pose, Mtx view, Mtx root) {
 	const mii_body *body = model->body;
 	static const float corner[4][2] = { { -1, -1 }, { 1, -1 }, { 1, 1 }, { -1, 1 } };
 	float sm[3][4];
 	Mtx m;
 	GXTexObj tex;
-	int i;
+	int i, pass;
 
 	if (!mii_body_shadow(model, pose, sm))
 		return;
@@ -3089,18 +3092,21 @@ static void draw_shadow(const mii_model *model, const mii_pose *pose, Mtx view, 
 	GX_SetTevAlphaIn(GX_TEVSTAGE0, GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO, GX_CA_TEXA);
 	GX_SetTevAlphaOp(GX_TEVSTAGE0, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
 	GX_SetZMode(GX_TRUE, GX_LEQUAL, GX_FALSE);
-	GX_SetCullMode(GX_CULL_NONE);
 	GX_ClearVtxDesc();
 	GX_SetVtxDesc(GX_VA_POS, GX_DIRECT);
 	GX_SetVtxDesc(GX_VA_TEX0, GX_DIRECT);
 	GX_SetVtxAttrFmt(GX_VTXFMT1, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
 	GX_SetVtxAttrFmt(GX_VTXFMT1, GX_VA_TEX0, GX_TEX_ST, GX_F32, 0);
-	GX_Begin(GX_QUADS, GX_VTXFMT1, 4);
-	for (i = 0; i < 4; ++i) {
-		GX_Position3f32(corner[i][0], 0, corner[i][1]);
-		GX_TexCoord2f32((corner[i][0] + 1) / 2, (corner[i][1] + 1) / 2);
+	for (pass = 0; xlu_pass(pass); ++pass) {
+		GX_SetCullMode(GX_CULL_NONE);   /* xlu_pass culls the back */
+		GX_Begin(GX_QUADS, GX_VTXFMT1, 4);
+		for (i = 0; i < 4; ++i) {
+			GX_Position3f32(corner[i][0], 0, corner[i][1]);
+			GX_TexCoord2f32((corner[i][0] + 1) / 2, (corner[i][1] + 1) / 2);
+		}
+		GX_End();
 	}
-	GX_End();
+	head_tev_end();
 	GX_SetCullMode(GX_CULL_BACK);
 	GX_SetZMode(GX_TRUE, GX_LEQUAL, GX_TRUE);
 	GX_ClearVtxDesc();

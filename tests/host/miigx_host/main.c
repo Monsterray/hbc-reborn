@@ -31,8 +31,10 @@
  *   fx: N particles, mismatches: ...
  *   fx setups: SETUP | ...
  *
- * and "light ...: ambient A" and "gpu ticks: N" (run_light), and "icon: ..."
- * (run_icon).
+ * and "light ...: ambient A" and "gpu ticks: N" (run_light), "icon: ..."
+ * (run_icon), "smooth ..." (run_smooth, with BODY) and "fx left: STATE";
+ * "faces dither:", "icon dither:" and "smooth dither:" give the dither the
+ * offscreen pass drew with and left ("drawn off, after on").
  *
  * A set-up is the TEV stages' count, then per stage the swap tables its
  * raster colour and texture read through (R/T) and, when the stage reads a
@@ -113,10 +115,20 @@ static void tev_seen(void) {
 		strcpy(tevs[ntevs++], s);
 }
 
+/* The dither each primitive was drawn with: bit 0 off, bit 1 on. */
+static unsigned dither_drawn;
+
+static const char *dither_text(unsigned bits) {
+	static const char *const text[4] = { "none", "off", "on", "both" };
+
+	return text[bits & 3];
+}
+
 static void setup_seen(void) {
 	char s[sizeof(setups[0])];
 	int n = (int) gxr_hw[GXR_NUMTEV], st, i, len;
 
+	dither_drawn |= gxr_hw[GXR_DITHER] ? 2 : 1;
 	tev_seen();
 	len = snprintf(s, sizeof(s), "%d:", n);
 	for (st = 0; st < n && st < 16; ++st) {
@@ -158,15 +170,36 @@ static void print_tevs(const char *name, const char *what) {
 	ntevs = 0;
 }
 
-/* The app's GX as GX_Init leaves the swap tables: RGBA, RRRA, GGGA, BBBA. */
+/* The app's GX as GX_Init leaves the swap tables (RGBA, RRRA, GGGA, BBBA),
+ * the dither (on) and the pixel format (RGB8_Z24). */
 static void app_init(void) {
 	gxr_reset();
 	GX_SetTevSwapModeTable(GX_TEV_SWAP0, GX_CH_RED, GX_CH_GREEN, GX_CH_BLUE, GX_CH_ALPHA);
 	GX_SetTevSwapModeTable(GX_TEV_SWAP1, GX_CH_RED, GX_CH_RED, GX_CH_RED, GX_CH_ALPHA);
 	GX_SetTevSwapModeTable(GX_TEV_SWAP2, GX_CH_GREEN, GX_CH_GREEN, GX_CH_GREEN, GX_CH_ALPHA);
 	GX_SetTevSwapModeTable(GX_TEV_SWAP3, GX_CH_BLUE, GX_CH_BLUE, GX_CH_BLUE, GX_CH_ALPHA);
+	GX_SetDither(GX_TRUE);
+	GX_SetPixelFmt(GX_PF_RGB8_Z24, GX_ZC_LINEAR);
 	nsetups = ntevs = 0;
+	dither_drawn = 0;
 	gxr_draw_hook = setup_seen;
+}
+
+/* The pixel state a call leaves, gxrec.c's packing in hex:
+ * "dither D pixfmt P cupdate C aupdate A blend B dstalpha D zmode Z
+ * zcomploc L acmp A cull C tev T chans N texgens N". */
+static void print_state(const char *what) {
+	static const int regs[] = { GXR_DITHER, GXR_PIXFMT, GXR_CUPDATE, GXR_AUPDATE, GXR_BLEND, GXR_DSTALPHA,
+								GXR_ZMODE, GXR_ZCOMPLOC, GXR_ACMP, GXR_CULL, GXR_NUMTEV, GXR_NUMCHANS,
+								GXR_NUMTEXGEN };
+	static const char *const names[] = { "dither", "pixfmt", "cupdate", "aupdate", "blend", "dstalpha", "zmode",
+										 "zcomploc", "acmp", "cull", "tev", "chans", "texgens" };
+	unsigned i;
+
+	printf("%s:", what);
+	for (i = 0; i < sizeof(regs) / sizeof(regs[0]); ++i)
+		printf(" %s %x", names[i], (unsigned) gxr_hw[regs[i]]);
+	printf("\n");
 }
 
 static void mismatches(void) {
@@ -255,6 +288,7 @@ static int run(const char *name, int head_only, int lod, int on_body, int faces)
 		}
 		print_setups(name, " made");
 		faces_left(name);
+		printf("%s dither: drawn %s, after %s\n", name, dither_text(dither_drawn), gxr_hw[GXR_DITHER] ? "on" : "off");
 	}
 	GX_SetTevOrder(GX_TEVSTAGE1, GX_TEXCOORD1, GX_TEXMAP2, GX_COLOR0A0);   /* the app's stage 1 */
 	mii_view(&md, &pose, 4.0f / 3, 0.05f, MII_VIEW_FOVY, proj, view);
@@ -332,6 +366,7 @@ static void icon_seen(void) {
 	u32 now[5] = { (gxr_hw[GXR_TEVA0] >> 4 & 7) == GX_CA_TEXA, gxr_hw[GXR_CUPDATE], gxr_hw[GXR_AUPDATE],
 				   gxr_hw[GXR_BLEND], gxr_hw[GXR_DSTALPHA] };
 
+	dither_drawn |= gxr_hw[GXR_DITHER] ? 2 : 1;
 	if (icon_n && !memcmp(now, icon_last, sizeof(now))) {
 		++icon_n;
 		return;
@@ -362,9 +397,90 @@ static int run_icon(void) {
 	icon_flush();
 	printf("icon: %s; after: c%u a%u b%x d%x\n", r < 0 ? mii_strerror(r) : icon_runs, (unsigned) gxr_hw[GXR_CUPDATE],
 		   (unsigned) gxr_hw[GXR_AUPDATE], (unsigned) gxr_hw[GXR_BLEND], (unsigned) gxr_hw[GXR_DSTALPHA]);
+	printf("icon dither: drawn %s, after %s\n", dither_text(dither_drawn), gxr_hw[GXR_DITHER] ? "on" : "off");
 	gxr_draw_hook = NULL;
 	mii_model_free(&md);
 	free(buf);
+	return r < 0;
+}
+
+/* mii_smooth on the body, its shadow on (the synthetic body gets one: its
+ * bone, an 8 x 8 texture): the shadow's primitives in the capture as icon
+ * runs ("o" for its stage 0, C0 and the texture's alpha), the dither the
+ * capture drew with, and the state mii_smooth_capture and mii_smooth_draw
+ * leave (print_state), with libogc's copy's mismatches:
+ *
+ *   smooth shadow: RUN | ...
+ *   smooth dither: drawn D, after A
+ *   smooth capture: STATE
+ *   smooth capture mismatches: ...
+ *   smooth drawn: STATE
+ *   smooth drawn mismatches: ... */
+static void smooth_seen(void) {
+	dither_drawn |= gxr_hw[GXR_DITHER] ? 2 : 1;
+	if (gxr_hw[GXR_NUMTEV] == 1 && (gxr_hw[GXR_TEVC0] & 15) == GX_CC_C0 &&
+		(gxr_hw[GXR_TEVA0] >> 4 & 7) == GX_CA_TEXA) {
+		u32 now[5] = { 0, gxr_hw[GXR_CUPDATE], gxr_hw[GXR_AUPDATE], gxr_hw[GXR_BLEND], gxr_hw[GXR_DSTALPHA] };
+
+		if (icon_n && !memcmp(now, icon_last, sizeof(now))) {
+			++icon_n;
+			return;
+		}
+		icon_flush();
+		memcpy(icon_last, now, sizeof(now));
+		icon_n = 1;
+	}
+}
+
+static int run_smooth(void) {
+	static uint8_t smooth_tex[64 * 128 * 4] __attribute__((aligned(32)));
+	mii m;
+	mii_model md;
+	mii_pose pose;
+	mii_smooth sm;
+	Mtx44 proj;
+	Mtx view;
+	int r;
+
+	body.shadow = 0;
+	body.shadow_half = 10;
+	body.shadow_tex.w = body.shadow_tex.h = 8;
+	if (!body.shadow_tex.gx && !(body.shadow_tex.gx = calloc(1, 64)))
+		return 1;
+	mii_default(&m, MII_MALE);
+	memset(&md, 0, sizeof(md));
+	if ((r = mii_model_make(&res, &m, 64, &md)) < 0 || (r = mii_model_set_body(&md, &body)) < 0 ||
+		(r = mii_smooth_init(&sm, 64, 128)) < 0) {
+		printf("smooth: %s\n", mii_strerror(r));
+		mii_model_free(&md);
+		return 1;
+	}
+	/* A texture capture takes 32-byte aligned (gxrec.c's memalign is calloc
+	 * on Windows). */
+	free(sm.tex);
+	sm.tex = smooth_tex;
+	memset(&pose, 0, sizeof(pose));
+	pose.shadow = 1;
+	mii_view(&md, &pose, 0.5f, 0.05f, MII_VIEW_FOVY, proj, view);
+	app_init();
+	icon_runs[0] = 0;
+	icon_n = 0;
+	gxr_draw_hook = smooth_seen;
+	r = mii_smooth_capture(&sm, &md, &pose, proj, view);
+	icon_flush();
+	printf("smooth shadow: %s\n", r < 0 ? mii_strerror(r) : icon_runs);
+	printf("smooth dither: drawn %s, after %s\n", dither_text(dither_drawn), gxr_hw[GXR_DITHER] ? "on" : "off");
+	print_state("smooth capture");
+	printf("smooth capture mismatches:");
+	mismatches();
+	gxr_draw_hook = NULL;
+	mii_smooth_draw(&sm);
+	print_state("smooth drawn");
+	printf("smooth drawn mismatches:");
+	mismatches();
+	sm.tex = NULL;
+	mii_smooth_free(&sm);
+	mii_model_free(&md);
 	return r < 0;
 }
 
@@ -392,10 +508,12 @@ static int run_fx(const char *breff, const char *breft) {
 	GX_SetTevKColorSel(GX_TEVSTAGE0, GX_TEV_KCSEL_K0);   /* the app's */
 	guMtxIdentity(view);
 	view[2][3] = -100;
+	GX_SetZCompLoc(GX_TRUE);   /* GX_Init's: the app's */
 	mii_fx_draw(&s, view);
 	printf("fx: %d particles, mismatches:", mii_fx_particles(&s, NULL, 0));
 	mismatches();
 	print_setups("fx", "");
+	print_state("fx left");
 	gxr_draw_hook = NULL;
 	mii_fx_free(&fx);
 	return 0;
@@ -431,6 +549,7 @@ int main(int argc, char **argv) {
 	if (have_body) {
 		bad |= run("body lod 0", 0, 0, 1, 0);
 		bad |= run("body lod 1", 0, 1, 1, 0);
+		bad |= run_smooth();
 		mii_body_free(&body);
 	}
 	if (argc == 5)
