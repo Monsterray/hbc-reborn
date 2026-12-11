@@ -11,8 +11,8 @@
 | **Needs AHBPROT** | No ([below](#what-needs-ahbprot)) |
 | **Since** | HBC 1.10.11 (drawing: 1.10.21) |
 
-Version 2.1.0 (`MII_VERSION`, the data part), drawing 2.3.0
-(`MIIDRAW_VERSION`), in HBC 1.16.7; [Versions](#versions) has the history.
+Version 2.1.0 (`MII_VERSION`, the data part), drawing 2.4.0
+(`MIIDRAW_VERSION`), after HBC 1.16.10; [Versions](#versions) has the history.
 
 **Contents:** [What it does](#what-it-does) · [Quick start](#quick-start) ·
 [Add it to your app](#add-it-to-your-app) · [Reference](#reference) ·
@@ -377,7 +377,7 @@ Declared in `miidraw.h`. Described under [Drawing Miis](#drawing-miis-miidraw).
 | `MII_LIGHT_ICON`, `MII_LIGHT_MID`, `MII_LIGHT_SOFT` | The lights for `pose.light` (a `mii_light`). |
 | `mii_gpu_begin`, `mii_gpu_end`, `mii_gpu_ticks` | The GPU's time for a draw, with no wait. |
 | `mii_capture`, `mii_icon`, `mii_icon_fx` | Draw into a texture with alpha; a head icon (with effects). |
-| `mii_body_pose`, `mii_body_world`, `mii_body_matrices`, `mii_body_matrices_posed`, `mii_body_skin`, `mii_body_shadow`, `mii_model_bounds`, `mii_strips`, `mii_tex_rgb5a3`, `mii_tex_rgb5a3_size` | The posed bones and matrices, the shadow's placement, bounds, triangle strips and texture packing, for tests and your own drawing. |
+| `mii_body_pose`, `mii_body_world`, `mii_body_matrices`, `mii_body_matrices_posed`, `mii_body_skin`, `mii_body_shadow`, `mii_model_bounds`, `mii_strips`, `mii_tex_size`, `mii_tex_rgb5a3`, `mii_tex_rgb5a3_size` | The posed bones and matrices, the shadow's placement, bounds, triangle strips, a texture's bytes (every level, in its GX format) and the faces' RGB5A3 packing, for tests and your own drawing. |
 
 ### Effects
 
@@ -525,16 +525,36 @@ whole program, and [Quick start](#quick-start) the calls.
 
 - **`mii_model_make`** builds everything once: the head's shapes placed as
   RFL places them, the face composited for all seven expressions
-  (`MII_EXPR_*`), the parts RFL colours with TEV tricks baked into plain
-  textures, a body in the Mii's colours (shirt in the favourite colour,
-  trousers grey or gold for a special Mii) scaled by height and build, and
-  each part as a GX display list. As RFL keeps them: textures RGB5A3,
-  shapes as s16 vertices drawn indexed. About 280 KB with 128 px faces;
-  most of it is the seven faces.
+  (`MII_EXPR_*`), a body in the Mii's colours (shirt in the favourite
+  colour, trousers grey or gold for a special Mii) scaled by height and
+  build, and each part as a GX display list. About 343 KiB with 128 px
+  faces (351,096 bytes of heap on the Wii, 2.4.0); most of it is the seven
+  faces.
+- **Textures as RFL keeps them.** The face, cap, nose line and glasses
+  textures stay in `RFL_Res.dat`'s own GX format, size and wrap (I4, I8,
+  IA8, RGB5A3: `mii_tex.fmt`; `mii_tex_size` gives the bytes); the Wii
+  uploads those bytes as they are. The faces are RGB5A3 with RFL's smaller
+  levels (mipmaps, `mii_tex.levels`) down to 32 px: 256, 128, 64 and 32 px
+  faces have 4, 3, 2 and 1 level and take 170, 42, 10 and 2 KiB each.
+  Each level is drawn afresh at its own size, as RFL makes them, not
+  filtered down from the one above; the Wii samples them trilinear
+  (`GX_LIN_MIP_LIN`), so a far Mii's face does not shimmer, and a 256 px
+  face drawn small costs the GPU no more than a 128 px one.
+- **Colours are TEV konstants**, as `RFLDrawOpaCore` and `RFLDrawXluCore`
+  colour: each part's own colour (`mii_mesh.color`: the skin, the cap's
+  favourite colour, the glasses', hair and beard) goes in konstant 0 at
+  full precision, and TEV stage 0 mixes it with the texture by the part's
+  kind (the skin under the face texture's make-up, the cap half-lit, the
+  glasses tinted); stage 1 multiplies by the light. Nothing is baked into
+  a texture, so the forehead, nose and faceline are one skin colour.
+- **Normals are s16 with 14 fraction bits**, as RFL's; positions and
+  texture coordinates s16 too, drawn indexed.
 - **`mii_model_build`** takes `mii_model_opts`: the face size (32 to 256
   px) and which expressions to build (`MII_EXPR_BIT`; the normal face is
   always built, and one not built draws as it). With 128 px faces and the
-  normal one only, a Mii takes about 67 KB; with 32 px, about 37 KB.
+  normal one only, a Mii takes about 73 KB; with 32 px, about 33 KB (the
+  2.3.0 figures, 67 and 37 KB, with the levels added and the baked
+  textures gone).
 
 #### Ways to draw it
 
@@ -977,7 +997,7 @@ outside those files.
 | Part | Version | History |
 | --- | --- | --- |
 | `mii.h`, `mii.c` (`MII_VERSION`) | 2.1.0 | First shipped with HBC 1.10.11 ([CHANGELOG.md](../../CHANGELOG.md)) and proven on a real Wii Remote in 1.10.12; `MII_VERSION` began at 1.1.0 with the 1.10.13 audit. See below. |
-| `miidraw.h` and the drawing files (`MIIDRAW_VERSION`) | 2.3.0 | See below. |
+| `miidraw.h` and the drawing files (`MIIDRAW_VERSION`) | 2.4.0 | See below. |
 
 The two parts have their own version numbers. "sdk/mii 2.0" in the
 changelog (HBC 1.11.2 and 1.11.3) is the name of a plan for the drawing
@@ -1062,6 +1082,14 @@ The drawing code first shipped with HBC 1.10.21. Its history, from
   `MII_LIGHT_ICON` (2.2.0's, and NULL's), `MII_LIGHT_MID` and
   `MII_LIGHT_SOFT` (before 2.2.0); the GPU's time for a draw
   (`mii_gpu_begin`, `mii_gpu_end`, `mii_gpu_ticks`).
+- **2.4.0**: coloured as RFL colours (`RFLDrawOpaCore`, `RFLDrawXluCore`):
+  each part's colour a TEV konstant, its texture kept in `RFL_Res.dat`'s
+  own format (`mii_tex.fmt`, `mii_tex_size`), two TEV stages, s16 normals;
+  nothing baked any more. The faces have RFL's smaller levels down to
+  32 px, each drawn afresh at its size (`mii_tex.levels`;
+  `mii_tex_rgb5a3_size` takes a level count). Icons and captures keep the
+  translucent layers' own alpha (a glasses' soft edge over a clear
+  background).
 
 ## Docs and tests
 

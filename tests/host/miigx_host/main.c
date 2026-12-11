@@ -31,12 +31,14 @@
  *   fx: N particles, mismatches: ...
  *   fx setups: SETUP | ...
  *
- * and "light ...: ambient A" and "gpu ticks: N" (run_light).
+ * and "light ...: ambient A" and "gpu ticks: N" (run_light), and "icon: ..."
+ * (run_icon).
  *
  * A set-up is the TEV stages' count, then per stage the swap tables its
  * raster colour and texture read through (R/T) and, when the stage reads a
  * konstant, its select ("kSEL"): "4: 0/1 k12, 0/3 k13, 0/2, 0/0". */
 
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -305,6 +307,67 @@ static int run_light(void) {
 	return 0;
 }
 
+/* mii_icon of a Mii with glasses: each run of primitives drawn alike, in
+ * order, as "KIND cC aA bB dD xN": KIND o for an opaque part (stage 0's
+ * alpha its konstant) or t for a translucent layer (its texture's alpha),
+ * then the colour and alpha updates, the blend and the destination alpha
+ * registers (gxrec.c's packing, hex), and how many primitives:
+ *
+ *   icon: RUN | RUN ...; after: cC aA bB dD */
+static char icon_runs[1024];
+static u32 icon_last[5];
+static int icon_n;
+
+static void icon_flush(void) {
+	size_t len = strlen(icon_runs);
+
+	if (icon_n)
+		snprintf(icon_runs + len, sizeof(icon_runs) - len, "%s%c c%u a%u b%x d%x x%d", len ? " | " : "",
+				 icon_last[0] ? 't' : 'o', (unsigned) icon_last[1], (unsigned) icon_last[2], (unsigned) icon_last[3],
+				 (unsigned) icon_last[4], icon_n);
+	icon_n = 0;
+}
+
+static void icon_seen(void) {
+	u32 now[5] = { (gxr_hw[GXR_TEVA0] >> 4 & 7) == GX_CA_TEXA, gxr_hw[GXR_CUPDATE], gxr_hw[GXR_AUPDATE],
+				   gxr_hw[GXR_BLEND], gxr_hw[GXR_DSTALPHA] };
+
+	if (icon_n && !memcmp(now, icon_last, sizeof(now))) {
+		++icon_n;
+		return;
+	}
+	icon_flush();
+	memcpy(icon_last, now, sizeof(now));
+	icon_n = 1;
+}
+
+static int run_icon(void) {
+	mii m;
+	mii_model md;
+	uint8_t *buf = malloc(64 * 64 * 4 + 32), *dst = (uint8_t *) (((uintptr_t) buf + 31) & ~(uintptr_t) 31);
+	int r;
+
+	mii_default(&m, MII_MALE);
+	m.glass_type = 1;
+	if (!buf || (r = mii_model_make(&res, &m, 64, &md)) < 0) {
+		printf("icon: model failed\n");
+		free(buf);
+		return 1;
+	}
+	app_init();
+	icon_runs[0] = 0;
+	icon_n = 0;
+	gxr_draw_hook = icon_seen;
+	r = mii_icon(&md, MII_EXPR_NORMAL, 64, (GXColor) { 0, 0, 0, 0 }, dst);
+	icon_flush();
+	printf("icon: %s; after: c%u a%u b%x d%x\n", r < 0 ? mii_strerror(r) : icon_runs, (unsigned) gxr_hw[GXR_CUPDATE],
+		   (unsigned) gxr_hw[GXR_AUPDATE], (unsigned) gxr_hw[GXR_BLEND], (unsigned) gxr_hw[GXR_DSTALPHA]);
+	gxr_draw_hook = NULL;
+	mii_model_free(&md);
+	free(buf);
+	return r < 0;
+}
+
 /* Emitter "a" of the files, played two frames at the origin, drawn from
  * 100 in front, after the app has set stage 0's konstant select its own way. */
 static int run_fx(const char *breff, const char *breft) {
@@ -364,6 +427,7 @@ int main(int argc, char **argv) {
 	dressed = 1;
 	bad |= run("dressed", 1, 0, 0, 0);
 	bad |= run_light();
+	bad |= run_icon();
 	if (have_body) {
 		bad |= run("body lod 0", 0, 0, 1, 0);
 		bad |= run("body lod 1", 0, 1, 1, 0);

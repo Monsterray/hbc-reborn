@@ -377,7 +377,7 @@ class MiiDrawTest(unittest.TestCase):
         for i, (fmt, w, h, wrap) in want.items():
             self.assertEqual(tex.get(i), tuple(map(str, (fmt, w, h, wrap, 0, 1, tex_bytes(fmt, w, h)))), r.stdout)
         self.assertNotIn(3, tex, r.stdout)
-        self.assertEqual(tex.get(4), tuple(map(str, (5, 128, 128, 0, 0, 1, 128 * 128 * 2))), r.stdout)
+        self.assertEqual(tex.get(4), tuple(map(str, (5, 128, 128, 0, 0, 3, tex_bytes(5, 128, 128, 3)))), r.stdout)
         sizes = re.search(r"^texsize: (.*); rgb5a3 (\d+) (\d+)$", r.stdout, re.M)
         self.assertTrue(sizes, r.stdout)
         for item in sizes[1].split():
@@ -388,6 +388,22 @@ class MiiDrawTest(unittest.TestCase):
             self.assertEqual(int(got), tex_bytes(fmt, w, h, levels) if fmt in TILES else 0, item)
         self.assertEqual((int(sizes[2]), int(sizes[3])), (tex_bytes(5, 128, 128), tex_bytes(5, 128, 128, 3)))
         self.assertEqual(int(sizes[3]), 32768 + 8192 + 2048)   # 128, 64 and 32 px: 42 KiB
+
+    def test_mask_levels(self):
+        """Round 2: a face has RFL's levels (RFLiMakeTexture, RFL_Model.c's
+        max_lod): each half the last down to 32 px, so 256, 128, 64 and 32 px
+        faces have 4, 3, 2 and 1, in RGB5A3 one after another. Each level is
+        drawn afresh at its own size, not filtered down: level l of the 256 px
+        face is the 256 >> l px face, byte for byte."""
+        res = self.dir / "RFL_Res.dat"
+        res.write_bytes(resource())
+        r, _ = self.run_host(res)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        m = re.search(r"^masklevels: (.*); (\d+) levels differ$", r.stdout, re.M)
+        self.assertTrue(m, r.stdout)
+        got = [tuple(map(int, re.split("[=/]", item))) for item in m[1].split()]
+        self.assertEqual(got, [(s, n, tex_bytes(5, s, s, n)) for s, n in ((256, 4), (128, 3), (64, 2), (32, 1))])
+        self.assertEqual(m[2], "0", r.stdout)
 
     def check_pack(self, stdout):
         # Packed meshes: fewer vertices than corners, each within its fixed
@@ -1038,6 +1054,29 @@ class MiiGXTest(unittest.TestCase):
         for name, amb in (("icon", 0xA0A0A0FF), ("soft", 0x707070FF), ("mid", 0x808080FF), ("null", 0xA0A0A0FF)):
             self.assertEqual(self.line(f"light {name}:"), f"light {name}: ambient {amb:#x}")
         self.assertGreater(int(self.line("gpu ticks:").split()[-1]), 0, self.out)
+
+    def test_icon_keeps_translucent_alpha(self):
+        """Round 2: in an icon the opaque parts write alpha 255
+        (GX_SetDstAlpha), but the translucent layers (the face's mask, the
+        nose line, the glasses) are drawn twice so the copy keeps their alpha
+        (a glasses' soft edge over a clear background stays soft): first the
+        colour, alpha writes off and no destination alpha; then the alpha
+        alone, colour writes off, blended ONE, INVSRCALPHA (a + (1 - a) dst).
+        After, capture's own state is back (colour on, SRCALPHA,
+        INVSRCALPHA), and the destination alpha off."""
+        self.assertEqual(self.code, 0, self.out)
+        line = self.line("icon: ")
+        m = re.fullmatch(r"icon: (.*); after: (.*)", line)
+        self.assertTrue(m, line)
+        blend = lambda src, dst: 1 | src << 2 | dst << 5   # GX_BM_BLEND, gxrec.c's packing
+        over, under = blend(4, 5), blend(1, 5)              # SRCALPHA/INVSRCALPHA; ONE/INVSRCALPHA
+        runs = [re.fullmatch(r"([ot]) c(\d) a(\d) b([0-9a-f]+) d([0-9a-f]+) x(\d+)", run) for run in m[1].split(" | ")]
+        self.assertTrue(all(runs), line)
+        got = [(r[1], int(r[2]), int(r[3]), int(r[4], 16), int(r[5], 16)) for r in runs]
+        self.assertEqual(got, [("o", 1, 1, over, 0x1FF), ("t", 1, 0, over, 0), ("t", 0, 1, under, 0)], line)
+        self.assertEqual(runs[1][6], runs[2][6], line)   # the same layers in both passes
+        self.assertGreaterEqual(int(runs[1][6]), 3, line)   # mask, nose line, glasses
+        self.assertEqual(m[2], f"c1 a1 b{over:x} d0", line)
 
     def test_head_lists_send_tev_order_back(self):
         # 2026-12-08 audit B4: libogc's GX_SetTevOrder keeps stages 0 and 1

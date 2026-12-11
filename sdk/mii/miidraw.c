@@ -440,7 +440,6 @@ uint32_t mii_tex_rgb5a3_size(int w, int h, int levels) {
 	return mii_tex_size(&t);
 }
 
-#ifdef MII_NO_OGC
 /* The RGBA bytes of all of t's levels. */
 static size_t rgba_bytes(const mii_tex *t) {
 	size_t n = 0;
@@ -450,7 +449,16 @@ static size_t rgba_bytes(const mii_tex *t) {
 		n += (size_t) level_side(t->w, l) * level_side(t->h, l) * 4;
 	return n;
 }
-#endif
+
+/* A face's levels, as RFL makes them (RFLiMakeTexture, RFL_Model.c's
+ * max_lod): each half the last, down to 32 px; 32 px has none smaller. */
+static int mask_levels(int size) {
+	int n = 1;
+
+	while ((size >>= 1) >= 32)
+		++n;
+	return n;
+}
 
 void mii_tex_rgb5a3(const mii_tex *t, uint8_t *out) {
 	const uint8_t *rgba = t->rgba;
@@ -796,13 +804,16 @@ static int face_layout(const mii *m, int e, int size, face_part *p, const mii_te
  * mole) with the destination alpha as coverage, colour in one pass and
  * alpha in a second, which leaves the colour straight (not times alpha);
  * this composites the same parts back to front and divides the colour by
- * the coverage, which comes to the same but where two soft edges cross. */
+ * the coverage, which comes to the same but where two soft edges cross.
+ * Each smaller level is drawn afresh at its own size, as RFL makes them
+ * (RFLiMakeTexture), not filtered down; their RGBA follows level 0's. */
 static int make_mask(const mii_res *res, const mii *m, int e, int size, mii_tex *out) {
 	expr_face f = expression(m, e);
 	float *buf;
+	uint8_t *o;
 	mii_tex eye, brow, mouth, mustache, mole;
 	face_part p[8];
-	int n, i, r;
+	int n, i, r, l, s = size;
 
 	memset(out, 0, sizeof(*out));
 	memset(&eye, 0, sizeof(eye));
@@ -816,25 +827,29 @@ static int make_mask(const mii_res *res, const mii *m, int e, int size, mii_tex 
 			(m->mustache && (r = res_tex(res, A_MUSTACHE, m->mustache, &mustache)) < 0) ||
 			(m->mole && (r = res_tex(res, A_MOLE, m->mole, &mole)) < 0))
 		goto done;
-	buf = calloc((size_t) size * size, 4 * sizeof(float));
-	out->rgba = malloc((size_t) size * size * 4);
+	out->w = out->h = size;
+	out->fmt = TF_RGB5A3;   /* as the Wii keeps it (tex_upload) */
+	out->levels = mask_levels(size);
+	buf = malloc((size_t) size * size * 4 * sizeof(float));
+	out->rgba = malloc(rgba_bytes(out));
 	if (!buf || !out->rgba) {
 		free(buf);
 		r = MII_E_MEM;
 		goto done;
 	}
-	out->w = out->h = size;
-	out->fmt = TF_RGB5A3;   /* as the Wii keeps it (tex_upload) */
-	out->levels = 1;
-	n = face_layout(m, e, size, p, &eye, &brow, &mouth, &mustache, &mole);
-	for (i = 0; i < n; ++i)
-		composite(buf, size, &p[i]);
-	for (i = 0; i < size * size * 4; ++i) {
-		/* Straight colour, as RFL's capture leaves it and the face's
-		 * SRCALPHA blend reads it: the "over" sum divided by its coverage. */
-		float a = buf[i | 3], v = ((i & 3) == 3 || a <= 0 ? buf[i] : buf[i] / a) * 255.0f + 0.5f;
+	for (l = 0, o = out->rgba; l < out->levels; ++l, o += (size_t) s * s * 4) {
+		s = size >> l;
+		memset(buf, 0, (size_t) s * s * 4 * sizeof(float));
+		n = face_layout(m, e, s, p, &eye, &brow, &mouth, &mustache, &mole);
+		for (i = 0; i < n; ++i)
+			composite(buf, s, &p[i]);
+		for (i = 0; i < s * s * 4; ++i) {
+			/* Straight colour, as RFL's capture leaves it and the face's
+			 * SRCALPHA blend reads it: the "over" sum divided by its coverage. */
+			float a = buf[i | 3], v = ((i & 3) == 3 || a <= 0 ? buf[i] : buf[i] / a) * 255.0f + 0.5f;
 
-		out->rgba[i] = (uint8_t) (v > 255 ? 255 : v < 0 ? 0 : v);
+			o[i] = (uint8_t) (v > 255 ? 255 : v < 0 ? 0 : v);
+		}
 	}
 	free(buf);
 	r = MII_OK;
@@ -1992,13 +2007,14 @@ static void gpu_face(const mii *m, int e, int size, gx_part *tx, void *dst) {
 
 int mii_model_make_faces(mii_model *model, const mii_res *res, GXColor clear) {
 	gx_part tx[5];
-	int e, r = MII_OK, k, made = 0;
+	int e, r = MII_OK, k, made = 0, levels;
 	uint32_t size;
 	mii_tex fresh[MII_EXPR_COUNT];
 
 	if (!model || !res || !res->data)
 		return MII_E_ARG;
-	size = mii_tex_rgb5a3_size(model->mask_size, model->mask_size, 1);
+	levels = mask_levels(model->mask_size);
+	size = mii_tex_rgb5a3_size(model->mask_size, model->mask_size, levels);
 	memset(fresh, 0, sizeof(fresh));
 	/* GX: the EFB with alpha, no Z, no culling, no dither (RFL's 2D set-up:
 	 * the copy is RGB5A3, a dithered EFB would put a pattern in it),
@@ -2037,7 +2053,7 @@ int mii_model_make_faces(mii_model *model, const mii_res *res, GXColor clear) {
 		memset(tx, 0, sizeof(tx));
 		fresh[e].w = fresh[e].h = model->mask_size;
 		fresh[e].fmt = TF_RGB5A3;
-		fresh[e].levels = 1;
+		fresh[e].levels = levels;
 		fresh[e].gx = memalign(32, size);
 		if (!fresh[e].gx ||
 				(r = gx_part_load(res, A_EYE, f.eye_type, &tx[0])) < 0 ||
@@ -2048,13 +2064,23 @@ int mii_model_make_faces(mii_model *model, const mii_res *res, GXColor clear) {
 			if (r == MII_OK)
 				r = MII_E_MEM;
 		} else {
+			uint8_t *dst = fresh[e].gx;
+			int l;
+
 			if (!made++) {
 				GX_SetTexCopySrc(0, 0, model->mask_size, model->mask_size);
 				GX_SetTexCopyDst(model->mask_size, model->mask_size, GX_TF_RGB5A3, GX_FALSE);
 				GX_CopyTex(fresh[e].gx, GX_TRUE);
 			}
 			DCInvalidateRange(fresh[e].gx, size);
-			gpu_face(&model->m, e, model->mask_size, tx, fresh[e].gx);
+			/* Each level drawn afresh at its own size, after the one before
+			 * (RFLiMakeTexture); each copy leaves the corner clear. */
+			for (l = 0; l < levels; ++l) {
+				int s = model->mask_size >> l;
+
+				gpu_face(&model->m, e, s, tx, dst);
+				dst += mii_tex_rgb5a3_size(s, s, 1);
+			}
 		}
 		GX_DrawDone();   /* the parts' textures are read until here */
 		for (k = 0; k < 5; ++k)
@@ -2889,11 +2915,41 @@ static void head_mtx(Mtx view, Mtx head, int level) {
 	GX_LoadNrmMtxImm(nrm, GX_PNMTX2);
 }
 
+/* Set while capture() draws: the head's translucent layers (the face, the
+ * nose line, the glasses) go twice, so the copy keeps their alpha. The
+ * opaque parts write alpha 255 (GX_SetDstAlpha); the layers first blend
+ * their colour and leave the alpha, then, colour off, add their alpha under
+ * what is there (ONE, INVSRCALPHA: a + (1 - a) dst): a glasses' soft edge
+ * over the background stays as see-through as it is drawn, not opaque. */
+static int xlu_alpha;
+
+/* Sets up pass `pass` of the translucent layers; 0 when there is none. */
+static int xlu_pass(int pass) {
+	if (!xlu_alpha)
+		return pass == 0;
+	if (pass == 0) {   /* the colour */
+		GX_SetDstAlpha(GX_FALSE, 0);
+		GX_SetAlphaUpdate(GX_FALSE);
+	} else if (pass == 1) {   /* the alpha */
+		GX_SetColorUpdate(GX_FALSE);
+		GX_SetAlphaUpdate(GX_TRUE);
+		GX_SetBlendMode(GX_BM_BLEND, GX_BL_ONE, GX_BL_INVSRCALPHA, GX_LO_CLEAR);
+	} else {   /* back as capture() draws the rest */
+		GX_SetColorUpdate(GX_TRUE);
+		GX_SetBlendMode(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_CLEAR);
+		GX_SetDstAlpha(GX_TRUE, 255);
+		return 0;
+	}
+	GX_SetCullMode(GX_CULL_BACK);   /* the glasses left it off */
+	return 1;
+}
+
 static void draw_head(const mii_model *model, int expression, Mtx view, Mtx head, int lod) {
 	static const int translucent[] = { MII_PART_MASK, MII_PART_NOSELINE, MII_PART_GLASS };
 	mii_model *mm = (mii_model *) model;   /* the lists are made on first use */
 	int built = model->part[MII_PART_FACELINE].lods;
 	int level = lod > 0 && built ? (lod < built ? lod : built) : 0;   /* as far as built */
+	int pass;
 	unsigned i;
 
 	if (expression < 0 || expression >= MII_EXPR_COUNT || !model->mask[expression].gx)
@@ -2906,8 +2962,10 @@ static void draw_head(const mii_model *model, int expression, Mtx view, Mtx head
 		GX_SetZMode(GX_TRUE, GX_LEQUAL, GX_FALSE);   /* the layers over the face */
 		if (level > 0)
 			GX_SetCurrentMtx(GX_PNMTX2);
-		draw_mesh_lod(&model->part[MII_PART_MASK], &model->mask[expression].obj, level);
-		GX_CallDispList(model->head_dl[level][1], model->head_dl_size[level][1]);
+		for (pass = 0; xlu_pass(pass); ++pass) {
+			draw_mesh_lod(&model->part[MII_PART_MASK], &model->mask[expression].obj, level);
+			GX_CallDispList(model->head_dl[level][1], model->head_dl_size[level][1]);
+		}
 		/* What the lists changed, through libogc so it sends it (above).
 		 * Stage 0's TEV order shares a register with stage 1's, its
 		 * konstant selects one with the swap tables: libogc sends each
@@ -2935,18 +2993,19 @@ static void draw_head(const mii_model *model, int expression, Mtx view, Mtx head
 	if (level > 0)
 		GX_SetCurrentMtx(GX_PNMTX2);
 	GX_SetZMode(GX_TRUE, GX_LEQUAL, GX_FALSE);
-	for (i = 0; i < sizeof(translucent) / sizeof(translucent[0]); ++i) {
-		const mii_mesh *p = &model->part[translucent[i]];
+	for (pass = 0; xlu_pass(pass); ++pass)
+		for (i = 0; i < sizeof(translucent) / sizeof(translucent[0]); ++i) {
+			const mii_mesh *p = &model->part[translucent[i]];
 
-		if (!p->count)
-			continue;
-		if (translucent[i] == MII_PART_MASK && !model->mask[expression].gx)
-			continue;   /* a GPU face not drawn yet (mii_model_make_faces) */
-		if (translucent[i] == MII_PART_GLASS)
-			GX_SetCullMode(GX_CULL_NONE);
-		draw_mesh_lod(p, translucent[i] == MII_PART_MASK ? &model->mask[expression].obj :
-					  &model->tex[p->tex].obj, level);
-	}
+			if (!p->count)
+				continue;
+			if (translucent[i] == MII_PART_MASK && !model->mask[expression].gx)
+				continue;   /* a GPU face not drawn yet (mii_model_make_faces) */
+			if (translucent[i] == MII_PART_GLASS)
+				GX_SetCullMode(GX_CULL_NONE);
+			draw_mesh_lod(p, translucent[i] == MII_PART_MASK ? &model->mask[expression].obj :
+						  &model->tex[p->tex].obj, level);
+		}
 	head_tev_end();
 	GX_SetCullMode(GX_CULL_BACK);
 	GX_SetZMode(GX_TRUE, GX_LEQUAL, GX_TRUE);
@@ -3347,9 +3406,12 @@ static int capture(const mii_model *model, const mii_pose *pose, const mii_fx_st
 	guPerspective(proj, fovy, (float) w * stretch_x / h, 10, 4000);
 	GX_LoadProjectionMtx(proj, GX_PERSPECTIVE);
 	guLookAt(view, &eye, &up, &target);
-	/* Every pixel the Mii covers is opaque in the copy. */
+	/* Every pixel the Mii's opaque parts cover is opaque in the copy; its
+	 * translucent layers keep their own alpha (xlu_alpha). */
 	GX_SetDstAlpha(GX_TRUE, 255);
+	xlu_alpha = 1;
 	mii_draw(model, pose, view, NULL);
+	xlu_alpha = 0;
 	if (fx)
 		mii_fx_draw(fx, view);
 	GX_SetDstAlpha(GX_FALSE, 0);

@@ -616,7 +616,7 @@ static int save_rgba8(const char *name, const u8 *tex, int w, int h, int *corner
 	return n;
 }
 
-static void draw_test(int slot) {
+static void draw_test(int slot, int glasses) {
 	static u8 fifo[256 * 1024] ATTRIBUTE_ALIGN(32);
 	static mii_db db;
 	static mii_res res;
@@ -646,6 +646,12 @@ static void draw_test(int slot) {
 		return;
 	}
 	say("slot %d\n", slot);
+	if (glasses > 0 && glasses <= 8) {   /* in memory only: the icons' glasses edges */
+		m.glass_type = (u8) glasses;
+		m.glass_color = 2;
+		m.glass_scale = 7;   /* the largest: their edges past the face */
+		say("glasses %d, colour 2, scale 7 (in memory)\n", glasses);
+	}
 	heap0 = mallinfo().uordblks;
 	t0 = gettime();
 	r = mii_model_make(&res, &m, 128, &model);
@@ -776,10 +782,15 @@ static void draw_test(int slot) {
 			ticks_to_microsecs(t2 - t1), ticks_to_microsecs(gettime() - t3), ticks_to_microsecs(t3 - t2));
 		for (e = 0; rc == MII_OK && rg == MII_OK && e < MII_EXPR_COUNT; ++e) {
 			const u8 *a = cm.mask[e].gx, *b = gm.mask[e].gx;
-			int k, c;
+			int k, c, n = (int) (mii_tex_size(&gm.mask[e]) / 2);   /* every level's texels: 128, 64 and 32 px */
 
+			if (mii_tex_size(&cm.mask[e]) != mii_tex_size(&gm.mask[e]) || gm.mask[e].levels != 3) {
+				say("faces: expression %d levels CPU %d GPU %d\n", e, cm.mask[e].levels, gm.mask[e].levels);
+				texels = 0;   /* fails below */
+				break;
+			}
 			DCInvalidateRange((void *) b, mii_tex_size(&gm.mask[e]));
-			for (k = 0; k < 128 * 128; ++k) {
+			for (k = 0; k < n; ++k) {
 				int va = a[2 * k] << 8 | a[2 * k + 1], vb = b[2 * k] << 8 | b[2 * k + 1], ca[4], cb[4];
 				const int *pv[2] = { ca, cb };
 				int v[2] = { va, vb }, j;
@@ -2389,8 +2400,8 @@ int main(int argc, char **argv) {
 	}
 	else if (argc == 2 && !strcmp(argv[1], "remote-rewrite"))
 		remote_rewrite();
-	else if (argc >= 2 && argc <= 3 && !strcmp(argv[1], "draw"))
-		draw_test(argc == 3 ? atoi(argv[2]) : 0);
+	else if (argc >= 2 && argc <= 4 && !strcmp(argv[1], "draw"))
+		draw_test(argc >= 3 ? atoi(argv[2]) : 0, argc >= 4 ? atoi(argv[3]) : 0);
 	else if (argc >= 4 && !strcmp(argv[1], "edit"))
 		edit(argv[2], argc - 3, argv + 3);
 	else if (argc >= 3 && !strcmp(argv[1], "gpuprobe"))
@@ -2406,8 +2417,10 @@ int main(int argc, char **argv) {
 		sizes_test(argc > 2 ? atoi(argv[2]) : 20, rmode);
 	else if (argc >= 3 && !strcmp(argv[1], "crowd"))
 		crowd_test(argv[2], argc > 3 ? atoi(argv[3]) : 10, argc > 4 ? atoi(argv[4]) : 128, xfb, rmode);
-	else
-		say("usage: check | add NAME SEED | remove ID | hidden SEED | remote-add ID | remote-remove ID\n");
+	else {   /* a failure: a job must not pass on the last run's pictures */
+		say("usage: check | add NAME SEED | remove ID | hidden SEED | remote-add ID | remote-remove ID | draw [SLOT [GLASSES]]\n");
+		++failures;
+	}
 	say("failures %d\ndone\n", failures);
 	if (report) {
 		fclose(report);

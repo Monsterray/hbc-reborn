@@ -547,7 +547,7 @@ int main(int argc, char **argv) {
 
 			if (!t->rgba)
 				continue;
-			g = malloc(mii_tex_rgb5a3_size(t->w, t->h, 1));
+			g = malloc(mii_tex_size(t));
 			mii_tex_rgb5a3(t, g);
 			for (y = 0; y < t->h; ++y)
 				for (x = 0; x < t->w; ++x) {
@@ -706,6 +706,44 @@ int main(int argc, char **argv) {
 				built |= 1u << e;
 		printf("opts: expressions %#x, %d px\n", built, few.mask[MII_EXPR_NORMAL].w);
 		mii_model_free(&few);
+	}
+	{   /* A face's levels, as RFL makes them: down to 32 px, each drawn afresh
+		 * at its own size, so level l of a 256 px face is the 256 >> l px face
+		 * itself, byte for byte. */
+		static const int sides[] = { 256, 128, 64, 32 };
+		mii_model_opts o = { 256, MII_EXPR_BIT(MII_EXPR_SMILE), NULL, 0, 0 };
+		mii_model lv;
+		uint8_t *big = NULL;
+		size_t at = 0;
+		int s, diff = 0;
+
+		if ((r = mii_model_build(&res, &m, &o, &lv)) < 0) {
+			printf("model (levels): %s\n", mii_strerror(r));
+			return 1;
+		}
+		printf("masklevels:");
+		for (s = 0; s < 4; ++s) {
+			const mii_tex *t = &lv.mask[MII_EXPR_SMILE];
+
+			if (s && mii_model_set_mask_size(&lv, &res, sides[s]) < 0) {
+				printf(" set_mask_size %d failed\n", sides[s]);
+				return 1;
+			}
+			printf(" %d=%d/%u", t->w, t->levels, (unsigned) mii_tex_size(t));
+			if (!s) {   /* keep the 256 px face's levels */
+				big = malloc((size_t) mii_tex_size(t) * 2);   /* RGBA: twice RGB5A3's bytes */
+				if (!big)
+					return 1;
+				memcpy(big, t->rgba, (size_t) mii_tex_size(t) * 2);
+				at = (size_t) t->w * t->h * 4;
+				continue;
+			}
+			diff += memcmp(big + at, t->rgba, (size_t) t->w * t->h * 4) != 0;   /* this size against level s */
+			at += (size_t) t->w * t->h * 4;
+		}
+		printf("; %d levels differ\n", diff);
+		free(big);
+		mii_model_free(&lv);
 	}
 	{   /* A cache: two of the same Mii share every part; the last one out frees them.
 		 * mii_model_set_mask_size: the faces rebuilt at another size, still shared. */

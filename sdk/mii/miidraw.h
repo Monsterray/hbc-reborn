@@ -48,7 +48,7 @@
  * Calling:
  *   - Every call that can fail returns >= 0 or a negative MII_E_* (mii.h).
  *   - mii_model_make takes about 0.1 s and, with all seven expressions at
- *     128 px, about 280 KB (one expression: about 70 KB; with a cache
+ *     128 px, about 343 KiB with their levels (one expression: about 73 KB; with a cache
  *     shared by many Miis, 12 to 31 KB each). Call it outside the frame
  *     loop, from any thread (it writes no GX commands; Miis sharing a
  *     cache are built and freed on one thread at a time). Drawing replays
@@ -92,7 +92,7 @@ typedef float Mtx44[4][4];
 extern "C" {
 #endif
 
-#define MIIDRAW_VERSION "2.3.0"   /* 2.3.0: the light a choice (mii_light, pose.light: MII_LIGHT_ICON, _MID, _SOFT); the GPU's time (mii_gpu_begin, mii_gpu_end, mii_gpu_ticks); 2.2.0:mii_view takes fovy (MII_VIEW_FOVY, MII_ICON_FOVY); as RFL: straight face-mask colour, its icon light, late Z after mii_fx_draw, no dither in the offscreen passes; 2.1.1 (HBC 1.16.6): mii_anim_cues_from, where each frame's cues start (a loop begun again as a one-shot, no lap back); 2.1.0 (HBC 1.16.6): the Mii Channel's timing: mii_fade_weight its 10-frame fade (the eased one is mii_fade_smooth), mii_anim_rate, mii_anim_speed, mii_anim_cues, mii_face (mii_anim_face in place of mii_anim_expression), mii_body.empty; 2.0.1: the declarations in the order an app calls them (resource, build, faces, body, pose, camera, draw, icons, effects), mii_view and mii_pixels_tall build on a PC; 2.0.0 (HBC 1.16.5): mii_body_attach refers to the caller's copy, mii_art_read, the TEV stage-1 order sent back, mii_anim_frame(NULL); 1.6.0 (HBC 1.16.2): the files in sd:/wiimenu/mii, with sd:/mii as the fallback (mii_art_fopen); 1.1.0 (HBC 1.11.0): the Wii's body, mii_view; 1.1.1: its depth; 1.2.0 (HBC 1.12.0): crowds; 1.2.1: levels by eye, hair whole; 1.3.0: animations loop or play once (mii_anim_frame), 4-byte rotation keys (bodyWallow); 1.4.0: the Mii Channel's look (env shading, the shadow, faces for the animations); 1.4.1: the C matrix product, not libogc's paired-single one; 1.5.0: Z writes left on (the effects, GPU faces: a crowd in the clear colour), mii_fx_place_in, mii_fx_state.replaced, pose.reuse for mii_body_pose and mii_fx_place; 1.5.1: the shadow on the floor at every height and build, not lifted with the feet */
+#define MIIDRAW_VERSION "2.4.0"   /* 2.4.0: as RFL colours: konstant colours, the shape textures in RFL_Res.dat's own format (mii_tex.fmt, mii_tex_size), s16 normals, two TEV stages; faces with RFL's levels down to 32 px, each drawn afresh (mii_tex.levels, mii_tex_rgb5a3_size takes levels); icons keep the translucent layers' alpha; 2.3.0: the light a choice (mii_light, pose.light: MII_LIGHT_ICON, _MID, _SOFT); the GPU's time (mii_gpu_begin, mii_gpu_end, mii_gpu_ticks); 2.2.0:mii_view takes fovy (MII_VIEW_FOVY, MII_ICON_FOVY); as RFL: straight face-mask colour, its icon light, late Z after mii_fx_draw, no dither in the offscreen passes; 2.1.1 (HBC 1.16.6): mii_anim_cues_from, where each frame's cues start (a loop begun again as a one-shot, no lap back); 2.1.0 (HBC 1.16.6): the Mii Channel's timing: mii_fade_weight its 10-frame fade (the eased one is mii_fade_smooth), mii_anim_rate, mii_anim_speed, mii_anim_cues, mii_face (mii_anim_face in place of mii_anim_expression), mii_body.empty; 2.0.1: the declarations in the order an app calls them (resource, build, faces, body, pose, camera, draw, icons, effects), mii_view and mii_pixels_tall build on a PC; 2.0.0 (HBC 1.16.5): mii_body_attach refers to the caller's copy, mii_art_read, the TEV stage-1 order sent back, mii_anim_frame(NULL); 1.6.0 (HBC 1.16.2): the files in sd:/wiimenu/mii, with sd:/mii as the fallback (mii_art_fopen); 1.1.0 (HBC 1.11.0): the Wii's body, mii_view; 1.1.1: its depth; 1.2.0 (HBC 1.12.0): crowds; 1.2.1: levels by eye, hair whole; 1.3.0: animations loop or play once (mii_anim_frame), 4-byte rotation keys (bodyWallow); 1.4.0: the Mii Channel's look (env shading, the shadow, faces for the animations); 1.4.1: the C matrix product, not libogc's paired-single one; 1.5.0: Z writes left on (the effects, GPU faces: a crowd in the clear colour), mii_fx_place_in, mii_fx_state.replaced, pose.reuse for mii_body_pose and mii_fx_place; 1.5.1: the shadow on the floor at every height and build, not lifted with the feet */
 /* Where HBC's HOME > HBC > Save Wii Menu art puts the Wii's own Mii files
  * (HBC 1.16.2 on). Older HBCs used MII_OLD_DIR: mii_art_fopen falls back to
  * it, so a card saved before still works. */
@@ -845,7 +845,9 @@ extern mii_profile_ticks mii_profile;
 #endif
 
 /* Draws the Mii into the EFB's top-left w x h pixels and copies that, with
- * alpha (clear where there is no Mii), to `dst` as GX_TF_RGBA8 (w*h*4 bytes,
+ * alpha (clear where there is no Mii; opaque where its opaque parts are; a
+ * translucent layer's own alpha where it is over the background, as a
+ * glasses' soft edge), to `dst` as GX_TF_RGBA8 (w*h*4 bytes,
  * 32-byte aligned; w and h multiples of 4, at most 640 x 528), clearing the
  * area to `clear` afterwards. The camera frames the whole Mii, or the head
  * for head_only, with `margin` (0.05 is a little room) around it;
