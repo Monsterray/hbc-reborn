@@ -26,6 +26,10 @@
             the face level the GPU and CPU draw most differently, as
             face_worst_cpu/gpu.rgb5a3; GLASSES 1-8 puts those glasses on it,
             in memory only
+  faces [COUNT]
+            the GPU's faces against the CPU's at every face size (32 to
+            256 px), every expression and level, for the database's first
+            COUNT (3) Miis: mean and largest difference a channel
   crowd COUNTS [SECONDS] [MASK]
             sdk/mii's cost: COUNTS (e.g. 20,40,60) random Miis walking with the
             Mii Channel's bodies, SECONDS each, faces MASK px (64, 128): memory a
@@ -65,7 +69,7 @@
 MII_APP_DOL in the environment: run that mii_app DOL in place of this
 tree's (a build kept from before a change, for a before/after pair).
 
-usage: tests/wii/wii_mii.py backup | check | draw [SLOT] | party [SECONDS [MAX]] | sizes [SECONDS] | add [--name NAME] | remove ID | edit ID FIELD=N... | hidden | remote-add ID | remote-remove ID | remote-rewrite | restore BACKUP_DIR
+usage: tests/wii/wii_mii.py backup | check | draw [SLOT] | faces [COUNT] | party [SECONDS [MAX]] | sizes [SECONDS] | add [--name NAME] | remove ID | edit ID FIELD=N... | hidden | remote-add ID | remote-remove ID | remote-rewrite | restore BACKUP_DIR
 queue: wiibench.py add --wii devwii --name mii-STEP --cwd REPO --timeout 1200 -- python tests/wii/wii_mii.py STEP
 """
 
@@ -206,6 +210,8 @@ def main():
             print(f"{name}.png: {w} x {h}", flush=True)
         for name in ("face_worst_cpu", "face_worst_gpu"):   # the level that differs most, RGB5A3
             wm.tool("get", f"sd:/mii_test/{name}.rgb5a3", str(out / f"{name}.rgb5a3"), check=False)
+    elif step == "faces":   # GPU against CPU faces at 32 to 256 px, the first COUNT Miis
+        ok = app_ok(run_app(out, "faces", *sys.argv[2:3], label="faces"))
     elif step == "gpuprobe" and len(sys.argv) > 2:
         ok = app_ok(run_app(out, step, *sys.argv[2:4], label=step, wait_s=900))
     elif step in ("crowd", "walk", "parade", "sizes") and (len(sys.argv) > 2 or step in ("parade", "sizes")):

@@ -57,6 +57,11 @@
 //   mii_app.dol remote-rewrite     write Wii Remote 1's own Miis back
 //                                  unchanged, after saving its memory to
 //                                  sd:/mii_test/remote_backup.bin
+//   mii_app.dol faces [COUNT]      the GPU's faces against the CPU's, every
+//                                  expression and level, at each face size
+//                                  (32 to 256 px), for the database's first
+//                                  COUNT (3) Miis: mean and largest
+//                                  difference, a Mii and in all
 // Each writes what it did to sd:/mii_test/result.txt (and the screen),
 // ending with "done". Names other than this test's are never printed.
 // With no arguments at all, they are read from sd:/mii_test/args.txt, one
@@ -2525,6 +2530,124 @@ out:
 	mii_res_free(&res);
 }
 
+/* An RGB5A3 texel (big-endian) as 8-bit R, G, B, A. */
+static void rgb5a3_rgba(int v, int o[4]) {
+	if (v & 0x8000) {
+		o[0] = (v >> 10 & 31) * 255 / 31; o[1] = (v >> 5 & 31) * 255 / 31; o[2] = (v & 31) * 255 / 31; o[3] = 255;
+	} else {
+		o[0] = (v >> 8 & 15) * 17; o[1] = (v >> 4 & 15) * 17; o[2] = (v & 15) * 17; o[3] = (v >> 12 & 7) * 255 / 7;
+	}
+}
+
+/* The GPU's faces (mii_model_make_faces) against the CPU's at every face
+ * size, for the database's first count Miis: each channel of every texel
+ * of every expression and level as drawn (colour times alpha, so the
+ * colour under alpha 0, which never shows, counts nothing), as the mean
+ * and largest difference (of 255), where the largest is, and how many are
+ * off by over 32. */
+static void faces_test(int count) {
+	static u8 fifo[256 * 1024] ATTRIBUTE_ALIGN(32);
+	static const int sizes[] = { 32, 64, 128, 256 };
+	static mii_db db;
+	static mii_res res;
+	long all_sum[4] = { 0 }, all_n[4] = { 0 }, all_big[4] = { 0 };
+	int all_worst[4] = { 0 }, slot, done = 0, si, r;
+
+	DCFlushRange(fifo, sizeof(fifo));
+	GX_Init(fifo, sizeof(fifo));
+	if ((r = mii_res_load(&res, NULL)) < 0) {
+		result("mii_res_load sd:/wiimenu/mii/RFL_Res.dat (HOME > HBC > Save Wii Menu art)", r);
+		return;
+	}
+	if ((r = mii_db_load(&db)) < 0) {
+		result("mii_db_load", r);
+		return;
+	}
+	for (slot = 0; slot < MII_DB_SLOTS && done < count; ++slot) {
+		mii m;
+
+		if (mii_db_get(&db, slot, &m) < 0)
+			continue;
+		++done;
+		for (si = 0; si < 4; ++si) {
+			mii_model_opts oc = { sizes[si], 0, NULL, 0, 0 }, og = { sizes[si], 0, NULL, 0, 1 };
+			mii_model cm, gm;
+			long sum = 0, n = 0, big = 0;
+			int worst = 0, e, rc, rg, built, w_e = 0, w_k = 0, w_c = 0, w_a = 0, w_b = 0;
+
+			rc = mii_model_build(&res, &m, &oc, &cm);
+			rg = built = mii_model_build(&res, &m, &og, &gm);
+			if (rg == MII_OK)
+				rg = mii_model_make_faces(&gm, &res, (GXColor) { 0, 0, 0, 255 });
+			for (e = 0; rc == MII_OK && rg == MII_OK && e < MII_EXPR_COUNT; ++e) {
+				const u8 *a = cm.mask[e].gx, *b = gm.mask[e].gx;
+				int k, c, texels = (int) (mii_tex_size(&gm.mask[e]) / 2);
+
+				if (mii_tex_size(&cm.mask[e]) != mii_tex_size(&gm.mask[e])) {
+					rg = MII_E_VERIFY;
+					break;
+				}
+				DCInvalidateRange((void *) b, mii_tex_size(&gm.mask[e]));
+				for (k = 0; k < texels; ++k) {
+					int va = a[2 * k] << 8 | a[2 * k + 1], vb = b[2 * k] << 8 | b[2 * k + 1], ca[4], cb[4];
+
+					rgb5a3_rgba(va, ca);
+					rgb5a3_rgba(vb, cb);
+					for (c = 0; c < 4; ++c) {   /* as drawn: colour times alpha (none under alpha 0) */
+						int d = c == 3 ? abs(ca[3] - cb[3]) : abs(ca[c] * ca[3] - cb[c] * cb[3]) / 255;
+
+						sum += d;
+						big += d > 32;
+						if (d > worst) {
+							worst = d;
+							w_e = e;
+							w_k = k;
+							w_c = c;
+							w_a = va;
+							w_b = vb;
+						}
+					}
+					n += 4;
+				}
+			}
+			{   /* where the largest is: its level, texel and channel */
+				int at = w_k, s = sizes[si];
+
+				while (s > 32 && at >= s * s) {
+					at -= s * s;
+					s /= 2;
+				}
+				say("faces %3d px, slot %2d: mean difference %.3f, largest %3d (expression %d, %d px level, texel (%d, %d) "
+					"%c: CPU %04x GPU %04x), %ld channels of %ld off by over 32\n", sizes[si], slot,
+					n ? (double) sum / n : -1.0, worst, w_e, s, (at / 16) % (s / 4) * 4 + at % 4,
+					(at / 16) / (s / 4) * 4 + at % 16 / 4, "RGBA"[w_c], w_a, w_b, big, n);
+			}
+			if (rc != MII_OK || rg != MII_OK || !n)
+				result("faces built both ways", rc != MII_OK ? rc : rg != MII_OK ? rg : MII_E_VERIFY);
+			all_sum[si] += sum;
+			all_n[si] += n;
+			all_big[si] += big;
+			all_worst[si] = worst > all_worst[si] ? worst : all_worst[si];
+			if (rc == MII_OK)
+				mii_model_free(&cm);
+			if (built == MII_OK)
+				mii_model_free(&gm);
+		}
+	}
+	for (si = 0; si < 4; ++si) {
+		say("faces %3d px, %d Miis: mean difference %.3f, largest %3d, %ld channels of %ld off by over 32\n", sizes[si],
+			done, all_n[si] ? (double) all_sum[si] / all_n[si] : -1.0, all_worst[si], all_big[si], all_n[si]);
+		/* 2.6.0 on devwii: means 0.02 to 0.12, largest 73; a stray texel
+		 * (a stale texture cache) is 255 */
+		result("the GPU's faces match the CPU's", all_n[si] && all_sum[si] < all_n[si] / 2 && all_worst[si] < 128 ?
+			   MII_OK : MII_E_VERIFY);
+	}
+	if (!done)
+		result("a Mii in the database", MII_E_EMPTY);
+	mii_db_free(&db);
+	mii_res_free(&res);
+}
+
 int main(int argc, char **argv) {
 	static char *sd_argv[8];
 	void *xfb;
@@ -2590,6 +2713,8 @@ int main(int argc, char **argv) {
 		party_test(argc > 2 ? atoi(argv[2]) : 120, argc > 3 ? atoi(argv[3]) : PARTY_MAXN, rmode);
 	else if (argc >= 2 && !strcmp(argv[1], "sizes"))
 		sizes_test(argc > 2 ? atoi(argv[2]) : 20, rmode);
+	else if (argc >= 2 && !strcmp(argv[1], "faces"))
+		faces_test(argc > 2 ? atoi(argv[2]) : 3);
 	else if (argc >= 3 && !strcmp(argv[1], "crowd"))
 		crowd_test(argv[2], argc > 3 ? atoi(argv[3]) : 10, argc > 4 ? atoi(argv[4]) : 128, xfb, rmode);
 	else {   /* a failure: a job must not pass on the last run's pictures */

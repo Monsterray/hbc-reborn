@@ -11,7 +11,7 @@
 | **Needs AHBPROT** | No ([below](#what-needs-ahbprot)) |
 | **Since** | HBC 1.10.11 (drawing: 1.10.21) |
 
-Version 2.1.0 (`MII_VERSION`, the data part), drawing 2.5.0
+Version 2.1.0 (`MII_VERSION`, the data part), drawing 2.6.0
 (`MIIDRAW_VERSION`), after HBC 1.16.10; [Versions](#versions) has the history.
 
 **Contents:** [What it does](#what-it-does) · [Quick start](#quick-start) ·
@@ -818,12 +818,27 @@ part is small. What helps, all measured on the bench Wii
   ([docs/mii/README.md](../../docs/mii/README.md), "The body"). Build with
   `-DMII_PROFILE` to see where (`mii_profile`).
 - `mii_model_opts.gpu_faces = 1`: faces drawn by the GPU, as RFL draws them
-  (`RFLiMakeTexture`): about 0.08 ms each against 1 to 6 ms on the CPU,
-  within 0.06 of 255 of the CPU's on average (2.5.0: the CPU's faces cut
-  each channel to its bits as the GPU's copy does, not rounded). A few
-  texels still differ, at most by 110 in a thin, turned line at 32 px
-  (an eyebrow the GPU draws opaque, the CPU partly). They use the EFB, so call
-  `mii_model_make_faces` between frames on the thread that draws.
+  (`RFLiMakeTexture`): about 0.08 ms each against 1 to 6 ms on the CPU.
+  They use the EFB, so call `mii_model_make_faces` between frames on the
+  thread that draws. The two agree closely. Measured on a Wii
+  (`tests/wii/wii_mii.py faces`: its 3 Miis, every expression and level,
+  each channel as drawn, colour times alpha, of 255):
+
+  | Face size | Mean difference | Largest | Sampled at the centre (2.5.0): mean, largest |
+  | --- | --- | --- | --- |
+  | 32 px | 0.121 | 73 | 0.268, 110 |
+  | 64 px | 0.068 | 73 | 0.175, 110 |
+  | 128 px | 0.040 | 73 | 0.095, 110 |
+  | 256 px | 0.024 | 73 | 0.046, 110 |
+
+  2.6.0 samples each CPU pixel 1/32 px right of and below its centre
+  (2.5.0: at the centre). What is left is where the GPU samples within a
+  pixel: thin, turned strokes at the 32 px level (an eyebrow about 6.6 by
+  5.9 px from a 36 by 32 texture), whose edge texels the GPU draws more or
+  less opaque than the CPU. On one Mii the best offset was 1/32 px at
+  128 px and nearer 1/20 by 1/16 px at 32 px; a single offset for all
+  sizes cannot match both, and neither snapping the corners to 1/8 to
+  1/16 px nor 1/128 texel coordinates explained the rest.
 - Faces by distance: `mii_model_set_mask_size` (32 px far, 128 near); with
   GPU faces it marks them, and `mii_model_make_faces` draws them between
   frames.
@@ -1029,12 +1044,62 @@ outside those files.
   effects on the head are placed by it: `mii_fx_place` uses the head bone,
   which gives the same place without reading it.
 
+## Upgrading from drawing 2.1
+
+What an app written for drawing 2.1 (HBC 1.16.6) changes for 2.6, newest
+last in each item:
+
+- **`mii_view` takes the field of view** (2.2.0), after `margin`:
+  `mii_view(&model, &pose, aspect, margin, MII_VIEW_FOVY, proj, view)` is
+  2.1's camera (20 degrees); `MII_ICON_FOVY` is RFL's icon camera, from
+  nearly twice as far back.
+- **The light is yours** (2.3.0): `pose.light`, and NULL is now
+  `MII_LIGHT_ICON`, RFL's icon light, white from in front: brighter and
+  flatter than 2.1. For 2.1's look set `pose.light = MII_LIGHT_SOFT` (grey
+  170 from up and to the left, ambient 112, HBC's avatar);
+  `MII_LIGHT_MID` is between them, or pass your own `mii_light`. `mii_icon`
+  always uses the icon light.
+- **`mii_tex` has `fmt` and `levels`** (2.4.0). On the Wii a shape's
+  texture stays in `RFL_Res.dat`'s own format (I4, I8, IA4, IA8 or RGB5A3:
+  `fmt`), coloured by TEV when drawn, so its `gx` is no longer always
+  RGB5A3 and its size is `mii_tex_size(t)`, not `w * h * 2`. A face is
+  RGB5A3 with its smaller levels after it (`levels`, down to 32 px).
+  `mii_tex_rgb5a3_size(w, h, levels)` takes the level count: pass 1 for
+  2.1's size. On a PC `rgba` is the shape's texture as the file holds it,
+  not coloured.
+- **`mii_draw` sets more GX state** (2.4.0): two TEV stages (it leaves one,
+  as `GX_Init` does), konstant colour 0, and with a Wii body
+  `GX_TEVREG0`. Its comment in `miidraw.h` lists all it changes; set yours
+  again after.
+- **Smooth edges** (2.5.0, opt-in): `mii_smooth_init`, `mii_smooth_capture`,
+  `mii_smooth_draw` and `mii_smooth_free` draw a Mii each frame with its
+  edges averaged, without an anti-aliased EFB. Nothing changes unless you
+  call them.
+- **The face size for a Mii's size on screen** (2.5.0): build with
+  `mii_model_opts.mask_size = mii_mask_size_for(&model, pixels_tall)`, or
+  pass that to `mii_model_set_mask_size`; `mii_face_pixels` gives the face
+  texture's height on screen.
+- **`mii_gpu_begin` chains your draw-sync callback** (2.6.0). From 2.3.0
+  to 2.5.0 it replaced yours with its own. Now it puts its callback in
+  front of yours at each call and passes on every token but its two
+  (0x4D49 and 0x4D4A: use others). A callback you set later is chained at
+  the next `mii_gpu_begin`; until then it also gets sdk/mii's two (ignore
+  them). To take yours out, `GX_SetDrawSyncCallback(NULL)`.
+- **Effects in an icon or capture** (2.6.0): in a pass you copy out with
+  alpha (an RGBA6 EFB, as `mii_icon_fx` does), call `mii_fx_draw_alpha`
+  instead of `mii_fx_draw`, so a sparkle's fading edge keeps its alpha
+  over a clear background. `mii_fx_draw` is unchanged for the screen.
+- **libogc2** (2.6.0): the examples' and `tests/apps/mii_app`'s Makefiles
+  take `LIBOGC=`: `make DEVKITPPC=$DEVKITPRO/devkitPPC-r41-2
+  LIBOGC=$DEVKITPRO/libogc2` builds them against libogc2 (libogc 3 is the
+  default).
+
 ## Versions
 
 | Part | Version | History |
 | --- | --- | --- |
 | `mii.h`, `mii.c` (`MII_VERSION`) | 2.1.0 | First shipped with HBC 1.10.11 ([CHANGELOG.md](../../CHANGELOG.md)) and proven on a real Wii Remote in 1.10.12; `MII_VERSION` began at 1.1.0 with the 1.10.13 audit. See below. |
-| `miidraw.h` and the drawing files (`MIIDRAW_VERSION`) | 2.5.0 | See below. |
+| `miidraw.h` and the drawing files (`MIIDRAW_VERSION`) | 2.6.0 | See below. |
 
 The two parts have their own version numbers. "sdk/mii 2.0" in the
 changelog (HBC 1.11.2 and 1.11.3) is the name of a plan for the drawing
@@ -1133,6 +1198,16 @@ The drawing code first shipped with HBC 1.10.21. Its history, from
   screen (`mii_mask_size_for`, `mii_face_pixels`); the CPU's faces and
   `mii_tex_rgb5a3` cut each channel to its bits as the GPU's copy does
   (they rounded: a step off the GPU's faces at many edges).
+- **2.6.0**: effects in an icon keep their alpha (`mii_fx_draw_alpha`,
+  which `mii_icon_fx` uses: a sparkle's fading edge was opaque over a
+  clear background, issue #62); `mii_gpu_begin` chains the app's
+  draw-sync callback instead of replacing it; the Wii body's shadow keeps
+  its alpha in captures (`mii_smooth_capture`); the CPU's faces sample
+  each pixel 1/32 px right of and below its centre, nearer the GPU's
+  (mean difference halved, largest 110 to 73 of 255); the GPU's faces
+  invalidate the texture cache for each expression (a part's texture in
+  memory the last one freed drew a stray texel from the old one); the
+  examples build with libogc2 (`LIBOGC=`). Upgrading from 2.1: see above.
 
 ## Docs and tests
 

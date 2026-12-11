@@ -670,7 +670,14 @@ static void color3(float out[3], const uint8_t c[3]) {
 /* One part composited "over" what is already there, in a float RGBA buffer.
  * The quad: corners from (xo, -0.5) to (xo + 1, 0.5), scaled by w and h,
  * turned by angle, scaled by RFL's 0.8896 and 0.9277 (TRANS_X_BASE,
- * _Y_BASE), moved to (x, y), y down (RFLiDrawQuad). */
+ * _Y_BASE), moved to (x, y), y down (RFLiDrawQuad).
+ * Each pixel is sampled 1/32 px right of and below its centre: nearer where
+ * the Wii's GPU samples. Measured on a Wii against its GPU faces (3 Miis,
+ * every expression and level, 32 to 256 px; README, "Many Miis"), it halves
+ * the mean difference and cuts the largest from 110 to 73 of 255 at every
+ * size; at the centre a thin eyebrow at 32 px came out partly see-through
+ * where the GPU draws it opaque. */
+#define SAMPLE_AT (0.5f + 1 / 32.0f)
 static void composite(float *buf, int size, const face_part *p) {
 	static const float tx = 0.88961464f, ty = 0.9276675f;
 	float a = p->angle * (float) M_PI / 180.0f, ca = cosf(a), sa = sinf(a);
@@ -692,7 +699,7 @@ static void composite(float *buf, int size, const face_part *p) {
 	}
 	for (py = (int) floorf(miny) < 0 ? 0 : (int) floorf(miny); py <= maxy && py < size; ++py)
 		for (px = (int) floorf(minx) < 0 ? 0 : (int) floorf(minx); px <= maxx && px < size; ++px) {
-			float dx = (px + 0.5f - p->x) / tx, dy = (py + 0.5f - p->y) / ty;
+			float dx = (px + SAMPLE_AT - p->x) / tx, dy = (py + SAMPLE_AT - p->y) / ty;
 			float lx = dx * ca + dy * sa, ly = -dx * sa + dy * ca;
 			float u = lx / p->w, v = ly / p->h, s, t, c[4], col[3], al, *o;
 
@@ -2082,6 +2089,10 @@ int mii_model_make_faces(mii_model *model, const mii_res *res, GXColor clear) {
 				GX_CopyTex(fresh[e].gx, GX_TRUE);
 			}
 			DCInvalidateRange(fresh[e].gx, size);
+			/* The parts' textures are new memory, often where the last
+			 * expression's (freed) were: the GPU's texture cache may still
+			 * hold those texels (a stray opaque texel in a face). */
+			GX_InvalidateTexAll();
 			/* Each level drawn afresh at its own size, after the one before
 			 * (RFLiMakeTexture); each copy leaves the corner clear. */
 			for (l = 0; l < levels; ++l) {
