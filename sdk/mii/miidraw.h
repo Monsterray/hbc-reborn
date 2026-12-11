@@ -90,7 +90,7 @@ typedef float Mtx44[4][4];
 extern "C" {
 #endif
 
-#define MIIDRAW_VERSION "2.2.0"   /* 2.2.0: mii_view takes fovy (MII_VIEW_FOVY, MII_ICON_FOVY); as RFL: straight face-mask colour, its icon light, late Z after mii_fx_draw, no dither in the offscreen passes; 2.1.1 (HBC 1.16.6): mii_anim_cues_from, where each frame's cues start (a loop begun again as a one-shot, no lap back); 2.1.0 (HBC 1.16.6): the Mii Channel's timing: mii_fade_weight its 10-frame fade (the eased one is mii_fade_smooth), mii_anim_rate, mii_anim_speed, mii_anim_cues, mii_face (mii_anim_face in place of mii_anim_expression), mii_body.empty; 2.0.1: the declarations in the order an app calls them (resource, build, faces, body, pose, camera, draw, icons, effects), mii_view and mii_pixels_tall build on a PC; 2.0.0 (HBC 1.16.5): mii_body_attach refers to the caller's copy, mii_art_read, the TEV stage-1 order sent back, mii_anim_frame(NULL); 1.6.0 (HBC 1.16.2): the files in sd:/wiimenu/mii, with sd:/mii as the fallback (mii_art_fopen); 1.1.0 (HBC 1.11.0): the Wii's body, mii_view; 1.1.1: its depth; 1.2.0 (HBC 1.12.0): crowds; 1.2.1: levels by eye, hair whole; 1.3.0: animations loop or play once (mii_anim_frame), 4-byte rotation keys (bodyWallow); 1.4.0: the Mii Channel's look (env shading, the shadow, faces for the animations); 1.4.1: the C matrix product, not libogc's paired-single one; 1.5.0: Z writes left on (the effects, GPU faces: a crowd in the clear colour), mii_fx_place_in, mii_fx_state.replaced, pose.reuse for mii_body_pose and mii_fx_place; 1.5.1: the shadow on the floor at every height and build, not lifted with the feet */
+#define MIIDRAW_VERSION "2.3.0"   /* 2.3.0: the light a choice (mii_light, pose.light: MII_LIGHT_ICON, _MID, _SOFT); the GPU's time (mii_gpu_begin, mii_gpu_end, mii_gpu_ticks); 2.2.0:mii_view takes fovy (MII_VIEW_FOVY, MII_ICON_FOVY); as RFL: straight face-mask colour, its icon light, late Z after mii_fx_draw, no dither in the offscreen passes; 2.1.1 (HBC 1.16.6): mii_anim_cues_from, where each frame's cues start (a loop begun again as a one-shot, no lap back); 2.1.0 (HBC 1.16.6): the Mii Channel's timing: mii_fade_weight its 10-frame fade (the eased one is mii_fade_smooth), mii_anim_rate, mii_anim_speed, mii_anim_cues, mii_face (mii_anim_face in place of mii_anim_expression), mii_body.empty; 2.0.1: the declarations in the order an app calls them (resource, build, faces, body, pose, camera, draw, icons, effects), mii_view and mii_pixels_tall build on a PC; 2.0.0 (HBC 1.16.5): mii_body_attach refers to the caller's copy, mii_art_read, the TEV stage-1 order sent back, mii_anim_frame(NULL); 1.6.0 (HBC 1.16.2): the files in sd:/wiimenu/mii, with sd:/mii as the fallback (mii_art_fopen); 1.1.0 (HBC 1.11.0): the Wii's body, mii_view; 1.1.1: its depth; 1.2.0 (HBC 1.12.0): crowds; 1.2.1: levels by eye, hair whole; 1.3.0: animations loop or play once (mii_anim_frame), 4-byte rotation keys (bodyWallow); 1.4.0: the Mii Channel's look (env shading, the shadow, faces for the animations); 1.4.1: the C matrix product, not libogc's paired-single one; 1.5.0: Z writes left on (the effects, GPU faces: a crowd in the clear colour), mii_fx_place_in, mii_fx_state.replaced, pose.reuse for mii_body_pose and mii_fx_place; 1.5.1: the shadow on the floor at every height and build, not lifted with the feet */
 /* Where HBC's HOME > HBC > Save Wii Menu art puts the Wii's own Mii files
  * (HBC 1.16.2 on). Older HBCs used MII_OLD_DIR: mii_art_fopen falls back to
  * it, so a card saved before still works. */
@@ -599,6 +599,31 @@ int mii_body_lod_for(const mii_body *body, float pixels_tall);
 
 /* ---- Posing ---------------------------------------------------------------- */
 
+/* The light mii_draw lights a Mii with: one light, the same strength at any
+ * distance, and an ambient colour; each part's colour times their sum
+ * (clamped at full). `from`: where the light stands in the world (the Mii
+ * at the origin facing +Z, +X the viewer's right, +Y up; a head is about 50
+ * tall), so it stays with the scene as the camera moves; thousands away it
+ * lights from one direction. Pass one in mii_pose.light. */
+typedef struct {
+	uint8_t color[3], ambient[3];   /* R, G, B */
+	float from[3];
+} mii_light;
+/* RFL's icon light (RFLiMakeIcon), what mii_icon and a NULL pose.light use:
+ * white from (1600, 1500, 6000), in front, up and to the viewer's right;
+ * ambient 160. Most of what faces the viewer is lit to full: flat on a
+ * whole Mii. */
+extern const mii_light mii_light_icon;
+/* sdk/mii's before 2.2.0: grey 170 from (-900, 1100, 1400), up and to the
+ * viewer's left; ambient 112. Nothing facing the viewer reaches full. */
+extern const mii_light mii_light_soft;
+/* Between them, from RFL's side: grey 170 from (1600, 1500, 6000), ambient
+ * 128. HBC's avatar. */
+extern const mii_light mii_light_mid;
+#define MII_LIGHT_ICON (&mii_light_icon)
+#define MII_LIGHT_SOFT (&mii_light_soft)
+#define MII_LIGHT_MID (&mii_light_mid)
+
 /* Angles in radians. All 0: standing, facing the camera, arms down. */
 typedef struct {
 	float yaw;             /* the whole Mii, about Y */
@@ -643,6 +668,9 @@ typedef struct {
 	/* The ground this far under the Mii's feet (body units; a Mii picked up
 	 * and carried): the shadow stays on it, smaller the higher the Mii. */
 	float shadow_drop;
+	/* The light (MII_LIGHT_ICON, MII_LIGHT_MID, MII_LIGHT_SOFT or your
+	 * own), or NULL: MII_LIGHT_ICON. Read with pose.reuse too. */
+	const mii_light *light;
 } mii_pose;
 
 /* pose.from_weight `seconds` after a change of animation, as the Mii Channel
@@ -752,7 +780,7 @@ float mii_pixels_tall(const mii_model *model, Mtx view, Mtx place, Mtx44 proj, f
 
 /* Draws the Mii with your projection already loaded and `view` the camera
  * (the Mii stands at the world's origin; move it with `place`, or NULL).
- * Lit by one white light from the front-left-above, in view space.
+ * Lit by pose.light (NULL: MII_LIGHT_ICON).
  *
  * It changes, so set yours again after: the vertex descriptor, the
  * position, normal and texture coordinate arrays, and the formats of
@@ -774,6 +802,21 @@ float mii_pixels_tall(const mii_model *model, Mtx view, Mtx place, Mtx44 proj, f
  * It writes the model's skinning arrays: draw one model from one thread at
  * a time. */
 void mii_draw(const mii_model *model, const mii_pose *pose, Mtx view, Mtx place);
+
+/* The GPU's time for what you send between mii_gpu_begin() and
+ * mii_gpu_end() (a mii_draw, say), with no wait: each sends a draw-sync
+ * token (GX_SetDrawSync), and the pixel engine's token interrupt stamps it
+ * with the time base as the GPU finishes all before it. mii_gpu_ticks():
+ * the time base ticks between the last pair the GPU finished (a frame or so
+ * behind), 0 before the first. A pair whose interrupts came as one (under a
+ * few microseconds apart) is dropped. If the GPU runs out of commands
+ * between the two, waiting for the CPU to send more counts too: compare it
+ * with the CPU's time for the same calls. mii_gpu_begin sets GX's draw-sync
+ * callback (GX_SetDrawSyncCallback): only for an app without one of its
+ * own. */
+void mii_gpu_begin(void);
+void mii_gpu_end(void);
+uint32_t mii_gpu_ticks(void);
 
 #ifdef MII_PROFILE
 /* Built with -DMII_PROFILE: where mii_draw's CPU time goes, in time base
@@ -802,7 +845,8 @@ int mii_capture(const mii_model *model, const mii_pose *pose, int w, int h, floa
 				float stretch_x, GXColor clear, void *dst);
 
 /* A head icon, as the Wii Menu's: size x size, the head framed as RFL frames
- * it, on `background` (alpha 0 for none). Same rules as mii_capture; the
+ * it and lit by its light (MII_LIGHT_ICON), on `background` (alpha 0 for
+ * none). Same rules as mii_capture; the
  * corner is cleared to opaque black after. */
 int mii_icon(const mii_model *model, int expression, int size, GXColor background, void *dst);
 /* The same with effects (miifx.c) drawn over the head, as they are now in

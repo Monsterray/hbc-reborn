@@ -77,7 +77,15 @@ static char play_name[sizeof(((mii_anim *) 0)->name)];   // avatar_play's, from 
 static volatile u32 play_asked;   // avatar_play calls; pose_for() takes each once
 static int shown_slot = -1;
 static char shown_name[MII_NAME_UTF8_MAX + 1];
-static u32 frame_us, draw_us, interval_us, frames;   // averaged over the last 64 frames
+// Averaged over the last 64 frames, kept 64 times over: an average kept
+// as itself (x - x/64 + v/64) moves only in steps of 64 us.
+static u32 frame_us64, draw_us64, gpu_us64, interval_us64, frames;
+#define AVERAGE(x64, v) ((x64) = (x64) - (x64) / 64 + (v))
+// The PC's settings (avatar_set): the light, the clock held, the face's size.
+static const mii_light *light = MII_LIGHT_MID;
+static volatile bool pinned;
+static u64 pin_last;   // avatar_frame's last start
+static volatile int mask_size = 128;
 static u64 last_frame;
 static lwp_t thread = LWP_THREAD_NULL;
 static u8 stack[AV_STACK] ATTRIBUTE_ALIGN(32);
@@ -190,7 +198,7 @@ static void *loader_body(void *arg) {
 		return NULL;
 	}
 	{
-		mii_model_opts o = { 128, 0, NULL, 0, 0 };   // every expression
+		mii_model_opts o = { mask_size, 0, NULL, 0, 0 };   // every expression
 
 		r = mii_model_build(&res, &m, &o, &model);
 	}
@@ -299,6 +307,21 @@ void avatar_ask_picker(void) {
 void avatar_play(const char *name) {
 	snprintf(play_name, sizeof(play_name), "%s", name);
 	++play_asked;
+}
+
+bool avatar_set(char light_c, char pin, int mask) {
+	if ((light_c && !strchr("ims", light_c)) || (pin && pin != 'p' && pin != 'r') ||
+			(mask && (mask < 32 || mask > 256 || (mask & (mask - 1)))))
+		return false;
+	if (light_c)
+		light = light_c == 'i' ? MII_LIGHT_ICON : light_c == 's' ? MII_LIGHT_SOFT : MII_LIGHT_MID;
+	if (pin)
+		pinned = pin == 'p';
+	if (mask && mask != mask_size) {
+		mask_size = mask;
+		avatar_reload();
+	}
+	return true;
 }
 
 bool avatar_clicked(void) {
@@ -749,7 +772,11 @@ static void avatar_draw(void *ctx, const gfx_rect *r) {
 #ifdef HBC_DIAG_GPU
 	gfx_diag_token(0x1001);
 #endif
+	pose.light = light;
+	mii_gpu_begin();   // the GPU's time for the Mii, a frame or so behind
 	mii_draw(&model, &pose, view, NULL);
+	mii_gpu_end();
+	AVERAGE(gpu_us64, (u32) ticks_to_microsecs(mii_gpu_ticks()));
 	if (fx_ok)
 		mii_fx_draw(&fxs, view);   // after the Mii: see-through over it
 	gfx_depth_fill(r);
@@ -757,7 +784,7 @@ static void avatar_draw(void *ctx, const gfx_rect *r) {
 	gfx_diag_token(0x1002);
 	check_pose(&pose);
 #endif
-	draw_us = draw_us - draw_us / 64 + diff_usec(t, gettime()) / 64;
+	AVERAGE(draw_us64, diff_usec(t, gettime()));
 }
 
 // The playground's Mii, each frame: taken hold of with A and B on it (the
@@ -834,8 +861,14 @@ const gfx_queue_entry *avatar_frame(bool pointer, s32 px, s32 py, u32 down, u32 
 		a.next_wave = 4;
 		a.wave_from = -100;
 	}
+	// Pinned by the PC: the clock the Mii goes by stands still, and goes on
+	// from there after.
+	if (pinned && pin_last)
+		t0 += start_ticks - pin_last;
+	pin_last = start_ticks;
 	dt = a.t;
-	a.t = diff_msec(t0, gettime()) / 1000.0f;
+	if (!pinned)
+		a.t = diff_msec(t0, gettime()) / 1000.0f;
 	dt = a.t > dt && a.t - dt < 0.1f ? a.t - dt : 1 / 60.0f;
 	// Every hour, the clock and every time kept against it start over, so
 	// a float's step stays well under a frame however long HBC runs.
@@ -900,9 +933,9 @@ const gfx_queue_entry *avatar_frame(bool pointer, s32 px, s32 py, u32 down, u32 
 	entity.draw.fn = avatar_draw;
 	entity.draw.ctx = NULL;
 	if (last_frame)
-		interval_us = interval_us - interval_us / 64 + diff_usec(last_frame, start_ticks) / 64;
+		AVERAGE(interval_us64, diff_usec(last_frame, start_ticks));
 	last_frame = start_ticks;
-	frame_us = frame_us - frame_us / 64 + diff_usec(start_ticks, gettime()) / 64;
+	AVERAGE(frame_us64, diff_usec(start_ticks, gettime()));
 	++frames;
 	gfx_qe_entity(&entry, &entity, x, y, -2, COL_DEFAULT);
 	return &entry;
@@ -912,9 +945,13 @@ void avatar_get_info(avatar_info *info) {
 	info->state = state == AV_READY ? "ready" : state == AV_LOADING ? "loading" : "none";
 	strcpy(info->name, state == AV_READY ? shown_name : "");
 	info->slot = state == AV_READY ? shown_slot : -1;
-	info->frame_us = frame_us + draw_us;   // posing and drawing
-	info->draw_us = draw_us;
-	info->interval_us = interval_us;
+	info->frame_us = (frame_us64 + draw_us64) / 64;   // posing and drawing
+	info->draw_us = draw_us64 / 64;
+	info->gpu_us = gpu_us64 / 64;
+	info->light = light == MII_LIGHT_ICON ? "icon" : light == MII_LIGHT_SOFT ? "soft" : "mid";
+	info->pinned = pinned;
+	info->mask = mask_size;
+	info->interval_us = interval_us64 / 64;
 	info->frames = frames;
 	info->bad = bad;
 	snprintf(info->bad_at, sizeof(info->bad_at), "%s", bad_at);

@@ -97,15 +97,18 @@ static const char *view_transfer_style(void) { return "bar"; }
 static struct { bool net_hang_reload; } settings = { true };
 static u32 devnet_boot_ms(void) { return 98765; }
 typedef struct {
-	const char *state, *bad_at;
+	const char *state, *bad_at, *light;
 	char name[22];
-	int slot;
-	u32 frame_us, draw_us, interval_us, frames, bad;
+	int slot, mask;
+	bool pinned;
+	u32 frame_us, draw_us, gpu_us, interval_us, frames, bad;
 } avatar_info;
 static void avatar_get_info(avatar_info *av) {
 	memset(av, 0, sizeof(*av));
 	av->state = "shown";
 	av->bad_at = "none";
+	av->light = "mid";
+	av->mask = 128;
 	strcpy(av->name, "Monty \"M\"");
 	av->slot = 3;
 }

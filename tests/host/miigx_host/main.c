@@ -28,6 +28,8 @@
  *   fx: N particles, mismatches: ...
  *   fx setups: SETUP | ...
  *
+ * and "light ...: ambient A" and "gpu ticks: N" (run_light).
+ *
  * A set-up is the TEV stages' count, then per stage the swap tables its
  * raster colour and texture read through (R/T) and, when the stage reads a
  * konstant, its select ("kSEL"): "4: 0/1 k12, 0/3 k13, 0/2, 0/0". */
@@ -186,6 +188,45 @@ static int run(const char *name, int head_only, int lod, int on_body, int faces)
 	return 0;
 }
 
+/* pose.light: the ambient colour each light leaves (NULL is the icon's),
+ * and the GPU's time for a draw between mii_gpu_begin and mii_gpu_end:
+ *
+ *   light icon|soft|mid|null: ambient A
+ *   gpu ticks: N */
+static int run_light(void) {
+	static const struct { const char *name; const mii_light *l; } lights[] = {
+		{ "icon", MII_LIGHT_ICON }, { "soft", MII_LIGHT_SOFT }, { "mid", MII_LIGHT_MID }, { "null", NULL } };
+	mii m;
+	mii_model md;
+	mii_pose pose;
+	Mtx44 proj;
+	Mtx view;
+	unsigned i;
+	int r;
+
+	mii_default(&m, MII_MALE);
+	memset(&md, 0, sizeof(md));
+	if ((r = mii_model_make(&res, &m, 64, &md)) < 0) {
+		printf("light: model: %s\n", mii_strerror(r));
+		return 1;
+	}
+	memset(&pose, 0, sizeof(pose));
+	pose.head_only = 1;
+	mii_view(&md, &pose, 1, 0.05f, MII_VIEW_FOVY, proj, view);
+	for (i = 0; i < sizeof(lights) / sizeof(lights[0]); ++i) {
+		app_init();
+		pose.light = lights[i].l;
+		mii_gpu_begin();
+		mii_draw(&md, &pose, view, NULL);
+		mii_gpu_end();
+		printf("light %s: ambient %#x\n", lights[i].name, (unsigned) gxr_hw[GXR_AMB0]);
+	}
+	printf("gpu ticks: %u\n", (unsigned) mii_gpu_ticks());
+	gxr_draw_hook = NULL;
+	mii_model_free(&md);
+	return 0;
+}
+
 /* Emitter "a" of the files, played two frames at the origin, drawn from
  * 100 in front, after the app has set stage 0's konstant select its own way. */
 static int run_fx(const char *breff, const char *breft) {
@@ -242,6 +283,7 @@ int main(int argc, char **argv) {
 	bad |= run("whole lod 1", 0, 1, 0, 0);
 	bad |= run("head lod 2", 1, 2, 0, 0);
 	bad |= run("faces", 0, 0, 0, 1);
+	bad |= run_light();
 	if (have_body) {
 		bad |= run("body lod 0", 0, 0, 1, 0);
 		bad |= run("body lod 1", 0, 1, 1, 0);

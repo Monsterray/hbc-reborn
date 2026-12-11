@@ -152,6 +152,7 @@ Through the bench queue (see [CONTRIBUTING.md](../CONTRIBUTING.md#testing)). Tes
 | [`wii_app_list.py`](wii/wii_app_list.py) | HBC's app list while files arrive over the network, and the Custom order. |
 | [`wii_avatar.py`](wii/wii_avatar.py) | HBC's avatar on a Wii, as a queue job: this tree's HBC (channel DOL, through the installed HBC), with the Wii's own Mii database and the faces on its SD card (sd:/wiimenu/mii/RFL_Res.dat: HOME > HBC > Save Wii Menu art, or `hbc.py mii-faces`, which this runs first when they are missing). |
 | [`wii_avatar_anims.py`](wii/wii_avatar_anims.py) | Every animation of the Mii Channel body, played by HBC's avatar on a Wii, as a queue job: to choose which the avatar should use. |
+| [`wii_avatar_lights.py`](wii/wii_avatar_lights.py) | HBC's avatar under each of sdk/mii's lights, and the GPU's time for it, as a queue job. |
 | [`wii_devnet.py`](wii/wii_devnet.py) | Run the channel DOL on a real Wii through its installed HBC and test it. |
 | [`wii_dns.py`](wii/wii_dns.py) | What a Wii's DNS answers (tests/apps/dnscheck), as a bench queue job. |
 | [`wii_eulacheck.py`](wii/wii_eulacheck.py) | Why User Agreements might not open (tests/apps/eulacheck), as a queue job. |

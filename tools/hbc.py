@@ -442,6 +442,24 @@ def play_anim(wii, name):
     request(wii, b"HBCD" + struct.pack(">H", len(name)), name)
 
 
+AVATAR_LIGHTS = {"icon": b"i", "mid": b"m", "soft": b"s"}
+
+
+def set_avatar(wii, words):
+    """The avatar's light, pin and face size, for comparing (HBCG)."""
+    light, pin, mask = b"\0", b"\0", 0
+    for w in words:
+        if w in AVATAR_LIGHTS:
+            light = AVATAR_LIGHTS[w]
+        elif w in ("pin", "run"):
+            pin = w[0].encode()
+        elif w.startswith("mask=") and w[5:].isdigit():
+            mask = int(w[5:])
+        else:
+            raise HBCError(f"avatar: {w!r} is not icon, mid, soft, pin, run or mask=N")
+    request(wii, b"HBCG" + light + pin + struct.pack(">H", mask))
+
+
 def relaunch_wait(wii, expected, seconds=90):
     """After a send, wait for the old program to stop answering, then for
     HBC `expected` to answer; a same-version rebuild cannot pass early."""
@@ -2126,6 +2144,16 @@ animations ("anims") and the one shown ("anim"); nothing plays without the
 Mii Channel body (Save Wii Menu art copies it).
 
     hbc.py anim bodyCatnap_00""",
+    "avatar": """hbc.py avatar SETTING...
+
+For comparing the avatar's looks and timing: icon, mid or soft lights it
+with sdk/mii's MII_LIGHT_ICON, _MID (HBC's) or _SOFT; pin holds the Mii as
+it is (its pose, face and look), run lets it go on; mask=N builds it again
+with an N x N face (32 to 256; HBC's is 128). `hbc.py status` shows them
+under "avatar" ("light", "pinned", "mask"), with "gpu_us", the GPU's time
+for the Mii, beside "draw_us", the CPU's. Until HBC restarts.
+
+    hbc.py avatar pin icon""",
     "screen": """\
 hbc.py screen FILE.png
 
@@ -2369,6 +2397,9 @@ def main(argv=None):
         elif cmd == "anim":
             need(1, "NAME")
             play_anim(wii, args[0])
+        elif cmd == "avatar":
+            need(1, "SETTING...")
+            set_avatar(wii, args)
         elif cmd == "screen":
             need(1, "FILE.png")
             width, height, data = screen(wii)

@@ -185,6 +185,9 @@ void GX_DrawDone(void);
 void GX_PixModeSync(void);
 void GX_InvVtxCache(void);
 void GX_InvalidateTexAll(void);
+typedef void (*GXDrawSyncCallback)(u16 token);
+void GX_SetDrawSync(u16 token);
+GXDrawSyncCallback GX_SetDrawSyncCallback(GXDrawSyncCallback cb);
 
 void GX_ClearVtxDesc(void);
 void GX_SetVtxDesc(u8 attr, u8 type);

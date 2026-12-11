@@ -33,6 +33,13 @@ void avatar_ask_picker(void);
 // call; a name it does not have stops it. Nothing without that body.
 void avatar_play(const char *name);
 
+// From the PC (HBCG, `hbc.py avatar`), for comparing looks and timing:
+// light 'i', 'm' or 's' (sdk/mii's MII_LIGHT_ICON, _MID, the default, or
+// _SOFT; 0 keeps it); pin 'p' holds the Mii as it is now (its clock stops:
+// pose, face, look), 'r' runs it again (0 keeps it); mask the face
+// texture's side, 32 to 256, built again (0 keeps it). False for a bad value.
+bool avatar_set(char light, char pin, int mask);
+
 // Shows the Mii with this creation ID (hex), chosen in the picker.
 void avatar_choose(const char *mii_id);
 // The creation ID (hex) of the Mii shown, or NULL while there is none.
@@ -40,12 +47,17 @@ const char *avatar_mii_id(void);
 
 // For HBCS: "loading", "ready" or "none"; the Mii's name and slot; the
 // CPU time avatar_frame takes (posing and drawing), of it the drawing's
-// (avatar_draw: mii_draw's GX calls), and the time between frames, averaged.
+// (avatar_draw: mii_draw's GX calls), the GPU's time for mii_draw
+// (mii_gpu_ticks), and the time between frames, averaged; the light
+// ("icon", "mid", "soft"), pinned, and the face texture's side.
 typedef struct {
 	const char *state;
 	char name[32];
 	int slot;
-	u32 frame_us, draw_us, interval_us, frames;
+	u32 frame_us, draw_us, gpu_us, interval_us, frames;
+	const char *light;
+	bool pinned;
+	int mask;
 	u32 bad;              // frames whose posed body had a wild vertex (HBC_DIAG_GPU)
 	char bad_at[96];      // the first: animation, frame, vertex, value
 } avatar_info;

@@ -2408,6 +2408,11 @@ void mii_model_free(mii_model *model) {
 	memset(model, 0, sizeof(*model));
 }
 
+/* The lights (miidraw.h says what each is). */
+const mii_light mii_light_icon = { { 255, 255, 255 }, { 160, 160, 160 }, { 1600, 1500, 6000 } };
+const mii_light mii_light_soft = { { 170, 170, 170 }, { 112, 112, 112 }, { -900, 1100, 1400 } };
+const mii_light mii_light_mid = { { 170, 170, 170 }, { 128, 128, 128 }, { 1600, 1500, 6000 } };
+
 void mii_model_bounds(const mii_model *model, int head_only, float *top, float *half_width) {
 	/* The head: a faceline is about 50 tall, the tallest hair about 70. */
 	float head_top = 72, head_half = 36;
@@ -2517,8 +2522,9 @@ float mii_pixels_tall(const mii_model *model, Mtx view, Mtx place, Mtx44 proj, f
 
 /* ---- Drawing (RFL_Model.c: RFLDrawOpaCore, RFLDrawXluCore) ------------------- */
 
+#include <ogc/lwp_watchdog.h>   /* gettime: the profile, the GPU's time */
+
 #ifdef MII_PROFILE
-#include <ogc/lwp_watchdog.h>
 mii_profile_ticks mii_profile;
 #define PROF_T(v) uint64_t v = gettime()
 #define PROF_ADD(field, from) (mii_profile.field += gettime() - (from))
@@ -2613,9 +2619,9 @@ static void draw_mesh_lod(const mii_mesh *mesh, const GXTexObj *tex, int lod) {
 	GX_CallDispList((void *) d, size);
 }
 
-static void setup(Mtx view) {
+static void setup(Mtx view, const mii_light *l) {
 	GXLightObj light;
-	guVector pos = { 1600, 1500, 6000 }, vpos;
+	guVector pos, vpos;
 
 	GX_InvVtxCache();   /* the arrays may be new at an address a freed model used */
 	if (tex_freed) {    /* and the textures */
@@ -2623,18 +2629,20 @@ static void setup(Mtx view) {
 		tex_freed = 0;
 	}
 
-	/* RFL's icon light (RFLiMakeIcon): one white light far in front, up and
-	 * to the Mii's left (the viewer's right), at (1600, 1500, 6000) taken
-	 * into view space; a grey ambient, 160. */
+	/* One light where `from` stands in the world, taken into view space;
+	 * no fall-off (RFLiMakeIcon's attenuation), and an ambient colour. */
+	if (!l)
+		l = MII_LIGHT_ICON;
+	pos = (guVector) { l->from[0], l->from[1], l->from[2] };
 	guVecMultiply(view, &pos, &vpos);
 	GX_InitLightPos(&light, vpos.x, vpos.y, vpos.z);
-	GX_InitLightColor(&light, (GXColor) { 255, 255, 255, 255 });
+	GX_InitLightColor(&light, (GXColor) { l->color[0], l->color[1], l->color[2], 255 });
 	GX_InitLightAttn(&light, 1, 0, 0, 1, 0, 0);
 	GX_LoadLightObj(&light, GX_LIGHT0);
 	GX_SetNumChans(1);
 	GX_SetChanCtrl(GX_COLOR0, GX_ENABLE, GX_SRC_REG, GX_SRC_REG, GX_LIGHT0, GX_DF_CLAMP, GX_AF_NONE);
 	GX_SetChanCtrl(GX_ALPHA0, GX_DISABLE, GX_SRC_REG, GX_SRC_REG, GX_LIGHTNULL, GX_DF_NONE, GX_AF_NONE);
-	GX_SetChanAmbColor(GX_COLOR0A0, (GXColor) { 160, 160, 160, 255 });
+	GX_SetChanAmbColor(GX_COLOR0A0, (GXColor) { l->ambient[0], l->ambient[1], l->ambient[2], 255 });
 
 	GX_SetNumTexGens(1);
 	GX_SetTexCoordGen(GX_TEXCOORD0, GX_TG_MTX2x4, GX_TG_TEX0, GX_IDENTITY);
@@ -3084,11 +3092,11 @@ void mii_draw(const mii_model *model, const mii_pose *pose, Mtx view, Mtx place)
 	++mii_profile.draws;
 	{
 		PROF_T(ts);
-		setup(view);
+		setup(view, pose->light);
 		PROF_ADD(setup, ts);
 	}
 #else
-	setup(view);
+	setup(view, pose->light);
 #endif
 	if (place)
 		guMtxCopy(place, root);
@@ -3175,6 +3183,46 @@ void mii_draw(const mii_model *model, const mii_pose *pose, Mtx view, Mtx place)
 	guMtxRotRad(t, 'z', pose->head_roll);
 	mtx_mul(m, m, t);
 	draw_head(model, pose->expression, view, m, pose->lod);
+}
+
+/* ---- The GPU's time ------------------------------------------------------------- */
+
+#define GPU_TOKEN_BEGIN 0x4D49   /* "MI" */
+#define GPU_TOKEN_END 0x4D4A
+static volatile uint64_t gpu_began;
+static volatile int gpu_have_begin;
+static volatile uint32_t gpu_ticks;
+static int gpu_cb_set;
+
+/* The pixel engine's token interrupt. Two tokens close together can come
+ * as one interrupt that reads the second: an end without its begin, dropped. */
+static void gpu_token(u16 token) {
+	uint64_t now = gettime();
+
+	if (token == GPU_TOKEN_BEGIN) {
+		gpu_began = now;
+		gpu_have_begin = 1;
+	} else if (token == GPU_TOKEN_END) {
+		if (gpu_have_begin)
+			gpu_ticks = (uint32_t) (now - gpu_began);
+		gpu_have_begin = 0;
+	}
+}
+
+void mii_gpu_begin(void) {
+	if (!gpu_cb_set) {
+		GX_SetDrawSyncCallback(gpu_token);
+		gpu_cb_set = 1;
+	}
+	GX_SetDrawSync(GPU_TOKEN_BEGIN);
+}
+
+void mii_gpu_end(void) {
+	GX_SetDrawSync(GPU_TOKEN_END);
+}
+
+uint32_t mii_gpu_ticks(void) {
+	return gpu_ticks;
 }
 
 /* ---- Capture ------------------------------------------------------------------ */

@@ -7,4 +7,5 @@ u64 gettime(void);
 #define diff_msec(start, end) ((u32) (((end) - (start)) / 1000))
 #define diff_usec(start, end) ((u32) ((end) - (start)))
 #define secs_to_ticks(s) ((u64) (s) * 1000000)
+#define ticks_to_microsecs(t) ((u64) (t))
 #endif

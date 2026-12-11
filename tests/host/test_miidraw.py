@@ -966,6 +966,16 @@ class MiiGXTest(unittest.TestCase):
         self.assertEqual(len(found), 1, f"{prefix!r}:\n{self.out}")
         return found[0]
 
+    def test_light_and_gpu_time(self):
+        # pose.light picks the light (2.3.0): each preset's ambient reaches
+        # the colour channel, NULL is RFL's icon light; a mii_gpu_begin/end
+        # pair's two tokens come back through the draw-sync callback (the
+        # stand-in time base counts one a call).
+        self.assertEqual(self.code, 0, self.out)
+        for name, amb in (("icon", 0xA0A0A0FF), ("soft", 0x707070FF), ("mid", 0x808080FF), ("null", 0xA0A0A0FF)):
+            self.assertEqual(self.line(f"light {name}:"), f"light {name}: ambient {amb:#x}")
+        self.assertGreater(int(self.line("gpu ticks:").split()[-1]), 0, self.out)
+
     def test_head_lists_send_tev_order_back(self):
         # 2026-12-08 audit B4: libogc's GX_SetTevOrder keeps stages 0 and 1
         # in one BP register (RAS1_TREF) and sends both from its own copy, so

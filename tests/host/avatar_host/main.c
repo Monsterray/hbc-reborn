@@ -105,6 +105,9 @@ static void gfx_qe_entity(gfx_queue_entry *e, gfx_entity *entity, f32 x, f32 y, 
 int mii_db_load(mii_db *db);
 void mii_draw(const mii_model *model, const mii_pose *pose, Mtx view, Mtx place);
 void mii_fx_draw(const mii_fx_state *s, Mtx view);
+static void mii_gpu_begin(void) {}
+static void mii_gpu_end(void) {}
+static uint32_t mii_gpu_ticks(void) { return 0; }
 
 #include "../../../channel/channelapp/source/avatar.c"
 

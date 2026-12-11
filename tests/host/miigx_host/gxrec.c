@@ -447,6 +447,21 @@ void GX_PixModeSync(void) {}
 void GX_InvVtxCache(void) {}
 void GX_InvalidateTexAll(void) {}
 
+/* Draw-sync tokens: the GPU "reaches" each at once (mii_gpu_*). */
+static GXDrawSyncCallback sync_cb;
+
+void GX_SetDrawSync(u16 token) {
+	if (sync_cb)
+		sync_cb(token);
+}
+
+GXDrawSyncCallback GX_SetDrawSyncCallback(GXDrawSyncCallback cb) {
+	GXDrawSyncCallback old = sync_cb;
+
+	sync_cb = cb;
+	return old;
+}
+
 /* ---- Textures and copies ------------------------------------------------------------ */
 
 void GX_InitTexObj(GXTexObj *obj, void *img, u16 w, u16 h, u8 fmt, u8 ws, u8 wt, u8 mip) {

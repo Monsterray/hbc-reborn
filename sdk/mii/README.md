@@ -11,7 +11,7 @@
 | **Needs AHBPROT** | No ([below](#what-needs-ahbprot)) |
 | **Since** | HBC 1.10.11 (drawing: 1.10.21) |
 
-Version 2.1.0 (`MII_VERSION`, the data part), drawing 2.2.0
+Version 2.1.0 (`MII_VERSION`, the data part), drawing 2.3.0
 (`MIIDRAW_VERSION`), in HBC 1.16.7; [Versions](#versions) has the history.
 
 **Contents:** [What it does](#what-it-does) · [Quick start](#quick-start) ·
@@ -374,6 +374,8 @@ Declared in `miidraw.h`. Described under [Drawing Miis](#drawing-miis-miidraw).
 | `mii_anim_face(&body, anim)`, `mii_face_mode`, `mii_face_step` | The face as the Mii Channel moves it: blinking, talking, eyes shut. |
 | `mii_body_make_lods`, `mii_body_lod_for`, `mii_pixels_tall` | Coarser levels for Miis far off, and the choice of level. |
 | `mii_view`, `mii_draw` | A camera that frames the Mii; draw it into your scene. |
+| `MII_LIGHT_ICON`, `MII_LIGHT_MID`, `MII_LIGHT_SOFT` | The lights for `pose.light` (a `mii_light`). |
+| `mii_gpu_begin`, `mii_gpu_end`, `mii_gpu_ticks` | The GPU's time for a draw, with no wait. |
 | `mii_capture`, `mii_icon`, `mii_icon_fx` | Draw into a texture with alpha; a head icon (with effects). |
 | `mii_body_pose`, `mii_body_world`, `mii_body_matrices`, `mii_body_matrices_posed`, `mii_body_skin`, `mii_body_shadow`, `mii_model_bounds`, `mii_strips`, `mii_tex_rgb5a3`, `mii_tex_rgb5a3_size` | The posed bones and matrices, the shadow's placement, bounds, triangle strips and texture packing, for tests and your own drawing. |
 
@@ -558,8 +560,33 @@ whole program, and [Quick start](#quick-start) the calls.
 `head_only`; for the library's own body arms out and forward, legs, a bob,
 breathing; for a Wii body `anim` and `frame` (with a cross-fade from the one
 before); `reuse` (the last draw's bones), `lod` (a coarser level), `shadow`
-and `shadow_drop`. All zero stands still. [miidraw.h](miidraw.h) has each
+and `shadow_drop`; `light`. All zero stands still. [miidraw.h](miidraw.h) has each
 field.
+
+**The light** (`pose.light`, a `mii_light`: a light's colour, an ambient
+colour, and where the light stands in the world). RFL lights only icons,
+so there is no Nintendo light for a whole Mii; pick one:
+
+| Preset | Light | Ambient | From | Looks |
+| --- | --- | --- | --- | --- |
+| `MII_LIGHT_ICON` (NULL) | white 255 | 160 | (1600, 1500, 6000): in front, up, the viewer's right | RFL's icon light (`mii_icon`). On a whole Mii most of what faces you is lit to full: flat, bright |
+| `MII_LIGHT_MID` | grey 170 | 128 | the same | HBC's avatar: shaded, from RFL's side |
+| `MII_LIGHT_SOFT` | grey 170 | 112 | (-900, 1100, 1400): up, the viewer's left | sdk/mii before 2.2.0: nothing facing you reaches full |
+
+A part's colour is times (ambient + light × cos of the angle to it),
+clamped at full. Over the half of a Mii that faces the camera that sum
+averages about 246 of 255 for `ICON` (82% at full), 226 for `MID` (42%) and
+195 for `SOFT` (21%): `MID` is about halfway on both.
+
+**The GPU's time.** `mii_gpu_begin()` and `mii_gpu_end()` around a
+`mii_draw` send two draw-sync tokens; the pixel engine's interrupt stamps
+each as the GPU gets there, and `mii_gpu_ticks()` gives the last pair's
+time base ticks, with no wait (they take GX's draw-sync callback). HBC's
+avatar reports it as `gpu_us` (`hbc.py status`), beside `draw_us`, the
+CPU's time to send the same draw. On devwii (2026-12-10,
+`tests/wii/wii_avatar_lights.py`: a whole Mii on the Wii body, about 250
+pixels tall) the GPU took 97-98 µs with a 128 face and 135-140 µs with a
+256 one, the CPU 72-74 µs to send it.
 
 #### The Wii's own bodies
 
@@ -950,7 +977,7 @@ outside those files.
 | Part | Version | History |
 | --- | --- | --- |
 | `mii.h`, `mii.c` (`MII_VERSION`) | 2.1.0 | First shipped with HBC 1.10.11 ([CHANGELOG.md](../../CHANGELOG.md)) and proven on a real Wii Remote in 1.10.12; `MII_VERSION` began at 1.1.0 with the 1.10.13 audit. See below. |
-| `miidraw.h` and the drawing files (`MIIDRAW_VERSION`) | 2.2.0 | See below. |
+| `miidraw.h` and the drawing files (`MIIDRAW_VERSION`) | 2.3.0 | See below. |
 
 The two parts have their own version numbers. "sdk/mii 2.0" in the
 changelog (HBC 1.11.2 and 1.11.3) is the name of a plan for the drawing
@@ -1031,6 +1058,10 @@ The drawing code first shipped with HBC 1.10.21. Its history, from
   (1600, 1500, 6000) and a 160 grey ambient, its icon light (#59);
   `mii_fx_draw` leaves Z after the alpha compare, as `mii_draw` does (#60);
   the GPU faces and the captures draw without dither (#61).
+- **2.3.0**: the light is the app's (`mii_light`, `pose.light`):
+  `MII_LIGHT_ICON` (2.2.0's, and NULL's), `MII_LIGHT_MID` and
+  `MII_LIGHT_SOFT` (before 2.2.0); the GPU's time for a draw
+  (`mii_gpu_begin`, `mii_gpu_end`, `mii_gpu_ticks`).
 
 ## Docs and tests
 
