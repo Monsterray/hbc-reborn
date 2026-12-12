@@ -288,7 +288,7 @@
 #define	DBAT0U		536
 #define	DBAT0L		537	
 #define	DBAT1U		538	
-#define	DBAT1L		538	
+#define	DBAT1L		539
 #define	DBAT2U		540	
 #define	DBAT2L		541	
 #define	DBAT3U		542	
@@ -330,7 +330,8 @@
 #define MSR_SE				0x00000400
 #define MSR_ME				0x00001000
 #define MSR_FP				0x00002000
-#define MSR_POW				0x00004000
+#undef MSR_POW   /* libogc 3 spells it PPCBIT(13) */
+#define MSR_POW				0x00040000
 #define MSR_EE				0x00008000
 
 #define PPC_ALIGNMENT		8
