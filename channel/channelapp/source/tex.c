@@ -83,15 +83,19 @@ gfx_entity * tex_from_png(const u8 *data, u32 size, u16 width, u16 height) {
 	png_set_read_fn (png_ptr, &data, pngcb_read);
 	png_set_user_limits (png_ptr, width, height);
 	png_set_add_alpha (png_ptr, 0xff, PNG_FILLER_BEFORE);
+	/* Every PNG type as 8-bit ARGB: grey made RGB, 16-bit samples cut to 8. */
 	png_read_png (png_ptr, info_ptr, PNG_TRANSFORM_PACKING |
-					PNG_TRANSFORM_EXPAND | PNG_TRANSFORM_SWAP_ALPHA,
+					PNG_TRANSFORM_EXPAND | PNG_TRANSFORM_SWAP_ALPHA |
+					PNG_TRANSFORM_GRAY_TO_RGB | PNG_TRANSFORM_STRIP_16,
 					(png_voidp)NULL);
 
 	w = png_get_image_width (png_ptr, info_ptr);
 	h = png_get_image_height (png_ptr, info_ptr);
 
-	if ((w != width) || (h != height)) {
-		gprintf ("invalid png dimension!\n");
+	/* The copy below reads 4 bytes a pixel: any other row would over-read. */
+	if ((w != width) || (h != height) ||
+		png_get_rowbytes (png_ptr, info_ptr) != (png_size_t) w * 4) {
+		gprintf ("invalid png dimension or layout!\n");
 		png_destroy_read_struct (&png_ptr, &info_ptr, (png_infopp)NULL);
 
 		return NULL;
