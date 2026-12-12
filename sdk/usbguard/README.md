@@ -15,11 +15,14 @@ unplug (`usbguard_free`), and never uses it on its own. A healthy drive
 behaves as before.
 
 Public domain (the Unlicense; the notice is at the end of `usbguard.c`).
-Version 2.0.0 (`USBGUARD_VERSION`): 1.0.0 came with HBC 1.15.20; 1.0.1
+Version 2.0.1 (`USBGUARD_VERSION`): 1.0.0 came with HBC 1.15.20; 1.0.1
 (HBC 1.16.5) returns a slow error with the drive still in instead of
 taking it for a pull, lets d2x's give-up time decide a mount, retries a
 startup that fails on a pull, and brought this README and `examples/minimal`;
-2.0.0 (HBC 1.16.5) renames `usbguard_can_free()` to `usbguard_ahbprot_open()`.
+2.0.0 (HBC 1.16.5) renames `usbguard_can_free()` to `usbguard_ahbprot_open()`;
+2.0.1 (HBC 1.16.12) keeps `usbguard_mount`'s arguments in the worker's slot,
+so a mount given up on no longer reads the caller's old stack when it comes
+back, and says how long `usbguard_call`'s `arg` must live.
 Changes nothing on the Wii except `usbguard_free`, which
 disables the drive's USB port until it is replugged ([below](#the-software-unplug)).
 
@@ -124,6 +127,14 @@ replug), `USBGUARD_PHASE_REPLUG` (the drive came out: waiting for it).
 | `usbguard_reload_ios(ios, opts)` | `IOS_ReloadIOS(ios)` | its result (a reload that finished passes even when `usbguard_free` cut the wait short), or a code below. No retry |
 
 `opts` may be NULL (the defaults: silent).
+
+**`arg` must outlive the worker, not only the call.** After
+`USBGUARD_STUCK` the worker is still in `fn(arg)` and reads `arg` again when
+its request comes back, so keep `arg` valid until `usbguard_blocked()` is
+false: a static, not a local of a function that returns before then.
+`usbguard_mount` copies `name` (at most 8 characters, as `fatMount` takes)
+into the worker's slot; its `iface` must live as long (`__io_usbstorage`
+does).
 
 ### Results
 
@@ -305,8 +316,10 @@ the settle time and d2x's give-up time can be overridden with `-D`.
 [tests/host/usbguard_host](../../tests/host/usbguard_host/main.c) to cover
 the phases and their timing, a slow error with the drive still in, a retry
 after a replug (into another port too), the free path with the PORTSC value
-written, the no-AHBPROT path, d2x's -101, the mount's startup failures,
-giving up in each wait, running out of workers, and a reload.
+written, the no-AHBPROT path, d2x's -101, the mount's startup failures, a
+mount given up on that comes back after `usbguard_mount` returned (built
+with ASan, which reports a read of the returned stack frame), giving up in
+each wait, running out of workers, and a reload.
 
 [tests/apps/usbguard_app](../../tests/apps/usbguard_app/main.c) runs each
 wrapper on a Wii or in Dolphin, on a text console. `check` is for a healthy

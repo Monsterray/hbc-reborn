@@ -122,7 +122,12 @@ o.on_wait = startup_wait;
 o.ctx = this;
 
 if (handle0) {
-	SpinUp s = { 0, handle0 };
+	// Static, not on this stack: after USBGUARD_STUCK the worker is still in
+	// spinup_fn and reads s when its request comes back (usbguard.h). STUCK
+	// ends the loop, so no later pass writes s while that worker can read it.
+	static SpinUp s;
+	s.port = 0;
+	s.handle = handle0;
 	s32 r = usbguard_call(spinup_fn, &s, &o);
 	if (r == USBGUARD_STUCK || r == USBGUARD_FREED || r == USBGUARD_NO_WORKER) {
 		drawCancel = false;

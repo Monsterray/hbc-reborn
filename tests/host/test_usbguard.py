@@ -2,8 +2,9 @@
 a slow error with the drive still in (returned, not taken for a pull), a
 retry after a replug (into another port too, and not on a second device),
 the free path, the no-AHBPROT path, d2x's -101, the mount's startup failures
-(slow, before warn_ms, on a pull), giving up in each wait, running out of
-workers, and a reload after a free.
+(slow, before warn_ms, on a pull), a mount given up on that comes back after
+its caller returned (under ASan's stack-use-after-return check), giving up in
+each wait, running out of workers, and a reload after a free.
 
 tests/host/usbguard_host fakes the EHCI registers (port 0 a USB 2.0 drive, port
 3 a USB 1.1 device at the companion) and runs fake calls that block until a
@@ -18,6 +19,7 @@ run in RUNS starts at once in setUpClass and the tests read the stored
 output: the file takes as long as its longest run."""
 
 import concurrent.futures
+import os
 import pathlib
 import subprocess
 import sys
@@ -47,7 +49,7 @@ RUNS = [
     "other fns=block act=free@300", "reload fns=blockok act=free@300", "reload fns=block,ok act=free@300",
     "mount fns=ok", "mount fns=fail", "mount nofat fns=ok", "mount nodrive fns=d2x",
     "mount fns=d2x,ok act=pull@500,replug@600", "mount warn=400 fns=d2x,ok act=pull@500,replug@600",
-    "mount fns=block,ok act=pull@300,replug@500",
+    "mount fns=block,ok act=pull@300,replug@500", "mount fns=blockok,ok act=giveup@300 after=release",
 ]
 
 
@@ -64,10 +66,16 @@ class UsbguardTest(unittest.TestCase):
                                              "-I", root / "tests/host/usbguard_host/include",
                                              root / "tests/host/usbguard_host/main.c",
                                              root / "sdk/usbguard/usbguard.c",
-                                             *([] if sys.platform == "win32" else ["-lpthread"])])
+                                             *([] if sys.platform == "win32" else ["-lpthread"])],
+                           asan=True)
+        # A worker given up on outlives its call: under ASan a read of the
+        # caller's old stack frame (issue #55) is a report, not a silent
+        # garbage read. After the build, which puts ASan's runtime on PATH.
+        env = dict(os.environ, ASAN_OPTIONS="detect_stack_use_after_return=1")
 
         def run(line):
-            return subprocess.run([str(exe), *line.split()], capture_output=True, text=True, timeout=30)
+            return subprocess.run([str(exe), *line.split()], capture_output=True, text=True, timeout=30,
+                                  env=env)
 
         with concurrent.futures.ThreadPoolExecutor(len(RUNS)) as pool:
             cls.out = dict(zip(RUNS, pool.map(run, RUNS)))
@@ -77,6 +85,7 @@ class UsbguardTest(unittest.TestCase):
         self.assertIn(line, self.out, "add this command line to RUNS")
         out = self.out[line]
         lines = out.stdout.split("\n")[:-1]
+        self.assertNotIn("AddressSanitizer", out.stderr, out.stderr)
         self.assertEqual(out.returncode, 0, "\n".join(lines))
         # Without AHBPROT no register but HW_AHBPROT is read or written.
         self.assertEqual(self.get(lines, "closed"), [], "\n".join(lines))
@@ -345,6 +354,16 @@ class UsbguardTest(unittest.TestCase):
         self.assertEqual([n for n, _ in self.phases(lines)][:3], ["WAITING", "STUCK", "REPLUG"])
         self.assertEqual(self.results(lines), ["0"])
         self.assertEqual(self.calls(lines), 2)
+
+    def test_mount_given_up_on_mounts_with_its_own_args_when_it_comes_back(self):
+        # usbguard_mount has returned STUCK, and its stack frame is gone, when
+        # the startup answers: the worker goes on to isInserted and fatMount
+        # with the name and interface its slot kept (issue #55).
+        lines = self.run_host("mount", "fns=blockok,ok", "act=giveup@300", "after=release")
+        self.assertEqual(self.results(lines), ["STUCK", "7"])
+        self.assertEqual(self.get(lines, "fatMount"), [["usb"]])
+        self.assertLess(lines.index("fatMount usb"), lines.index("released"))
+        self.assertEqual(self.get(lines, "blocked"), [["1"], ["0"]])
 
 
 if __name__ == "__main__":

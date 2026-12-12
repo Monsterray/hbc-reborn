@@ -7,6 +7,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "usbguard.h"
 
@@ -374,12 +375,21 @@ bool usbguard_pulled(void)
  * stack is not free until the join is done. */
 enum { SLOT_IDLE, SLOT_RUNNING, SLOT_DONE, SLOT_JOINING };
 
+/* usbguard_mount's arg. The worker's slot keeps a copy: a worker given up on
+ * outlives the call, and with it usbguard_mount's stack. */
+struct mount_args {
+	char name[9];		/* fatMount takes at most 8 characters */
+	const DISC_INTERFACE *iface;
+};
+static int32_t mount_fn(void *p);
+
 static struct {
 	ug_thread thread;
 	bool joinable;		/* a thread was started and not yet joined */
 	void *stack;
 	usbguard_fn fn;
 	void *arg;
+	struct mount_args mount;	/* arg, for mount_fn */
 	int32_t result;
 	int state;		/* under ug_mx */
 	volatile bool stuck;	/* past warn_ms, or given up on */
@@ -446,6 +456,10 @@ static int start_worker(usbguard_fn fn, void *arg, uint8_t prio)
 	}
 #endif
 	slots[s].fn = fn;
+	if (fn == mount_fn) {
+		slots[s].mount = *(const struct mount_args *) arg;
+		arg = &slots[s].mount;
+	}
 	slots[s].arg = arg;
 	if (ug_start(&slots[s].thread, worker_main, (void *) (intptr_t) s, slots[s].stack, prio) < 0) {
 		ug_lock();
@@ -662,11 +676,6 @@ int32_t usbguard_test_reload_call(usbguard_fn fn, void *arg, const usbguard_opts
 
 /* ---- The wrappers ------------------------------------------------------ */
 
-struct mount_args {
-	const char *name;
-	const DISC_INTERFACE *iface;
-};
-
 /* A startup says only true or false, so every failure is d2x's -101 to
  * call(), which tells a quick one (no drive) from d2x giving up by time. */
 static int32_t mount_fn(void *p)
@@ -682,8 +691,14 @@ static int32_t mount_fn(void *p)
 
 int32_t usbguard_mount(const char *name, const DISC_INTERFACE *iface, const usbguard_opts *opts)
 {
-	struct mount_args a = { name, iface };
-	int32_t r = usbguard_call(mount_fn, &a, opts);
+	/* start_worker copies a into the worker's slot. */
+	struct mount_args a = { "", iface };
+	int32_t r;
+
+	if (!name || strlen(name) >= sizeof(a.name))
+		return USBGUARD_NOT_MOUNTED;	/* fatMount would refuse it */
+	strcpy(a.name, name);
+	r = usbguard_call(mount_fn, &a, opts);
 
 	/* A quick startup failure, or a slow one with no drive connected. */
 	return r == USBGUARD_D2X_GAVE_UP ? USBGUARD_NO_DRIVE : r;

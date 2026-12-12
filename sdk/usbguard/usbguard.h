@@ -31,7 +31,7 @@
 extern "C" {
 #endif
 
-#define USBGUARD_VERSION "2.0.0"
+#define USBGUARD_VERSION "2.0.1"
 
 /* ---- Options ------------------------------------------------------------ */
 
@@ -93,11 +93,16 @@ int usbguard_drive_present(void);
  * the worker. 0: mounted. Else USBGUARD_NO_DRIVE, USBGUARD_NOT_MOUNTED,
  * USBGUARD_STUCK, USBGUARD_FREED or USBGUARD_NO_WORKER. A failed startup is
  * taken as d2x's -101 (README): a quick one, or a slow one with no drive, is
- * NO_DRIVE. */
+ * NO_DRIVE. name (at most 8 characters, as fatMount takes) is copied; iface
+ * must stay valid until usbguard_blocked() is false (__io_usbstorage does). */
 int32_t usbguard_mount(const char *name, const DISC_INTERFACE *iface, const usbguard_opts *opts);
 
 /* Runs fn(arg) on a worker, on_wait on yours. fn's result, or USBGUARD_STUCK,
- * USBGUARD_FREED or USBGUARD_NO_WORKER. opts may be NULL (defaults). */
+ * USBGUARD_FREED or USBGUARD_NO_WORKER. opts may be NULL (defaults).
+ * arg must stay valid until usbguard_blocked() is false, not only until the
+ * call returns: after a USBGUARD_STUCK fn still runs and can read it once
+ * its request comes back. Use a static, not a local of a function that
+ * returns before then. */
 int32_t usbguard_call(usbguard_fn fn, void *arg, const usbguard_opts *opts);
 
 #ifndef USBGUARD_NO_OGC
