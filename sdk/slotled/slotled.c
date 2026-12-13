@@ -459,10 +459,10 @@ int slotled_init(void)
 	gpio = bank;
 	if (!alarms_made) {
 		if (SYS_CreateAlarm(&period_alarm) < 0)
-			return gpio = NULL, SLOTLED_E_NO_PIN;
+			return gpio = NULL, SLOTLED_E_NO_ALARM;
 		if (SYS_CreateAlarm(&off_alarm) < 0) {
 			SYS_RemoveAlarm(period_alarm);
-			return gpio = NULL, SLOTLED_E_NO_PIN;
+			return gpio = NULL, SLOTLED_E_NO_ALARM;
 		}
 		alarms_made = 1;
 	}
@@ -703,13 +703,12 @@ static int sysconf_matches(void)
  * the new byte goes into that copy too, or the save is undone. */
 static void conf_copy(int illum)
 {
-	u8 idl[3];
-	s32 n = CONF_GetLength("IPL.IDL");
+	u8 idl[2];  /* 2 bytes, as slotled_sysconf_illum takes it */
 
-	if (n < 2 || n > 3 || CONF_Get("IPL.IDL", idl, (u32)n) != n || idl[n - 1] == illum)
+	if (CONF_GetLength("IPL.IDL") != 2 || CONF_Get("IPL.IDL", idl, 2) != 2 || idl[1] == illum)
 		return;
-	idl[n - 1] = (u8)illum;
-	CONF_Set("IPL.IDL", idl, (u32)n);
+	idl[1] = (u8)illum;
+	CONF_Set("IPL.IDL", idl, 2);
 }
 
 int slotled_save_level(int illum)

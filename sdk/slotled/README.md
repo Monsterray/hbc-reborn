@@ -13,12 +13,9 @@ slotled drives the Wii's blue disc-slot light every way the Wii allows:
 
 It needs only libogc. zlib licence (not GPL): use it in anything,
 including closed apps. Only `slotled_save_level` writes anything (one
-byte of SYSCONF, [below](#what-it-changes-on-the-wii)). In HBC since 1.14.28.
-Version 1.1.3 (`SLOTLED_VERSION`): 1.0.0 came with HBC 1.14.28; in HBC
-1.16.5, 1.0.1 keeps a save past `WPAD_Shutdown`, 1.1.0 moves the timer's
-decisions into a pure `tick()`, 1.1.1 brought this README and
-`examples/minimal`, 1.1.2 uses only the GPIO bank that needs no AHBPROT,
-and 1.1.3 takes `IPL.IDL` only as the 2 bytes the Wii Menu reads.
+byte of SYSCONF, [below](#what-it-changes-on-the-wii)). Part of
+hbc-reborn since HBC 1.14.28; HBC itself does not use it.
+Version 1.2.0 (`SLOTLED_VERSION`); the history is in [Versions](#versions).
 
 ## Quick start
 
@@ -33,19 +30,27 @@ LIBS     = -lslotled -logc
 Or copy `slotled.c` and `slotled.h` into your project.
 
 ```c
+#include <stdbool.h>
 #include "slotled.h"
 
-if (slotled_init() != SLOTLED_OK)      // SLOTLED_E_NO_PIN: the pin is not reachable
-    ;                                  // the app goes on without the light
-slotled_pulse(0, 255, 2000, 0);        // breathe every 2 s until replaced
+bool read_a_block(void);               // your app's: true when it read one
 
-while (running) {
-    ...
-    if (read_a_block())
-        slotled_flash(255, 40);        // a blink over the pulse, for activity
+// The light breathes while the app reads, with a blink on each block.
+void read_with_light(int blocks)
+{
+    if (slotled_init() == SLOTLED_OK)  // else the app goes on without the light
+        slotled_pulse(0, 255, 2000, 0);    // breathe every 2 s until replaced
+
+    while (blocks-- > 0)
+        if (read_a_block())
+            slotled_flash(255, 40);    // a blink over the pulse, for activity
+
+    slotled_shutdown();                // before exit: the light as it was found
 }
-slotled_shutdown();                    // before exit: the light as it was found
 ```
+
+The other calls after a failed `slotled_init` return `SLOTLED_E_NOT_INIT`
+and change nothing, so the app need not check each one.
 
 [`examples/minimal`](examples/minimal/main.c) is that as a whole app with
 a text console (`make -C sdk/slotled/examples/minimal`; it links the
@@ -76,6 +81,11 @@ In `slotled.h`'s order. Calls return 0 or more on success and a negative
 | `E_IOS` (-4) | IOS refused; its error is not kept. |
 | `E_FORMAT` (-5) | SYSCONF is not as the Wii makes it. |
 | `E_TOO_LONG` (-6) | More steps than `SLOTLED_MAX_STEPS` (512, an effect built here) or `SLOTLED_MAX_PLAY` (4096, `slotled_play`). |
+| `E_NO_ALARM` (-7) | `slotled_init()`: no system alarm free for the timer (up to 1.1.3 this was `E_NO_PIN`). |
+
+Threads: the direct calls switch interrupts off around what they change,
+so any thread may make them (not an interrupt handler). The IOS and
+saved-setting calls share static buffers: one thread at a time.
 
 ### Directly
 
@@ -86,18 +96,18 @@ an effect plays; 0 plays it until it is replaced.
 
 | Name | What it does |
 | --- | --- |
-| `slotled_init()` | Finds the light's pin and sets up the timer. Turns nothing on. |
+| `slotled_init()` | Finds the light's pin and makes the timer's two alarms. Turns nothing on. `E_NO_PIN` if the pin is not an output of the PowerPC's GPIO bank, `E_NO_ALARM`; `SLOTLED_OK` again when already done. |
 | `slotled_set(level)` | Steady at a level, 0..255. |
 | `slotled_blink(level, on_ms, off_ms, count)` | On and off at `level`: `on_ms` (1..65535), then `off_ms` (0..65535). |
 | `slotled_pulse(lo, hi, period_ms, count)` | Breathing: from `lo` up to `hi` and back down, once every `period_ms` (2..131070). |
 | `slotled_heartbeat(level, period_ms, count)` | Two quick beats, then rest, once every `period_ms` (600..66135). |
 | `slotled_morse(text, level, unit_ms, count)` | Text in Morse code, `unit_ms` a dot (1..9362; WPM = 1200 / `unit_ms`). Letters, digits and `.,?'!/()&:;=+-_"$@`; other characters are a word gap. Returns the characters sent. |
 | `slotled_play(&effect)` | Plays your own steps (at most `SLOTLED_MAX_PLAY`, 4096). They are read while it plays: keep them until `slotled_busy()` is false or another effect replaces them. |
-| `slotled_flash(level, ms)` | `level` for `ms` over whatever is running, which carries on beneath it (its time keeps going). Call it again to extend it: for disc or network activity, call it on each transfer. |
-| `slotled_get()` | The level shown now. |
-| `slotled_busy()` | Whether an effect or a flash is still running. An effect with count 0 is always busy. |
-| `slotled_wait()` | Waits until `slotled_busy()` is false: never, while a count-0 effect runs. |
-| `slotled_shutdown()` | Stops the effect and leaves the light as `slotled_init()` found it. Call it before the app exits. |
+| `slotled_flash(level, ms)` | `level` for `ms` over whatever is running, which carries on beneath it (its time keeps going). Call it again to extend it: for disc or network activity, call it on each transfer. The new level shows at once; a shorter flash does not cut a longer one short. |
+| `slotled_get()` | The level shown now, 0..255 (0 before `slotled_init`). |
+| `slotled_busy()` | 1 while an effect or a flash is still running, else 0. An effect with count 0 is always busy. |
+| `slotled_wait()` | Waits, 4 ms at a time, until `slotled_busy()` is false: never, while a count-0 effect runs. |
+| `slotled_shutdown()` | Stops the effect, leaves the light as `slotled_init()` found it and frees the alarms. Call it before the app exits; `slotled_init()` works again afterwards. |
 
 A step is `slotled_step { level, fade, ms }`: go to `level` and stay for
 `ms` (at most 65535). With `fade`, the level moves there evenly over the
@@ -121,7 +131,7 @@ step's level when it ends. A time that would make a step over 65535 ms is
 | --- | --- |
 | `slotled_ios_level(SLOTLED_ILLUM_OFF / DIM / BRIGHT)` | The slot illumination level: how bright IOS's own patterns are. It does not light anything by itself, and is not saved. |
 | `slotled_ios_flash(pattern, priority)` | One of IOS's 30 built-in patterns (0..29, `SLOTLED_IOS_PATTERNS`). A pattern runs only if its priority (0..255) is higher than the one running. |
-| `slotled_ios_flash_raw(in, out)` | The raw ioctl (STM 0x6001), for flags and the user pattern format, which are not documented yet. `in` is 32 bytes, `out` gets 32 bytes (may be NULL). Returns IOS's result. |
+| `slotled_ios_flash_raw(in, out)` | The raw ioctl (STM 0x6001), for flags and the user pattern format, which are not documented yet. `in` is 32 bytes, `out` gets 32 bytes (may be NULL). Returns IOS's result as it is (negative: an IOS error), or `E_ARG` for a NULL `in`. |
 
 IOS runs a pattern on the Wii's ARM processor, not in your app. The direct
 calls and IOS drive the same pin; while a direct effect runs, it wins. What
@@ -133,8 +143,8 @@ The Wii Menu's *Slot illumination* (`IPL.IDL` in SYSCONF).
 
 | Name | What it does |
 | --- | --- |
-| `slotled_saved_level()` | 0..2, read from the file on the NAND. |
-| `slotled_save_level(illum)` | Writes it to SYSCONF and sets the IOS level to match; the Wii Menu uses it from the next boot. Only that one byte changes, and the file keeps its owner and permissions. It reads the file back and returns `SLOTLED_E_IOS` if it differs. This writes the NAND, so call it only when the user asks. |
+| `slotled_saved_level()` | 0..2, read from the file on the NAND; `E_IOS` if it cannot be read, `E_FORMAT`. |
+| `slotled_save_level(illum)` | Writes it to SYSCONF and sets the IOS level to match; the Wii Menu uses it from the next boot. Only that one byte changes, and the file keeps its owner and permissions. It reads the file back and returns `SLOTLED_E_IOS` if it differs. `E_FORMAT`: nothing written. `E_IOS` also when the file cannot be read or written, or the IOS level fails after a good save. This writes the NAND, so call it only when the user asks. |
 
 ### Plain C (also on a PC)
 
@@ -144,7 +154,7 @@ These build with `-DSLOTLED_NO_OGC`, for tools and tests.
 | --- | --- |
 | `slotled_effect_level(&effect, ms, start, &done)` | The level an effect shows `ms` into it. `*done` (may be NULL) is set once a finite effect has ended. `start` is the level it fades from at first. |
 | `slotled_duty_us(level)` | The on-time, in microseconds, for a level in one `SLOTLED_PERIOD_US` (4000). |
-| `slotled_build_blink`, `_pulse`, `_heartbeat`, `_morse` | Fill a `slotled_step` array (room for `max`) and return how many steps, or an error. The direct calls use these, with the same limits. |
+| `slotled_build_blink`, `_pulse`, `_heartbeat`, `_morse` | Fill a `slotled_step` array (room for `max`) and return how many steps, or `E_ARG` or `E_TOO_LONG`. The direct calls use these, with the same limits. `_morse` sets `*chars` (may be NULL) to the characters it took. |
 | `slotled_sysconf_illum(sysconf, size, set)` | Finds IPL.IDL in a SYSCONF image and reads or sets its Slot illumination byte, in place. Returns the old value (0..2), or `SLOTLED_E_FORMAT`. |
 
 ### What it changes on the Wii
@@ -244,6 +254,18 @@ changes that one byte and writes it back in place, as libogc's
 Dolphin's way (a new file renamed over the old) would leave it owned by
 the app. Then it reads the file back, and puts the byte in libogc's copy
 (`CONF_Set`, which libogc exports but `conf.h` does not declare).
+
+## Versions
+
+| Version | HBC | Changes |
+| --- | --- | --- |
+| 1.2.0 | 1.16.13 | `SLOTLED_E_NO_ALARM`: `slotled_init` with no system alarm free said `E_NO_PIN`; libogc's copy of `IPL.IDL` is changed only as the 2 bytes the file holds; the header says each call's results, units and threads; the quick start compiles |
+| 1.1.3 | 1.16.5 | Takes `IPL.IDL` only as the 2 bytes the Wii Menu reads |
+| 1.1.2 | 1.16.5 | Uses only the GPIO bank that needs no AHBPROT |
+| 1.1.1 | 1.16.5 | This README and `examples/minimal` |
+| 1.1.0 | 1.16.5 | The timer's decisions in a pure `tick()` |
+| 1.0.1 | 1.16.5 | A save outlives `WPAD_Shutdown` |
+| 1.0.0 | 1.14.28 | First version |
 
 ## Licence
 
