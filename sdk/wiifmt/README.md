@@ -7,11 +7,8 @@ reads it where it is and gives you pointers into it, ready for GX.
 
 Plain C99 with no libogc, so it also builds and is tested on a PC. Public
 domain. It changes nothing on the Wii: it only reads buffers you give it.
-Version 0.2.0 (`WIIFMT_VERSION`): 0.1.0 came with HBC 1.16.2; 0.2.0, in
-HBC 1.16.5, refuses three damaged-file cases that read outside the buffer,
-decodes CMPR as GX does, unpacks "LZ77" with type 0x11, finds a U8 file in
-one walk and never under a path missing a folder, and brought this README
-and `examples/minimal`.
+Version 0.2.1 (`WIIFMT_VERSION`), since HBC 1.16.2; the history is in
+[Versions](#versions).
 
 ## Quick start
 
@@ -82,7 +79,7 @@ In `wiifmt.h`'s order. Calls return 0 or more on success and a negative
 | Name | What it does |
 | --- | --- |
 | `wf_packed(d, n, &size)` | What `d` is packed with (`WF_RAW`, `WF_LZ10`, `WF_LZ11`, `WF_YAZ0`, `WF_HUF8`, `WF_ASH0`) and its unpacked size (0 for raw). LZ77 0x10 and 0x11 with or without the `LZ77` magic, Yaz0, Huffman 0x28 (8-bit symbols), ASH0 (the Wii Menu's `.ash`). The raw LZ and Huffman headers have no magic: those are a guess from the type byte and a size at most 64 times the packed one. |
-| `wf_unpack(d, n, out, out_size)` | Unpacks into `out` (at least `size` bytes): the bytes written. A raw file is copied. |
+| `wf_unpack(d, n, out, out_size)` | Unpacks into `out` (at least `size` bytes): the bytes written. A raw file is copied (`WF_E_SPACE` if `out` is smaller). |
 | `wf_unpack_as(how, ...)` | The same, told the packing. |
 
 ASH0 takes 18,432 bytes of tables from `malloc` while it unpacks; nothing
@@ -94,7 +91,7 @@ else allocates.
 | --- | --- |
 | `wf_u8_open(&a, d, n)` | Checks the header and node table. |
 | `wf_u8_find(&a, path, &data, &size)` | A file by path (`"arc/blyt/x.brlyt"`; case ignored, a leading `/` or `./` too). One walk of the nodes. |
-| `wf_u8_next(&a, &node, &entry)` | Every entry in order, folders before their contents: start with `node = 1`, call until `WF_E_NOTFOUND`. `entry.path` is at most 255 characters and 31 folders (`WF_E_SPACE` past that; `wf_u8_find` skips such files). |
+| `wf_u8_next(&a, &node, &entry)` | Every entry in order, folders before their contents: start with `node = 1`, call until `WF_E_NOTFOUND`. Another error is about that entry only, and `node` has moved past it: `WF_E_SPACE`, its path is over 255 characters or 31 folders (`wf_u8_find` skips such files); `WF_E_SHORT`, its name or data is damaged. |
 
 ### Textures
 
@@ -106,9 +103,9 @@ filter modes and, for C4/C8/C14X2 in a TPL, the palette.
 | Name | What it does |
 | --- | --- |
 | `wf_tex_size(w, h, fmt)` | Bytes of one level, blocks rounded up; 0 for an unknown format or a side outside 1-1024. |
-| `wf_tex_rgba(&t, out, out_size)` | Level 0 as RGBA8888, rows top down (`w * h * 4` bytes). I4 and I8 give the intensity in all four bytes, to work as a picture or a mask. CMPR as GX decodes it (below). |
+| `wf_tex_rgba(&t, out, out_size)` | Level 0 as RGBA8888, rows top down (`w * h * 4` bytes). I4 and I8 give the intensity in all four bytes, to work as a picture or a mask. CMPR as GX decodes it (below). `WF_E_FORMAT` also for a C4/C8/C14X2 texture with no palette. |
 | `wf_tpl_count(d, n)` | Images in a TPL. |
-| `wf_tpl_get(d, n, i, &t)` | Image `i` of a TPL. |
+| `wf_tpl_get(d, n, i, &t)` | Image `i` (from 0) of a TPL, with its palette for C4/C8/C14X2. `WF_E_NOTFOUND` past the last. |
 
 ### Fonts (BRFNT, BRFNA)
 
@@ -116,9 +113,9 @@ filter modes and, for C4/C8/C14X2 in a TPL, the palette.
 | --- | --- |
 | `wf_font_open(&f, d, n)` | Reads the metrics and the sheet layout. `WF_E_FORMAT` if a sheet's `sheet_size` is less than GX's size for it. |
 | `wf_font_glyph(&f, code, &found)` | The glyph for a character (Unicode when `encoding` is 1), or the default glyph with `found = 0`. |
-| `wf_font_width(&f, glyph, &w)` | Left bearing, inked width and advance. |
+| `wf_font_width(&f, glyph, &w)` | Left bearing, inked width and advance. `WF_E_NOTFOUND` when no width block holds the glyph; `w` then has the font's default widths. |
 | `wf_font_cell(&f, glyph, &sheet, &x, &y)` | The glyph's sheet and the top-left texel of its `cell_w` x `cell_h` cell, one texel into its block as NW4R's `GetGlyphFromIndex`. |
-| `wf_font_sheet(&f, i, &sheet, out, out_size)` | Sheet `i` for GX: a pointer into a BRFNT, or a BRFNA's sheet unpacked into `out` (`sheet_size` bytes). |
+| `wf_font_sheet(&f, i, &sheet, out, out_size)` | Sheet `i` for GX: a pointer into a BRFNT (`out` unused, may be NULL), or a BRFNA's sheet unpacked into `out` (`sheet_size` bytes). |
 
 [docs/wii-system-font.md](../../docs/wii-system-font.md) describes the
 Wii's system font.
@@ -128,10 +125,10 @@ Wii's system font.
 | Name | What it does |
 | --- | --- |
 | `wf_lyt_open(&l, d, n)` | Finds the sections: the screen size, texture and font names, materials, the first pane. |
-| `wf_lyt_texture(&l, i)`, `wf_lyt_font(&l, i)` | Name `i` (`"name.tpl"`), or NULL. |
+| `wf_lyt_texture(&l, i)`, `wf_lyt_font(&l, i)` | Name `i` (`"name.tpl"`, `"name.brfnt"`), or NULL. |
 | `wf_lyt_material(&l, i, &m)` | Material `i`: its TEV colours, texture maps with wrap modes, texture SRTs. |
-| `wf_lyt_next(&l, &cursor, &pane)` | Every pane in file order, parents first, with its parent's index: start with `cursor.at = 0`, call until `WF_E_NOTFOUND` (the end) or another error (damage). Groups are skipped; 32 levels of parents are kept. |
-| `wf_lyt_find(&l, name, &pane)` | A pane by name. |
+| `wf_lyt_next(&l, &cursor, &pane)` | Every pane in file order, parents first, with its parent's index: start with `cursor.at = 0`, call until `WF_E_NOTFOUND` (the end) or another error (damage: stop there). Groups are skipped; 32 levels of parents are kept. |
+| `wf_lyt_find(&l, name, &pane)` | The first pane of that name (case counts). |
 
 ### Layout animations (BRLAN)
 
@@ -141,7 +138,7 @@ Wii's system font.
 | `wf_anim_texture(&a, i)` | Texture name `i` (for `RLTP`), or NULL. |
 | `wf_anim_entry(&a, i, &e)` | Entry `i`: a pane, or a material when `e.material` is set; its tag and curve counts. |
 | `wf_anim_curve(&a, &e, i, &c)` | Curve `i` of an entry, over all its tags: the tag, map index, target, key type and keys. |
-| `wf_anim_eval(&c, frame)` | The curve's value at `frame`. |
+| `wf_anim_eval(&c, frame)` | The curve's value at `frame` (0 for a curve with no keys). |
 
 | Tag | Targets |
 | --- | --- |
@@ -173,10 +170,10 @@ if (wf_anim_open(&a, file, size) == WF_OK)
 | --- | --- |
 | `wf_brres_open(&b, d, n)` | Checks the header and root. |
 | `wf_brres_find(&b, folder, name, &sec, &size)` | Entry `name` of `folder` (`"3DModels(NW4R)"`, `"Textures(NW4R)"`, ...); damaged entries are passed over. |
-| `wf_brres_count(&b, folder)`, `wf_brres_entry(&b, folder, i, ...)` | Entries of a folder (0 if there is none) and entry `i`. |
-| `wf_tex0(sec, size, &t)` | A TEX0 section as a `wf_tex`. |
+| `wf_brres_count(&b, folder)`, `wf_brres_entry(&b, folder, i, ...)` | Entries of a folder (0 if there is none, `WF_E_SHORT` if its index is damaged) and entry `i`. |
+| `wf_tex0(sec, size, &t)` | A TEX0 section as a `wf_tex`, with wrap and filter `GX_REPEAT` and `GX_LINEAR` (the model's material has the real ones). |
 | `wf_mdl0_open(&m, sec, size)` | An MDL0 section, versions 8-11. |
-| `wf_mdl0_count(&m, kind)` | Entries of a group (`WF_MDL_VERTS`, `WF_MDL_SHAPES`, ...). |
+| `wf_mdl0_count(&m, kind)` | Entries of a group (`WF_MDL_VERTS`, `WF_MDL_SHAPES`, ...): 0 if it has none, `WF_E_SHORT` if its index is damaged. |
 | `wf_mdl0_read_array(&m, kind, i, &a)` | Positions, normals, colours or UVs: data for `GX_SetArray`, count, GX component and type, fraction bits, stride, bounds. |
 | `wf_mdl0_read_shape(&m, i, &s)` | A shape: its display list (for `GX_CallDispList`), its vertex-format commands, the arrays it uses, its bone. |
 | `wf_mdl0_read_material(&m, i, &mat)` | Texture names and wrap modes, cull mode, translucent or not. |
@@ -195,6 +192,11 @@ Texture data and display lists are already in the layout GX reads, so
 wiifmt hands back pointers into your buffer. Load files 32-byte aligned and
 `DCFlushRange` them before GX reads. `wf_tex_rgba` is for software drawing
 and for the PC.
+
+The handles (`wf_u8`, `wf_lyt`, `wf_font`, ...) and every pointer and name
+they hand back point into the buffer you passed, so keep it, unchanged,
+while you use them. wiifmt keeps no global state: any thread may call it,
+as long as two threads do not write the same handle or output buffer.
 
 ### Damaged files
 
@@ -281,6 +283,14 @@ globe and all 7,361 glyphs of the system font.
 
 The files belong to Nintendo. Read the user's own copies: HBC's "Save Wii
 Menu art" puts them in `sd:/wiimenu`. Never ship them with an app.
+
+## Versions
+
+| Version | HBC | Changes |
+| --- | --- | --- |
+| 0.2.1 | 1.16.13 | `wf_u8_next` moves past an entry it cannot read, so a loop until `WF_E_NOTFOUND` ends (it stayed on that entry for ever); `wf_mdl0_count` says `WF_E_SHORT` for a damaged index, as `wf_brres_count` does (it was -1); every function's results in the header |
+| 0.2.0 | 1.16.5 | Refuses three damaged-file cases that read outside the buffer, decodes CMPR as GX does, unpacks "LZ77" with type 0x11, finds a U8 file in one walk and never under a path missing a folder; this README and `examples/minimal` |
+| 0.1.0 | 1.16.2 | First version |
 
 ## Licence
 

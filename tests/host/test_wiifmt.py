@@ -614,6 +614,15 @@ class WiifmtTest(unittest.TestCase):
         listing = self.run_host("u8", arc, ok=False).splitlines()
         self.assertEqual(listing[-2:], ["d/" * 32, f"error u8 {E_SPACE}"])
 
+    def test_u8_next_moves_past_errors(self):
+        """A loop until WF_E_NOTFOUND, as wiifmt.h says to write it, ends and lists what follows a bad entry:
+        up to 0.2.0 wf_u8_next left *node on an entry it could not read, so such a loop never ended."""
+        arc = self.put("deep2.arc", u8({"d/" * 32 + "deep": b"1", "d/" * 31 + "deep": b"22", "z": b"333"}))
+        listing = self.run_host("u8all", arc).splitlines()
+        self.assertIn(f"error {E_SPACE}", listing)
+        self.assertIn("2 " + "d/" * 31 + "deep", listing)
+        self.assertEqual(listing[-2:], ["3 z", f"end {E_NOTFOUND}"])
+
     def check_tex(self, name, w, h, fmt, data, want, palette=None):
         path = self.put(name, tpl([(w, h, fmt, data) + ((palette,) if palette else ())]))
         out = self.dir / (name + ".rgba")

@@ -4,6 +4,8 @@
  *
  *   unpack IN OUT              any packing (or none) -> OUT
  *   u8 IN                      "<size> <path>" per file, "<dir>/" per folder
+ *   u8all IN                   the same, going on past "error <rc>" lines
+ *                              until WF_E_NOTFOUND ("end <rc>")
  *   u8get IN PATH OUT          one file
  *   tpl IN INDEX OUT.rgba      "<w> <h> <fmt>"; RGBA bytes to OUT
  *   rgba IN W H FMT OUT.rgba   IN is GX texture data, W x H in FMT
@@ -280,13 +282,27 @@ static int command(int argc, char **argv) {
 	}
 	if (!(d = unpacked(raw, &n)))
 		return 1;
-	if (!strcmp(cmd, "u8") || !strcmp(cmd, "u8get")) {
+	if (!strcmp(cmd, "u8") || !strcmp(cmd, "u8get") || !strcmp(cmd, "u8all")) {
 		wf_u8 a;
 		wf_u8_entry e;
 		uint32_t at = 1;
 
 		if ((r = wf_u8_open(&a, d, n)))
 			return fail("u8", r);
+		if (!strcmp(cmd, "u8all")) {
+			int calls = 0;
+
+			/* As the header says to loop; 0.2.0 stayed on a bad entry for ever. */
+			while ((r = wf_u8_next(&a, &at, &e)) != WF_E_NOTFOUND && ++calls < 100000)
+				if (r)
+					printf("error %d\n", r);
+				else if (e.is_dir)
+					printf("%s/\n", e.path);
+				else
+					printf("%u %s\n", e.size, e.path);
+			printf("end %d\n", r);
+			return r == WF_E_NOTFOUND ? 0 : 1;
+		}
 		if (!strcmp(cmd, "u8get")) {
 			const uint8_t *f;
 			uint32_t size;

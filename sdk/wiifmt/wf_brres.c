@@ -192,9 +192,12 @@ int wf_mdl0_open(wf_mdl0 *m, const uint8_t *sec, uint32_t size) {
 }
 
 int wf_mdl0_count(const wf_mdl0 *m, int kind) {
+	int n;
+
 	if (kind < 0 || kind >= 14 || !m->group[kind])
 		return 0;
-	return group_count(m->d, m->size, m->group[kind]);
+	n = group_count(m->d, m->size, m->group[kind]);
+	return n < 0 ? WF_E_SHORT : n;   /* as wf_brres_count; up to 0.2.0 it was -1, WF_E_FORMAT */
 }
 
 int wf_mdl0_read_array(const wf_mdl0 *m, int kind, int i, wf_mdl0_array *a) {
@@ -312,7 +315,7 @@ int wf_mdl0_read_material(const wf_mdl0 *m, int i, wf_mdl0_material *mat) {
  * u16 each, then a priority byte). Other codes do not occur in DrawOpa and
  * DrawXlu. */
 int wf_mdl0_draw(const wf_mdl0 *m, int *i, int *material, int *shape, int *xlu) {
-	static const char *lists[] = { "DrawOpa", "DrawXlu" };
+	static const char *const lists[] = { "DrawOpa", "DrawXlu" };
 	int n = wf_mdl0_count(m, WF_MDL_DEFS), seen = 0, l, j;
 
 	for (l = 0; l < 2; ++l) {

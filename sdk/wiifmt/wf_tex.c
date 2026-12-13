@@ -4,8 +4,9 @@
  * GX stores a texture as blocks (tiles) left to right, top to bottom: 8x8
  * texels for 4-bit formats, 8x4 for 8-bit, 4x4 for 16-bit; RGBA8 keeps a
  * block's AR pairs, then its GB pairs; CMPR is DXT1-like 4x4 blocks in 2x2
- * groups, big-endian, with GX's own blends. TPL: 0x0020AF30, the image count, the table's offset; each
- * table entry points at an image header and a palette header.
+ * groups, big-endian, with GX's own blends. TPL: 0x0020AF30, the image
+ * count, the table's offset; each table entry points at an image header and
+ * a palette header.
  */
 
 #include <string.h>

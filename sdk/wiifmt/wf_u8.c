@@ -70,17 +70,16 @@ static int skip_name(const char *s) {
 	return !s[0] || !strcmp(s, ".");
 }
 
-int wf_u8_next(const wf_u8 *a, uint32_t *at, wf_u8_entry *e) {
+/* Node at as an entry, its path rebuilt from the root. */
+static int entry(const wf_u8 *a, uint32_t at, wf_u8_entry *e) {
 	uint32_t ends[32], dirs[32], depth = 0, i;
 	size_t len = 0;
 
-	if (*at >= a->count)
-		return WF_E_NOTFOUND;
-	/* Rebuild the folders that contain node *at: walk from the root, entering
+	/* Rebuild the folders that contain node at: walk from the root, entering
 	 * each folder whose range holds it. Archives are small; this keeps the
 	 * iterator to one number. */
 	ends[0] = a->count;
-	for (i = 1; i < *at; ++i) {
+	for (i = 1; i < at; ++i) {
 		const uint8_t *n = node(a, i);
 
 		while (depth && i >= ends[depth])
@@ -88,7 +87,7 @@ int wf_u8_next(const wf_u8 *a, uint32_t *at, wf_u8_entry *e) {
 		if (n[0] == 1) {
 			uint32_t end = be32(n + 8);
 
-			if (end > *at) {
+			if (end > at) {
 				if (depth == 31)
 					return WF_E_SPACE;   /* a path this deep is not kept */
 				++depth;
@@ -97,7 +96,7 @@ int wf_u8_next(const wf_u8 *a, uint32_t *at, wf_u8_entry *e) {
 			}
 		}
 	}
-	while (depth && *at >= ends[depth])
+	while (depth && at >= ends[depth])
 		--depth;
 	e->path[0] = 0;
 	for (i = 1; i <= depth; ++i) {
@@ -115,7 +114,7 @@ int wf_u8_next(const wf_u8 *a, uint32_t *at, wf_u8_entry *e) {
 		e->path[len] = 0;
 	}
 	{
-		const char *s = name_of(a, *at);
+		const char *s = name_of(a, at);
 
 		if (!s)
 			return WF_E_SHORT;
@@ -123,18 +122,19 @@ int wf_u8_next(const wf_u8 *a, uint32_t *at, wf_u8_entry *e) {
 			return WF_E_SPACE;
 		strcpy(e->path + len, s);
 	}
-	e->node = *at;
-	e->is_dir = node(a, *at)[0] == 1;
+	e->node = at;
+	e->is_dir = node(a, at)[0] == 1;
 	e->data = NULL;
 	e->size = 0;
-	if (!e->is_dir) {
-		int r = file_of(a, *at, &e->data, &e->size);
+	return e->is_dir ? WF_OK : file_of(a, at, &e->data, &e->size);
+}
 
-		if (r)
-			return r;
-	}
-	++*at;
-	return WF_OK;
+/* Past a node it cannot read too, so a loop until WF_E_NOTFOUND ends (up
+ * to 0.2.0 it stayed on that node for ever). */
+int wf_u8_next(const wf_u8 *a, uint32_t *at, wf_u8_entry *e) {
+	if (*at >= a->count)
+		return WF_E_NOTFOUND;
+	return entry(a, (*at)++, e);
 }
 
 /* a's first n characters are b's, case aside (stops at the first that differs). */
