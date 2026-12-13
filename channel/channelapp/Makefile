@@ -248,7 +248,7 @@ $(DIR_BUILD)/%.o: $(DIR_STUB)/%.c
 
 $(DIR_BUILD)/%.o: $(DIR_STUB)/%.S
 	@echo $(@F)
-	@$(CC) $(ASFLAGS) -c $< -o $@
+	@$(CC) $(ASFLAGS) -MMD -MP -MF $(@:%.o=%.d) -c $< -o $@
 
 $(DIR_BUILD)/%.o: $(DIR_SRC)/%.c
 	@echo $(@F)
