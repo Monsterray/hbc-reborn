@@ -29,6 +29,12 @@
  * Per-layout overrides (lg_hide, lg_text, lg_tint, lg_material) stay until
  * lg_reset. README.md has the whole picture; the files belong to Nintendo,
  * and HBC's "Save Wii Menu art" puts the user's own copies on the card.
+ *
+ * Memory: a layout, an animation and a font take their own memory with
+ * malloc (the panes, override texts, the texture and animation caches, glyph
+ * sheets), freed by lg_close, lg_anim_free and lg_font_free. Threads: none of
+ * it locks (lg_count and a font's sheet cache are shared), so use lytgx from
+ * one thread, the one that draws with GX.
  */
 
 #ifndef LYTGX_H
@@ -119,8 +125,13 @@ typedef struct {
 /* arc/blyt/NAME.brlyt from the archive. opaque: draw it as if its opening
  * animation had run (every pane's alpha 255, vertex colours of 0 white); the
  * Wii Menu fades in some layouts that way (the symbols window). Returns
- * WF_OK or a WF_E_* code; the layout is empty then. */
+ * WF_OK or a WF_E_* code; the layout is empty then. The layout keeps arc
+ * (and reads the archive's data in place) until lg_close. */
 int lg_open(lg_layout *l, const wf_u8 *arc, const char *name, int opaque);
+/* Frees everything the layout holds (overrides, animated values, the texture
+ * and animation caches) and zeroes it; the archive stays the caller's. Safe on
+ * a layout whose lg_open failed, or one closed already. Free its animations
+ * (lg_anim_free) too: they must not be played after this. */
 void lg_close(lg_layout *l);
 
 /* Lays the tree out again after animations changed it (lg_draw does it when
@@ -314,7 +325,11 @@ int lg_material(lg_layout *l, const char *name, int mat);
 /* A text drawn at s times the file's font size (the Wii shrinks a key's two
  * lines in code), 0 for the file's. */
 int lg_text_scale(lg_layout *l, const char *name, float s);
-void lg_reset(lg_layout *l);   /* every override cleared */
+/* Every override above cleared on every pane (lg_text's copies freed): the
+ * file's texts, colours and materials again. Leaves the moves and poses below
+ * (lg_place, lg_scale, lg_shift, lg_text_offset, lg_repeat, lg_text_center),
+ * lg_clip, lg_draw_last and the animated values (lg_anim_clear). */
+void lg_reset(lg_layout *l);
 
 /* Moves a pane: its position in its parent's frame as the file has it (x to
  * the right, y UP), and its width when w > 0; its children follow. Not an
@@ -415,9 +430,11 @@ lg_anim *lg_anim_bind(lg_layout *l, const wf_u8 *arc, const char *name, const ch
  * entries called `entry`, played on the pane called `pane`. NULL if either
  * is missing. */
 lg_anim *lg_anim_bind_as(lg_layout *l, const wf_u8 *arc, const char *name, const char *entry, const char *pane);
+/* Frees the binding; the panes keep the values it set (lg_anim_clear takes
+ * them away). NULL is fine. */
 void lg_anim_free(lg_anim *a);
 
-/* The animation's length in frames (60 a second). */
+/* The animation's length in frames (60 a second); 0 for NULL. */
 int lg_anim_frames(const lg_anim *a);
 
 /* Shows frame `frame` (past the end holds the last values): sets what its
@@ -436,10 +453,14 @@ void lg_anim_clear(lg_layout *l);
 typedef struct lg_font lg_font;
 
 /* The system font (wbf1.brfna, BRFNA or BRFNT) in place; its glyph sheets
- * are unpacked as they are needed, about 16 at a time, 64 KiB each. */
+ * are unpacked as they are needed, about 16 at a time, 64 KiB each. The file
+ * stays the caller's and must stay in place until lg_font_free. NULL if it
+ * does not read or there is no memory. */
 lg_font *lg_font_load(const void *file, size_t size);
+/* Frees the font and its glyph sheets (not the file). NULL is fine. */
 void lg_font_free(lg_font *f);
-/* The font as wiifmt reads it (for lg_text_advance, lg_text_caret). */
+/* The font as wiifmt reads it (for lg_text_advance, lg_text_caret); NULL for
+ * NULL. */
 const wf_font *lg_font_wf(const lg_font *f);
 
 /* Where on the screen the layout goes: the EFB viewport (pixels) and the
