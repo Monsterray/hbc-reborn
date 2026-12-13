@@ -4,55 +4,21 @@
 
 | | |
 | --- | --- |
-| **Files** | [`hbc_agent.h`](hbc_agent.h) and `libhbcagent.a` (build it with `make -C sdk/hbc_agent`) |
+| **Files** | [`hbc_agent.h`](hbc_agent.h), [`sysmenu.h`](sysmenu.h) and `libhbcagent.a` (build it with `make -C sdk/hbc_agent`) |
 | **Needs** | libogc 3.x (or libogc2, or libogc 1.x), libfat, zlib, a Wii on the same network as the PC; `-lwiiuse -lbte` for the HOME overlay |
 | **Licence** | GPL v2 or later (see [below](#licence)) |
 | **Changes on the Wii** | Nothing lasting, but it opens TCP port 4299 (see [below](#what-it-changes-on-the-wii)) |
 | **Since** | HBC 1.5.0 |
 
-Version 1.1.6 (`HBC_AGENT_VERSION_MAJOR`, `_MINOR`, `_PATCH`; HBCS
-`agent_version`). 1.0.0, the first numbered agent (HBC 1.16.5), replaces
-`HBC_AGENT_HAS_STOP` and `HBC_AGENT_HAS_PUSH_KEYS`: test
-`#ifdef HBC_AGENT_VERSION_MAJOR` instead, as every numbered agent has both
-calls. 1.0.1 (HBC 1.16.5) shows libogc2's thread priorities above 127 in
-the kept log. 1.0.2 (HBC 1.16.5) cuts an HBCS, HBCH or HBCL reply that
-would not fit its buffer instead of writing past it (a long app name, four
-remotes). 1.0.3 (HBC 1.16.5) starts no monitor before `hbc_agent_init()`
-(`hbc_agent_alive()` then does nothing), keeps a slot menu's count to 0-12
-and writes the log ring with two copies. 1.0.4 (HBC 1.16.5) resets through
-STM, then HW_RESETS, when the reset libogc tried in `hbc_leave()` returns
-(the HOME overlay's System Menu, Restart and Power off). 1.0.5 (HBC 1.16.5)
-keeps the first of Reset and Power when both are pressed. 1.0.6 (HBC 1.16.5) shows a
-HOME overlay toast of up to 63 characters whole. 1.0.7 (HBC 1.16.5) drops
-overlay code nothing called (no change an app sees). 1.0.8 (HBC 1.16.5)
-returns `-EINVAL` from `hbc_agent_home_fb()` when a lent framebuffer is the
-one on screen, which the overlay would have drawn its menu into. 1.0.9
-(HBC 1.16.5) leaves for HBC when the overlay's System Menu, Restart or
-Power off could not reset the Wii, instead of stopping on a black screen;
-says so when Find's chime cannot start; and ends a calibration left
-running when the overlay closes. 1.1.0 (HBC 1.16.5) moves the overlay's
-highlight with the GameCube, Classic and Nunchuk sticks
-([Pointer and D-pad](#pointer-and-d-pad)). 1.1.1 (HBC 1.16.5) copies the
-app's output for the Log page only while DEV is open and only after the
-app wrote more, not 8 KiB with interrupts off every frame. 1.1.2
-(HBC 1.16.5) only corrects this README: the D-pad and the pointer, and IR
-without remote handles. 1.1.3 (HBC 1.16.5) ends an HBCS or HBCH reply that
-would not fit at its last whole member, with `"truncated":true`, so it
-still parses. 1.1.4 (HBC 1.16.5) presses a slot menu's item through one
-helper (no change an app sees), and `mkfont.py` stops when a glyph's value
-does not fit its `ov_glyph` field; the cost table says the overlay keeps
-60 fps only while no remote points at the screen. 1.1.5 (HBC 1.16.6) names
-a vWii a Wii U in DEV > Info with AHBPROT closed too, by its Wii Menu
-version. 1.1.6 (HBC 1.16.7) builds on a PC with `-DAGENT_HOST` (no
-change on the Wii), so `agent.c` and `overlay.c` have behaviour tests
-against a libogc stub (`tests/host/hbc_agent_host/ogc_test.c`).
+Version 1.1.7 (`HBC_AGENT_VERSION_MAJOR`, `_MINOR`, `_PATCH`; HBCS
+`agent_version`). What changed in each: [Versions](#versions).
 
 **Contents:** [What it does](#what-it-does) · [Quick start](#quick-start) ·
 [Add it to your app](#add-it-to-your-app) · [API](#api) ·
 [Safety tools](#safety-tools) · [The HOME overlay](#the-home-overlay) ·
 [What it costs](#what-it-costs) ·
 [What it changes on the Wii](#what-it-changes-on-the-wii) · [Limits](#limits) ·
-[Licence](#licence)
+[Versions](#versions) · [Licence](#licence)
 
 ## What it does
 
@@ -74,16 +40,29 @@ make -C sdk/hbc_agent            # builds sdk/hbc_agent/libhbcagent.a
 
 ```c
 #include <fat.h>
+#include <gccore.h>
+#include <wiiuse/wpad.h>
 #include "hbc_netlog.h"          // optional: stdout to the PC
 #include "hbc_agent.h"
 
 int main(int argc, char **argv) {
-    // ... video setup ...
+    hbc_agent_config cfg = { .name = "myapp", .app_polls_exit = true };
+    GXRModeObj *rmode;
+
+    VIDEO_Init();
+    rmode = VIDEO_GetPreferredMode(NULL);
+    // ... the rest of the video setup ...
+    WPAD_Init();                 // the HOME overlay reads the remotes itself
     fatInitDefault();            // mount first: the agent serves what the app mounted
-    hbc_netlog_init();
-    hbc_agent_init(NULL);        // one low-priority thread, about 20 KiB while idle
-    while (!hbc_agent_exit_requested()) {
+    hbc_netlog_init();           // 0 when connected; harmless otherwise
+    hbc_agent_init(&cfg);        // one low-priority thread
+    while (!hbc_agent_exit_requested()) {   // `hbc.py run` or `exit` asked
+        WPAD_ScanPads();
+        if ((WPAD_ButtonsDown(0) & WPAD_BUTTON_HOME) || hbc_agent_home_pending())
+            hbc_agent_home(rmode);   // the HOME overlay; returns when it closes
         // ... one frame ...
+        hbc_agent_alive();       // optional: the hang watchdog
+        VIDEO_WaitVSync();       // block once a frame, or the agent never runs
     }
     return 0;                    // back to HBC
 }
@@ -95,12 +74,17 @@ Then, on the PC:
 python3 tools/hbc.py run myapp.dol                 # again and again: each run replaces the last
 python3 tools/hbc.py status                        # the app's name, uptime, memory, agent stack
 python3 tools/hbc.py get sd:/apps/myapp/save.dat   # while the app runs
+python3 tools/hbc.py key h; python3 tools/hbc.py screen shot.png   # open HOME, grab the TV picture
 python3 tools/hbc.py crash --elf myapp.elf         # after a crash: where it happened
 ```
 
-[`tests/apps/agent_app`](../../tests/apps/agent_app) is a complete example, and HBC's own
-HOME menu ([`channel/channelapp/source/home.c`](../../channel/channelapp/source/home.c))
-is a commented one.
+[`examples/minimal`](examples/minimal/main.c) is that as a whole app with a
+text console (`make -C sdk/hbc_agent/examples/minimal`, then `hbc.py run
+sdk/hbc_agent/examples/minimal/agent_minimal.dol`).
+[`tests/apps/agent_app`](../../tests/apps/agent_app) uses every call, and
+HBC's own HOME menu
+([`channel/channelapp/source/home.c`](../../channel/channelapp/source/home.c))
+is a commented example of the overlay with every option.
 
 ## Add it to your app
 
@@ -108,14 +92,14 @@ Compile with `-I<hbc-reborn>/sdk/hbc_agent -I<hbc-reborn>/sdk/hbc_netlog` and
 link with:
 
 ```
--L<hbc-reborn>/sdk/hbc_agent -L$(DEVKITPRO)/portlibs/ppc/lib -lhbcagent -lfat -lz -logc -lm
+-L<hbc-reborn>/sdk/hbc_agent -L$(DEVKITPRO)/portlibs/ppc/lib -lhbcagent -lwiiuse -lbte -lfat -lz -logc -lm
 ```
 
-The HOME overlay adds `-lwiiuse -lbte`. `-lm` is for the overlay's drawing
-(`floorf`, `sqrtf`, `sincosf`); without the overlay devkitPPC's
-`--gc-sections` drops those calls, so it costs nothing there.
-[`examples/minimal`](examples/minimal) links exactly this line
-(`make -C sdk/hbc_agent/examples/minimal`).
+`-lwiiuse -lbte` are for the HOME overlay (WPAD apps link them already); an
+app that never calls `hbc_agent_home()` can leave them out. `-lm` is for the
+overlay's drawing (`floorf`, `sqrtf`, `sincosf`); without the overlay
+devkitPPC's `--gc-sections` drops those calls, so it costs nothing there.
+[`examples/minimal`](examples/minimal) links exactly this line.
 
 Before HBC 1.16.0 the header was also found with `-I<hbc-reborn>/sdk`; that
 old path is gone, so use `-I<hbc-reborn>/sdk/hbc_agent`.
@@ -134,11 +118,17 @@ old path is gone, so use `-I<hbc-reborn>/sdk/hbc_agent`.
   own exception entry, `sdk/hbc_agent/ogc_exc.S`, to the older libogc's
   exception table). The one difference: those libogcs' WPAD has no pairing
   call, so the overlay's Connect asks for the Wii's SYNC button.
+- **Block once a frame.** The agent's thread runs below your main thread, so
+  a loop that waits for each frame (`VIDEO_WaitVSync()`) never loses time to
+  it; a loop that never blocks starves it, and the tools time out.
 - **The network.** If your app calls `net_init()` itself, call it before
   `hbc_agent_init()`, or call `hbc_agent_net_wait()` first. libogc's
   `net_init()` hangs if it runs while another thread is starting the network.
   `hbc_netlog_init()` already waits for a start-up in progress.
-- **The HOME overlay.** Link `-lwiiuse -lbte` (which WPAD apps already use).
+- **Exit requests.** With `app_polls_exit`, `hbc.py run` and `exit` set
+  `hbc_agent_exit_requested()` and give the app `exit_grace_ms` (5 s) to
+  return from `main()`; without it the agent calls `on_exit` and `exit(0)` at
+  once, from its own thread.
 - **Leaving another way.** An app that leaves without `exit()` (a loader
   jumping to a game) calls `hbc_agent_stop()` first.
 - **The PC.** It must reach the Wii on TCP port 4299 (Wiiload's port).
@@ -158,37 +148,44 @@ reloads keeps it). The agent reads no Hollywood register (`0x0d8xxxxx`) but
 
 ## API
 
-All in [`hbc_agent.h`](hbc_agent.h). Define `HBC_AGENT_LAYOUT_ONLY` before the
-include to get only the crash block and kept-log layouts, as HBC itself does.
+All in [`hbc_agent.h`](hbc_agent.h), but `hbc_leave()` in
+[`sysmenu.h`](sysmenu.h). Define `HBC_AGENT_LAYOUT_ONLY` before including
+`hbc_agent.h` to get only the crash block and kept-log layouts, as HBC
+itself does.
 
 ### Functions
 
 | Name | What it does |
 | --- | --- |
-| `s32 hbc_agent_init(const hbc_agent_config *cfg)` | Starts the agent. `cfg` may be NULL for the defaults. Returns 0, or a negative error when the thread cannot start (then nothing of it stays); `-EALREADY` while it runs. After `hbc_agent_stop()` it starts again. |
-| `s32 hbc_agent_stop(void)` | Undoes `hbc_agent_init()` completely, before the app hands the console to something else without `exit()`: threads ended, listening socket and connection closed (a transfer in progress fails for its client), hang watchdog off, hooks restored (vertical blank callback, stack breakpoint, Reset and Power, reset function, stdout and stderr, crash handler; a hook the app replaced since keeps the app's), overlay sounds and threads gone. It does not unmount, flush or shut down the network, write a crash report or kept log, or return to HBC. Call it from any app thread with interrupts on, never from the overlay's callbacks. Returns within about a second: 0, or `-ETIMEDOUT` when an agent thread was blocked in IOS (everything else is still undone). Calling it twice, or before `hbc_agent_init()`, returns 0. Afterwards `hbc_agent_alive()` and `hbc_agent_hold()` do nothing, `hbc_agent_exit_requested()` and `hbc_agent_home_pending()` are false and `hbc_agent_home()` returns `-ENODEV`, until `hbc_agent_init()` again. |
+| `s32 hbc_agent_init(const hbc_agent_config *cfg)` | Starts the agent. `cfg` may be NULL for the defaults; the struct is copied, the strings it points at are not. Returns 0, or a negative error when the thread cannot start (then nothing of it stays); `-EALREADY` while it runs. After `hbc_agent_stop()` it starts again. |
+| `s32 hbc_agent_stop(void)` | Undoes `hbc_agent_init()` completely, before the app hands the console to something else without `exit()`: threads ended, listening socket and connection closed (a transfer in progress fails for its client), hang watchdog off, hooks restored (vertical blank callback, stack breakpoint, Reset and Power, reset function, stdout and stderr, crash handler; a hook the app replaced since keeps the app's), overlay sounds and threads gone. It does not unmount, flush or shut down the network, write a crash report or kept log, or return to HBC. Call it from any app thread with interrupts on, never from the overlay's callbacks. Returns within about a second: 0, or `-ETIMEDOUT` when an agent thread was blocked in IOS (everything else is still undone); `-EDEADLK`, undoing nothing, from one of the agent's own threads (`on_exit` runs in one). Calling it twice, or before `hbc_agent_init()`, returns 0. Afterwards `hbc_agent_alive()` and `hbc_agent_hold()` do nothing, `hbc_agent_exit_requested()` and `hbc_agent_home_pending()` are false and `hbc_agent_home()` returns `-ENODEV`, until `hbc_agent_init()` again. |
 | `s32 hbc_agent_listen(bool on)` | The DEV > "hbc.py connection" switch, for the app. `false` closes the listening socket on TCP 4299 (ending a transfer in progress with an error for its client) and leaves the network as the app has it, until `true`. Returns once the port is free: 0, or `-ETIMEDOUT` after about a second. `true` listens again on the agent's next loop and returns at once. Does nothing and returns 0 before `hbc_agent_init()`, after `hbc_agent_stop()`, or with `no_network`. |
 | `bool hbc_agent_exit_requested(void)` | True once `hbc.py exit` or `hbc.py run` asked the app to exit. |
-| `s32 hbc_agent_net_wait(u32 ms)` | Waits up to `ms` for the network: 0 when it is up, else a negative error. |
+| `s32 hbc_agent_net_wait(u32 ms)` | Waits up to `ms` for a network start-up in progress: 0 when the network is up, `-ETIMEDOUT` when it is still starting, else `net_get_status()`'s error, at once when no start-up is in progress. |
 | `void hbc_agent_fatal(u32 code, const char *fmt, ...)` | Stops the app on a failure that is not a CPU exception and reports it like one (`hbc.py crash`): the caller's backtrace, your `code` (never interpreted) and a printf-style reason cut to 63 characters, also printed so it ends the kept log. Then calls `exit(0)`, so `atexit` handlers and the SD and USB caches still run; if `exit()` has not reloaded HBC 15 s later, the monitor thread takes [the way out](#the-way-out). Does not return. Works before `hbc_agent_init()`, but without the monitor. |
 | `void hbc_agent_fatal_now(u32 code, const char *fmt, ...)` | The same, straight to the way out, for when the app's state cannot be trusted (a lock may be held, or IOS may be stuck). Does not return. |
 | `void hbc_agent_alive(void)` | Arms the hang watchdog on the first call; after that, a gap of more than `hang_s` seconds between two calls is a hang. Call it wherever the app makes progress; once a frame is fine. Does nothing before `hbc_agent_init()`. |
 | `void hbc_agent_hold(bool hold)` | Pauses the watchdog for a long wait the app expects (a load, a network listing). Holds nest. |
-| `s32 hbc_agent_home(const struct _gx_rmodeobj *rmode)` | Opens the HOME overlay, runs its own loop until the user closes it, and returns 0, or a negative error when there is no memory. `rmode` may be NULL for the preferred video mode. Needs `WPAD_Init()`. |
-| `s32 hbc_agent_home_fb(rmode, void *fb0, void *fb1)` | The same, drawing into framebuffers the app lends it: each at least `fbWidth * xfbHeight * 2` bytes, 32-byte aligned, in MEM1 or MEM2, and not the one on screen (`-EINVAL`, and nothing opens, if one is). `fb1` may be NULL (one buffer; the menus may tear while they slide). The overlay reads the app's frame in place and needs no memory of its own. |
+| `s32 hbc_agent_home(const struct _gx_rmodeobj *rmode)` | Opens the HOME overlay from the app's main thread, runs its own loop until the user closes it, and returns 0. Opens nothing and returns `-ENOMEM` with no room for its state (16 KiB) or the frame's copy, `-EBUSY` when already open or with no framebuffer on screen, `-ENODEV` after `hbc_agent_stop()`. `rmode` may be NULL for the preferred video mode. Needs `WPAD_Init()`. |
+| `s32 hbc_agent_home_fb(rmode, void *fb0, void *fb1)` | The same, drawing into framebuffers the app lends it: each at least `fbWidth * xfbHeight * 2` bytes, 32-byte aligned, in MEM1 or MEM2, and not the one on screen (`-EINVAL`, and nothing opens, if one is). `fb1` may be NULL (one buffer; the menus may tear while they slide). The overlay reads the app's frame in place and needs no memory but its state. |
 | `bool hbc_agent_home_pending(void)` | True once when `hbc.py key h` asked for the overlay. |
-| `void hbc_agent_push_keys(const char *keys)` | Presses overlay keys as `hbc.py key` does: each of `udlrabh12w` is up, down, left, right, A, B, HOME, 1, 2 and WAV, one every 12 frames; other characters are skipped. For another input device, such as a USB keyboard read from `on_frame`. |
-| `void hbc_agent_toast(const char *msg)` | Shows a short message at the top of the overlay for a few seconds. From `on_save` or a slot item it replaces the overlay's own "Saved" or "Couldn't save". |
-| `void hbc_agent_set_slot(int slot, const char *label, void (*press)(void *user), void *user)` | Sets one of the two bar buttons beside Exit: slot 0 on its left (blank by default), slot 1 on its right (Shot by default). `press` runs in the app's thread after the overlay closes. A NULL `label` restores the default. |
-| `void hbc_agent_set_slot_menu(int slot, const char *label, const char *title, const hbc_agent_item *items, int count)` | Gives a slot a menu instead of one action. Up to 12 items, shown in order; info rows (`value` set) take a whole row, buttons pair up two to a row. The overlay reads `items[]` and each `value` every frame, so keep them alive and update the strings in place. |
+| `void hbc_agent_push_keys(const char *keys)` | Presses overlay keys as `hbc.py key` does: each of `udlrabh12w` is up, down, left, right, A, B, HOME, 1, 2 and WAV, one every 12 frames; other characters are skipped, and NULL presses nothing. The queue holds 64. For another input device, such as a USB keyboard read from `on_frame`. |
+| `void hbc_agent_toast(const char *msg)` | Shows a short message (copied, up to 63 characters) at the top of the overlay for a few seconds. From `on_save` or a slot item it replaces the overlay's own "Saved" or "Couldn't save". Does nothing while the overlay is closed. |
+| `void hbc_agent_set_slot(int slot, const char *label, void (*press)(void *user), void *user)` | Sets one of the two bar buttons beside Exit: slot 0 on its left (blank by default), slot 1 on its right (Shot by default). The label is copied, up to 15 characters. `press` runs in the app's thread after the overlay closes. A NULL `label` restores the default. |
+| `void hbc_agent_set_slot_menu(int slot, const char *label, const char *title, const hbc_agent_item *items, int count)` | Gives a slot a menu instead of one action; `label` and `title` are copied (15 and 39 characters). Up to 12 items, shown in order; info rows (`value` set) take a whole row, buttons pair up two to a row. The overlay reads `items[]` and each label and `value` every frame, so keep them alive and update the strings in place. |
 | `bool hbc_agent_handle(s32 s, const u8 *hdr)` | For hosts with their own server (`no_network`): answers HBCK (`hbc.py key`), HBCP (`hbc.py screen`) and HBCH (`hbc.py hw`) on an accepted connection whose 16-byte header is `hdr`. Returns false for any other request. The caller closes `s`. |
-| `bool hbc_agent_calibration(int chan, hbc_agent_cal *out)` | Reads the calibration measured by WiiMote > More > Calibrate this session. |
+| `bool hbc_agent_calibration(int chan, hbc_agent_cal *out)` | Copies the calibration WiiMote > More > Calibrate measured this session for remote `chan` (0-3); false when it has none. |
 | `void hbc_agent_remotes_scanned(void)` | Call after each `WPAD_ScanPads()`, for the sideways setting. |
 | `u32 hbc_agent_remote_buttons(int chan, u32 buttons)` | Passes a remote's buttons (down, held or up) through the sideways turn. The remote's data format needs the accelerometer (`WPAD_FMT_BTNS_ACC` or `_ACC_IR`). |
 | `bool hbc_agent_sideways_remotes(void)` | Whether the setting is on; read it to keep it longer than the session. |
 | `bool hbc_agent_remote_sideways(int chan)` | Whether remote `chan`'s D-pad is being turned now (HBC shows it). |
 | `bool hbc_agent_remote_rumble(int chan)` | Whether Controller settings let remote `chan` rumble (Rumble, all and WiiMote > Rumble); when not, the agent stops its motor whenever the app starts it. |
 | `bool hbc_agent_gc_rumble(void)` | Controller settings > GameCube rumble: whether to rumble a GameCube controller where the app rumbles a remote. False without `gc_rumble_setting`. |
+| `void hbc_leave(hbc_leave_to to)` | `sysmenu.h`: leaves for the System Menu, Priiloader's menu, a restart or a power-off so that it works with Priiloader ([below](#leaving-for-the-system-menu-with-priiloader)). Returns only when no reset worked. |
+
+`hbc_agent_toast()`, `hbc_agent_calibration()` and the remote and rumble
+calls are in the HOME overlay's object, like `hbc_agent_home()`: using one
+links the overlay in, with `-lwiiuse -lbte`.
 
 ### hbc_agent_config
 
@@ -196,7 +193,7 @@ Leave any field 0 (or NULL, false) for its default.
 
 | Field | What it does |
 | --- | --- |
-| `const char *name`, `version` | Shown by `hbc.py status`. Name defaults to "app". |
+| `const char *name`, `version` | Shown by `hbc.py status`; the name also goes into crash reports and screenshot names. Name defaults to "app". Kept by pointer: keep the strings alive while the agent runs. |
 | `s32 priority` | The agent thread's priority, 0 to 127 (higher runs first). Keep it below the app's threads. Default 40 (libogc's main thread runs at 64). |
 | `s32 crash_reload_s` | Seconds libogc's crash screen stays up before returning to HBC. Default 3. Negative keeps libogc's own setting, which without `__exception_setreload()` leaves the screen up for good. |
 | `bool app_polls_exit` | Set when the app calls `hbc_agent_exit_requested()` in its main loop: an exit request then waits up to `exit_grace_ms` for the app to exit by itself before the agent calls `exit(0)`. Without it, the agent calls `on_exit` and `exit(0)` at once. |
@@ -222,14 +219,15 @@ Leave any field 0 (or NULL, false) for its default.
 
 | Name | Value and meaning |
 | --- | --- |
+| `HBC_AGENT_VERSION_MAJOR`, `_MINOR`, `_PATCH` | This SDK's version: the major number changes when an app must change, the minor for new calls, the patch for fixes. |
 | `HBC_AGENT_NO_STACK_GUARD` | 1. The breakpoint and marker under main's stack. |
 | `HBC_AGENT_NO_BUTTONS` | 2. Reset and Power stay libogc's. |
 | `HBC_AGENT_NO_FLUSH` | 4. Leave SD and USB mounted at exit. |
 | `HBC_AGENT_NO_FRAMES` | 8. No frame pacing (a vertical blank callback). |
 | `HBC_AGENT_NO_THREADS` | 16. No thread list in the kept log. |
-| `HBC_AGENT_NO_IOS_CHECK` | 32. Leave through the reload stub unchecked, as agents before 1.10.18 did: no descriptor closes, no ES launch, no reset. |
+| `HBC_AGENT_NO_IOS_CHECK` | 32. Leave through the reload stub unchecked, as agents before HBC 1.10.18 did: no descriptor closes, no ES launch, no reset. |
 | `HBC_AGENT_EXIT_HBC` | Exit's choice: `exit(0)`, back through the reload stub. |
-| `HBC_AGENT_EXIT_SYSTEM_MENU` | Exit's choice: the System Menu, with Priiloader's "boot the System Menu" word set (below). |
+| `HBC_AGENT_EXIT_SYSTEM_MENU` | Exit's choice: the System Menu, with Priiloader's "boot the System Menu" word set ([below](#leaving-for-the-system-menu-with-priiloader)). |
 | `HBC_AGENT_EXIT_RESTART` | Exit's choice: restart the Wii. |
 | `HBC_AGENT_EXIT_POWER_OFF` | Exit's choice: power off. |
 | `HBC_AGENT_ITEM_CLOSE` | 1. Slot menu item: close the overlay first, then run `press`. |
@@ -241,6 +239,27 @@ Leave any field 0 (or NULL, false) for its default.
 | --- | --- |
 | `hbc_agent_item` | `label`; `value` (non-NULL makes an info row showing this text); `press` (buttons; runs in the app's thread); `user`; `flags` (`HBC_AGENT_ITEM_*`). |
 | `hbc_agent_cal` | `valid`, `motionplus`; `accel[3]` (raw accelerometer at rest); `gyro[3]` (raw MotionPlus rates at rest, its zero offsets); `stick[2]` (raw Nunchuk stick centre). |
+
+### Leaving for the System Menu with Priiloader
+
+`#include "sysmenu.h"` (in `libhbcagent.a`). `SYS_ResetSystem(SYS_RETURNTOMENU)`
+launches the System Menu, which on a Wii with Priiloader is Priiloader, and
+Priiloader applies its own "Return to" setting: with Autoboot it starts the
+autoboot app again, so an app's "System Menu" button seems to do nothing.
+
+| Name | What it does |
+| --- | --- |
+| `void hbc_leave(hbc_leave_to to)` | Stores Priiloader's word for `to`, flushes it, and resets through libogc. If that returns, it resets as [the way out](#the-way-out) does (STM, then `HW_RESETS` with AHBPROT open, not on a vWii) and returns only when neither reset the Wii. Close your files, threads and video first. |
+| `HBC_LEAVE_SYSTEM_MENU` | The Wii Menu: stores `Pune` ("boot the System Menu", whatever the settings say), as USB Loader GX does. |
+| `HBC_LEAVE_PRIILOADER_MENU` | Priiloader's own menu: stores `Daco` (the System Menu on a Wii without Priiloader). |
+| `HBC_LEAVE_RESTART`, `HBC_LEAVE_POWER_OFF` | A hot reset or a power-off; both clear the word, so one left by an earlier attempt cannot steer the next boot. |
+| `hbc_priiloader_word hbc_leave_word(hbc_leave_to to)` | The word `hbc_leave()` stores for `to` (`HBC_PRII_WORD_NONE`: it clears it). |
+| `void hbc_priiloader_word_store(unsigned char *mem1, hbc_priiloader_word word)` | Writes the word, big-endian and unaligned, at both places Priiloader reads it (`HBC_PRII_ADDR_1` `0x8132fffb`, `HBC_PRII_ADDR_2` `0x817feff0`) in the MEM1 image at `mem1`; no cache flush. |
+| `HBC_PRII_WORD_MENU`, `_SYSMENU`, `_AUTOBOOT` | `Daco`, `Pune`, `Abra` (run the autoboot setting). |
+
+Where Priiloader is not installed the words do nothing. `sysmenu.h` has the
+details and the sources; `tests/host/test_sysmenu.py` checks the word and
+its place.
 
 ### Crash report and kept log
 
@@ -278,9 +297,9 @@ How the agent left the app (`hbc_crash_block.way_out`):
 
 | Name | Meaning |
 | --- | --- |
-| `HBC_WAY_NOT_CHECKED` (0) | The reload stub, unchecked: an exception, a check turned off, or an agent before 1.10.18. |
+| `HBC_WAY_NOT_CHECKED` (0) | The reload stub, unchecked: an exception, a check turned off, or an agent before HBC 1.10.18. |
 | `HBC_WAY_STUB` (1) | IOS closed every descriptor and ES refused every HBC title at once: the reload stub. |
-| `HBC_WAY_ES_LAUNCH` (2) | IOS acked every close: HBC launched through ES directly, with time limits (1.10.24 on; before, only when a close got no reply). |
+| `HBC_WAY_ES_LAUNCH` (2) | IOS acked every close: HBC launched through ES directly, with time limits (HBC 1.10.24 on; before, only when a close got no reply). |
 | `HBC_WAY_RESET` (3) | A system reset through `HW_RESETS` (AHBPROT; needs no IOS). |
 | `HBC_WAY_STM_RESET` (4) | A system reset through `/dev/stm/immediate` (while IOS still answers). |
 | `HBC_WAY_STUB_ANYWAY` (5) | No launch and no reset worked, or a reset came in the last 10 minutes: the reload stub anyway, which may wait for good. |
@@ -323,7 +342,7 @@ was found and nothing reset the Wii, the agent stops, its kept log written.
 
 Each step is written to the crash block's `way_out` and to the kept log before
 it is taken, and drawn on the TV in a black panel at the top left of the
-picture the VI shows, which a power cycle does not lose (1.10.24 on). A
+picture the VI shows, which a power cycle does not lose (HBC 1.10.24 on). A
 healthy IOS answers the 32 closes in about 25 ms. An exception still leaves
 through libogc's crash screen and the stub, unchecked: interrupts are off
 there. `HBC_AGENT_NO_IOS_CHECK` turns the check off.
@@ -369,11 +388,10 @@ measures what they cost.
 The hang watchdog is a thread at `LWP_PRIO_HIGHEST` (127), so a spinning app
 thread cannot hold it off, except on libogc2, whose priorities run to 255: a
 thread above 127 that spins starves it. A hang with interrupts disabled stops
-it too. It
-pauses while the HOME overlay is open and while `hbc_agent_hold(true)` is in
-force. After a crash the agent shows libogc's crash screen for 3 s
-(`crash_reload_s`) and returns to HBC, which keeps the report until you read
-or clear it; `run` prints it and exits with status 3.
+it too. It pauses while the HOME overlay is open and while
+`hbc_agent_hold(true)` is in force. After a crash the agent shows libogc's
+crash screen for 3 s (`crash_reload_s`) and returns to HBC, which keeps the
+report until you read or clear it; `run` prints it and exits with status 3.
 
 ## The HOME overlay
 
@@ -410,22 +428,15 @@ An app can give a slot a menu of its own instead of one action
 menu is this overlay, set up in
 [`channel/channelapp/source/home.c`](../../channel/channelapp/source/home.c): a
 commented example of every step, from the config to lending the overlay its
-framebuffers and handling Exit through HBC's own shutdown. Its HBC slot holds
-what the old HOME menu had: HBC's and IOS's versions, the Wii's IP, About,
-Launch BootMii, Exit to System Menu, Priiloader menu, and Shutdown, plus Restart network, which
-shuts the network down and joins it again (for a Wi-Fi connection that went
-stale), and Save Wii Menu art, which copies the Wii Menu's Mii face models
-(`RFL_Res.dat`) and the Mii Channel's male and female bodies with their
-animations (`maleBody.brres`, `femaleBody.brres`) and effects
-(`effect_nigaoe.breff`, `.breft`) to `sd:/wiimenu/mii` for apps that draw Miis
-([docs/mii/README.md](../../docs/mii/README.md#the-face-models-rfl_resdat)).
+framebuffers and handling Exit through HBC's own shutdown, with a slot menu
+of HBC's own (versions, About, BootMii, Priiloader menu, Restart network and
+more).
 
-When the network fails to start, HBC tries again by itself. Each start has 30
-seconds in all, and Restart network or launching an app cancels one that IOS
-never finishes. Shutting the network down can itself hang inside IOS (libogc's
-`net_deinit` waits for a reply that never comes); if it has not returned after
-5 seconds, HBC says so for 10 seconds and then starts the installed channel
-again with a fresh IOS.
+While open, the overlay borrows a copy of the frame and two framebuffers,
+about 1.8 MB at 640x480, from MEM1 or MEM2 (the Wii's video interface scans
+either); with no room for the framebuffers it draws over the app's own and
+puts its picture back as it closes. `hbc_agent_home_fb()` borrows none of
+these.
 
 ### Pointer and D-pad
 
@@ -485,9 +496,6 @@ moved it (never one that only lies plugged in; the pointer's focus pulses
 the pointing remote alone). HBC keeps the setting in its settings.xml, as
 Sideways remote.
 
-While open, the overlay borrows three framebuffers, about 1.8 MB at 640x480
-(none with `hbc_agent_home_fb()`).
-
 ## What it costs
 
 Measured on a real Wii with `tests/wii/agent_cost.py` (HBC 1.16.0+16, 640x480,
@@ -497,7 +505,7 @@ Measured on a real Wii with `tests/wii/agent_cost.py` (HBC 1.16.0+16, 640x480,
 | --- | --- |
 | Code | 46 KB for the agent (network, files, crash reports); 40 KB more for the safety tools, the way out, DEV > Info and the speaker; 116 KB for the overlay (62 KB of it drawing, with its fonts and pointer). The way out draws its notes on the screen with that drawing code, so an app that never calls `hbc_agent_home()` still links those 62 KB (ov_draw.o with its fonts, 63,696 bytes) |
 | Static data | 9 KB for the agent (8.4 KB of it in agent.o: the 8 KB ring of recent output, which the crash path reads and so cannot be allocated), 5 KB for the overlay (a 4 KB stack for the thread that keeps remote settings, and small flags: linked in, so held even while it is closed). Before the change these were 30 KB and 45 KB; the figures are from the build (`powerpc-eabi-size` on the objects: agent.o 8.9 KB, overlay.o 4.9 KB), and the start-up cost below was measured on the Wii with these builds |
-| Start-up | `hbc_agent_init()`: 1.2 KB of heap and 22 KB from the top of the MEM2 arena (its thread's 12 KB stack, of which it uses 1.6 KB idle and 3.4 KB in a transfer) |
+| Start-up | `hbc_agent_init()`: 1.2 KB of heap and 22 KB from the top of the MEM2 arena (its thread's 12 KB stack, of which it uses 1.6 KB idle and 3.4 KB in a transfer; the monitor's 4 KB stack; 6 KB for `guard_reload_stub`'s copy, kept whether or not it is on) |
 | Idle | 5 wake-ups a second to check for a connection, 149 µs each: 0.07% of the CPU |
 | File transfers | 28 KB of heap kept after the first (the rest is freed after each). The Wi-Fi sets the speed (0.3 to 0.6 MB/s on the bench Wii); the agent's zlib and CRC work is 9 to 170 ms per upload and 52 to 820 ms per download of 2 to 7 MB, on its own thread |
 | HOME overlay, while open | 1.8 MB in an app (a copy of the frame and two framebuffers), 1.2 MB in HBC, which lends the framebuffers, plus 16 KB for its state and the Log page's text (taken at open, given back at close; if either is refused the overlay does not open, `hbc_agent_home()` returns `-ENOMEM` and the log says so); a speaker.wav load or a clock sync takes a 16 KB thread stack for as long as it runs; 6.6 ms average and 13 ms at most to draw a frame that changed (7.8 and 9.5 ms in HBC), nothing for frames that did not, so it keeps 60 fps. A pointer on screen moves a little every frame, so every frame is redrawn in full: in HBC on a Wii that is 9.4 to 10.5 ms a frame on average and 12.6 ms at most (the pointer sprite about 3 ms of it), still 60 fps (docs/review.md) |
@@ -509,26 +517,29 @@ Measured on a real Wii with `tests/wii/agent_cost.py` (HBC 1.16.0+16, 640x480,
 drawn, average and worst frame time, memory borrowed) after the overlay was
 open.
 
-An HBCS status or HBCL log request borrows 4 KB (4.1 KB for the log) for its reply, and an HBCH (`hbc.py hw`) request 8 KB and 4.1 KB for DEV > Info's pages while it gathers them; each frees it after and answers `-ENOMEM` when the heap is out.
+An HBCS status or HBCL log request borrows 4 KB (4.1 KB for the log) for its
+reply, and an HBCH (`hbc.py hw`) request 8 KB and 4.1 KB for DEV > Info's
+pages while it gathers them; each frees it after and answers `-ENOMEM` when
+the heap is out.
 
-The agent's thread runs below your main thread, so a loop that waits for each
-frame never loses time to it; an app that never blocks starves it and the
-tools time out. It holds no transfer buffers while idle and frees them after
-each transfer (about 280 KiB, plus up to 260 KiB of zlib state for a
-compressed download). A file transfer borrows up to about 560 KiB (less
-without zlib) through `malloc()`, and so does the overlay while open.
+The agent holds no transfer buffers while idle and frees them after each
+transfer (about 280 KiB, plus up to 260 KiB of zlib state for a compressed
+download). A file transfer borrows up to about 560 KiB (less without zlib)
+through `malloc()`, and so does the overlay while open.
 
-The agent's lasting memory (its threads' stacks, and the reload stub's copy if
-`guard_reload_stub` is on: 22 KiB) comes from the top of the MEM2 arena at
-`hbc_agent_init()`, the way libogc takes WPAD's and the network's buffers, so
-an app that builds its heap from the arena keeps it in one piece; leave room
-for it at the top as for libogc's (HBCS `agent_mem` says where it went).
+The agent's lasting memory (22 KiB: the start-up row above) comes from the
+top of the MEM2 arena at `hbc_agent_init()`, the way libogc takes WPAD's and
+the network's buffers, so an app that builds its heap from the arena keeps
+it in one piece; leave room for it at the top as for libogc's (HBCS
+`agent_mem` says where it went). When the arena has no room, the heap gives
+it instead. It is never given back; a new `hbc_agent_init()` after a stop
+reuses it.
 
 ## What it changes on the Wii
 
 | Part | What changes | How long it lasts |
 | --- | --- | --- |
-| The agent thread | One thread below your main thread, and about 20 KiB at idle, taken from the top of the MEM2 arena. A file transfer borrows up to about 560 KiB and gives it back. | While the app runs. |
+| The agent thread | One thread below your main thread, and 22 KiB taken from the top of the MEM2 arena. A file transfer borrows up to about 560 KiB and gives it back. | While the app runs. |
 | The network | The Wii listens on TCP port 4299. **Any PC on your network** can then list, read, write and delete files on the devices your app mounted, and stop the app, just as with HBC itself. | While the app runs. Keep it to development builds on a home network. |
 | Files | Only what the PC asks for, on the devices the app mounted: SD, USB, or the NAND only if your app mounts it. The agent writes nothing by itself. | For good, like any file write. |
 | Crash reports | A small record and the app's last output, in MEM2 at `0x91800000`, written only as the app stops (the records span `0x91800000` to `0x91801140`). HBC reads them back. | Until HBC reads or clears them, or the Wii powers off. |
@@ -551,13 +562,37 @@ installs nothing, and changes no settings and no NAND files of its own.
 - The overlay's Controller settings are for the session only (Sideways
   remote and GameCube rumble aside, which HBC keeps in its settings.xml).
 
+## Versions
+
+1.0.0, the first numbered agent, replaced `HBC_AGENT_HAS_STOP` and
+`HBC_AGENT_HAS_PUSH_KEYS`: test `#ifdef HBC_AGENT_VERSION_MAJOR` instead, as
+every numbered agent has both calls.
+
+| Version | HBC | Changes |
+| --- | --- | --- |
+| 1.1.7 | 1.16.13 | `hbc_agent_home()` draws into framebuffers of its own from MEM2 too, instead of over the app's frame (the VI scans MEM2); `hbc_agent_push_keys(NULL)` presses nothing instead of crashing; the header documents every error return (`hbc_agent_home()`'s `-EBUSY` and `-ENODEV`, `hbc_agent_stop()`'s `-EDEADLK`), what is copied and what is kept by pointer; `examples/minimal` and the quick start open the HOME overlay and block once a frame; `sysmenu.h`'s calls are in the API list. |
+| 1.1.6 | 1.16.7 | Builds on a PC with `-DAGENT_HOST` (no change on the Wii), so `agent.c` and `overlay.c` have behaviour tests against a libogc stub (`tests/host/hbc_agent_host/ogc_test.c`). |
+| 1.1.5 | 1.16.6 | DEV > Info names a vWii a Wii U with AHBPROT closed too, by its Wii Menu version. |
+| 1.1.4 | 1.16.5 | A slot menu's item press goes through one helper (no change an app sees); `mkfont.py` stops when a glyph's value does not fit its `ov_glyph` field; the cost table says the overlay keeps 60 fps only while no remote points at the screen. |
+| 1.1.3 | 1.16.5 | An HBCS or HBCH reply that would not fit ends at its last whole member, with `"truncated":true`, so it still parses. |
+| 1.1.2 | 1.16.5 | This README only: the D-pad and the pointer, and IR without remote handles. |
+| 1.1.1 | 1.16.5 | The app's output is copied for the Log page only while DEV is open and only after the app wrote more, not 8 KiB with interrupts off every frame. |
+| 1.1.0 | 1.16.5 | The GameCube, Classic and Nunchuk sticks move the overlay's highlight ([Pointer and D-pad](#pointer-and-d-pad)). |
+| 1.0.9 | 1.16.5 | Leaves for HBC when the overlay's System Menu, Restart or Power off could not reset the Wii, instead of stopping on a black screen; says so when Find's chime cannot start; ends a calibration left running when the overlay closes. |
+| 1.0.8 | 1.16.5 | `hbc_agent_home_fb()` returns `-EINVAL` when a lent framebuffer is the one on screen, which the overlay would have drawn its menu into. |
+| 1.0.7 | 1.16.5 | Overlay code nothing called is gone (no change an app sees). |
+| 1.0.6 | 1.16.5 | A HOME overlay toast of up to 63 characters shows whole. |
+| 1.0.5 | 1.16.5 | The first of Reset and Power counts when both are pressed. |
+| 1.0.4 | 1.16.5 | Resets through STM, then `HW_RESETS`, when the reset libogc tried in `hbc_leave()` returns (the overlay's System Menu, Restart and Power off). |
+| 1.0.3 | 1.16.5 | No monitor before `hbc_agent_init()` (`hbc_agent_alive()` then does nothing); a slot menu's count kept to 0-12; the log ring written with two copies. |
+| 1.0.2 | 1.16.5 | An HBCS, HBCH or HBCL reply that would not fit its buffer is cut instead of written past it (a long app name, four remotes). |
+| 1.0.1 | 1.16.5 | libogc2's thread priorities above 127 in the kept log. |
+| 1.0.0 | 1.16.5 | A version number; `-lm` on the link line; `examples/minimal`. |
+| (none) | 1.5.0 to 1.16.4 | The agent before it had a version. |
+
 ## Licence
 
 The agent is built from HBC's own sources, so it is **GPL v2 or later**, like
 HBC. An app that ships with it linked in must be GPL-compatible. Otherwise
 keep the agent in development builds only, for example behind an `#ifdef`.
 `hbc_netlog.h` is public domain and can go into any app.
-
-## Leaving for the System Menu with Priiloader
-
-`#include "sysmenu.h"` (in `libhbcagent.a`). `SYS_ResetSystem(SYS_RETURNTOMENU)` launches the System Menu, which on a Wii with Priiloader is Priiloader, and Priiloader applies its own "Return to" setting: with Autoboot it starts the autoboot app again, so an app's "System Menu" button seems to do nothing. `hbc_leave(HBC_LEAVE_SYSTEM_MENU)` first stores Priiloader's `Pune` word ("boot the System Menu", whatever the settings say) at `0x8132fffb` and `0x817feff0`, as USB Loader GX does; `HBC_LEAVE_PRIILOADER_MENU` stores `Daco` (Priiloader's own menu); `HBC_LEAVE_RESTART` and `HBC_LEAVE_POWER_OFF` clear the words. Where Priiloader is not installed the words do nothing. `sysmenu.h` has the details and the sources; `tests/host/test_sysmenu.py` checks the word and its place.

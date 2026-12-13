@@ -15,7 +15,7 @@ u32 agent_uptime_ms(void);
 // Set while the HOME overlay runs: the hang watchdog pauses.
 extern volatile bool agent_overlay_open;
 // Restarts the watchdog's count, if it is armed (after the overlay).
-void hbc_agent_alive_reset(void);
+void agent_alive_reset(void);
 
 /* The DEV menu's switches. */
 extern volatile int hbc_agent_log_muted;
@@ -84,8 +84,16 @@ enum { AGENT_MEM_STACK, AGENT_MEM_WATCHDOG, AGENT_MEM_STUB, AGENT_MEM_SLOTS };
 void *agent_lasting(int slot);
 /* hbc_agent_stop() ran (and no hbc_agent_init() since). */
 bool agent_stopped(void);
-/* overlay.c, if linked: its speaker, threads and sounds, for the stop. */
+/* overlay.c, linked only by an app that calls hbc_agent_home() (agent.c
+ * declares these weak and checks each for NULL): its speaker, threads and
+ * sounds, for the stop; whether it found libogc's remote handles; and its
+ * HBCS members (the remotes, the overlay's state, what it cost when last
+ * open), each at most size - 1 bytes (agent_jcat). */
 void agent_overlay_stop(void);
+int agent_wpad_handles(void);
+int agent_remote_diag(char *buf, int size);
+int agent_overlay_state(char *buf, int size);
+int agent_overlay_cost_json(char *buf, int size);
 
 /* safety.c */
 void safety_init(const hbc_agent_config *cfg);

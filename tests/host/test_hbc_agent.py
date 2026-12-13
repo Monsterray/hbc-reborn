@@ -10,7 +10,8 @@ header line fits its 64 bytes with any app name. And agent.c, overlay.c,
 sysmenu.c and info.c built on the PC against a libogc stub by
 tests/host/hbc_agent_host/ogc_test.c, with the Wii's memory mapped at its
 real addresses: HBCS and HBCH parse in every buffer size; DEV > Info's
-Console row; no monitor before init; an Exit whose reset comes back
+Console row; no monitor before init; hbc_agent_home() draws into its own
+framebuffers, from MEM2 too, and its -EBUSY and -ENODEV; an Exit whose reset comes back
 leaves through the way out; a Find whose chime fails says so; closing ends
 a calibration; poll() sets every ov_ext field; and what a pointer costs the
 overlay (P1/P2, counted). No reply in sdk/hbc_agent is built with an
@@ -260,6 +261,14 @@ class OgcHostTest(unittest.TestCase):
                 self.assertEqual(reply[k], whole[k], f"size {size}: {k}")
             self.assertIs(cut, size <= n + 20, f"size {size}: {text}")
         return whole
+
+    def test_own(self):
+        """hbc_agent_home() draws into framebuffers of its own wherever the
+        heap gives them (the VI scans MEM2 too), not over the app's frame,
+        which it leaves as it was; it opens nothing with no framebuffer on
+        screen (-EBUSY) or after hbc_agent_stop() (-ENODEV); and
+        hbc_agent_push_keys(NULL) presses nothing."""
+        self.run_host("own")
 
     def test_exit(self):
         """An Exit to the System Menu, Restart or Power off whose hbc_leave()

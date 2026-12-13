@@ -18,30 +18,31 @@
  * HBC's own HOME menu is built on it: channel/channelapp/source/home.c is a
  * commented example of every step.
  *
- * In the app:
+ * In the app (README.md's quick start, examples/minimal):
  *
- *     #include <fat.h>
- *     #include "hbc_netlog.h"   // optional: stdout to the PC
- *     #include "hbc_agent.h"
+ *     hbc_agent_config cfg = { .name = "myapp", .app_polls_exit = true };
  *
- *     int main(int argc, char **argv) {
- *         // ... video setup ...
- *         fatInitDefault();           // before the agent, for file access
- *         hbc_netlog_init();          // optional
- *         hbc_agent_init(NULL);
- *         while (!hbc_agent_exit_requested()) {
- *             // ... one frame ...
- *         }
- *         // ... save and clean up ...
- *         return 0;                   // back to HBC
+ *     // ... video setup, WPAD_Init() ...
+ *     fatInitDefault();           // before the agent, for file access
+ *     hbc_netlog_init();          // optional: stdout to the PC (hbc_netlog.h)
+ *     hbc_agent_init(&cfg);
+ *     while (!hbc_agent_exit_requested()) {
+ *         WPAD_ScanPads();
+ *         if ((WPAD_ButtonsDown(0) & WPAD_BUTTON_HOME) || hbc_agent_home_pending())
+ *             hbc_agent_home(rmode);
+ *         // ... one frame ...
+ *         VIDEO_WaitVSync();      // block each frame, or the agent never runs
  *     }
+ *     // ... save and clean up ...
+ *     return 0;                   // back to HBC
  *
- * The agent costs one thread and about 20 KiB while idle. Its lasting
- * memory (its threads' stacks, and the reload stub's copy if
- * guard_reload_stub is on: 22 KiB) comes from the top of the MEM2 arena at
- * hbc_agent_init(), the way libogc takes WPAD's and the network's buffers,
- * so an app that builds its heap from the arena keeps it in one piece; leave
- * room for it at the top as for libogc's (HBCS agent_mem says where it went).
+ * The agent costs one thread, 22 KiB of lasting memory and about 1 KiB of
+ * heap. The lasting memory (two thread stacks, 12 and 4 KiB, and 6 KiB for
+ * guard_reload_stub's copy of the reload stub, kept whether or not that is
+ * on) comes from the top of the MEM2 arena at hbc_agent_init(), the way
+ * libogc takes WPAD's and the network's buffers, so an app that builds its
+ * heap from the arena keeps it in one piece; leave room for it at the top as
+ * for libogc's (HBCS agent_mem says where it went). It is never given back.
  * A file transfer borrows up to about 560 KiB (less without zlib) through
  * malloc() and frees it at the end; so does the HOME overlay while open.
  *
@@ -105,7 +106,7 @@
  * marked new calls. HBCS "agent_version" reports it. */
 #define HBC_AGENT_VERSION_MAJOR 1
 #define HBC_AGENT_VERSION_MINOR 1
-#define HBC_AGENT_VERSION_PATCH 6
+#define HBC_AGENT_VERSION_PATCH 7
 
 #ifndef HBC_AGENT_LAYOUT_ONLY
 
@@ -113,8 +114,11 @@
 extern "C" {
 #endif
 
+/* hbc_agent_init() copies the struct but not what its pointers point at:
+   keep name and version alive while the agent runs. Callbacks get user. */
 typedef struct {
-	/* Shown by `hbc.py status`; default "app". */
+	/* Shown by `hbc.py status`, and the crash report's and screenshots'
+	   name; default "app". */
 	const char *name;
 	const char *version;
 	/* The agent thread's priority, 0-127 (higher runs first). Keep it below
@@ -202,7 +206,7 @@ enum {
 	HBC_AGENT_NO_FRAMES = 8,       /* no frame pacing (a vertical blank callback) */
 	HBC_AGENT_NO_THREADS = 16,     /* no thread list in the kept log */
 	HBC_AGENT_NO_IOS_CHECK = 32    /* leave through the reload stub unchecked,
-	                                  as agents before 1.10.18 did: no
+	                                  as agents before HBC 1.10.18 did: no
 	                                  descriptor closes, no ES launch, no reset */
 };
 
@@ -234,8 +238,9 @@ s32 hbc_agent_init(const hbc_agent_config *cfg);
    overlay's callbacks (on_frame, on_exit, slot presses). It returns within
    about a second: 0, or -ETIMEDOUT when an agent thread was blocked in IOS
    (everything else is still undone, and the thread does nothing more when
-   it wakes). Calling it twice, before hbc_agent_init() or after a failed
-   one returns 0. Afterwards hbc_agent_alive() and hbc_agent_hold() do
+   it wakes); -EDEADLK, undoing nothing, from one of the agent's own
+   threads (on_exit runs in one). Calling it twice, before hbc_agent_init()
+   or after a failed one returns 0. Afterwards hbc_agent_alive() and hbc_agent_hold() do
    nothing, hbc_agent_exit_requested() and hbc_agent_home_pending() are
    false, hbc_agent_home() returns -ENODEV, until hbc_agent_init() again.
    Usage:
@@ -258,7 +263,10 @@ s32 hbc_agent_listen(bool on);
 /* True once `hbc.py exit` or `hbc.py run` asked the app to exit. */
 bool hbc_agent_exit_requested(void);
 
-/* Waits up to ms for the network (0 when it is up, else a negative error). */
+/* Waits up to ms for a network start-up in progress (the agent's, or the
+ * app's own net_init_async()). 0 when the network is up; -ETIMEDOUT when the
+ * start-up is still going after ms; else net_get_status()'s error, at once
+ * when none is in progress (no_network, or a start-up that failed). */
 s32 hbc_agent_net_wait(u32 ms);
 
 /* Stop the app on a failure that is not a CPU exception, and report it like
@@ -308,8 +316,8 @@ s32 hbc_agent_net_wait(u32 ms);
  * its kept log written.
  * Each step is written to the crash block's way_out and to the kept log
  * before it is taken, and drawn on the TV in a black panel at the top left
- * of the picture the VI shows, which a power cycle does not lose (1.10.24
- * on). A healthy IOS answers the 32 closes in about 25 ms.
+ * of the picture the VI shows, which a power cycle does not lose (HBC
+ * 1.10.24 on). A healthy IOS answers the 32 closes in about 25 ms.
  * An exception still leaves through libogc's crash screen and the stub,
  * unchecked: interrupts are off there. HBC_AGENT_NO_IOS_CHECK turns the
  * check off. */
@@ -335,12 +343,18 @@ void hbc_agent_alive(void);
 void hbc_agent_hold(bool hold);
 
 /* The HOME overlay (link with -lwiiuse -lbte, which WPAD apps already use).
- * Call it when HOME is pressed, between frames; it pauses the app's loop by
- * running its own until the user closes it with HOME (or B at the top), and
- * returns 0, or a negative error when there is no memory for it (it borrows
- * three framebuffers, about 1.8 MB at 640x480, while open). It reads the
- * Wii Remotes itself, so the app needs WPAD_Init(). rmode may be NULL for
- * the preferred video mode. Exit's choices leave the app from inside.
+ * Call it from the app's main thread when HOME is pressed, between frames;
+ * it pauses the app's loop by running its own until the user closes it with
+ * HOME (or B at the top), and returns 0 then. It opens nothing and returns
+ * -ENOMEM when the heap has no room for its state (16 KiB) or the frame's
+ * copy (600 KiB at 640x480; hbc_agent_home_fb() needs none); -EBUSY when it
+ * is already open or no framebuffer is on screen; -ENODEV after
+ * hbc_agent_stop(). It borrows a copy of the frame and two framebuffers,
+ * about 1.8 MB at 640x480, while open, from MEM1 or MEM2; with no room for
+ * the framebuffers it draws over the app's own and puts its picture back.
+ * It reads the Wii Remotes itself, so the app needs WPAD_Init(). rmode may
+ * be NULL for the preferred video mode. Exit's choices leave the app from
+ * inside.
  * On a GameCube controller, open it with Z and START together, as HBC
  * does, so START alone stays the app's:
  *   (PAD_ButtonsDown(0) & PAD_BUTTON_START) && (PAD_ButtonsHeld(0) & PAD_TRIGGER_Z) */
@@ -354,9 +368,7 @@ s32 hbc_agent_home(const struct _gx_rmodeobj *rmode);
  * outside MEM1 and MEM2 or is the framebuffer the VI shows now. fb1 may be
  * NULL (one buffer: the menus may tear while they slide). The overlay then
  * reads the app's frame in place instead of copying it, so it needs no
- * memory of its own. hbc_agent_home() uses its own allocation (about
- * 1.8 MB), falling back to drawing over the app's own framebuffer when the
- * heap only has MEM2 left. */
+ * memory but its 16 KiB of state. Otherwise as hbc_agent_home(). */
 s32 hbc_agent_home_fb(const struct _gx_rmodeobj *rmode, void *fb0, void *fb1);
 
 /* True once when `hbc.py key h` asked for the overlay: check it next to the
@@ -365,26 +377,31 @@ bool hbc_agent_home_pending(void);
 
 /* Press overlay keys as `hbc.py key` does: each of "udlrabh12w" is up, down,
  * left, right, A, B, HOME, 1, 2 and WAV, taken one every 12 frames; other
- * characters are skipped. For another input device, such as a USB keyboard
- * read from on_frame while the overlay is open. */
+ * characters are skipped (keys may be NULL). The queue holds 64; more are
+ * dropped. For another input device, such as a USB keyboard read from
+ * on_frame while the overlay is open. Any thread. */
 void hbc_agent_push_keys(const char *keys);
 
-/* Show a short message at the top of the HOME overlay for a few seconds.
- * From on_save or a slot item, it replaces the overlay's own "Saved" or
- * "Couldn't save", so an app can say what happened. */
+/* Show a short message (copied, up to 63 characters) at the top of the HOME
+ * overlay for a few seconds. From on_save or a slot item, it replaces the
+ * overlay's own "Saved" or "Couldn't save", so an app can say what
+ * happened. Does nothing while the overlay is closed. */
 void hbc_agent_toast(const char *msg);
 
 /* The two bar buttons beside Exit: slot 0 on its left (blank by default),
  * slot 1 on its right (Shot, a screenshot to sd:/screenshots, by default).
- * press runs in the app's thread after the overlay closes. A NULL label
- * restores the default. */
+ * The label is copied, up to 15 characters. press runs in the app's thread
+ * after the overlay closes. A NULL label restores the default; a slot other
+ * than 0 or 1 is ignored. */
 void hbc_agent_set_slot(int slot, const char *label, void (*press)(void *user), void *user);
 
 /* A menu for a slot instead of a single action: pressing the button slides
- * it in from the button's side, like DEV and WiiMote. Items show in order;
- * info rows (value set) take a whole row, buttons pair up two to a row.
- * The overlay reads items[] and each value every frame, so keep them alive
- * and update the strings in place. Up to 12 items. */
+ * it in from the button's side, like DEV and WiiMote. label and title are
+ * copied (up to 15 and 39 characters); a NULL label restores the default.
+ * Items show in order; info rows (value set) take a whole row, buttons pair
+ * up two to a row. The overlay reads items[] and each label and value every
+ * frame, so keep them alive and update the strings in place. Up to 12
+ * items; more are left out. */
 enum {
 	HBC_AGENT_ITEM_CLOSE = 1,     /* close the overlay first, then run press */
 	HBC_AGENT_ITEM_DISABLED = 2   /* greyed out */
@@ -407,7 +424,9 @@ void hbc_agent_set_slot_menu(int slot, const char *label, const char *title,
  * false for any other request. The caller closes s. */
 bool hbc_agent_handle(s32 s, const u8 *hdr);
 
-/* Calibration measured by WiiMote > More > Calibrate, for this session. */
+/* Calibration measured by WiiMote > More > Calibrate, for this session:
+ * hbc_agent_calibration() copies remote chan's (0-3) into out and returns
+ * true, or returns false when that remote has none. */
 typedef struct {
 	bool valid, motionplus;
 	int accel[3];      /* raw accelerometer at rest */
@@ -423,8 +442,11 @@ bool hbc_agent_calibration(int chan, hbc_agent_cal *out);
  * menu of the app's that asks. Call hbc_agent_remotes_scanned() after each
  * WPAD_ScanPads(), then pass a remote's buttons (down, held or up) through
  * hbc_agent_remote_buttons(); the remote's data format needs the
- * accelerometer (WPAD_FMT_BTNS_ACC or _ACC_IR). The setting lasts until the app exits; read
- * it with hbc_agent_sideways_remotes() to keep it longer. */
+ * accelerometer (WPAD_FMT_BTNS_ACC or _ACC_IR). The setting lasts until the
+ * app exits; read it with hbc_agent_sideways_remotes() to keep it longer.
+ * Like hbc_agent_toast() and hbc_agent_calibration(), these and the rumble
+ * calls below are in the HOME overlay's object: using one links the overlay
+ * in, which needs -lwiiuse -lbte. */
 void hbc_agent_remotes_scanned(void);
 u32 hbc_agent_remote_buttons(int chan, u32 buttons);
 bool hbc_agent_sideways_remotes(void);
@@ -478,12 +500,12 @@ enum {
  * below hbc_agent_fatal()). */
 enum {
 	HBC_WAY_NOT_CHECKED = 0, /* the reload stub, unchecked: an exception, a
-	                            check turned off, or an agent before 1.10.18 */
+	                            check turned off, or an agent before HBC 1.10.18 */
 	HBC_WAY_STUB = 1,        /* IOS closed every descriptor and ES refused every
 	                            HBC title at once: the reload stub */
 	HBC_WAY_ES_LAUNCH = 2,   /* IOS acked every close: HBC launched through ES
-	                            directly, with time limits (1.10.24 on; before,
-	                            only when a close got no reply) */
+	                            directly, with time limits (HBC 1.10.24 on;
+	                            before, only when a close got no reply) */
 	HBC_WAY_RESET = 3,       /* a system reset through HW_RESETS (AHBPROT;
 	                            needs no IOS) */
 	HBC_WAY_STM_RESET = 4,   /* a system reset through /dev/stm/immediate

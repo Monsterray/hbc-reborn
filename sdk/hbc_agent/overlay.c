@@ -1687,10 +1687,6 @@ static unsigned read_input(int frames) {
 	return out;
 }
 
-static bool in_mem1(const void *p) {
-	return p && ((u32) p & 0x1fffffff) < 0x01800000;
-}
-
 // fb0 and fb1 are the app's (lent) or NULL (allocate our own).
 static s32 home(const GXRModeObj *rmode, void *fb0, void *fb1) {
 	static bool inside;
@@ -1730,10 +1726,10 @@ static s32 home(const GXRModeObj *rmode, void *fb0, void *fb1) {
 	agent_set_screen_size(r.w, r.h);
 	app_fb = agent_uncached(app_fb);
 
-	// The frozen frame (any memory: only the CPU reads it), and framebuffers
-	// to draw into without tearing. The video interface reads only MEM1, so
-	// buffers the heap gives from MEM2 are no use; then draw over the app's
-	// own framebuffer, putting its picture back on the way out.
+	// The frozen frame, and framebuffers to draw into without tearing, from
+	// MEM1 or MEM2: the Wii's video interface scans either (Wii64 shows its
+	// game from MEM2). With no room for even one, draw over the app's own
+	// framebuffer, putting its picture back on the way out.
 	// Lent buffers are never the one on screen (hbc_agent_home_fb checks), so
 	// the app's frame is read in place instead of copied, and an app with no
 	// 600 KB to spare (Wii64) can still open the overlay.
@@ -1747,11 +1743,6 @@ static s32 home(const GXRModeObj *rmode, void *fb0, void *fb1) {
 	if (own) {
 		fb[0] = memalign(32, size);
 		fb[1] = memalign(32, size);
-		for (i = 1; i >= 0; --i)
-			if (fb[i] && !in_mem1(fb[i])) {
-				free(fb[i]);
-				fb[i] = NULL;
-			}
 		if (!fb[0]) {
 			fb[0] = fb[1];
 			fb[1] = NULL;
@@ -1890,13 +1881,11 @@ static s32 home(const GXRModeObj *rmode, void *fb0, void *fb1) {
 		free(r.info);
 	}
 	if (own) {
-		if (in_mem1(fb[1]))
-			free(fb[1]);
+		free(fb[1]);
 		if (((u32) fb[0] & 0x1fffffff) != ((u32) app_fb & 0x1fffffff))
 			free(fb[0]);
-	}
-	if (own)
 		free(r.frozen);
+	}
 	run = NULL;
 	open_ui_set(NULL);
 	inside = false;
@@ -1926,7 +1915,7 @@ static s32 home_watched(const GXRModeObj *rmode, void *fb0, void *fb1) {
 	res = home(rmode, fb0, fb1);
 	agent_overlay_open = false;
 	agent_key_clear();   // keys the overlay did not get to must not reopen it
-	hbc_agent_alive_reset();
+	agent_alive_reset();
 	return res;
 }
 

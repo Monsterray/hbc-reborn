@@ -4,8 +4,9 @@
 #
 #   make -C sdk/hbc_agent
 #   app: -I<hbc-reborn>/sdk/hbc_agent -I<hbc-reborn>/sdk/hbc_netlog ...
-#        -L<hbc-reborn>/sdk/hbc_agent -L$(DEVKITPRO)/portlibs/ppc/lib -lhbcagent -lfat -lz -logc -lm
-#        (-lm for the HOME overlay's drawing, which also adds -lwiiuse -lbte;
+#        -L<hbc-reborn>/sdk/hbc_agent -L$(DEVKITPRO)/portlibs/ppc/lib
+#        -lhbcagent -lwiiuse -lbte -lfat -lz -logc -lm
+#        (-lwiiuse -lbte for the HOME overlay, -lm for its drawing;
 #        examples/minimal links exactly this)
 #
 # For an app on libogc2 or libogc 1.x, name the libogc under $(DEVKITPRO):

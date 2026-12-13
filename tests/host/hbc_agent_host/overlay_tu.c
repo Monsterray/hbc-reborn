@@ -55,6 +55,39 @@ static void close_at_once(int f) {
 		hbc_agent_push_keys("h");
 }
 
+// ---- hbc_agent_home(): its own framebuffers, and when it opens nothing ----
+
+/* hbc_agent_home() draws into framebuffers of its own wherever the heap
+ * gives them (the VI scans MEM1 and MEM2 alike; agent 1.1.6 and before
+ * threw away any outside MEM1 and drew over the app's frame instead) and
+ * leaves the app's frame as it was. With no framebuffer on screen it opens
+ * nothing (-EBUSY); after hbc_agent_stop(), -ENODEV.
+ * hbc_agent_push_keys(NULL) presses nothing. */
+void test_own(void) {
+	const u8 *app = (const u8 *) (uintptr_t) 0x80100000u;
+	s32 res = -1;
+	int out, i, changed = 0;
+
+	init();
+	hbc_agent_push_keys(NULL);
+	CHECK(!hbc_agent_home_pending(), "hbc_agent_push_keys(NULL) presses nothing");
+	frame = 0;
+	script = close_at_once;
+	if (!(out = setjmp(stub_out)))
+		res = hbc_agent_home(NULL);
+	CHECK(!out && res == 0 && frame >= 1, "hbc_agent_home() opens and closes (%d, %d frames)", (int) res, frame);
+	CHECK(cost.buffers && !strcmp(cost.buffers, "own"), "it drew into its own buffers (%s)",
+		  cost.buffers ? cost.buffers : "none");
+	for (i = 0; i < 640 * 480 * 2; ++i)
+		changed += app[i] != 0x80;
+	CHECK(changed == 0, "the app's frame is as it was (%d bytes changed)", changed);
+
+	stub.shown = NULL;
+	CHECK(hbc_agent_home(NULL) == -EBUSY, "no framebuffer on screen: -EBUSY, nothing opened");
+	stub.shown = (void *) (uintptr_t) 0x00100000u;
+	CHECK(hbc_agent_stop() == 0 && hbc_agent_home(NULL) == -ENODEV, "after hbc_agent_stop(): -ENODEV");
+}
+
 // ---- Exit when the reset comes back ----
 
 static void exit_case(int action, const char *reset) {

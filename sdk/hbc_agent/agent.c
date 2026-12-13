@@ -108,7 +108,7 @@ volatile int hbc_agent_log_muted;
 // spent answering requests.
 static u32 idle_wakes;
 static u64 idle_ticks, request_ticks;
-// In overlay.c, when the app links it: whether the remote handles were found.
+// overlay.c's, when the app links it (agent_int.h): weak, so NULL without it.
 int agent_wpad_handles(void) __attribute__((weak));
 int agent_remote_diag(char *buf, int size) __attribute__((weak));
 int agent_overlay_state(char *buf, int size) __attribute__((weak));
@@ -198,9 +198,6 @@ static void lastlog_write(u32 why) {
 void agent_lastlog(u32 why) {
 	lastlog_write(why);
 }
-
-_Static_assert(HBC_CRASH_ADDR + sizeof(hbc_crash_block) <= HBC_LASTLOG_ADDR,
-			   "the crash block runs into the kept log");
 
 // The Wii's clock in seconds, for the crash block's reset_s. The time base
 // starts over at a reset, so it is anchored to the RTC (time()) once, at
@@ -402,7 +399,8 @@ static void push_keys(const u8 *k, u32 n) {
 }
 
 void hbc_agent_push_keys(const char *k) {
-	push_keys((const u8 *) k, strlen(k));
+	if (k)
+		push_keys((const u8 *) k, strlen(k));
 }
 
 // ---- The picture on the TV (HBCP) ----------------------------------------
@@ -931,7 +929,7 @@ static void hook_fault(u32 pc, u32 dar) {
 
 static void hook_enter(u32 exid, u32 pc, u32 msr, u32 lr, u32 cr, u32 ctr, u32 sp) {
 	u32 depth = hook_depth;
-	bool stack;
+	bool overflow;
 
 	hook_depth = depth + 1;
 	if (depth == 1) {
@@ -945,10 +943,10 @@ static void hook_enter(u32 exid, u32 pc, u32 msr, u32 lr, u32 cr, u32 ctr, u32 s
 
 	hook_dar = mfspr(19);
 	hook_dsisr = mfspr(18);
-	stack = safety_stack_hit(exid, hook_dsisr, hook_dar);
-	hook_why = stack ? HBC_LASTLOG_STACK : HBC_LASTLOG_EXCEPTION;
-	agent_record_kind(stack ? HBC_CRASH_STACK : HBC_CRASH_EXCEPTION, 0,
-					  stack ? "main thread stack overflow" : NULL, exid, pc, msr, lr, cr, ctr,
+	overflow = safety_stack_hit(exid, hook_dsisr, hook_dar);
+	hook_why = overflow ? HBC_LASTLOG_STACK : HBC_LASTLOG_EXCEPTION;
+	agent_record_kind(overflow ? HBC_CRASH_STACK : HBC_CRASH_EXCEPTION, 0,
+					  overflow ? "main thread stack overflow" : NULL, exid, pc, msr, lr, cr, ctr,
 					  sp, hook_dar, hook_dsisr);
 	safety_on_death();
 	lastlog_write(hook_why);
@@ -965,7 +963,7 @@ static void __attribute__((noinline)) fatal_record(u32 code, const char *fmt, va
 	u32 sp;
 
 	vsnprintf(reason, sizeof(reason), fmt, ap);
-	printf("%s: fatal (%u): %s\n", cfg.name ? cfg.name : "app", (unsigned) code, reason);
+	printf("%s: fatal (%u): %s\n", record_name(), (unsigned) code, reason);
 #ifdef AGENT_HOST
 	sp = 0;   // tests/host/hbc_agent_host: a PC has no r1, and no back chain to walk
 #else
@@ -1000,10 +998,6 @@ void hbc_agent_fatal_now(u32 code, const char *fmt, ...) {
 	agent_leave();
 }
 
-// ---- The monitor: the hang watchdog and the safety tools' checks ----------
-
-#define WATCHDOG_STACK (4 * 1024)
-
 // ---- Lasting memory, from the top of MEM2 -----------------------------------
 //
 // What the agent keeps for the app's whole run (its two threads' stacks, and
@@ -1013,6 +1007,8 @@ void hbc_agent_fatal_now(u32 code, const char *fmt, ...) {
 // the top for these as it does for libogc's. When the arena has no room (the
 // app took it all), the heap gives it instead. Never given back: a stop and
 // a new hbc_agent_init() reuse it.
+
+#define WATCHDOG_STACK (4 * 1024)   // the monitor's, below
 
 static const u32 lasting_size[AGENT_MEM_SLOTS] = { AGENT_STACK, WATCHDOG_STACK,
 												   AGENT_STUB_COPY };
@@ -1066,6 +1062,8 @@ static int lasting_json(char *buf, int size) {
 					  (unsigned) (u32) lasting, (unsigned) lasting_total(),
 					  !lasting ? "none" : lasting_arena ? "arena2_top" : "heap");
 }
+
+// ---- The monitor: the hang watchdog and the safety tools' checks ----------
 
 volatile bool agent_overlay_open;
 static volatile u64 alive_at;
@@ -1137,7 +1135,7 @@ static void *watchdog(void *arg) {
 				_CPU_ISR_Restore(level);
 				break;
 			}
-			printf("%s: hang: %s\n", cfg.name ? cfg.name : "app", reason);
+			printf("%s: hang: %s\n", record_name(), reason);
 			agent_record_kind(HBC_CRASH_HANG, 0, reason, 0, pc, 0, lr, 0, 0, sp, 0, 0);
 			safety_on_death();
 			lastlog_write(HBC_LASTLOG_HANG);
@@ -1181,7 +1179,7 @@ void hbc_agent_alive(void) {
 	agent_monitor_start();
 }
 
-void hbc_agent_alive_reset(void) {
+void agent_alive_reset(void) {
 	alive_at = gettime();
 }
 

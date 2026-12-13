@@ -2,8 +2,9 @@
 # python3 tools/hbc.py run sdk/hbc_agent/examples/minimal/agent_minimal.dol
 #
 # It builds libhbcagent.a (sdk/hbc_agent/Makefile) and links it with the
-# README's link line, nothing more: -lhbcagent -lfat -lz -logc -lm, with
-# devkitPro's portlibs for zlib. The HOME overlay adds -lwiiuse -lbte.
+# README's link line, nothing more: -lhbcagent -lwiiuse -lbte -lfat -lz -logc
+# -lm, with devkitPro's portlibs for zlib. An app without the HOME overlay
+# can leave out -lwiiuse -lbte.
 
 ifeq ($(strip $(DEVKITPPC)),)
 $(error "Set DEVKITPPC in your environment.")
@@ -16,7 +17,7 @@ CFLAGS = -DGEKKO -mrvl -mcpu=750 -meabi -mhard-float -O2 -Wall -Wextra $(EXTRA_C
 	-I$(AGENT) -I$(DEVKITPRO)/libogc/include
 LDFLAGS = -mrvl -mcpu=750 -meabi -mhard-float -Wl,-z,noexecstack \
 	-L$(AGENT) -L$(DEVKITPRO)/libogc/lib/wii -L$(DEVKITPRO)/portlibs/ppc/lib
-LIBS = -lhbcagent -lfat -lz -logc -lm
+LIBS = -lhbcagent -lwiiuse -lbte -lfat -lz -logc -lm
 APP = agent_minimal
 
 $(APP).dol: $(APP).elf

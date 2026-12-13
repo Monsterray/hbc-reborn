@@ -52,7 +52,7 @@ typedef enum {
 	HBC_LEAVE_SYSTEM_MENU,       // the Wii Menu, skipping Priiloader's autoboot
 	HBC_LEAVE_PRIILOADER_MENU,   // Priiloader's own menu (the System Menu on a Wii without it)
 	HBC_LEAVE_RESTART,           // a hot reset: BootMii, then Priiloader's autoboot as usual
-	HBC_LEAVE_POWER_OFF
+	HBC_LEAVE_POWER_OFF          // libogc's SYS_POWEROFF: the Wii switches off
 } hbc_leave_to;
 
 // The word hbc_leave() leaves for a destination (HBC_PRII_WORD_NONE: none).

@@ -15,7 +15,8 @@ void test_monitor(void);    // agent_tu.c
 void test_status(void);
 void test_console(void);    // info_tu.c
 void test_info(void);
-void test_exit(void);       // overlay_tu.c
+void test_own(void);        // overlay_tu.c
+void test_exit(void);
 void test_find(void);
 void test_calclose(void);
 void test_ext(void);
@@ -25,8 +26,9 @@ static const struct {
 	const char *name;
 	void (*fn)(void);
 } tests[] = {
-	{ "monitor", test_monitor }, { "status", test_status }, { "console", test_console }, { "info", test_info }, { "exit", test_exit }, { "find", test_find },
-	{ "calclose", test_calclose }, { "ext", test_ext }, { "cost", test_cost },
+	{ "monitor", test_monitor }, { "status", test_status }, { "console", test_console }, { "info", test_info },
+	{ "own", test_own }, { "exit", test_exit }, { "find", test_find }, { "calclose", test_calclose },
+	{ "ext", test_ext }, { "cost", test_cost },
 };
 
 int main(int argc, char **argv) {
@@ -44,6 +46,6 @@ int main(int argc, char **argv) {
 			printf(failures ? "FAILED %s\n" : "PASS %s\n", argv[1]);
 			return failures != 0;
 		}
-	printf("usage: %s monitor|status|console|info|exit|find|calclose|ext|cost\n", argv[0]);
+	printf("usage: %s monitor|status|console|info|own|exit|find|calclose|ext|cost\n", argv[0]);
 	return 2;
 }
