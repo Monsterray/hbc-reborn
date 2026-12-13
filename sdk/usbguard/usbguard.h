@@ -31,7 +31,7 @@
 extern "C" {
 #endif
 
-#define USBGUARD_VERSION "2.0.1"
+#define USBGUARD_VERSION "2.0.2"
 
 /* ---- Options ------------------------------------------------------------ */
 
@@ -46,6 +46,11 @@ typedef enum {
  * to give up (WAITING or STUCK: the result is USBGUARD_STUCK; REPLUG: no
  * retry, USBGUARD_FREED). No IOS call in it (README: Rules for on_wait). */
 typedef bool (*usbguard_wait_fn)(uint32_t ms, usbguard_phase phase, void *ctx);
+
+/* A call for usbguard_call to run on a worker thread: the IOS request that
+ * can meet a stuck drive. Its result is the call's result, so it should not
+ * return a USBGUARD_* code. It may still be running after usbguard_call
+ * returned USBGUARD_STUCK (see usbguard_call about arg). */
 typedef int32_t (*usbguard_fn)(void *arg);
 
 typedef struct {
@@ -93,8 +98,10 @@ int usbguard_drive_present(void);
  * the worker. 0: mounted. Else USBGUARD_NO_DRIVE, USBGUARD_NOT_MOUNTED,
  * USBGUARD_STUCK, USBGUARD_FREED or USBGUARD_NO_WORKER. A failed startup is
  * taken as d2x's -101 (README): a quick one, or a slow one with no drive, is
- * NO_DRIVE. name (at most 8 characters, as fatMount takes) is copied; iface
- * must stay valid until usbguard_blocked() is false (__io_usbstorage does). */
+ * NO_DRIVE. name (at most 8 characters, as fatMount takes) is copied; a NULL
+ * name or a longer one returns USBGUARD_NOT_MOUNTED at once, with no worker.
+ * iface must stay valid until usbguard_blocked() is false (__io_usbstorage
+ * does). opts may be NULL (defaults). */
 int32_t usbguard_mount(const char *name, const DISC_INTERFACE *iface, const usbguard_opts *opts);
 
 /* Runs fn(arg) on a worker, on_wait on yours. fn's result, or USBGUARD_STUCK,
@@ -174,8 +181,8 @@ bool usbguard_pulled(void);
  * again, so read it before freeing a second time. Returns how many it
  * filled (at most max). */
 typedef struct {
-	uint8_t port;
-	uint32_t before, after;
+	uint8_t port;		/* the EHCI port, from 0 */
+	uint32_t before, after;	/* its PORTSC register before and after the write */
 } usbguard_port_change;
 int usbguard_freed_ports(usbguard_port_change *out, int max);
 

@@ -15,14 +15,7 @@ unplug (`usbguard_free`), and never uses it on its own. A healthy drive
 behaves as before.
 
 Public domain (the Unlicense; the notice is at the end of `usbguard.c`).
-Version 2.0.1 (`USBGUARD_VERSION`): 1.0.0 came with HBC 1.15.20; 1.0.1
-(HBC 1.16.5) returns a slow error with the drive still in instead of
-taking it for a pull, lets d2x's give-up time decide a mount, retries a
-startup that fails on a pull, and brought this README and `examples/minimal`;
-2.0.0 (HBC 1.16.5) renames `usbguard_can_free()` to `usbguard_ahbprot_open()`;
-2.0.1 (HBC 1.16.12) keeps `usbguard_mount`'s arguments in the worker's slot,
-so a mount given up on no longer reads the caller's old stack when it comes
-back, and says how long `usbguard_call`'s `arg` must live.
+Version 2.0.2 (`USBGUARD_VERSION`; [Versions](#versions) has the history).
 Changes nothing on the Wii except `usbguard_free`, which
 disables the drive's USB port until it is replugged ([below](#the-software-unplug)).
 
@@ -40,31 +33,47 @@ Or copy `usbguard.h` and `usbguard.c` into your project (the header has
 `extern "C"`); they need libogc, and libfat for `usbguard_mount`.
 
 ```c
-#include <fat.h>
+#include <stdbool.h>
+#include <stdio.h>
 #include <gccore.h>       // __io_usbstorage
 #include "usbguard.h"
 
-// A text console first (console_init): usbguard_default_ui prints to it.
-usbguard_opts o = USBGUARD_OPTS_INIT;
-o.on_wait = usbguard_default_ui;          // or your own: see "Rules for on_wait"
+// Mounts the USB drive as "usb:". Call it with a text console up
+// (console_init): usbguard_default_ui prints its warning there.
+bool mount_usb(void)
+{
+    usbguard_opts o = USBGUARD_OPTS_INIT;
+    o.on_wait = usbguard_default_ui;      // or your own: see "Rules for on_wait"
 
-s32 rc = usbguard_mount("usb", &__io_usbstorage, &o);
-if (rc == 0)
-    ...                                   // mounted
-else if (rc == USBGUARD_NO_DRIVE)
-    ...                                   // nothing plugged in
-else if (rc == USBGUARD_FREED)
-    ...                                   // it was stuck; now cut off or out: go on without USB
-else if (rc == USBGUARD_STUCK)
-    ...                                   // gave up: no IOS call while usbguard_blocked()
+    int32_t rc = usbguard_mount("usb", &__io_usbstorage, &o);
+    if (rc == 0)
+        return true;                      // usb:/ is there
+    if (rc == USBGUARD_NO_DRIVE)
+        printf("No USB drive.\n");
+    else if (rc == USBGUARD_FREED)
+        printf("The USB drive was stuck and is now cut off or out: going on without it.\n");
+    else if (rc == USBGUARD_STUCK)
+        printf("The USB drive is stuck: no IOS call until usbguard_blocked() is false.\n");
+    else
+        printf("USB mount failed (%d).\n", (int) rc);
+    return false;
+}
 ```
 
 Any call can be guarded:
 
 ```c
-static s32 my_init(void *arg) { (void) arg; return USBStorage_Initialize(); }   // libogc's
+// libogc's USB init, run on a worker: a stuck drive cannot hang the caller.
+static int32_t usb_init(void *arg)
+{
+    (void) arg;
+    return USBStorage_Initialize();
+}
 
-s32 rc = usbguard_call(my_init, NULL, &o);
+int32_t init_usb(void)
+{
+    return usbguard_call(usb_init, NULL, NULL);   // NULL: the default options, silent
+}
 ```
 
 [`examples/minimal`](examples/minimal/main.c) mounts the SD card and a USB
@@ -133,8 +142,9 @@ replug), `USBGUARD_PHASE_REPLUG` (the drive came out: waiting for it).
 its request comes back, so keep `arg` valid until `usbguard_blocked()` is
 false: a static, not a local of a function that returns before then.
 `usbguard_mount` copies `name` (at most 8 characters, as `fatMount` takes)
-into the worker's slot; its `iface` must live as long (`__io_usbstorage`
-does).
+into the worker's slot; a NULL `name` or a longer one returns
+`USBGUARD_NOT_MOUNTED` at once, with no worker. Its `iface` must live as
+long as the worker (`__io_usbstorage` does).
 
 ### Results
 
@@ -334,3 +344,13 @@ runs it in Dolphin. `stuck` is the attended run with a stuck drive;
   (`channel/channelapp/source/usbstart.c`), the TV line while a drive is
   stuck (`bootscreen.c`), and the IOS80 fallback reload (`main.c`).
 - **USB Loader GX**: next; see [USBLOADERGX.md](USBLOADERGX.md).
+
+## Versions
+
+| Version | HBC | Changes |
+| --- | --- | --- |
+| 2.0.2 | 1.16.13 | Documentation: the header says what `usbguard_fn` and `usbguard_port_change`'s fields are, and that `usbguard_mount` refuses a NULL name or one over 8 characters with `USBGUARD_NOT_MOUNTED` (now tested); the quick start is whole functions that compile |
+| 2.0.1 | 1.16.12 | `usbguard_mount`'s arguments are kept in the worker's slot, so a mount given up on no longer reads the caller's old stack when it comes back; says how long `usbguard_call`'s `arg` must live |
+| 2.0.0 | 1.16.5 | `usbguard_can_free()` renamed `usbguard_ahbprot_open()` |
+| 1.0.1 | 1.16.5 | A slow error with the drive still in is returned, not taken for a pull; d2x's give-up time decides a mount; a startup that fails on a pull is retried; this README and `examples/minimal` |
+| 1.0.0 | 1.15.20 | The first version |

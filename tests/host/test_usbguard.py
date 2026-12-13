@@ -50,6 +50,7 @@ RUNS = [
     "mount fns=ok", "mount fns=fail", "mount nofat fns=ok", "mount nodrive fns=d2x",
     "mount fns=d2x,ok act=pull@500,replug@600", "mount warn=400 fns=d2x,ok act=pull@500,replug@600",
     "mount fns=block,ok act=pull@300,replug@500", "mount fns=blockok,ok act=giveup@300 after=release",
+    "mount name=NULL fns=ok", "mount name=ninechars fns=ok", "mount name=eightchr fns=ok",
 ]
 
 
@@ -334,6 +335,17 @@ class UsbguardTest(unittest.TestCase):
                          ["NOT_MOUNTED"])
         self.assertEqual(self.results(self.run_host("mount", "nodrive", "fns=d2x")),
                          ["NO_DRIVE"])
+
+    def test_mount_refuses_a_name_fatmount_would_not_take(self):
+        # NULL or over 8 characters: NOT_MOUNTED at once, no worker started.
+        for name in ("NULL", "ninechars"):
+            with self.subTest(name=name):
+                lines = self.run_host("mount", f"name={name}", "fns=ok")
+                self.assertEqual(self.results(lines), ["NOT_MOUNTED"])
+                self.assertEqual(self.calls(lines), 0)
+        lines = self.run_host("mount", "name=eightchr", "fns=ok")
+        self.assertEqual(self.results(lines), ["0"])
+        self.assertEqual(self.get(lines, "fatMount"), [["eightchr"]])
 
     def test_mount_slow_startup_failure_with_a_drive_is_stuck(self):
         lines = self.run_host("mount", "fns=d2x,ok", "act=pull@500,replug@600")

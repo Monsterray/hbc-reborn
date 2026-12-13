@@ -9,6 +9,7 @@
 //             nowait         no on_wait (no act runs)
 //             reload         the reload call (no retry) instead of usbguard_call
 //             mount          usbguard_mount, the fns as iface->startup
+//             name=S         usbguard_mount's name (NULL: a NULL pointer); "usb" unless set
 //             nofat          fatMountSimple fails
 //             repeat=N       the call N times (giving up each time on act)
 //             warn=MS replug=MS poll=MS   usbguard_opts (poll 10 ms unless set)
@@ -260,6 +261,7 @@ int main(int argc, char **argv)
 	usbguard_opts o = USBGUARD_OPTS_INIT;
 	DISC_INTERFACE iface = { fake_startup, fake_inserted };
 	int i, mount = 0, reload = 0, repeat = 1, release_after = 0, pull_after = 0, free_twice = 0;
+	const char *mount_name = "usb";
 
 	now_ms();
 	portsc[0] = CCS | PE | PP;	// a USB 2.0 drive, enabled
@@ -287,6 +289,8 @@ int main(int argc, char **argv)
 			reload = 1;
 		else if (!strcmp(a, "mount"))
 			mount = 1;
+		else if (!strncmp(a, "name=", 5))
+			mount_name = strcmp(a + 5, "NULL") ? a + 5 : NULL;
 		else if (!strcmp(a, "nofat"))
 			fat_ok = 0;
 		else if (!strncmp(a, "repeat=", 7))
@@ -333,7 +337,7 @@ int main(int argc, char **argv)
 		for (int j = 0; j < act_count; j++)
 			if (!strcmp(acts[j].what, "giveup"))
 				acts[j].done = 0;
-		r = mount ? usbguard_mount("usb", &iface, &o) :
+		r = mount ? usbguard_mount(mount_name, &iface, &o) :
 		    reload ? usbguard_test_reload_call(fake, NULL, &o) : usbguard_call(fake, NULL, &o);
 		say("result %s %u\n", result_name(r), now_ms());
 	}
