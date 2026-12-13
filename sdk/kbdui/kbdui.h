@@ -10,6 +10,9 @@
  * the result, close), its settings and presets, the feedback for sounds and
  * rumble, loading the art, dictionaries and the user's files, and last the
  * advanced parts. kbdui_debug.h has what tests and status reports read.
+ *
+ * Threads: nothing locks. Call every function for a keyboard, and draw it,
+ * from one thread (lytgx's rule too).
  */
 
 #ifndef KBDUI_H_INCLUDED
@@ -25,7 +28,7 @@
 extern "C" {
 #endif
 
-#define KBDUI_VERSION "0.29.2"
+#define KBDUI_VERSION "0.29.3"
 
 typedef struct kbdui kbdui;
 typedef struct kbdui_setting kbdui_setting;   /* what to open (Settings and presets) */
@@ -51,6 +54,8 @@ enum {
 /* The layouts opened on the art (which stays loaded while ui lives). NULL if
  * a layout is missing or there is no memory. */
 kbdui *kbdui_new(const kbdui_art *art);
+/* Stops its animations, closes the layouts and frees ui (not the art, which
+ * the app frees after: kbdui_art_free). NULL is fine. */
 void kbdui_free(kbdui *ui);
 
 /* Opens a keyboard (APPEARING): KBDUI_OK, KBDUI_E_STATE while one is up,
@@ -74,8 +79,12 @@ typedef enum {
 	KBDUI_HIDDEN_AFTER_DISAPPEAR
 } kbdui_state_t;
 
+/* Where the keyboard is in that cycle; KBDUI_HIDDEN after kbdui_new and
+ * kbdui_stop. */
 kbdui_state_t kbdui_state(const kbdui *ui);
-/* The result: 1 when the user pressed OK, and the text (UTF-8). */
+/* The result: 1 when the user pressed OK, and the text (UTF-8, NUL-ended).
+ * The text points into ui: it is the live text while the user types, and
+ * stays until the next kbdui_start or kbdui_free; copy it to keep it. */
 int kbdui_pressed_ok(const kbdui *ui);
 const char *kbdui_text(const kbdui *ui);
 
@@ -275,6 +284,8 @@ int kbdui_art_load(kbdui_art *a, const char *ash_path, const char *font_path);
 /* The letter font (wbf2.brfna), after kbdui_art_load; without it the letters
  * use the system font. Before kbdui_new or between keyboards. */
 int kbdui_art_load_font2(kbdui_art *a, const char *font_path);
+/* Frees the art, fonts and files and zeroes a; after kbdui_free of every
+ * keyboard on it. Safe on art whose load failed, or freed already. */
 void kbdui_art_free(kbdui_art *a);
 
 /* The dictionaries, in the dictionary dialog's order (US group, then EU),
@@ -311,8 +322,9 @@ struct kbdui_dicts {
 };
 
 /* The console's region's dictionaries from dir (the eZiText archives "Save
- * Wii Menu art" copies), each predicting the learned words too. A missing
- * word list leaves a lexicon of the learned words only. */
+ * Wii Menu art" copies; up to KBD_PATH_MAX bytes), each predicting the
+ * learned words too. A missing word list leaves a lexicon of the learned
+ * words only. */
 typedef struct {
 	uint8_t *words_arc, *extra_arc;   /* the group's two archives, read whole; the lists point into them */
 	kbd_dict dict[KBDUI_DICTS];
@@ -322,6 +334,8 @@ typedef struct {
 } kbdui_lexicon;
 
 void kbdui_lexicon_load(kbdui_lexicon *x, const char *dir, const kbd_learned *learned);
+/* Frees the archives and zeroes x; after the last keyboard that predicts from
+ * it is closed or freed. Safe on a zeroed x, or one freed already. */
 void kbdui_lexicon_free(kbdui_lexicon *x);
 
 /* What one user keeps from one keyboard to the next, in two files the app

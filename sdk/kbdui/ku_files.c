@@ -41,10 +41,8 @@ static uint8_t *load(const char *path, size_t max, size_t *size) {
 }
 
 void kbdui_art_free(kbdui_art *a) {
-	if (a->font)
-		lg_font_free(a->font);
-	if (a->font2)
-		lg_font_free(a->font2);
+	lg_font_free(a->font);
+	lg_font_free(a->font2);
 	free(a->arc_data);
 	free(a->font_data);
 	free(a->font2_data);
@@ -92,8 +90,7 @@ int kbdui_art_load_font2(kbdui_art *a, const char *font_path) {
 		free(d);
 		return KBDUI_E_FILE;
 	}
-	if (a->font2)
-		lg_font_free(a->font2);
+	lg_font_free(a->font2);
 	free(a->font2_data);
 	a->font2 = f;
 	a->font2_data = d;
@@ -132,7 +129,7 @@ void kbdui_lexicon_load(kbdui_lexicon *x, const char *dir, const kbd_learned *le
 	kbdui_group g = CONF_GetRegion() == CONF_REGION_EU ? KBDUI_GROUP_EU : KBDUI_GROUP_US;
 	s32 lang = CONF_GetLanguage();
 	size_t words_size = 0, extra_size = 0;
-	char path[160];
+	char path[KBD_PATH_MAX + 24];   // dir, then "/eZTNintendoNA.arc"
 	int d;
 
 	memset(x, 0, sizeof(*x));

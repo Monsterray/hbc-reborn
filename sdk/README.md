@@ -20,7 +20,7 @@ API, and exactly what the library changes on the Wii.
 | [wiifmt](wiifmt/README.md) | 0.2.1 | The Wii's own file formats, read in place: packed files, U8 archives, textures, fonts, layouts and their animations, models | Public domain | Nothing |
 | [lytgx](lytgx/README.md) | 0.11.1 | The Wii's own layouts (BRLYT) drawn with GX: pane tree, pictures, windows, text in the system font | Public domain | Nothing |
 | [kbd](kbd/README.md) | 0.5.1 | Text entry without the drawing, the keyboard SDK's core: the QWERTY board and symbols, the phone pad (multi-tap and T9), a text with a cursor, word prediction from the Wii's dictionaries | Public domain | Nothing; the app saves the learned words if it wants |
-| [kbdui](kbdui/README.md) | 0.29.2 | The Wii Menu's software keyboard from the user's own copy of its art: QWERTY, phone pad, symbols, word prediction; start, poll, read the text | Public domain | Nothing; the app saves the learned words if it wants |
+| [kbdui](kbdui/README.md) | 0.29.3 | The Wii Menu's software keyboard from the user's own copy of its art: QWERTY, phone pad, symbols, word prediction; start, poll, read the text | Public domain | Nothing; the app saves the learned words if it wants |
 
 Planned: [sdk/wc24](../docs/plans/wc24.md), all of WiiConnect24. Ideas for later
 are in [docs/review.md](../docs/review.md)'s open items.

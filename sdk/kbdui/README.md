@@ -11,7 +11,7 @@ Public domain. The art, the fonts and the dictionaries belong to Nintendo:
 kbdui reads the user's own copies from the SD card. Never ship them; no free
 asset set exists yet.
 
-Version 0.29.2 (`KBDUI_VERSION`).
+Version 0.29.3 (`KBDUI_VERSION`), with HBC since 1.16.2; the changes of each version are under [Versions](#versions).
 
 ## Quick start
 
@@ -25,20 +25,34 @@ LIBS     = -lkbdui -llytgx -lkbd -lwiifmt -lfat -lwiiuse -lbte -logc -lm
 ```
 
 ```c
+#include <stdio.h>
+#include <gccore.h>
+#include <wiiuse/wpad.h>
 #include "kbdui_app.h"
 
-static kbdui_app app;                                      // large: not on the stack
-WPAD_SetDataFormat(WPAD_CHAN_ALL, WPAD_FMT_BTNS_ACC_IR);   // the pointer
-if (kbdui_app_open(&app, "sd:/wiimenu", NULL, NULL, NULL) != KBDUI_OK)
-	;                                                      // no art: say so
-kbdui_setting s = kbdui_app_setting(&app, KBDUI_PRESET_NORMAL);
-s.hint = "Your name";
-kbdui_app_start(&app, &s);
-while (kbdui_app_frame(&app, mode->fbWidth, mode->efbHeight))   // pads, update, rumble, draw
-	;                                                      // GX_CopyDisp, next framebuffer, VIDEO_WaitVSync
-if (kbdui_pressed_ok(app.ui))
-	use(kbdui_text(app.ui));
-kbdui_app_close(&app);                                     // the user's files saved, all freed
+static kbdui_app app;   // large: not on the stack
+
+// Asks for a name in the app's GX frame loop: 1 with it in name, 0 when the
+// user cancelled or the art is not on the card.
+int ask_name(GXRModeObj *mode, char *name, size_t size)
+{
+	int ok = 0;
+
+	WPAD_SetDataFormat(WPAD_CHAN_ALL, WPAD_FMT_BTNS_ACC_IR);   // the pointer
+	if (kbdui_app_open(&app, "sd:/wiimenu", NULL, NULL, NULL) == KBDUI_OK) {
+		kbdui_setting s = kbdui_app_setting(&app, KBDUI_PRESET_NORMAL);
+
+		s.hint = "Your name";
+		kbdui_app_start(&app, &s);
+		while (kbdui_app_frame(&app, mode->fbWidth, mode->efbHeight)) {   // pads, update, rumble, draw
+			// your frame's end: GX_CopyDisp, next framebuffer, VIDEO_WaitVSync
+		}
+		if ((ok = kbdui_pressed_ok(app.ui)))
+			snprintf(name, size, "%s", kbdui_text(app.ui));
+	}
+	kbdui_app_close(&app);   // also after a failed open: the user's files saved, all freed
+	return ok;
+}
 ```
 
 [`examples/minimal`](examples/minimal/main.c) is that as a whole app
@@ -82,7 +96,8 @@ APPEARING / VISIBLE --OK, Cancel, kbdui_close--> DISAPPEARING --500 ms--> HIDDEN
 any --kbdui_stop--> HIDDEN
 ```
 
-- `kbdui_new(&art)` opens the layouts; `kbdui_free` closes them.
+- `kbdui_new(&art)` opens the layouts; `kbdui_free` (NULL is fine) closes
+  them and frees the keyboard, not the art. One thread: nothing locks.
 - `kbdui_start(ui, &setting, now_ms)` opens a keyboard from either hidden
   state (`KBDUI_E_STATE` while one is up).
 - `kbdui_update(ui, &input, now_ms)` once a frame; input is read only while
@@ -92,7 +107,8 @@ any --kbdui_stop--> HIDDEN
   down) for the whole picture; the plane is stretched over the picture at 4:3
   and 16:9 alike, so the app's mapping does not change with the TV.
 - `kbdui_state`, then at HIDDEN_AFTER_DISAPPEAR `kbdui_pressed_ok` and
-  `kbdui_text` (UTF-8).
+  `kbdui_text` (UTF-8). The text points into `ui`: live while the user
+  types, kept until the next `kbdui_start` or `kbdui_free`.
 - `kbdui_close(ui, ok)` closes it as the toolbar does; `kbdui_stop` hides it
   at once.
 - `kbdui_suspend(ui, hidden)` while the app shows something over it (a
@@ -303,7 +319,12 @@ kbdui_user_load(&user, "sd:/myapp/learned.txt", "sd:/myapp/memo.bin", NULL);
 kbdui_lexicon_load(&lex, "sd:/wiimenu/keyboard/dict", &user.learned);
 // setting: .dicts = &lex.set, .memo = &user.memo, .learned = &user.learned
 // after each keyboard: kbdui_memo_get(ui, &user.memo); kbdui_user_save(&user);
+// at the end, after kbdui_free: kbdui_lexicon_free(&lex); kbdui_art_free(&art);
 ```
+
+- **Freeing.** `kbdui_art_free` and `kbdui_lexicon_free` free what the loads
+  took and zero the struct; both are safe after a failed load or twice.
+  Free the keyboards that use them first.
 
 - **Dictionaries.** `kbdui_lexicon_load` reads the console's region's group
   (US: English, French, Spanish; EU: English, German, French, Spanish,
@@ -750,3 +771,16 @@ focused pane whose kind has no Focus-IN gets a flat focus tint.
 - The Menu buzzes for a cut only after some commands (0x81426ec8); kbdui
   gives REFUSED for every cut. A non-digit refused in a number field has no
   Menu sound to copy.
+
+## Versions
+
+| Version | HBC | Changes |
+|---|---|---|
+| 0.29.3 | 1.16.13 | `kbdui.h` says who frees what (`kbdui_free` NULL-safe, `kbdui_art_free`, `kbdui_lexicon_free`), how long `kbdui_text` holds, and that a keyboard is for one thread; a dictionary folder of up to `KBD_PATH_MAX` bytes (it was cut at 160); the quick start compiles. |
+| 0.29.2 | 1.16.7 | A board change leaves the text box's arrows fading. |
+| 0.9.0 - 0.29.1 | 1.16.4 | The Wii Menu's timers, held-A repeat, feedback and rumble, the limit's cut, Shift and Caps, the appear and disappear, the text box's rows, scrolling and arrows, the letter boxes; the clean-up (structure, draw time, docs); `kbdui_app.h`. |
+| 0.1.0 - 0.8.0 | 1.16.2 | The keyboard from the Menu's art: QWERTY, phone pad, symbols, the candidate strip, the dictionary dialog, hint, suspend, memo, field rules, presets, two bases and feedback events. |
+
+## Licence
+
+Public domain: no conditions. Copy, change and ship it in anything.
