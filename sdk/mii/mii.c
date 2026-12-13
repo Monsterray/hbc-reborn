@@ -1632,14 +1632,16 @@ int mii_remote_read_raw(int chan, uint8_t mem[2 * MII_REMOTE_BLOCK]) {
 }
 
 int mii_remote_read(int chan, mii_remote *r) {
-	static u8 mem[2 * MII_REMOTE_BLOCK];
+	struct wiimote_t *wm;
 	int res;
 
-	if (!r)
+	if (!r || chan < 0 || chan > 3)
 		return MII_E_ARG;
-	if ((res = mii_remote_read_raw(chan, mem)) < 0)
+	if (!(wm = remote(chan, &res)))
 		return res;
-	return mii_remote_parse(mem, sizeof(mem), r);
+	if ((res = rm_read(wm, MII_REMOTE_ADDR, rm_mem, sizeof(rm_mem))) < 0)
+		return res;
+	return mii_remote_parse(rm_mem, sizeof(rm_mem), r);
 }
 
 /* Each copy written, then read back, before the other is touched, in

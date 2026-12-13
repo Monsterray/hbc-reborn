@@ -4,10 +4,12 @@ sdk/README.md's table; the README's link line is the one
 examples/minimal links with (examples/draw adds only -lfat); and
 examples/draw builds all four .c files, which drawing needs on the Wii;
 examples/draw and the Quick start give mii_view the TV's aspect (the Wii's
-16:9 or 4:3 setting), not the framebuffer's pixel ratio; no doc calls the old drawing plan "sdk/mii 2.0" as if it were the release."""
+16:9 or 4:3 setting), not the framebuffer's pixel ratio; no doc calls the old drawing plan "sdk/mii 2.0" as if it were the release;
+libogc 3's and libogc2's WPAD_Rumble still hold the code the Remote calls find wiiuse's table by (DEVKITPRO)."""
 
 import pathlib
 import re
+import subprocess
 import sys
 import unittest
 
@@ -69,6 +71,44 @@ class MiiSdkTest(unittest.TestCase):
                 self.assertNotRegex(aspect, pixels, f"{name}: mii_view's aspect is the TV's, not the pixels'")
             self.assertIn("CONF_GetAspectRatio()", text, name)
             self.assertIn("CONF_ASPECT_16_9", text, name)
+
+    @testenv.needs("DEVKITPRO")
+    def test_remote_table_in_both_libogcs(self):
+        # mii 2.1.1: the Remote calls find wiiuse's table in WPAD_Rumble's
+        # code (mii.c's locate_remotes: an lwz through r13, slwi r3,r3,2,
+        # an lwzx), and the docs say libogc 3 and libogc2 both have it. Each
+        # installed libwiiuse.a must still have those three words in a row,
+        # the lwz relocated against __wpads; a libogc update that changes
+        # them would turn every Remote call into MII_E_UNSUPPORTED.
+        source = (MII / "mii.c").read_text()
+        self.assertIn("op[i + 1] == 0x5463103a", source)
+        self.assertIn("(op[i + 2] & 0xfc0007fe) == 0x7c00002e", source)
+        dkp = pathlib.Path(testenv.data("DEVKITPRO"))
+        objdump = next((p for p in (dkp / "devkitPPC/bin/powerpc-eabi-objdump.exe",
+                                    dkp / "devkitPPC/bin/powerpc-eabi-objdump") if p.exists()), None)
+        if not objdump:
+            self.skipTest("no powerpc-eabi-objdump in DEVKITPRO/devkitPPC")
+        libs = [p for p in (dkp / "libogc/lib/wii/libwiiuse.a", dkp / "libogc2/lib/wii/libwiiuse.a") if p.exists()]
+        if not libs:
+            self.skipTest("no libogc or libogc2 libwiiuse.a in DEVKITPRO")
+        for lib in libs:
+            with self.subTest(lib=str(lib)):
+                out = subprocess.run([str(objdump), "-dr", "--disassemble=WPAD_Rumble", str(lib)],
+                                     capture_output=True, text=True, check=True).stdout
+                words, relocs = [], {}
+                for line in out.splitlines():
+                    m = re.match(r"\s*([0-9a-f]+):\s+((?:[0-9a-f]{2} ){4})", line)
+                    if m:
+                        words.append((int(m.group(1), 16), int(m.group(2).replace(" ", ""), 16)))
+                    m = re.match(r"\s*([0-9a-f]+): (R_PPC_\w+)\s+(\S+)", line)
+                    if m:
+                        relocs[int(m.group(1), 16)] = (m.group(2), m.group(3))
+                self.assertTrue(words, f"{lib}: no WPAD_Rumble")
+                found = any(op >> 26 == 32 and relocs.get(at, ("", ""))[0] == "R_PPC_EMB_SDA21"
+                            and "__wpads" in relocs[at][1] and words[i + 1][1] == 0x5463103A
+                            and words[i + 2][1] & 0xFC0007FE == 0x7C00002E
+                            for i, (at, op) in enumerate(words[:-2]))
+                self.assertTrue(found, f"{lib}: WPAD_Rumble no longer loads __wpads as mii.c looks for it")
 
     def test_old_plan_is_not_the_release(self):
         # 2026-12-08 audit, finding 4: the old drawing plan was called

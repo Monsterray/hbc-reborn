@@ -58,7 +58,10 @@
 extern "C" {
 #endif
 
-#define MII_VERSION "2.1.0"      /* sdk/mii's data API; 2.1.0: the daily Mii exchange, mii_hidden_pick, mii_db_format, mii_letter_face; 2.0.1: mii_remote_free_slot takes a secret slot; 2.0.0 (HBC 1.16.5): mii_remote_get include_secret, the Wii Menu's RFL conventions (README, "Versions"); 1.1.1 (HBC 1.11.0): a failed MAC lookup is asked again */
+/* sdk/mii's data API (mii.h, mii.c). 2.1.1: a clean-up, no API change.
+ * README, "Versions", has the whole history; the drawing part has its own
+ * number, MIIDRAW_VERSION in miidraw.h. */
+#define MII_VERSION "2.1.1"
 
 enum {
 	MII_OK = 0,
@@ -82,11 +85,14 @@ enum {
 	MII_E_NO_FILE = -15,    /* no RFL_DB.dat: the Mii Channel has never been opened on
 	                           this Wii. The library does not create one. */
 	MII_E_UNSUPPORTED = -16,/* this libogc's Wii Remote table was not found: the Remote
-	                           calls need devkitPro's libogc (3.x) */
+	                           calls find it in WPAD_Rumble's code, which devkitPro's
+	                           libogc 3 and libogc2 share; another build may differ */
 	MII_E_ISOLATED = -17    /* mingling is off on this Wii (mii_db_isolated): no Mii
 	                           leaves it by the daily exchange */
 };
 
+/* A short English name for a result: "done" for 0 or more, "unknown error"
+ * for a code not above. A static string; never NULL. */
 const char *mii_strerror(int result);
 
 /* ---- A Mii ------------------------------------------------------------------ */
@@ -222,8 +228,11 @@ void mii_random(mii *m, int sex, int age, uint32_t *seed);
 #define MII_ID_DS 0x40000000u       /* made on a Nintendo DS */
 #define MII_ID_TEMP 0x20000000u     /* temporary: never stored on a Wii */
 
+/* 1 if the ID is all zero (no Mii), else 0. */
 int mii_id_empty(const uint8_t id[MII_ID_SIZE]);
+/* 1 if the two IDs are the same Mii, else 0. */
 int mii_same_id(const uint8_t a[MII_ID_SIZE], const uint8_t b[MII_ID_SIZE]);
+/* The first word's top four bits: MII_ID_NORMAL, MII_ID_DS, MII_ID_TEMP. */
 uint32_t mii_id_flags(const uint8_t id[MII_ID_SIZE]);
 /* Seconds since 2006-01-01 00:00 (local time on the Wii that made it), a
  * multiple of 4. */
@@ -306,9 +315,13 @@ int mii_get(int slot, mii *m);
  * read it. For PC tools; on a Wii, mii_db_save would write it over the Wii's
  * file only if that file still has the CRC this one had. */
 int mii_db_attach(mii_db *db, uint8_t *file, size_t size);
+/* Frees what mii_db_load allocated (not an attached file) and zeroes db.
+ * NULL is fine. */
 void mii_db_free(mii_db *db);
 
-int mii_db_get(const mii_db *db, int slot, mii *m);     /* MII_E_EMPTY for none */
+/* A copy of slot 0-99's Mii; MII_E_EMPTY for none. */
+int mii_db_get(const mii_db *db, int slot, mii *m);
+/* How many of the 100 slots hold a Mii. */
 int mii_db_count(const mii_db *db);
 /* The first free slot, or MII_E_FULL. */
 int mii_db_free_slot(const mii_db *db);
@@ -324,6 +337,7 @@ int mii_db_find(const mii_db *db, const uint8_t id[MII_ID_SIZE]);
 int mii_db_put(mii_db *db, int slot, const mii *m);
 /* The same in the first free slot; returns the slot, or MII_E_FULL. */
 int mii_db_add(mii_db *db, const mii *m);
+/* Empties the slot; MII_E_EMPTY if it was. */
 int mii_db_remove(mii_db *db, int slot);
 /* 1 if the Mii Channel's mingling is off for the whole Wii ("isolation").
  * RFL then stores Miis put on a Remote as local only; do the same. Also 1
@@ -333,7 +347,8 @@ int mii_db_isolated(const mii_db *db);
 
 /* The hidden database, oldest first:
  *     for (i = mii_hidden_first(db); i >= 0; i = mii_hidden_next(db, i))
- * Both return -1 at the end. An index stays the Mii's until it is removed. */
+ * Both return -1 at the end. An index stays the Mii's until it is removed.
+ * mii_hidden_count: how many hidden Miis. */
 int mii_hidden_count(const mii_db *db);
 int mii_hidden_first(const mii_db *db);
 int mii_hidden_next(const mii_db *db, int index);
@@ -341,6 +356,7 @@ int mii_hidden_next(const mii_db *db, int index);
  * if the data and its table name different Miis, or the Mii fails mii_check
  * (RFL calls it broken). */
 int mii_hidden_get(const mii_db *db, int index, mii *m);
+/* The index holding that creation ID, or MII_E_EMPTY. */
 int mii_hidden_find(const mii_db *db, const uint8_t id[MII_ID_SIZE]);
 /* Add or update a copy of a Mii, as RFL does: in its own place if there,
  * else in a free one, else in place of the oldest. Returns the index.
@@ -349,6 +365,8 @@ int mii_hidden_find(const mii_db *db, const uint8_t id[MII_ID_SIZE]);
  * (db->home) already in the hidden database, which RFL never updates.
  * Isolation is not checked. */
 int mii_hidden_put(mii_db *db, const mii *m);
+/* Takes the Mii off the hidden database's list (RFL leaves its data
+ * bytes); MII_E_EMPTY if the index holds none. */
 int mii_hidden_remove(mii_db *db, int index);
 
 /* Up to n hidden Miis, their indexes into out, as RFL's "middle database"
@@ -446,6 +464,8 @@ int mii_remote_free_slot(const mii_remote *r);
  * of the Wii's own (its secret bit cleared). MII_E_INVALID unless it passes
  * mii_check. When mii_db_isolated, set local_only first, as RFL does. */
 int mii_remote_put(mii_remote *r, int slot, const mii *m);
+/* Empties the slot (and its secret bit); MII_E_EMPTY if it was. Nothing
+ * reaches the Remote until mii_remote_write. */
 int mii_remote_remove(mii_remote *r, int slot);
 
 #ifdef __cplusplus

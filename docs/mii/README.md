@@ -295,7 +295,9 @@ face: the record held all 74 bytes at offset 0x1F8 (`tests/dolphin/dolphin_mboar
 - new Miis and IDs;
 - `.mii` files;
 - `RFL_DB.dat`: the 100 slots and the hidden database;
-- a Wii Remote's Miis.
+- the Wii Menu's daily Mii exchange (its Mii and date) and a Mii for a letter;
+- a Wii Remote's Miis;
+- drawing a Mii ([below](#drawing-a-mii-sdkmiimiidraw)).
 
 Its [README](../../sdk/mii/README.md) has the API. These are the choices it
 makes:
@@ -353,8 +355,8 @@ makes:
   starts just after an IOS reload. For the first seconds, opening
   `/dev/net/ncd/manage` fails with -6 (not found), and so does libogc's
   `net_get_mac_address`, because IOS's network module has not registered it
-  yet. `mii_wifi_mac` retries for up to 8 s, once, and keeps the answer, or
-  the failure.
+  yet. `mii_wifi_mac` retries for up to 8 s and keeps the answer; after a
+  failure (`MII_E_IO`) the next call asks again (1.1.1).
 - **Its random Miis follow RFL's proportions** (`RFLi_MakeRandomFace`): half
   men; children, adults and elders 4:4:2; parts lower for women and children;
   beards on a fifth of grown men; few glasses on children. Each part is
@@ -495,7 +497,7 @@ avatar (1.10.21, the Wii's bodies from 1.10.26) is the first user.
   own (`mii_app party`: 150 Miis each doing something different hold
   60 fps, 300 hold 30). The head is display lists; CPU skinning took
   0.73 ms. The bones use libogc's C matrix product, not its paired-single
-  one (sdk/mii/README.md, "Building"). Levels of detail
+  one (sdk/mii/README.md, "Add it to your app"). Levels of detail
   (`mii_body_make_lods`, `mii_model_opts.lods`, `pose.lod`), shared parts
   (`mii_cache`) and `pose.reuse` are for crowds: sdk/mii/README.md, "Many
   Miis". Normals use the bone's

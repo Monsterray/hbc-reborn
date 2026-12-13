@@ -48,8 +48,9 @@
  * Calling:
  *   - Every call that can fail returns >= 0 or a negative MII_E_* (mii.h).
  *   - mii_model_make takes about 0.1 s and, with all seven expressions at
- *     128 px, about 343 KiB with their levels (one expression: about 73 KB; with a cache
- *     shared by many Miis, 12 to 31 KB each). Call it outside the frame
+ *     128 px, about 343 KiB with their levels (one expression: about 73 KB;
+ *     32 px faces and a cache shared by a crowd: 12 to 24 KB each, measured
+ *     in HBC 1.11). Call it outside the frame
  *     loop, from any thread (it writes no GX commands; Miis sharing a
  *     cache are built and freed on one thread at a time). Drawing replays
  *     display lists: a Mii puts under 2 KB into the GX FIFO a frame (the
@@ -92,7 +93,9 @@ typedef float Mtx44[4][4];
 extern "C" {
 #endif
 
-#define MIIDRAW_VERSION "2.6.0"   /* 2.6.0: effects keep their alpha in an icon (mii_fx_draw_alpha); mii_gpu_begin chains the app's draw-sync callback; the body's shadow keeps its alpha in captures; CPU faces sampled 1/32 px off the pixel centre, as the GPU; GPU faces invalidate the texture cache for each expression; builds with libogc2; 2.5.0: smooth edges for a Mii drawn each frame, opt-in (mii_smooth_init, mii_smooth_capture, mii_smooth_draw, mii_smooth_free); the face size for a Mii's size on screen (mii_mask_size_for, mii_face_pixels); CPU faces and mii_tex_rgb5a3 cut each channel as the GPU's copy does; 2.4.0: as RFL colours: konstant colours, the shape textures in RFL_Res.dat's own format (mii_tex.fmt, mii_tex_size), s16 normals, two TEV stages; faces with RFL's levels down to 32 px, each drawn afresh (mii_tex.levels, mii_tex_rgb5a3_size takes levels); icons keep the translucent layers' alpha; 2.3.0: the light a choice (mii_light, pose.light: MII_LIGHT_ICON, _MID, _SOFT); the GPU's time (mii_gpu_begin, mii_gpu_end, mii_gpu_ticks); 2.2.0:mii_view takes fovy (MII_VIEW_FOVY, MII_ICON_FOVY); as RFL: straight face-mask colour, its icon light, late Z after mii_fx_draw, no dither in the offscreen passes; 2.1.1 (HBC 1.16.6): mii_anim_cues_from, where each frame's cues start (a loop begun again as a one-shot, no lap back); 2.1.0 (HBC 1.16.6): the Mii Channel's timing: mii_fade_weight its 10-frame fade (the eased one is mii_fade_smooth), mii_anim_rate, mii_anim_speed, mii_anim_cues, mii_face (mii_anim_face in place of mii_anim_expression), mii_body.empty; 2.0.1: the declarations in the order an app calls them (resource, build, faces, body, pose, camera, draw, icons, effects), mii_view and mii_pixels_tall build on a PC; 2.0.0 (HBC 1.16.5): mii_body_attach refers to the caller's copy, mii_art_read, the TEV stage-1 order sent back, mii_anim_frame(NULL); 1.6.0 (HBC 1.16.2): the files in sd:/wiimenu/mii, with sd:/mii as the fallback (mii_art_fopen); 1.1.0 (HBC 1.11.0): the Wii's body, mii_view; 1.1.1: its depth; 1.2.0 (HBC 1.12.0): crowds; 1.2.1: levels by eye, hair whole; 1.3.0: animations loop or play once (mii_anim_frame), 4-byte rotation keys (bodyWallow); 1.4.0: the Mii Channel's look (env shading, the shadow, faces for the animations); 1.4.1: the C matrix product, not libogc's paired-single one; 1.5.0: Z writes left on (the effects, GPU faces: a crowd in the clear colour), mii_fx_place_in, mii_fx_state.replaced, pose.reuse for mii_body_pose and mii_fx_place; 1.5.1: the shadow on the floor at every height and build, not lifted with the feet */
+/* sdk/mii's drawing API (miidraw.h and its three .c files). 2.6.1: a
+ * clean-up, no API change. README, "Versions", has the whole history. */
+#define MIIDRAW_VERSION "2.6.1"
 /* Where HBC's HOME > HBC > Save Wii Menu art puts the Wii's own Mii files
  * (HBC 1.16.2 on). Older HBCs used MII_OLD_DIR: mii_art_fopen falls back to
  * it, so a card saved before still works. */
@@ -115,7 +118,7 @@ static inline FILE *mii_art_fopen(const char *path) {
 }
 
 /* A whole file (mii_art_fopen's fallback included) into *data, malloc'd,
- * for you to free; at most 16 MB. MII_E_NO_FILE when it is not there,
+ * for you to free; at most 16 MiB. MII_E_NO_FILE when it is not there,
  * MII_E_FORMAT when it is empty or larger, MII_E_IO, MII_E_MEM. */
 int mii_art_read(const char *path, void **data, size_t *size);
 
@@ -137,6 +140,10 @@ int mii_res_attach(mii_res *res, const void *data, size_t size);
 /* Reads and checks a file (path NULL: MII_RES_PATH). MII_E_NO_FILE when it
  * is not there: ask the user to save it from HBC's HOME menu. */
 int mii_res_load(mii_res *res, const char *path);
+/* Frees what mii_res_load read (not an attached copy) and zeroes res; NULL
+ * is fine. A built model keeps what it draws, so this may follow
+ * mii_model_build, unless you will still call mii_model_set_mask_size or
+ * mii_model_make_faces (GPU faces), which read res again. */
 void mii_res_free(mii_res *res);
 
 /* Declared here for the model and the icons; defined below with the
@@ -302,9 +309,10 @@ typedef struct {
 	mii_cache *cache;      /* share identical parts with other Miis built with it, or NULL */
 	/* Coarser heads for Miis far off, drawn by mii_pose.lod: 0 to
 	 * MII_HEAD_LODS levels, each changing the head by no more than half a
-	 * pixel at a Mii 150, 90, 50 and 25 pixels tall (drawn smaller: from
-	 * 90, 39, 30.5 and 25), the hair by a quarter.
-	 * A head is about 480 triangles, more than a far body: in a crowd the
+	 * pixel at a Mii 150, 90, 50 and 25 pixels tall, the hair by a quarter
+	 * (mii_body_lod_for picks them under 90, 39, 30.5 and 25 pixels, so
+	 * each is drawn smaller than it was made for).
+	 * A head is about 490 triangles, more than a far body: in a crowd the
 	 * GPU's time is mostly heads (docs/history/1.11.md, 1.11.8). Some ms to build;
 	 * Miis sharing a part through a cache share its levels. */
 	int lods;
@@ -330,6 +338,9 @@ int mii_model_make(const mii_res *res, const mii *m, int mask_size, mii_model *o
  * ones draw until then. On failure the model keeps its faces. Do not call
  * it while the GPU may still draw the model. */
 int mii_model_set_mask_size(mii_model *model, const mii_res *res, int mask_size);
+/* Frees everything the model holds (its share of a cache too) and zeroes
+ * it; NULL is fine. Not while the GPU may still draw it. A body set with
+ * mii_model_set_body stays yours. */
 void mii_model_free(mii_model *model);
 
 /* Uses a loaded body (male or female, to match the Mii) for this model in
@@ -502,6 +513,9 @@ struct mii_body {
 int mii_body_attach(mii_body *body, const void *data, size_t size);
 /* Reads one (path NULL: the male body). MII_E_NO_FILE without it. */
 int mii_body_load(mii_body *body, const char *path);
+/* Frees what the body holds (the file too after mii_body_load, never an
+ * attached copy) and zeroes it; NULL is fine. Free the models that use it
+ * first, and not while the GPU may still draw them. */
 void mii_body_free(mii_body *body);
 /* The animation named so ("bodyWait"), or -1. */
 int mii_body_anim(const mii_body *body, const char *name);
@@ -1089,6 +1103,8 @@ int mii_fx_attach(mii_fx *fx, const void *breff, size_t breff_size, const void *
 /* Reads them (NULL: MII_FX_BREFF_PATH, MII_FX_BREFT_PATH). MII_E_NO_FILE
  * without them. */
 int mii_fx_load(mii_fx *fx, const char *breff_path, const char *breft_path);
+/* Frees what fx holds and zeroes it; NULL is fine. The mii_fx_states that
+ * play from it must not step or draw after. */
 void mii_fx_free(mii_fx *fx);
 /* The emitter named so ("Nc_sneeze01"), or -1. */
 int mii_fx_find(const mii_fx *fx, const char *name);

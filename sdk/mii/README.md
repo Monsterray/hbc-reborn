@@ -11,8 +11,8 @@
 | **Needs AHBPROT** | No ([below](#what-needs-ahbprot)) |
 | **Since** | HBC 1.10.11 (drawing: 1.10.21) |
 
-Version 2.1.0 (`MII_VERSION`, the data part), drawing 2.6.0
-(`MIIDRAW_VERSION`), after HBC 1.16.11; [Versions](#versions) has the history.
+Version 2.1.1 (`MII_VERSION`, the data part), drawing 2.6.1
+(`MIIDRAW_VERSION`), after HBC 1.16.12; [Versions](#versions) has the history.
 
 **Contents:** [What it does](#what-it-does) · [Quick start](#quick-start) ·
 [Add it to your app](#add-it-to-your-app) · [Reference](#reference) ·
@@ -327,8 +327,8 @@ if (mii_exchange_due(&db, t->tm_mon + 1, t->tm_mday) == 1 &&
     mii_exchange_pick(&db, &seed, face) == MII_OK &&
     /* the HACA letter with face to up to 8 confirmed Wii friends */
     mboard_send_exchange(face, &seed) >= 0) {
-	mii_exchange_sent(&db, t->tm_mon + 1, t->tm_mday);
-	mii_db_save(&db);
+    mii_exchange_sent(&db, t->tm_mon + 1, t->tm_mday);
+    mii_db_save(&db);
 }
 ```
 
@@ -361,7 +361,7 @@ Declared in `miidraw.h`. Described under [Drawing Miis](#drawing-miis-miidraw).
 | Name | What it does |
 | --- | --- |
 | `mii_res_load(&res, path)`, `mii_res_attach`, `mii_res_free` | The face models (`RFL_Res.dat`; path `NULL`: `sd:/wiimenu/mii/RFL_Res.dat`). |
-| `mii_art_fopen(path)`, `mii_art_read(path, &data, &size)` | Open, or read whole (at most 16 MB, yours to `free`), one of the user's files: one in `sd:/wiimenu/mii` that is not there is looked for in `sd:/mii`, where HBCs before 1.16.2 saved them. The `_load` calls use it. |
+| `mii_art_fopen(path)`, `mii_art_read(path, &data, &size)` | Open, or read whole (at most 16 MiB, yours to `free`), one of the user's files: one in `sd:/wiimenu/mii` that is not there is looked for in `sd:/mii`, where HBCs before 1.16.2 saved them. The `_load` calls use it. |
 | `mii_model_make(&res, &m, mask_size, &model)` | Builds a Mii with every expression. |
 | `mii_model_build(&res, &m, &opts, &model)` | The same with `mii_model_opts` (face size, expressions, cache, levels, GPU faces); `opts` NULL: 128 px, every expression. |
 | `mii_model_set_mask_size`, `mii_model_make_faces`, `mii_model_free`, `mii_mesh_free` | Resize a model's faces, draw its pending GPU faces, free it. |
@@ -393,6 +393,7 @@ Declared in `miidraw.h`, built from `miifx.c`.
 | `mii_fx_play(&fxs, emitter, at)`, `mii_fx_move`, `mii_fx_stop`, `mii_fx_playing` | Start an emitter at a world matrix, follow, stop it, ask if it still runs. |
 | `mii_fx_place(&model, &pose, head, at)`, `mii_fx_place_in(..., place, at)` | A place in the Mii's own space (head or ground), or in the world for a Mii drawn with a `place`. |
 | `mii_fx_step(&fxs, frames)`, `mii_fx_draw(&fxs, view)` | Move on (60 frames a second) and draw. |
+| `mii_fx_draw_alpha(&fxs, view)` | Draw into a pass you copy out with alpha (an RGBA6 EFB, as `mii_icon_fx` does), so a sparkle's fading edge keeps its alpha over a clear background. |
 | `mii_fx_particles(&fxs, out, max)` | Lists each particle (PC tests). |
 
 ### Errors
@@ -412,7 +413,7 @@ Declared in `miidraw.h`, built from `miifx.c`.
 | `MII_E_MEM` | Out of memory. |
 | `MII_E_DENIED` | IOS refused the file. |
 | `MII_E_NO_REMOTE`, `MII_E_TIMEOUT` | Wake the Remote and try again. libogc drops a Remote left idle for 5 minutes. |
-| `MII_E_UNSUPPORTED` | The Remote calls need devkitPro's libogc 3.x. |
+| `MII_E_UNSUPPORTED` | The Remote calls did not find wiiuse's Remote table in this libogc's code. devkitPro's libogc 3 and libogc2 both have it. |
 | `MII_E_ISOLATED` | Mingling is off on this Wii (`mii_db_isolated`): no Mii leaves it by the daily exchange. |
 
 Limits that the structs carry: `MII_SIZE` 74, `MII_STORE_SIZE` 76,
@@ -490,7 +491,7 @@ uint8_t face[MII_SIZE];
 // As the Wii Menu puts a Mii on a letter: not favourite, local only when
 // mingling is off. MII_E_INVALID if the other Wii would drop it.
 if (mii_letter_face(&m, mii_db_isolated(&db), face) < 0)
-	return;
+    return;
 mboard_msg msg = { 0 };
 msg.title = "My App";
 msg.body = "Hello from my Mii.";
@@ -797,7 +798,7 @@ part is small. What helps, all measured on the bench Wii
 - One `mii_cache` for the crowd (`mii_model_opts.cache`): Miis share each
   part that comes out the same, byte for byte (the same hair, face shape,
   textures). With 32 px faces and the normal one only, a random Mii then
-  takes about 12 to 20 KB; the bench Wii held 5,855.
+  took about 12 to 24 KB in HBC 1.11's crowds; the bench Wii held 5,855.
 - `mii_body_make_lods(&body, NULL, 0)` once per body,
   `mii_model_opts.lods = MII_HEAD_LODS` for each Mii, then each frame
   `pose.lod = mii_body_lod_for(&body, pixels_tall)`: four coarser levels of
@@ -1098,8 +1099,8 @@ last in each item:
 
 | Part | Version | History |
 | --- | --- | --- |
-| `mii.h`, `mii.c` (`MII_VERSION`) | 2.1.0 | First shipped with HBC 1.10.11 ([CHANGELOG.md](../../CHANGELOG.md)) and proven on a real Wii Remote in 1.10.12; `MII_VERSION` began at 1.1.0 with the 1.10.13 audit. See below. |
-| `miidraw.h` and the drawing files (`MIIDRAW_VERSION`) | 2.6.0 | See below. |
+| `mii.h`, `mii.c` (`MII_VERSION`) | 2.1.1 | First shipped with HBC 1.10.11 ([CHANGELOG.md](../../CHANGELOG.md)) and proven on a real Wii Remote in 1.10.12; `MII_VERSION` began at 1.1.0 with the 1.10.13 audit. See below. |
+| `miidraw.h` and the drawing files (`MIIDRAW_VERSION`) | 2.6.1 | See below. |
 
 The two parts have their own version numbers. "sdk/mii 2.0" in the
 changelog (HBC 1.11.2 and 1.11.3) is the name of a plan for the drawing
@@ -1128,9 +1129,13 @@ The data part:
   age, as RFL's middle database; `mii_db_format`, a new database, isolated;
   `mii_db_isolated` answers 1 with no database, as RFL (it answered 0);
   `mii_letter_face`, a Mii as the Menu puts it on a letter (for issue #45).
+- **2.1.1** (after HBC 1.16.12): a clean-up, no API change. Every call in
+  `mii.h` has its comment; `mii_remote_read` reads into the Remote's own
+  buffer (one static copy fewer); `MII_E_UNSUPPORTED` says what it means:
+  libogc2's `WPAD_Rumble` has the same code as libogc 3's, so the Remote
+  calls find their table there too. `MII_VERSION`'s history moved here.
 
-The drawing code first shipped with HBC 1.10.21. Its history, from
-`miidraw.h`:
+The drawing code first shipped with HBC 1.10.21. Its history:
 
 - **1.1.0** (HBC 1.11.0): the Wii's body, `mii_view`.
 - **1.1.1**: its depth.
@@ -1208,6 +1213,10 @@ The drawing code first shipped with HBC 1.10.21. Its history, from
   invalidate the texture cache for each expression (a part's texture in
   memory the last one freed drew a stray texel from the old one); the
   examples build with libogc2 (`LIBOGC=`). Upgrading from 2.1: see above.
+- **2.6.1** (after HBC 1.16.12): a clean-up, no API change. The free calls
+  say what they free and when; `mii_fx_draw_alpha` is in the effects
+  table; the memory figures agree between `miidraw.h` and this README;
+  `MIIDRAW_VERSION`'s history moved here.
 
 ## Docs and tests
 
@@ -1232,7 +1241,7 @@ Tests: `tests/host/test_mii.py` on the PC, `tests/dolphin/dolphin_mii.py` in Dol
 
 | Part | What changes | How long it lasts |
 | --- | --- | --- |
-| Memory | `mii_db_load` reads the database (about 780 KB) from the heap; a model takes about 37 to 280 KB (see [Building a model](#building-a-model)); a `mii_fx_state` about 25 KB. | Until you free it or the app ends. |
+| Memory | `mii_db_load` reads the database (about 780 KB) from the heap; a model takes about 33 KB (32 px faces, the normal one only) to 343 KiB (128 px, every expression), more with 256 px faces (see [Building a model](#building-a-model)); a `mii_fx_state` about 25 KB. | Until you free it or the app ends. |
 | `RFL_DB.dat` | `mii_db_save` writes the file `/shared2/menu/FaceLib/RFL_DB.dat`, in one open, hidden Mii data before the table that points to it, and reads it back. Only when you call it. | Permanent, in the Wii's NAND. |
 | A Wii Remote | `mii_remote_write` writes both copies of the Remote's Miis, each read back. | Permanent, in the Remote. |
 | The screen | Drawing changes GX state; see [GX rules](#gx-rules). | Until you set yours again. |
@@ -1272,8 +1281,10 @@ the SD card.
 - **Drawing needs the user's files** (`RFL_Res.dat`, and for the Wii's bodies
   and effects the other Mii Channel files). Without the bodies the model keeps
   a body of the library's own.
-- **Remote calls** need devkitPro's libogc 3.x (`MII_E_UNSUPPORTED`
-  otherwise).
+- **Remote calls** find wiiuse's Remote table in libogc's own code
+  (`WPAD_Rumble`). devkitPro's libogc 3 and libogc2 have the same code
+  there; with libogc2 they have not yet run on a Wii. Another libogc gets
+  `MII_E_UNSUPPORTED`.
 
 ## Licence
 

@@ -23,7 +23,7 @@
 /* libogc's paired-single ps_guMtxConcat loads a constant through r13 with a
  * psq_l, whose offset has 12 bits; with the stock linker scripts the offset
  * is out of range, gets cut short, and every product is wrong (README,
- * "Building"). The C one has no such load. */
+ * "Add it to your app"). The C one has no such load. */
 #undef guMtxConcat
 #define guMtxConcat c_guMtxConcat
 #endif
@@ -586,11 +586,11 @@ static int read_model(buf *b, uint32_t m, mii_body *body, const char **env, cons
 	if (r == MII_OK && (!body->ntris[0] || !body->ntris[1]))
 		r = MII_E_FORMAT;
 	if (r == MII_OK) {   /* the whole body's triangles, without the strips' degenerate ones */
-		int m, t;
+		int mesh, t;
 
-		for (m = 0; m < 2; ++m)
-			for (t = 0; t < body->ntris[m]; ++t) {
-				const uint16_t *c = body->tris[m] + 3 * t;
+		for (mesh = 0; mesh < 2; ++mesh)
+			for (t = 0; t < body->ntris[mesh]; ++t) {
+				const uint16_t *c = body->tris[mesh] + 3 * t;
 
 				body->full_tris += !same_spot(body, c[0], c[1]) && !same_spot(body, c[1], c[2]) &&
 								   !same_spot(body, c[0], c[2]);

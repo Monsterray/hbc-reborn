@@ -21,7 +21,7 @@
 /* libogc's paired-single ps_guMtxConcat loads a constant through r13 with a
  * psq_l, whose offset has 12 bits; with the stock linker scripts the offset
  * is out of range, gets cut short, and every product is wrong (README,
- * "Building"). The C one has no such load. */
+ * "Add it to your app"). The C one has no such load. */
 #undef guMtxConcat
 #define guMtxConcat c_guMtxConcat
 #endif
@@ -406,7 +406,7 @@ static void unshare(void *owner) {
 
 #ifndef MII_NO_OGC
 /* A texture was freed: a new one may come at its address, and the GPU's
- * texture cache still hold the old texels. The next draw invalidates it. */
+ * texture cache still holds the old texels. The next draw invalidates it. */
 static int tex_freed;
 #endif
 
