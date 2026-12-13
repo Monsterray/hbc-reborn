@@ -23,6 +23,8 @@ replacing it.
 | Wii Message Board: posts, mail to another Wii, play history (HBC's play log too) | [`sdk/mboard`](sdk/mboard) |
 | Miis: the data, the Mii database, a Wii Remote's Miis | [`sdk/mii`](sdk/mii) |
 | Wii Remote speaker driver | [`sdk/wiispk`](sdk/wiispk) |
+| The Wii Menu's software keyboard, its layouts and file formats | [`sdk/kbdui`](sdk/kbdui), [`sdk/kbd`](sdk/kbd), [`sdk/lytgx`](sdk/lytgx), [`sdk/wiifmt`](sdk/wiifmt) |
+| Every SDK, with its licence | [`sdk/README.md`](sdk/README.md) |
 | Banner, WAD packaging, PyWii | [`channel/banner`](channel/banner), [`channel/title`](channel/title), [`pywii`](pywii) |
 | WiiPAX executable packer, host `wiiload` | [`wiipax`](wiipax), [`channel/wiiload`](channel/wiiload) |
 | Protocol reference | [`docs/devnet.md`](docs/devnet.md) |
@@ -84,6 +86,10 @@ README has a quick start, the API, and what it changes on the Wii.
 | [slotled](sdk/slotled/README.md) | The disc-slot light: levels, effects, IOS patterns, the saved setting |
 | [mii](sdk/mii/README.md) | Miis: read, make, edit and draw them, the Mii database, a Remote's Miis |
 | [usbguard](sdk/usbguard/README.md) | Survive a stuck USB drive: guarded calls, mounts and IOS reloads, a warning, the software unplug (HBC's start-up uses it) |
+| [wiifmt](sdk/wiifmt/README.md) | The Wii's own file formats read in place: packed files, U8 archives, textures, fonts, layouts, models |
+| [lytgx](sdk/lytgx/README.md) | The Wii's own layouts (BRLYT) drawn with GX, text in the system font |
+| [kbd](sdk/kbd/README.md) | Text entry without the drawing: QWERTY and phone pad boards, a text with a cursor, word prediction |
+| [kbdui](sdk/kbdui/README.md) | The Wii Menu's software keyboard, drawn from the user's own copy of its art (HBC's keyboard playground uses it) |
 
 ## Installing the channel on a Wii
 
@@ -94,9 +100,9 @@ fakesigned titles. Start the installed channel from the Wii Menu; apps exit
 back to it.
 
 Build `channel/title/channel_retail.wad` as described below. Do not install a
-WAD built before 1.1.9: those carry a corrupted Wii Menu icon layout. The 1.3.0
-WAD is installed on the project's dev Wii and passes the developer-network
-suite there, including apps exiting back to it.
+WAD built before 1.1.9: those carry a corrupted Wii Menu icon layout. Each
+release's hardware results, the installed channel's included, are in
+[docs/history/](docs/history/).
 
 ### Replacing the original Homebrew Channel
 
@@ -131,7 +137,9 @@ the WAD, every test and what it needs, and the rules for changes.
 Unless a file header says otherwise, the source code is released under the
 GNU General Public License, version 2 or later; see [COPYING](COPYING).
 [`sdk/hbc_netlog`](sdk/hbc_netlog/README.md), [`sdk/mboard`](sdk/mboard),
-[`sdk/mii`](sdk/mii) and [`sdk/usbguard`](sdk/usbguard) are public domain so apps can include them freely, and
+[`sdk/mii`](sdk/mii), [`sdk/usbguard`](sdk/usbguard), [`sdk/wiifmt`](sdk/wiifmt),
+[`sdk/lytgx`](sdk/lytgx), [`sdk/kbd`](sdk/kbd) and [`sdk/kbdui`](sdk/kbdui) are
+public domain so apps can include them freely, and
 [`sdk/wiispk`](sdk/wiispk) and [`sdk/slotled`](sdk/slotled) are under the zlib
 licence. The agent library (`sdk/hbc_agent`) is built from HBC's own sources
 and is GPL. [`sdk/README.md`](sdk/README.md) lists every SDK with its licence

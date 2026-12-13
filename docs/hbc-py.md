@@ -16,6 +16,7 @@ python3 tools/hbc.py [--wii ADDR] [--json] [--log-port PORT] [--timeout S] COMMA
 
 | Command | What it does |
 | --- | --- |
+| `find [--timeout S] [ADDRESS ...]` | List the Wiis on the network running HBC or an agent app: address, `HBC` or `app`, and name (one UDP broadcast, `HBCU`; or ask the addresses given). Exits 1 when none answers. |
 | `version` | Print the running HBC version (`HBCV`). |
 | `status` | Print JSON status: version, protocol, IOS and revision, AHBPROT, free memory, loader stack use, startup and app-scan time, IP, app count, mounted device, log target, and timing of the last transfer. |
 | `hw` | The Wii's hardware and settings, as DEV > Info shows them (`HBCH`): console, serial, console ID, Wii Menu, IOS, boot2, CPU; video mode, cable, TV settings; SD, USB, NAND and memory cards; USB devices; IP, gateway, DNS, MAC, the connection in use. |
@@ -32,14 +33,16 @@ python3 tools/hbc.py [--wii ADDR] [--json] [--log-port PORT] [--timeout S] COMMA
 | `rm [-r] [--force] REMOTE` | Delete a file or an empty directory, or with `-r` a tree. A `*` or `?` in the last name deletes every match (`rm 'sd:/logs/*.log'`; folders only with `-r`). The Wii walks the tree or pattern itself in one request. Device roots and `<device>:/apps` itself are refused, by the Wii too, and so is a read-only entry unless `--force`, which clears read-only first (as `del /f` does). |
 | `mkdir REMOTE` | Create a directory and its parents. |
 | `mv [--replace] FROM TO` | Rename or move a file or folder (also `rename`). A `TO` ending in `/`, or a folder that is there, means "into that folder". On one device the Wii renames in place, at once; between devices (`sd:` to `usb:`) each file is copied, checked by CRC-32, and only then deleted (files up to 512 MiB; a read-only source is refused first; the copies get new times). An existing `TO` is refused unless `--replace` (a file only). HBC 1.10.14 and its agent. |
-| `mii-faces` | The same as HOME > HBC > Save Wii Menu art (`HBCM`): HBC copies the Wii Menu's Mii face models (`RFL_Res.dat`) and the Mii Channel's bodies (`maleBody.brres`, `femaleBody.brres`) and effects (`effect_nigaoe.breff`, `.breft`) to `sd:/wiimenu/mii`, for apps that draw Miis; from HBC 1.16.2 also the Wii Menu's pointer hands (`layout/common/cursor.ash`, copied as it is: ASH0-compressed) to `sd:/wiimenu/pointer/cursor.ash`, its software keyboard (`sofkeybd.ash`, for `sdk/kbd`) and the system font its labels use (`wbf1.brfna`) to `sd:/wiimenu/keyboard` and `sd:/wiimenu/font`, and from the titles' shared contents both regions' keyboard dictionaries (`sd:/wiimenu/keyboard/dict`), the HOME Menu library's art (`sd:/wiimenu/home/HomeButton.arc`) and the News and Forecast Channels' globe (`sd:/wiimenu/globe/earth.brres.LZ`, 10 MB), each when the Wii has it. Before 1.16.2 everything went to `sd:/mii`; a save removes those old copies. The files are Nintendo's: keep them on your own SD card, never ship them. HBC 1.10.20 (bodies 1.10.26, effects 1.12.2). |
+| `move [--dry-run] REMOTE LOCALDIR` | Move a file or folder off the Wii: download it into `LOCALDIR`, check the copy against the card (HBC reads each file again from the card and answers its size and CRC-32; an older HBC or an agent app has it downloaded again and compared by SHA-256), write `NAME.SHA256SUMS`, and only then delete it on the Wii and print the `put` that undoes it. Any difference deletes nothing. Exit 4: the copy is good but the delete failed part way. `--dry-run` only says what it would do. |
+| `mii-faces` | The same as HOME > HBC > Save Wii Menu art (`HBCM`): HBC copies the Wii Menu's Mii face models (`RFL_Res.dat`) and the Mii Channel's bodies (`maleBody.brres`, `femaleBody.brres`) and effects (`effect_nigaoe.breff`, `.breft`) to `sd:/wiimenu/mii`, for apps that draw Miis; from HBC 1.16.2 also the Wii Menu's pointer hands (`layout/common/cursor.ash`, copied as it is: ASH0-compressed) to `sd:/wiimenu/pointer/cursor.ash`, its software keyboard (`sofkeybd.ash`, for `sdk/kbdui`) and the system fonts (`wbf1.brfna`, the one its labels use, and `wbf2.brfna`) to `sd:/wiimenu/keyboard` and `sd:/wiimenu/font`, and from the titles' shared contents both regions' keyboard dictionaries (`sd:/wiimenu/keyboard/dict`), the HOME Menu library's art (`sd:/wiimenu/home/HomeButton.arc`) and the News and Forecast Channels' globe (`sd:/wiimenu/globe/earth.brres.LZ`, 10 MB), each when the Wii has it. Before 1.16.2 everything went to `sd:/mii`; a save removes those old copies. The files are Nintendo's: keep them on your own SD card, never ship them. HBC 1.10.20 (bodies 1.10.26, effects 1.12.2). |
 | `net-hang [wait\|reload]` | What HBC does when a network cleanup hangs inside IOS: carry on without the network until it next starts (the default), or reload itself at once (for a developer's Wii); with no mode, print the current one. |
 | `transfer-style [scroll\|bounce\|truncate]` | Force how HBC shows a file name too long for its on-screen transfer line, until it restarts (for testing); with no name, print the current one. |
 | `order [--clear] APPS [FOLDER ...]` | HBC's Custom app order (see [Your own app order](using-hbc.md#your-own-app-order)): with only `APPS` (e.g. `sd:/apps`), print the apps in that order with their `<sort_id>`; with folders, give them 10, 20, 30... in the order named, editing or making each `meta.xml`; `--clear` removes every `<sort_id>`. |
 | `exit` | Ask the running [agent](../sdk/hbc_agent/README.md) app to exit to HBC, and wait for HBC. |
-| `key KEYS` | Send controller presses to HBC's HOME menu or the running agent app: `h` (HOME, opens or closes its overlay), `u` `d` `l` `r` (D-pad), `a`, `b`. For scripted tests and for driving the overlay from the PC. |
+| `key KEYS` | Send controller presses to HBC's HOME menu or the running agent app: `h` (HOME, opens or closes its overlay), `u` `d` `l` `r` (D-pad), `a`, `b`, `1`, `2`, and `w` (plays `speaker.wav` on the overlay's Test page). For scripted tests and for driving the overlay from the PC. |
 | `screen FILE.png` | Save what the TV shows, from HBC or a running agent app, overlay included. |
 | `crash [--elf FILE] [--clear]` | Print the crash an agent app reported: exception, registers, backtrace, and with `--elf` function names and source lines (needs devkitPPC's `addr2line`). `--clear` forgets it. |
+| `lastlog` | The last agent app's final output (stdout and stderr, the last 4 KiB), kept as it stopped by `exit()`, a crash, `hbc_agent_fatal()` or a hang; while an agent app runs, its output so far. |
 
 `--json` makes `version`, `status`, `ls`, and `crash` print JSON. Options can follow
 the command; for `send` and `run`, everything after the file goes to the app,
@@ -47,9 +50,10 @@ and `--` ends option parsing. Large transfers show progress on a terminal.
 
 The Wii address comes from `--wii`, then `$HBC_WII`, `$WII_BENCH_IP`, or
 `$WIILOAD` (`tcp:ADDR`, the variable the devkitPro `wiiload` uses). With
-none of those set, `hbc.py` asks the network (`hbc.py find`, a UDP broadcast)
-and uses the one Wii that answers. `hbc.py find` lists every Wii running HBC
-or an agent app, with its address and name.
+none of those set, the read-only commands (`status`, `version`, `hw`, `ls`,
+`stat`, `get`, `wait`) ask the network (`hbc.py find`, a UDP broadcast) and
+use the one Wii that answers, and say so; commands that write or launch never
+guess: they fail and show the address that answered.
 
 Remote paths are `<device>:/<path>` with device `sd`, `usb`, `usb2` (a
 second USB drive), `carda`, or `cardb`; paths containing `..`, `//`, or backslashes are refused. An app you

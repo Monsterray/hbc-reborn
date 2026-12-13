@@ -296,13 +296,17 @@ Carried over from the 1.1.x review and not re-checked since; some may be done.
    current window. Verify app return to the installed WAD before a real Wii
    test.
 4. Record supported devkitPro package versions in a repeatable build check.
-   Current validation is on Intel macOS and Windows 11 with devkitPPC r50-1 and libogc 3.1.0.
+   Current validation is on Windows 11 with devkitPPC r51-1 (gcc 16.2) and
+   libogc 3.1.0 (pinned: CONTRIBUTING.md), and CI's
+   `devkitpro/devkitppc:20260503` image; `fpurelease.h` refuses any libogc
+   but 3.1.
 
 ## Findings by release
 
 | Version | Sections | Range |
 | --- | --- | --- |
-| [1.15](history/1.15.md) | 13 | 1.15.0 to 1.15.12 |
+| [1.16](history/1.16.md) | 12 | 1.16.0 to 1.16.12 |
+| [1.15](history/1.15.md) | 15 | 1.15.0 to 1.15.21 |
 | [1.14](history/1.14.md) | 17 | 1.14.0 to 1.14.31 |
 | [1.13](history/1.13.md) | 2 | 1.13.0 |
 | [1.12](history/1.12.md) | 3 | 1.12.0 to 1.12.2 |

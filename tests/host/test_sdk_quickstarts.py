@@ -56,6 +56,10 @@ def libogc_include():
 
 
 class QuickStartTextTest(unittest.TestCase):
+    def test_every_sdk_checked(self):
+        self.assertEqual(sorted(CHECKED), sorted(p.parent.name for p in (root / "sdk").glob("*/README.md")),
+                         "CHECKED names every sdk/ folder (sdk/README.md, Adding an SDK)")
+
     def test_each_checked_sdk_has_a_quick_start(self):
         for sdk in CHECKED:
             with self.subTest(sdk=sdk):

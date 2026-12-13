@@ -9,8 +9,8 @@ detailed procedures.
 
 ## Building
 
-Every platform uses devkitPro (devkitPPC r50-1, libogc 3.1.0), GNU make, and a
-POSIX shell. The tree has no symlinks and keeps LF endings on shell scripts,
+Every platform uses devkitPro (devkitPPC r51-1 with gcc 16.2, libogc 3.1.0),
+GNU make, and a POSIX shell. The tree has no symlinks and keeps LF endings,
 so a plain `git clone` works everywhere.
 
 ### 1. Toolchain and libraries
@@ -27,6 +27,13 @@ dkp-pacman -S wii-dev ppc-zlib ppc-libpng ppc-mxml ppc-freetype ppc-bzip2 ppc-br
   `DEVKITPRO`/`DEVKITPPC` are set for you.
 - **Linux and macOS:** use `sudo dkp-pacman` and export
   `DEVKITPRO=/opt/devkitpro` and `DEVKITPPC=$DEVKITPRO/devkitPPC`.
+- **libogc must be 3.1.0.** devkitPro now ships 3.2.1, whose `WPAD_Shutdown`
+  crashes HBC on exit, and `channel/channelapp/source/fpurelease.h` stops the
+  build on any libogc but 3.1. Install 3.1.0 and keep pacman from upgrading
+  it with `IgnorePkg = libogc` in its `pacman.conf` (Windows:
+  `C:\devkitPro\msys2\etc\pacman.conf`). CI uses the
+  `devkitpro/devkitppc:20260503` image, which has it. Why, and what moving on
+  takes: [docs/review.md](docs/review.md#moving-past-libogc-310-issue-26).
 
 ### 2. Host tools
 
@@ -126,7 +133,7 @@ lists every one with what it covers.
 | File errors from HBC and an app's agent: a missing folder, a missing local file, a 400 MB upload to a card without room (`ENOSPC` at once) | `python3 tests/wii/wii_file_errors.py WII-IP` (SD with under 400 MB free), or `--dolphin` | Wii in any HBC, or Dolphin |
 | The agent's safety tools on a real Wii (assert, abort, deadlock, failed malloc, frame pacing, stub guard, Reset, stack overflow) | `make -C tests/apps/agent_app`, then `python3 tests/wii/wii_agent_safety.py --wii WII-IP` | Wii in any HBC |
 | DEV > Info and `hbc.py hw` on a real Wii | `python3 tests/wii/wii_info.py WII-IP` | Wii in any HBC |
-| Installed channel on a real Wii | `python3 tests/wii/wii_devnet.py --installed --expect 1.10.7 WII-IP` | installed channel running |
+| Installed channel on a real Wii | `python3 tests/wii/wii_devnet.py --installed WII-IP` (`--expect X.Y.Z` when the installed WAD is not this tree's version) | installed channel running |
 | Every `meta.xml` option through the menu, driven by a scripted Wii Remote: arguments, `ahb_access`, `no_ios_reload`, author/coder, version, descriptions, icon, the Name, Date and Custom sorts, Load as the dialog's default | `python3 tests/dolphin/dolphin_meta.py [OUTDIR]` | Dolphin (no other test Dolphin running) |
 | App list while files arrive (one in-place reload, no page slides) and `hbc.py order` (file requests only) | `python3 tests/wii/wii_app_list.py WII-IP` | Wii in any HBC |
 | Both USB drives through HBC: list, write and read back 1 MiB on each (file requests only) | `python3 tests/wii/wii_usb2.py WII-IP` | Wii in any HBC, two USB drives |

@@ -75,3 +75,20 @@ The second gives those three 10, 20 and 30 and leaves the rest as they are;
 steps of 10 leave room to put an app between two others by hand. An app's
 update that brings its own `meta.xml` drops its number, so run `order`
 again afterwards.
+
+## The HOME menu
+
+HOME opens HBC's overlay, the same one apps built with
+[sdk/hbc_agent](../sdk/hbc_agent/README.md) get. Its **HBC** page shows the
+version, the IOS and the network, and has these buttons:
+
+| Button | What it does |
+| --- | --- |
+| About | HBC's about screen |
+| Launch BootMii | BootMii, when it is installed as an IOS |
+| Exit to System Menu, Shutdown | Leave HBC, saving its settings first |
+| Priiloader menu | Priiloader's menu (the System Menu on a Wii without Priiloader) |
+| Restart network | Stop and start the network, for a Wii that lost it |
+| Save Wii Menu art | Copy the Wii Menu's Mii faces and bodies, pointer, software keyboard, system font, keyboard dictionaries and globe to `sd:/wiimenu`, for apps (and HBC's own avatar and keyboard) to use; the files are Nintendo's: keep them on your own card. `hbc.py mii-faces` does the same from the PC ([details](hbc-py.md)) |
+| Mii playground | Your Mii on the whole screen: moves, poses and faces; pick it up with the pointer |
+| Keyboard playground | The Wii Menu's software keyboard ([sdk/kbdui](../sdk/kbdui/README.md)), drawn from the art Save Wii Menu art copied |

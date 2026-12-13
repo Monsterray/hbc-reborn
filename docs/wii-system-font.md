@@ -3,10 +3,11 @@
 The Wii keeps two system fonts in its shared contents (/shared1, content
 00000003): `wbf1.brfna` and `wbf2.brfna`, NW4R fonts with Huffman-packed
 sheets. Apps cannot read /shared1 themselves (IOS refuses it without the
-lifted NAND check), so HBC copies `wbf1.brfna` to the SD card with HOME >
-HBC > Save Wii Menu art (1.16.2):
+lifted NAND check), so HBC copies both to the SD card with HOME > HBC >
+Save Wii Menu art (1.16.2):
 
     sd:/wiimenu/font/wbf1.brfna
+    sd:/wiimenu/font/wbf2.brfna
 
 We don't ship the font: it is Nintendo's. An app that finds it on the card can
 draw text in the Wii's own lettering, and should fall back to its own font
@@ -85,4 +86,7 @@ kanji 年 月 日 and the weekdays. Use wbf1 for text.
 ## See also
 
 - [mii/README.md](mii/README.md): the Mii faces, saved the same way.
-- The keyboard SDK (`sdk/kbd`, in progress) uses wbf1 for its keys.
+- [sdk/wiifmt](../sdk/wiifmt/README.md) reads the font in place
+  (`wf_font_open`, `wf_font_glyph`, `wf_font_sheet` unpacks a sheet for GX),
+  and [sdk/lytgx](../sdk/lytgx/README.md) draws text in it (`lg_font_load`);
+  [sdk/kbdui](../sdk/kbdui/README.md)'s keyboard labels its keys with it.

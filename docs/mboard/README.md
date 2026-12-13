@@ -327,7 +327,9 @@ since KD reads and writes it too. The file-level cores are
   refuses one with no NUL within 11 units. More is refused, not cut.
 - **Not done:**
   - setting the confirmed bit by hand (KD would never register the contact);
-  - writing Miis into `RFL_DB.dat` (it has a CRC).
+  - writing Miis into `RFL_DB.dat`: that is [sdk/mii](../../sdk/mii/README.md)'s
+    (`mii_db_put` or `mii_hidden_put`, then `mii_db_save`), which keeps its
+    CRC.
 
 ## How it works
 

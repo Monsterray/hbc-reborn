@@ -2,9 +2,11 @@
 
 *Small libraries for any libogc app, from the Homebrew Channel reborn.*
 
-Each SDK works in any libogc app, not only with HBC. Most are one or two files
-you copy into your project. Each folder has a README with a quick start, the
-API, and exactly what the library changes on the Wii.
+Each SDK works in any libogc app, not only with HBC. The small ones are one or
+two files you copy into your project; the bigger ones build as a library.
+Each folder has a README with a quick start that compiles as written, the
+API, and exactly what the library changes on the Wii, and an
+`examples/minimal` app you can build and send to a Wii.
 
 ## The SDKs
 
@@ -42,18 +44,48 @@ details.
 
 ## Using one
 
-Copy the SDK's files into your project, or point your compiler at its folder:
+You need devkitPPC and libogc (HBC itself builds with libogc 3.1.0; see each
+README's Needs for others). Then, for any SDK:
 
-```make
-CFLAGS += -I<hbc-reborn>/sdk/mboard -I<hbc-reborn>/sdk/hbc_netlog
-```
+1. **Read its README's Quick start.** It gives the Makefile lines (`CFLAGS`,
+   `LDFLAGS`, `LIBS` in link order) and a short example;
+   `tests/host/test_sdk_quickstarts.py` compiles every quick start as written.
+2. **Add it to your build**, one of two ways:
+   - **Source:** `hbc_netlog` (one header), `mboard` and `mii`. Copy the files
+     into your project, or point your compiler at the folder and compile its
+     `.c` files with yours:
 
-`hbc_agent`, `wiispk`, `slotled`, `usbguard`, `wiifmt`, `lytgx`, `kbd` and `kbdui` can also be built as a library with
-`make -C sdk/<name>`; their READMEs give the link flags.
+     ```make
+     CFLAGS += -I<hbc-reborn>/sdk/mboard -I<hbc-reborn>/sdk/hbc_netlog
+     ```
 
-`hbc_agent.h` and `hbc_netlog.h` used to sit directly in `sdk/`. They moved into
-their folders in November 2026, and HBC 1.16.0 removed the old paths: use
-`-I<hbc-reborn>/sdk/hbc_agent` and `-I<hbc-reborn>/sdk/hbc_netlog`.
+   - **Library:** `hbc_agent`, `wiispk`, `slotled`, `usbguard`, `wiifmt`,
+     `lytgx`, `kbd` and `kbdui`. `make -C sdk/<name>` builds
+     `sdk/<name>/lib<name>.a` (`libhbcagent.a` for the agent); link it with
+     the README's line.
+3. **Build its example**, `make -C sdk/<name>/examples/minimal`, and send the
+   DOL to a Wii (`python3 tools/hbc.py run sdk/<name>/examples/minimal/<app>.dol`,
+   or any Wiiload). Every example shows on the TV what it is doing.
+
+Some SDKs build on others; build those first and link them after:
+
+| SDK | Needs | Link order |
+| --- | --- | --- |
+| lytgx | wiifmt | `-llytgx -lwiifmt` |
+| kbdui | lytgx, kbd, wiifmt | `-lkbdui -llytgx -lkbd -lwiifmt` |
+
+Every other SDK needs only libogc (and the libogc libraries its README
+names: libfat, wiiuse, bte, ...).
+
+**More examples:** `sdk/mii/examples/draw` draws Miis; HBC itself uses most
+SDKs (`channel/channelapp/Makefile` names each one and what it is for), and the
+test apps in `tests/apps/` (`mboard_app`, `mii_app`, `slotled_app`,
+`usbguard_app`, `agent_app`, `netlog_app`) drive theirs on a Wii for the
+tests.
+
+`hbc_agent.h` and `hbc_netlog.h` used to sit directly in `sdk/`. HBC 1.16.0
+removed those paths: use `-I<hbc-reborn>/sdk/hbc_agent` and
+`-I<hbc-reborn>/sdk/hbc_netlog`.
 
 ## Licences
 
@@ -111,4 +143,12 @@ Then for agents: exact names, error values and limits in tables, so a search
 finds them. Every number comes from a measurement or the code; say which.
 Keep the header valid C++ (`extern "C"`, no C-only constructs such as
 `_Static_assert`) and add it to `tests/host/test_sdk_cxx.py`. Add a host test
-for the parts that run without a Wii, and a row in the table above.
+for the parts that run without a Wii.
+
+Then list it everywhere an SDK is listed; the tests named fail until it is:
+
+- this page: a row in the SDK table, in What needs AHBPROT, and under its
+  licence (`tests/host/test_sdk_catalog.py`);
+- `CHECKED` in `tests/host/test_sdk_quickstarts.py` (its quick start compiles);
+- `PAGES` in `tools/wiki.py` (its wiki page; `tests/host/test_wiki.py`);
+- the top-level README's SDK table and licence paragraph.
