@@ -779,12 +779,15 @@ static int utf8_get(const char *s, uint32_t *code) {
 }
 
 /* The pen's move over one code at the font's scale sx: a glyph the font
- * cannot give moves it by the spacing alone. */
+ * cannot give moves it by the spacing alone. A glyph in no width block has
+ * the font's default widths (WF_E_NOTFOUND, w filled), as NW4R's
+ * ResFont::GetCharWidths gives them; only a damaged block (WF_E_SHORT) has
+ * none. */
 static float advance(const wf_font *f, const lg_pane *p, float sx, uint32_t code) {
 	wf_glyph_width w;
-	int g = wf_font_glyph(f, code, NULL);
+	int g = wf_font_glyph(f, code, NULL), r = g < 0 ? WF_E_SHORT : wf_font_width(f, g, &w);
 
-	if (g < 0 || wf_font_width(f, g, &w) < 0)
+	if (r < 0 && r != WF_E_NOTFOUND)
 		w.advance = 0;
 	return w.advance * sx + p->p.char_space;
 }

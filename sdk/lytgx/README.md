@@ -10,7 +10,7 @@ keyboard with it. Public domain.
 The art and the font belong to Nintendo: read the user's own copies (HBC's
 "Save Wii Menu art" puts them in `sd:/wiimenu`), never ship them.
 
-Version 0.11.0 (`LYTGX_VERSION`).
+Version 0.11.1 (`LYTGX_VERSION`), with HBC since 1.16.2: 0.11.1 (HBC 1.16.13) draws and measures a glyph that no width block covers with the font's default widths.
 
 ## Quick start
 

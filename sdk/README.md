@@ -18,7 +18,7 @@ API, and exactly what the library changes on the Wii.
 | [mii](mii/README.md) | 2.1.1 (drawing 2.6.1) | Miis: read, make, edit and draw them, the Mii database, a Remote's Miis, the Wii Menu's daily Mii exchange | Public domain | Writes the Mii database or a Remote's Miis only when the app saves |
 | [usbguard](usbguard/README.md) | 2.0.2 | An app that survives a stuck USB drive: guarded calls, mounts and IOS reloads, a warning, the software unplug | Public domain | Nothing, except `usbguard_free`, which disables every USB port with a drive on it until the drive is replugged |
 | [wiifmt](wiifmt/README.md) | 0.2.1 | The Wii's own file formats, read in place: packed files, U8 archives, textures, fonts, layouts and their animations, models | Public domain | Nothing |
-| [lytgx](lytgx/README.md) | 0.11.0 | The Wii's own layouts (BRLYT) drawn with GX: pane tree, pictures, windows, text in the system font | Public domain | Nothing |
+| [lytgx](lytgx/README.md) | 0.11.1 | The Wii's own layouts (BRLYT) drawn with GX: pane tree, pictures, windows, text in the system font | Public domain | Nothing |
 | [kbd](kbd/README.md) | 0.5.1 | Text entry without the drawing, the keyboard SDK's core: the QWERTY board and symbols, the phone pad (multi-tap and T9), a text with a cursor, word prediction from the Wii's dictionaries | Public domain | Nothing; the app saves the learned words if it wants |
 | [kbdui](kbdui/README.md) | 0.29.2 | The Wii Menu's software keyboard from the user's own copy of its art: QWERTY, phone pad, symbols, word prediction; start, poll, read the text | Public domain | Nothing; the app saves the learned words if it wants |
 

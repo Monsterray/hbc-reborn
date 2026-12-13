@@ -468,6 +468,25 @@ class LytgxTest(unittest.TestCase):
         self.assertEqual(rows[43], rows[42], "past the end: the end")
         self.assertEqual(self.run_host("caret", self.arc, "t", "P_pic", font, "-", 0).strip(), "-1", "no text")
 
+    def test_glyph_in_no_width_block_has_the_default_widths(self):
+        """A glyph the font maps but no CWDH block covers moves the pen by the font's default advance (wiifmt fills
+        the defaults in and returns WF_E_NOTFOUND), as NW4R's GetCharWidths: the test font's default advance is 6,
+        'A''s 7 and 'B''s 8, so its step is one font unit less than A's. Before lytgx 0.11.1 such a glyph moved the
+        pen by the character spacing alone (and was not drawn)."""
+        data = bytearray(test_wiifmt.font()[0])
+        at = data.index(b"CWDH") + 8
+        data[at + 2:at + 4] = (6).to_bytes(2, "big")   # the block ends at glyph 6: U+3042 (glyph 7) in none
+        font = self.dir / "font-short-cwdh.brfnt"
+        font.write_bytes(bytes(data))
+        text = self.dir / "a3042.txt"
+        text.write_bytes("ABあA".encode("utf-8"))
+        x = [float(line.split()[0]) for line in self.run_host("caret", self.arc, "t", "T_text", font, text,
+                                                                  0, 1, 2, 3).splitlines()]
+        step_a, step_b, step = x[1] - x[0], x[2] - x[1], x[3] - x[2]
+        unit = step_b - step_a   # one font unit of advance in the pane
+        self.assertGreater(unit, 0)
+        self.assertAlmostEqual(step, step_a - unit, places=3)
+
     def test_null_name_and_text_are_refused(self):
         self.assertIn("null find 0 text -1", self.visit("null:N_area"))
 

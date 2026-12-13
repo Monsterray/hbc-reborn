@@ -336,8 +336,10 @@ static void draw_text(lg_pane *p, lg_font *f) {
 			++line;
 			continue;
 		}
-		if ((g = wf_font_glyph(&f->f, t.code[i], NULL)) < 0 || wf_font_width(&f->f, g, &gw) < 0 || !gw.glyph_w ||
-		    wf_font_cell(&f->f, g, &sheet, &cx, &cy) < 0)
+		// A glyph in no width block draws with the font's defaults (WF_E_NOTFOUND fills them in, as
+		// lg_tree.c's advance measures it); a damaged block (WF_E_SHORT) draws nothing.
+		if ((g = wf_font_glyph(&f->f, t.code[i], NULL)) < 0 || wf_font_width(&f->f, g, &gw) == WF_E_SHORT ||
+		    !gw.glyph_w || wf_font_cell(&f->f, g, &sheet, &cx, &cy) < 0)
 			continue;
 		if (sheet != cur) {
 			const uint8_t *data = font_sheet(f, sheet);
