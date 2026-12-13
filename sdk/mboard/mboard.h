@@ -10,7 +10,7 @@
  *   mboard_mii(slot, face)          a Mii from this Wii's Mii database
  *   mboard_send_exchange(face, &s)  the Wii Menu's daily Mii exchange letter
  *   msg.icon_new, mboard_app_take   a channel's "New" on the Wii Menu: raise, clear
- *   mboard_friends(...)            the Address Book: read, add, change, remove
+ *   mboard_friends(out, max)        the Address Book: read, add, change, remove
  *
  * Posting writes into this Wii's WiiConnect24 receive box, as a game's
  * message to its own Wii is delivered (the SDK's loop-back); the Wii Menu
@@ -31,20 +31,22 @@
  * or not there for a reader. The play history is the exception: it writes
  * today's message into cdb.vff in place, with the FAT last, so an I/O
  * failure part way (MBOARD_E_IO) can leave that one message half written;
- * the FAT never points at unwritten clusters. Call from one
- * thread at a time, with ISFS free to use (mboard calls ISFS_Initialize
- * itself). Only mboard_send_msg and mboard_send_exchange touch the network
+ * the FAT never points at unwritten clusters. Call from one thread at a
+ * time (mboard keeps static work buffers), with ISFS free to use (mboard
+ * calls ISFS_Initialize itself). Every call blocks until its NAND work is
+ * done. Pointers passed in are read during the call only; mboard keeps
+ * none. Only mboard_send_msg and mboard_send_exchange touch the network
  * (through KD).
  *
- * docs/mboard/README.md has the formats and the proof on a Wii. Needs nothing beyond
- * libogc. This file and mboard.c are in the public domain: copy them into
- * your project.
+ * docs/mboard/README.md has the formats and the proof on a Wii; README.md
+ * here the API. Needs nothing beyond libogc. This file and mboard.c are in
+ * the public domain: copy them into your project.
  */
 
 #ifndef MBOARD_H
 #define MBOARD_H
 
-#define MBOARD_VERSION "2.2.0"
+#define MBOARD_VERSION "2.2.1"
 
 #include <stdint.h>
 
@@ -80,6 +82,8 @@ enum {
 	                              Address Book */
 };
 
+/* A short English name for any result (0: "done"; an unknown code: "unknown
+ * error"). A static string, never NULL. */
 const char *mboard_strerror(int result);
 
 /* ---- Posting and sending ---------------------------------------------------- */
@@ -95,7 +99,11 @@ const char *mboard_strerror(int result);
 #define MBOARD_ATTACH_TOTAL 0x245B0u  /* photo and board data together: less than this */
 #define MBOARD_DELAY_MAX 240          /* hours */
 
-/* UTF-8. A '\n' in the body starts a new line. No Reply button. */
+/* A message on this Wii's board: title (the sender's name) and body in
+ * UTF-8, a '\n' in the body starts a new line; no Reply button. The Wii Menu
+ * files it when it next starts. MBOARD_OK, or MBOARD_E_ARG (empty text),
+ * MBOARD_E_NO_ID, MBOARD_E_BUSY, MBOARD_E_FULL, MBOARD_E_FORMAT,
+ * MBOARD_E_DENIED, MBOARD_E_IO or MBOARD_E_MEM. */
 int mboard_post(const char *title_utf8, const char *body_utf8);
 
 typedef struct {
@@ -119,10 +127,11 @@ typedef struct {
 	                               (mboard_app_take). 0x80000000 is MBOARD_E_ARG. */
 } mboard_msg;
 
-/* A message on this Wii's board, with everything in msg. With msg->icon_new it
- * is an app message instead: the Wii Menu does not file it on the board, it
- * makes the icon_new channel blink "New" (docs/mboard/README.md, "A channel's
- * New"). */
+/* A message on this Wii's board, with everything in msg (title and body are
+ * required). With msg->icon_new it is an app message instead: the Wii Menu
+ * does not file it on the board, it makes the icon_new channel blink "New"
+ * (docs/mboard/README.md, "A channel's New"). Results as mboard_post's,
+ * and MBOARD_E_TOO_BIG. */
 int mboard_post_msg(const mboard_msg *msg);
 
 /* The same message to another Wii, by its 16-digit Wii number. MBOARD_OK when
@@ -162,8 +171,11 @@ int mboard_app_take(uint32_t code, mboard_app_msg *out, int max);
  * that fails (MBOARD_E_ARG). */
 int mboard_wii_number_ok(uint64_t wii_number);
 
-/* Slot 0-99 of this Wii's Mii database (/shared2/menu/FaceLib/RFL_DB.dat), for
- * mboard_msg.face or a contact's Mii. MBOARD_E_NO_MII for an empty slot. */
+/* Slot 0-99 of this Wii's Mii database (/shared2/menu/FaceLib/RFL_DB.dat)
+ * into face, for mboard_msg.face or a contact's Mii. MBOARD_OK,
+ * MBOARD_E_NO_MII for an empty slot, MBOARD_E_ARG for a bad slot or a NULL
+ * face, MBOARD_E_FORMAT when the database cannot be read as one, or a NAND
+ * error (MBOARD_E_DENIED, MBOARD_E_IO). */
 int mboard_mii(int slot, uint8_t face[MBOARD_FACE_SIZE]);
 
 /* The Wii Menu's daily Mii exchange letter (makeNWC24MsgforExchange_): one
@@ -187,8 +199,11 @@ int mboard_send_exchange(const uint8_t face[MBOARD_FACE_SIZE], uint32_t *seed);
  * that tell titles apart (a disc's game ID, a channel's four letters); lines
  * with the same name and ID on one day are added together. Needs AHBPROT:
  * IOS's NAND permission check is lifted for the write and put back.
- * MBOARD_E_NO_AHBPROT without it. The Homebrew Channel's own play log is
- * this writer. */
+ * MBOARD_E_NO_AHBPROT without it. seconds: the session's length, shown as
+ * 1 minute to 23:59. Returns MBOARD_OK (a new line), MBOARD_COMBINED or
+ * MBOARD_CREATED (see the results above); MBOARD_E_ARG for an empty name or
+ * a bad id, MBOARD_E_IO when neither cdbwiiid.dat nor the MAC gives the
+ * console ID. The Homebrew Channel's own play log is this writer. */
 int mboard_log_play(const char *name_utf8, const char *id, uint32_t seconds);
 
 /* ---- The Address Book ------------------------------------------------------------
@@ -210,7 +225,10 @@ typedef struct {
 	uint8_t mii_id[8];           /* the contact's Mii, as its creation ID; 0 for none */
 } mboard_friend;
 
-/* Every contact, up to max; returns how many. */
+/* Every contact into out, up to max, in slot order; returns how many. out
+ * NULL: only counts them (max is not used). MBOARD_E_BUSY when KD will not
+ * pause, MBOARD_E_FORMAT for a file not as expected, or a NAND error. The
+ * calls below fail the same ways. */
 int mboard_friends(mboard_friend *out, int max);
 /* Adds a Wii as the Wii Menu does: pending until both Wiis have registered
  * each other (KD sends the registration). nick: UTF-8, 1-10 UTF-16 units;
@@ -219,8 +237,12 @@ int mboard_friends(mboard_friend *out, int max);
  * a Mii with no creation ID). */
 int mboard_friend_add(uint64_t wii_number, const char *nick_utf8, const uint8_t *mii);
 /* A contact's nickname and Mii (either NULL: keep it). The address cannot
- * change: remove the contact and add it again. Returns the slot. */
+ * change: remove the contact and add it again. Returns the slot, or
+ * MBOARD_E_ARG (an empty or bad slot, a bad nickname, a Mii with no
+ * creation ID). */
 int mboard_friend_set(int slot, const char *nick_utf8, const uint8_t *mii);
+/* Removes the contact in slot: MBOARD_OK, or MBOARD_E_ARG for an empty or
+ * bad slot. */
 int mboard_friend_remove(int slot);
 
 /* ---- The cores, on any storage ----------------------------------------------------
@@ -237,9 +259,11 @@ int mboard_utf16(uint16_t *out, int max, const char *utf8);
 /* Ticks: 60,750,000 a second since 2000-01-01, local time (libogc's gettime()). */
 #define MBOARD_TICKS_PER_SEC 60750000ull
 
+/* A file the cores read and write: len bytes at byte offset off. Each
+ * returns 0 when all of them moved; anything else is a failure, and the
+ * core stops with MBOARD_E_IO. ctx is passed back as given. */
 typedef struct {
 	void *ctx;
-	/* 0 on success. Offsets are bytes into the file. */
 	int (*read)(void *ctx, uint32_t off, void *buf, uint32_t len);
 	int (*write)(void *ctx, uint32_t off, const void *buf, uint32_t len);
 } mboard_io;
@@ -283,7 +307,7 @@ int mboard_take_box(uint8_t *ctl, const mboard_io *mbx, uint32_t code, mboard_ap
 typedef struct {
 	uint16_t name[MBOARD_PLAY_NAME];  /* UTF-16: line 1 in 0-20, line 2 in 21-41 */
 	char id[6];         /* ASCII, NUL-padded */
-	uint64_t start, end;
+	uint64_t start, end;  /* MBOARD_TICKS_PER_SEC ticks, local time; start <= end */
 } mboard_session;
 
 /* UTF-8 to a play-history name: a '\n' starts line 2; without one, a name
@@ -296,15 +320,18 @@ int mboard_play_name(uint16_t name[MBOARD_PLAY_NAME], const char *utf8);
  * mboard_log_play reads the file and falls back on this, as the Wii Menu does. */
 void mboard_wiiid(const uint8_t mac[6], uint8_t wiiid[8]);
 
-/* cdb: the Wii Menu's cdb.vff. wiiid: the console's 8-byte ID (the first 8
- * bytes of cdbwiiid.dat, or mboard_wiiid), for a new message; NULL is
- * MBOARD_E_ARG. */
+/* Writes the session s into cdb, the Wii Menu's cdb.vff; now: the time
+ * written into the file, in ticks. wiiid: the console's 8-byte ID (the
+ * first 8 bytes of cdbwiiid.dat, or mboard_wiiid), for a new message; NULL
+ * is MBOARD_E_ARG, as is s->end before s->start. Results as
+ * mboard_log_play's (MBOARD_OK, MBOARD_COMBINED, MBOARD_CREATED). */
 int mboard_play_vff(const mboard_io *cdb, const mboard_session *s, uint64_t now,
 					const uint8_t *wiiid);
 
 /* fl: the whole nwc24fl.bin (MBOARD_FRIENDS_SIZE bytes), changed in place; the
  * caller writes it back when the result is >= 0. Results as the calls above;
- * mii_id: a Mii's creation ID (8 bytes, RFLCharData 0x18), or NULL. */
+ * mii_id: a Mii's creation ID (8 bytes, RFLCharData 0x18), or NULL.
+ * mboard_book_parse's out NULL only counts, as mboard_friends'. */
 int mboard_book_parse(const uint8_t *fl, mboard_friend *out, int max);
 int mboard_book_add(uint8_t *fl, uint64_t wii_number, const uint16_t *nick, int nick_len,
 					const uint8_t *mii_id);

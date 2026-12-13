@@ -33,6 +33,7 @@ mboard_log_play("Final Fantasy VII", "WSFF7", 42 * 60);   // needs AHBPROT
 | `mboard_post(title, text)` | a message on this Wii's board, shown when the Wii Menu next starts | `/shared2/wc24/mbox/wc24recv.{ctl,mbx}` | the Wii's Wii number (any Wii set up has one) | no |
 | `mboard_post_msg(&msg)` | the same, with a Mii, a photo, stationery or a channel button, Reply, a delay or a filing date | the same | the same | no |
 | `mboard_send_msg(number, &msg)` | that message to another Wii | `/shared2/wc24/mbox/wc24send.{ctl,mbx}`, then KD uploads it | a WiiConnect24 account on both Wiis (WiiLink's today), each in the other's Address Book | yes |
+| `mboard_send_exchange(face, &seed)` | the Wii Menu's daily Mii exchange letter, to up to 8 confirmed Wiis in the Address Book ([sdk/mboard/README.md](../../sdk/mboard/README.md#the-daily-mii-exchange)) | `/shared2/wc24/mbox/wc24send.{ctl,mbx}`, then KD uploads it | as for a send; this Wii's Miis free to mingle | yes |
 | `msg.icon_new`, `mboard_app_take(code, out, max)` | an app message that makes a channel's icon say "New"; the channel takes (reads and deletes) its own | `/shared2/wc24/mbox/wc24recv.{ctl,mbx}` | the same as a post | no |
 | `mboard_log_play(name, id, seconds)` | a line in today's "Today's Play History", at once | `/title/00000001/00000002/data/cdb.vff` | AHBPROT (`<ahb_access/>` in meta.xml) | no |
 | `mboard_mii(slot, face)` | one Mii from this Wii's Mii database | nothing | | no |
@@ -40,7 +41,9 @@ mboard_log_play("Final Fantasy VII", "WSFF7", 42 * 60);   // needs AHBPROT
 
 Every call returns a result of 0 or more, or a negative `MBOARD_E_*` code
 (`mboard_strerror()` names it). A call writes all of its change or none of
-it, as far as a reader sees.
+it, as far as a reader sees; the play history is the one exception (an I/O
+failure part way can leave that day's message half written, never a FAT
+pointing at unwritten clusters).
 
 ## In an app
 
@@ -264,12 +267,13 @@ four letters, `LULZ`, or hex, `0x4c554c5a`). It prints to the TV and to
 
 `mboard_log_play(name, id, seconds)` adds a line to today's "Today's Play
 History", ending now, as the Wii Menu logs a disc. Lines with the same name
-and ID on one day are added together. It refuses a day that already has 12
-titles (`MBOARD_E_FULL`).
+and ID on one day are added together. A day holds 10 titles, as the Wii
+Menu's does; a later title's time goes to its one "other" line
+(`MBOARD_COMBINED`).
 
 - **Where it writes.** `cdb.vff` belongs to the Wii Menu, so IOS's NAND
-  permission check is lifted for the moment of the write and put back (HBC's
-  `playtime.c` patch).
+  permission check is lifted for the moment of the write and put back (the
+  same patch as HBC's `nandperm.c`).
 - **The writer** is the one HBC's own play log uses: HBC builds `mboard.c`
   without its libogc half for it.
 - **The format** is in [play-log.md](play-log.md).
@@ -493,12 +497,12 @@ A message to another Wii differs as "Sending to another Wii" says.
 | --- | --- |
 | `/dev/net/kd/request` ioctl 2 (`TRY_SUSPEND_SCHEDULER`, 32 bytes in and out) | stop KD touching its files, as `NWC24OpenLib()` does; a negative result → `MBOARD_E_BUSY` |
 | `/dev/net/kd/request` ioctl 3 (`RESUME_SCHEDULER`) | always, afterwards |
-| `/dev/net/kd/request` ioctl 0x0B (`SEND_MAIL_NOW`, 32 bytes out) | `mboard_send_msg`: upload the send box now; a negative result → `MBOARD_QUEUED` |
-| `/dev/net/kd/time` ioctl 24 (`GET_TIME_DIFFERENCE`) | UTC = this + the raw RTC (libogc's clock less SYSCONF's counter bias). Without it, or more than a day from the local clock, the local clock. |
-| ISFS open, read and write | `nwc24msg.cfg`, the two mailboxes, `nwc24fl.bin`; `cdb.vff` and `nocopy/cdbwiiid.dat` (read only) for the play history; `/shared2/menu/FaceLib/RFL_DB.dat` read for `mboard_mii`, and its isolation bit for `mboard_send_msg` with a Mii |
+| `/dev/net/kd/request` ioctl 0x0B (`SEND_MAIL_NOW`, 32 bytes out) | `mboard_send_msg`, `mboard_send_exchange`: upload the send box now; a negative result → `MBOARD_QUEUED` |
+| `/dev/net/kd/time` ioctl 24 (`GET_TIME_DIFFERENCE`) | UTC = this + the raw RTC (libogc's clock less SYSCONF's counter bias). Without it, or further from the local clock than any time zone is (more than 12 hours ahead of it or 14 behind), the local clock. |
+| ISFS open, read and write | `nwc24msg.cfg`, the two mailboxes, `nwc24fl.bin`; `cdb.vff` and `nocopy/cdbwiiid.dat` (read only) for the play history; `/shared2/menu/FaceLib/RFL_DB.dat` read for `mboard_mii`, and its isolation bit for `mboard_send_msg` with a Mii and `mboard_send_exchange` |
 | `/dev/net/ncd/manage` (`net_get_mac_address`) | `mboard_log_play` without a 0x28-byte `cdbwiiid.dat`: the wireless MAC, for the console ID |
 | ES_GetTitleID, ISFS_GetAttr | the app ID and group ID: the running title, and its data folder's group |
-| IOS FS permission check, patched | `mboard_log_play` only, for the moment it writes `cdb.vff` (HBC's `playtime.c` patch) |
+| IOS FS permission check, patched | `mboard_log_play` only, for the moment it writes `cdb.vff` (the same patch as HBC's `nandperm.c`) |
 
 ### What the Wii Menu does with a received message
 

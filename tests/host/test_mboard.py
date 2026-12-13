@@ -1752,7 +1752,9 @@ class MboardTest(unittest.TestCase):
 
     def test_address_book(self):
         """As the SDK's NWC24WriteFriendInfo, UpdateFriendInfo and
-        DeleteFriendInfo leave it, byte for byte."""
+        DeleteFriendInfo leave it, byte for byte. mboard_book_parse with
+        out NULL counts the contacts (2.2.1; before, it wrote through
+        NULL)."""
         f = self.dir / "nwc24fl.bin"
         img = empty_fl()
         # One Wii already in it, confirmed by KD (the header's bit).
@@ -1766,6 +1768,7 @@ class MboardTest(unittest.TestCase):
         self.assertEqual(f.read_bytes(), bytes(want))
         n, rows = self.fl(f, "list")
         self.assertEqual(n, 2)
+        self.assertEqual(self.fl(f, "count")[0], 2)
         self.assertEqual(rows[0][:4], ["0", "1", "1", f"{LRWII:016d}"])
         self.assertEqual(rows[1], ["1", "1", "0", f"{OTHER:016d}", "Bench Wii".encode("utf-16-be").hex(), mii.hex()])
         # Nickname and Mii only; a nickname of 10 units is the most: the Wii
@@ -1802,8 +1805,10 @@ class MboardTest(unittest.TestCase):
             put_friend(full, i, 1000 + i, f"W{i}")
         f.write_bytes(full)
         self.assertEqual(self.fl(f, "add", NEW, "Late".encode().hex())[0], E_FULL)
+        self.assertEqual(self.fl(f, "count")[0], 100)
         f.write_bytes(b"XXXX" + empty_fl()[4:])
         self.assertEqual(self.fl(f, "list")[0], E_FORMAT)
+        self.assertEqual(self.fl(f, "count")[0], E_FORMAT)
 
     def test_address_book_email_contacts(self):
         """E-mail contacts beside Wiis: listed as type 2 with the address (cut

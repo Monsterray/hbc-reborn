@@ -16,31 +16,40 @@ Only sending needs the internet; only the play history needs AHBPROT. It
 writes the WiiConnect24 mail boxes, the Address Book and the Wii Menu's
 `cdb.vff` on the NAND, and never deletes anything already on the board
 ([below](#what-it-changes-on-the-wii)).
-Version 2.2.0 (`MBOARD_VERSION`): a channel's New (`icon_new`,
-`mboard_app_take`): a message can be an app message that makes a channel's
-icon say "New" on the Wii Menu, and a channel takes its own app messages
-([below](#a-channels-new)).
-2.1.0 sends the Wii Menu's daily Mii exchange
-letter (`mboard_send_exchange`), and the play history's permission patch
-puts back only what it lifted (a play-history line 336 ms to 184 ms on the
-bench Wii, [Speed](#speed)). First shipped with HBC 1.10.9 and numbered
-at the 2026-12 audit; in HBC 1.16.5 the play history keeps the Wii Menu's 10
-titles, its "other" line and its sent-letter log, a receive box's folder holds
-all 255 messages, a shorter rewrite frees the rest of its chain, a damaged
-file is refused, and nicknames stop at 10 units, as the Wii Menu has them.
-1.0.1 reads a folder to 1024 entries, so a message behind the entries of
-deleted ones is found, a byte 0xF5-0xFF in UTF-8 text is U+FFFD rather than
-the start of a character, and its quick start compiles as written.
-2.0.0 (HBC 1.16.7) does four things as the Wii Menu does them: the play
-history's console ID comes from the wireless MAC when `cdbwiiid.dat` is
-missing (`mboard_wiiid`), a title's name is two lines of 21 units
-(`mboard_play_name`), a Wii number must pass the Wii Menu's check
-(`mboard_wii_number_ok`), and a Mii sent to another Wii goes as no one's
-favourite and, when this Wii's Miis do not mingle, as local-only. API
-changes: `mboard_session.name` is `MBOARD_PLAY_NAME` (42) units in two
-lines; `mboard_play_vff` needs a `wiiid` (NULL is `MBOARD_E_ARG`);
-`mboard_env` has `isolated`. It also writes a run of clusters in one IOS
-call: a 140 KiB letter makes 101 IOS calls, not 851 ([Speed](#speed)).
+
+Version 2.2.1 (`MBOARD_VERSION`). History:
+
+- **1.0.0**: first shipped with HBC 1.10.9, numbered at the 2026-12 audit.
+  In HBC 1.16.5 the play history keeps the Wii Menu's 10 titles, its
+  "other" line and its sent-letter log, a receive box's folder holds all 255
+  messages, a shorter rewrite frees the rest of its chain, a damaged file is
+  refused, and nicknames stop at 10 units, as the Wii Menu has them.
+- **1.0.1** (HBC 1.16.5): reads a folder to 1024 entries, so a message
+  behind the entries of deleted ones is found; a byte 0xF5-0xFF in UTF-8
+  text is U+FFFD rather than the start of a character; the quick start
+  compiles as written.
+- **2.0.0** (HBC 1.16.7): four things as the Wii Menu does them: the play
+  history's console ID comes from the wireless MAC when `cdbwiiid.dat` is
+  missing (`mboard_wiiid`), a title's name is two lines of 21 units
+  (`mboard_play_name`), a Wii number must pass the Wii Menu's check
+  (`mboard_wii_number_ok`), and a Mii sent to another Wii goes as no one's
+  favourite and, when this Wii's Miis do not mingle, as local-only. API
+  changes: `mboard_session.name` is `MBOARD_PLAY_NAME` (42) units in two
+  lines; `mboard_play_vff` needs a `wiiid` (NULL is `MBOARD_E_ARG`);
+  `mboard_env` has `isolated`. A run of clusters goes in one IOS call: a
+  140 KiB letter makes 101 IOS calls, not 851 ([Speed](#speed)).
+- **2.1.0** (HBC 1.16.8): sends the Wii Menu's daily Mii exchange letter
+  (`mboard_send_exchange`); the play history's permission patch puts back
+  only what it lifted (a play-history line 336 ms to 184 ms on the bench
+  Wii, [Speed](#speed)).
+- **2.2.0** (HBC 1.16.10): a channel's New (`icon_new`,
+  `mboard_app_take`): a message can be an app message that makes a
+  channel's icon say "New" on the Wii Menu, and a channel takes its own
+  ([below](#a-channels-new)).
+- **2.2.1**: `mboard_friends` and `mboard_book_parse` with `out` NULL count
+  the contacts (they wrote through NULL); `mboard_app_take` starts ISFS
+  before it asks for the title's group; every call's results in the
+  header; comments and docs that match the code.
 
 ## Quick start
 
@@ -108,9 +117,12 @@ above, plus libwiiuse for the Wii Remote).
 ## Reference
 
 In `mboard.h`'s order. Every call returns 0 or more on success, or a
-negative `MBOARD_E_*` code. Call from one thread at a time, with ISFS free to
-use. Only `mboard_send_msg` and `mboard_send_exchange` touch the network
-(through KD, IOS's WiiConnect24 service).
+negative `MBOARD_E_*` code. Call from one thread at a time (mboard keeps
+static work buffers), with ISFS free to use. Every call blocks until its
+NAND work is done; pointers passed in are read during the call only, and
+mboard keeps none. Only `mboard_send_msg` and `mboard_send_exchange` touch
+the network (through KD, IOS's WiiConnect24 service). `MBOARD_VERSION` is
+the version as a string, `"2.2.1"`.
 
 ### Results
 
@@ -134,7 +146,8 @@ use. Only `mboard_send_msg` and `mboard_send_exchange` touch the network
 | `MBOARD_E_ISOLATED` | -12 | `mboard_send_exchange`: this Wii's Miis do not mingle (the Mii database's isolation bit); nothing was written. |
 | `MBOARD_E_NO_FRIENDS` | -13 | `mboard_send_exchange`: no confirmed Wii in the Address Book; nothing was written. |
 
-`const char *mboard_strerror(result)` names any of them (0 is "done").
+`const char *mboard_strerror(result)` names any of them in English (0 is
+"done", an unknown code "unknown error"): a static string, never NULL.
 
 ### Posting and sending
 
@@ -146,12 +159,12 @@ use. Only `mboard_send_msg` and `mboard_send_exchange` touch the network
 | `MBOARD_BOARD_MAX` | 0x1E000: board data at most. |
 | `MBOARD_ATTACH_TOTAL` | 0x245B0: the photo and board data together stay under this. |
 | `MBOARD_DELAY_MAX` | 240: hours a message can be held back. |
-| `int mboard_post(title_utf8, body_utf8)` | A message on this Wii's board, with no Reply button. A `\n` in the body starts a new line. |
+| `int mboard_post(title_utf8, body_utf8)` | A message on this Wii's board, with no Reply button. A `\n` in the body starts a new line. `MBOARD_OK`, or `MBOARD_E_ARG` (empty text), `MBOARD_E_NO_ID`, `MBOARD_E_BUSY`, `MBOARD_E_FULL`, `MBOARD_E_FORMAT`, `MBOARD_E_DENIED`, `MBOARD_E_IO` or `MBOARD_E_MEM`. |
 | `mboard_msg` | Everything a message can carry: [the message](#the-message). |
-| `int mboard_post_msg(&msg)` | A message on this Wii's board, with everything in `msg`. |
+| `int mboard_post_msg(&msg)` | A message on this Wii's board, with everything in `msg` (`title` and `body` are required). Results as `mboard_post`'s, and `MBOARD_E_TOO_BIG`. |
 | `int mboard_send_msg(to_wii_number, &msg)` | The same message to another Wii by its 16-digit Wii number. `MBOARD_OK` when KD took the upload request, `MBOARD_QUEUED` when it waits for KD's next round. The other Wii files it when it next fetches mail, if each Wii has the other in its Address Book. The Mii goes as the Wii Menu sends one: not a favourite, and local-only ("don't mingle") when this Wii's Miis do not mingle (the Mii database's isolation bit; a missing or unreadable database counts as isolated, as `RFLiGetIsolation` has it). A number that fails `mboard_wii_number_ok` is `MBOARD_E_ARG`. |
 | `int mboard_wii_number_ok(wii_number)` | 1 when a Wii number passes the Wii Menu's check (`NWC24CheckUserId`): unscrambled, it is a multiple of the polynomial 0x635, so a mistyped digit fails it (about 1 in 1000 typos still passes). 0 otherwise, and for 0 or more than 16 digits. |
-| `int mboard_mii(slot, face)` | Reads slot 0-99 of this Wii's Mii database (`/shared2/menu/FaceLib/RFL_DB.dat`) into `MBOARD_FACE_SIZE` bytes, for `mboard_msg.face` or a contact's Mii. `MBOARD_E_NO_MII` for an empty slot. |
+| `int mboard_mii(slot, face)` | Reads slot 0-99 of this Wii's Mii database (`/shared2/menu/FaceLib/RFL_DB.dat`) into `MBOARD_FACE_SIZE` bytes, for `mboard_msg.face` or a contact's Mii. `MBOARD_E_NO_MII` for an empty slot, `MBOARD_E_ARG` for a bad slot or a NULL `face`, `MBOARD_E_FORMAT` when the database cannot be read as one, or a NAND error. |
 | `int mboard_send_exchange(face, &seed)` | The Wii Menu's daily Mii exchange letter ([below](#the-daily-mii-exchange)). `MBOARD_OK` or `MBOARD_QUEUED`: it is in the send box, so record the exchange then (sdk/mii's `mii_exchange_sent`, `mii_db_save`). `MBOARD_E_ISOLATED`, `MBOARD_E_NO_FRIENDS`, or `MBOARD_E_ARG` for a Mii with no creation ID: nothing was written. |
 | `MBOARD_EXCHANGE_TO`, `MBOARD_EXCHANGE_APP_ID` | 8, the most Wiis one exchange letter goes to; `0x48414341` ("HACA"), its application ID. |
 
@@ -236,10 +249,10 @@ reads and writes it too (`MBOARD_E_BUSY` when it cannot).
 | `MBOARD_FRIENDS_SIZE` | 32864: the file's size in bytes. |
 | `MBOARD_NICK_MAX` | 10: a nickname's UTF-16 units at most; the Wii Menu wants a NUL within 11. |
 | `mboard_friend` | `slot` (0-99), `type` (1 a Wii, 2 an e-mail address), `confirmed` (both Wiis have registered each other), `wii_number`, `email` (cut at 63 bytes), `nick` (UTF-16, NUL-terminated), `mii_id` (the contact's Mii as its creation ID; 0 for none). |
-| `int mboard_friends(out, max)` | Every contact, up to `max`; returns how many. |
+| `int mboard_friends(out, max)` | Every contact into `out`, up to `max`, in slot order; returns how many. `out` NULL: only counts them. `MBOARD_E_BUSY`, `MBOARD_E_FORMAT` or a NAND error, as for the calls below. |
 | `int mboard_friend_add(wii_number, nick_utf8, mii)` | Adds a Wii as the Wii Menu does: pending until both Wiis have registered each other (KD sends the registration). `nick`: 1-`MBOARD_NICK_MAX` units (more is `MBOARD_E_ARG`, as the Wii Menu refuses it). `mii`: a Mii to show for it, or NULL. Returns the slot, `MBOARD_E_FULL`, or `MBOARD_E_ARG` (a number already there, or one that fails `mboard_wii_number_ok`, or a Mii with no creation ID). |
-| `int mboard_friend_set(slot, nick_utf8, mii)` | Changes a contact's nickname and Mii (either NULL: keep it). The address cannot change: remove the contact and add it again. Returns the slot. |
-| `int mboard_friend_remove(slot)` | Removes a contact. |
+| `int mboard_friend_set(slot, nick_utf8, mii)` | Changes a contact's nickname and Mii (either NULL: keep it). The address cannot change: remove the contact and add it again. Returns the slot, or `MBOARD_E_ARG` (an empty or bad slot, a bad nickname, a Mii with no creation ID). |
+| `int mboard_friend_remove(slot)` | Removes the contact in `slot`: `MBOARD_OK`, or `MBOARD_E_ARG` for an empty or bad slot. |
 
 ### The cores, on any storage
 
@@ -250,19 +263,19 @@ and `tests/host/mboard_host` runs them on PC images).
 
 | Name | What it does |
 | --- | --- |
-| `int mboard_utf16(out, max, utf8)` | UTF-8 to UTF-16, at most `max` units; a bad sequence becomes U+FFFD. Returns the units written. |
+| `int mboard_utf16(out, max, utf8)` | UTF-8 to UTF-16, at most `max` units; a bad sequence becomes U+FFFD, and a character that needs a surrogate pair with one unit left ends the text there (never half a pair). Returns the units written. |
 | `MBOARD_TICKS_PER_SEC` | 60,750,000: libogc's `gettime()` ticks a second, counted from 2000-01-01, local time. |
-| `mboard_io` | `{ ctx, read, write }`: reads and writes a file by byte offset; each returns 0 on success. |
+| `mboard_io` | `{ ctx, read, write }`: reads and writes `len` bytes of a file at a byte offset; each returns 0 when all of them moved, anything else is a failure and the core stops with `MBOARD_E_IO`. `ctx` is passed back as given. |
 | `mboard_env` | The Wii number and mail domain (`nwc24msg.cfg`: `"@rc24.xyz"` for WiiLink, `"@wii.com"`), the posting title's four letters and maker code, the UTC time in seconds since 1970, the local time in ticks, and `isolated` (the Mii database's isolation bit, for a Mii sent to another Wii). |
 | `MBOARD_RECV_CTL_SIZE`, `MBOARD_SEND_CTL_SIZE` | 0x8000 and 0x4000: `wc24recv.ctl` and `wc24send.ctl`. |
 | `int mboard_post_box(ctl, &mbx, &env, &msg)` | Posts into a whole `wc24recv.ctl` (updated in place: write it back when the result is `MBOARD_OK`) and `wc24recv.mbx`. |
 | `int mboard_send_box(ctl, &mbx, &env, to, &msg)` | The same for `wc24send.ctl` and `wc24send.mbx`. This Wii's own number as `to` is `MBOARD_E_ARG`: post that instead; so is one that fails `mboard_wii_number_ok`. A face is sent as `mboard_send_msg` sends it, with `env->isolated`. |
 | `MBOARD_PLAY_LINE`, `MBOARD_PLAY_NAME` | 21 and 42: a play-history name's line, and its two lines, in UTF-16 units. |
-| `mboard_session` | A play session: `name` (`MBOARD_PLAY_NAME` UTF-16 units: line 1 in 0-20, line 2 in 21-41, each NUL-padded), `id` (6 ASCII bytes, NUL-padded), `start` and `end` in ticks. |
+| `mboard_session` | A play session: `name` (`MBOARD_PLAY_NAME` UTF-16 units: line 1 in 0-20, line 2 in 21-41, each NUL-padded), `id` (6 ASCII bytes, NUL-padded), `start` and `end` in ticks, local time (`start` no later than `end`). |
 | `int mboard_play_name(name, utf8)` | UTF-8 to a session's `name`: a `\n` starts line 2; without one a name longer than a line goes on into line 2. Each line is cut at 21 units, never in half a surrogate pair. Returns the units kept (0: an empty name). |
 | `void mboard_wiiid(mac, wiiid)` | The console's 8-byte ID from its wireless MAC, as the Wii Menu makes `cdbwiiid.dat` (`CDBInitHashedMacAddr`): the first 8 bytes of SHA-1(MAC + `"uyy"`). |
-| `int mboard_play_vff(&cdb, &session, now, wiiid)` | Writes a play session into the Wii Menu's `cdb.vff`. `wiiid`: the console's 8-byte ID (the first 8 bytes of `data/nocopy/cdbwiiid.dat`, or `mboard_wiiid`) for a new message. `MBOARD_E_ARG` when `end` is before `start` or `wiiid` is NULL. |
-| `mboard_book_parse`, `_add`, `_set`, `_remove` | The Address Book on a whole `nwc24fl.bin` image, changed in place; write it back when the result is 0 or more. `mii_id`: a Mii's creation ID (8 bytes at RFLCharData 0x18), or NULL. |
+| `int mboard_play_vff(&cdb, &session, now, wiiid)` | Writes a play session into the Wii Menu's `cdb.vff`, with `now` (ticks) as the file's time; results as `mboard_log_play`'s. `wiiid`: the console's 8-byte ID (the first 8 bytes of `data/nocopy/cdbwiiid.dat`, or `mboard_wiiid`) for a new message. `MBOARD_E_ARG` when `end` is before `start` or `wiiid` is NULL. |
+| `mboard_book_parse`, `_add`, `_set`, `_remove` | The Address Book on a whole `nwc24fl.bin` image, changed in place; write it back when the result is 0 or more. `mii_id`: a Mii's creation ID (8 bytes at RFLCharData 0x18), or NULL. `mboard_book_parse(fl, NULL, 0)` counts the contacts. |
 | `int mboard_exchange_to(fl, &seed, to)` | The exchange letter's recipients from a whole `nwc24fl.bin` image: their Wii numbers (0-8 of them), as `mboard_send_exchange` picks them. |
 | `int mboard_exchange_box(ctl, &mbx, &env, fl, face, &seed)` | The exchange letter into a whole `wc24send.ctl` and `wc24send.mbx`, as `mboard_send_box`. `env`'s `app_id` and `group_id` are not used (the letter is the Wii Menu's); `env->isolated` refuses it. |
 | `int mboard_take_box(ctl, &mbx, code, out, max)` | `mboard_app_take`'s core on a whole `wc24recv.ctl` (updated in place: write it back when the result is more than 0) and `wc24recv.mbx`. `code`: a title code; 0 or `0x80000000` is `MBOARD_E_ARG`. |
@@ -303,6 +316,7 @@ the Address Book.
 | `tests/host/test_mboard.py` (with `tests/host/mboard_host`) | The cores on PC images: posting, sending, the play history (against `tools/msgboard/cdb_log.py`, the reference writer), the Address Book, the Mii exchange letter, damaged and full files. |
 | `tests/dolphin/dolphin_mboard.py` | A post and a play-log line in Dolphin, filed by the real Wii Menu 4.3U (`--full`: with a Mii, a photo and board data). |
 | `tests/wii/wii_mboard.py` | The same on the bench Wii as queue steps (backup, post, play, full, ...), checked byte for byte. |
+| `tests/apps/mboard_app` | The test DOL `wii_mboard.py` and `dolphin_mboard.py` run: posts, play-log lines and the measured runs, every IOS call counted and timed. |
 | `tests/apps/wc24new` | A test DOL for a channel's New: `list`, `post CODE TEXT`, `send WIINUMBER CODE TEXT`, `take CODE`. |
 | `tests/host/test_sdk_cxx.py` | `mboard.h` compiles as C++. |
 

@@ -327,7 +327,7 @@ static int exchange(int argc, char **argv) {
 	return 0;
 }
 
-// The address book: mboard_host friends FILE list | add NUMBER NICK-HEX [MII-ID-HEX]
+// The address book: mboard_host friends FILE list | count | add NUMBER NICK-HEX [MII-ID-HEX]
 // | set SLOT NICK-HEX|- [MII-ID-HEX] | remove SLOT. Prints the result, and for
 // list one line per contact: slot type confirmed number nick-utf16-hex mii-id-hex,
 // and for an e-mail contact (type 2) its address as hex.
@@ -350,6 +350,11 @@ static int friends(int argc, char **argv) {
 	if (argc > 6)
 		for (i = 0; i < 8; ++i)
 			sscanf(argv[6] + 2 * i, "%2hhx", &id[i]);
+	if (!strcmp(argv[3], "count")) {   // out NULL: only counted
+		printf("%d\n", mboard_book_parse(fl, NULL, 0));
+		fclose(f);
+		return 0;
+	}
 	if (!strcmp(argv[3], "list")) {
 		n = mboard_book_parse(fl, list, MBOARD_FRIENDS);
 		printf("%d\n", n);

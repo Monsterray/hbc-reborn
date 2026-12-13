@@ -12,9 +12,9 @@
  * send what it writes for one to another Wii, field for field. The
  * Address Book is written as NWC24WriteFriendInfo(), UpdateFriendInfo() and
  * DeleteFriendInfo() write it. The play-history writer is the one the
- * Homebrew Channel logs with (playtime.c builds this file, its cores only),
- * checked byte for byte against the Wii Menu's accepted reference
- * (tests/host/test_cdblog.py, tests/host/test_mboard.py).
+ * Homebrew Channel logs with (its Makefile builds this file's cores for
+ * playtime.c), checked byte for byte against the reference writer the Wii
+ * Menu accepted (tools/msgboard/cdb_log.py, in tests/host/test_mboard.py).
  */
 
 #include <stdlib.h>
@@ -774,17 +774,17 @@ static int play_add(vff *v, const mboard_session *s, uint64_t now, const uint8_t
 	uint8_t name84[84], lst[LIST_SIZE], rec[128];
 	civil end = to_civil(s->end);
 	stamp st = fat_stamp(now);
+	uint32_t foff, size, list, len, conf, number, where;
+	char n11[11], hex[9];
+	uint16_t dir;
+	int count, i, res;
+
 	/* A clock past 2035 logs on 2035-12-31, as the Wii Menu's log() does. */
 	if (end.y > 2035) {
 		end.y = 2035;
 		end.mo = 12;
 		end.d = 31;
 	}
-	uint32_t foff, size, list, len, conf, number, where;
-	char n11[11], hex[9];
-	uint16_t dir;
-	int count, i, res;
-
 	for (i = 0; i < MBOARD_PLAY_NAME; ++i)
 		put16(name84 + 2 * i, s->name[i]);
 	record(rec, name84, s->id, s->start, s->end);
@@ -1100,13 +1100,14 @@ static void put_b64_body(buf *b, const uint8_t *p, uint32_t n) {
 	put_str(b, "\r\n\r\n");
 }
 
-/* The message, byte for byte as NWC24CommitMsg() writes it to the receive
- * box for a game's NWC24_MSGTYPE_WII_MENU message to itself: an alt name,
- * its text as UTF-16 in 8 bits and an LED pattern (Super Mario Galaxy's
- * letters), and what else the game set: a face, the board's Reply, filing
- * date and delay, and attachments. No SMTP envelope: it is not sent.
- * to: n_to recipients (the SDK takes up to 8; only the exchange sends to
- * more than one). */
+/* The message, byte for byte as NWC24CommitMsg() writes a game's
+ * NWC24_MSGTYPE_WII_MENU message: an alt name, its text and an LED pattern
+ * (Super Mario Galaxy's letters), and what else the game set: a face, the
+ * board's Reply, filing date and delay, and attachments. To this Wii (the
+ * receive box) the text is UTF-16 in 8 bits and there is no SMTP envelope;
+ * to another Wii (the send box) the envelope comes first and the text is
+ * base64. to: n_to recipients (the SDK takes up to 8; only the exchange
+ * sends to more than one). */
 static uint32_t compose(buf *b, offsets *o, const mboard_env *env, const uint64_t *to, int n_to,
 						uint32_t msg_id, uint32_t minutes, const parts *p) {
 	static const char *const months[] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun",
@@ -1284,8 +1285,9 @@ static void msg_names(char letter, uint32_t msg_id, char lfn[13], char n11[11]) 
 	memcpy(n11 + 8, "MSG", 3);
 }
 
-/* The receive box's message file, written as the VF library does: one
- * long-name entry ("r0000001.msg") and its 8.3 entry, in /mb. */
+/* A mailbox's message file, written as the VF library does: one long-name
+ * entry ("r0000001.msg", or "s..." in the send box) and its 8.3 entry, in
+ * /mb. */
 static int box_file(vff *v, char letter, uint32_t msg_id, const uint8_t *data, uint32_t len,
 					stamp st) {
 	char lfn[13], n11[11];
@@ -1862,12 +1864,17 @@ int mboard_book_parse(const uint8_t *fl, mboard_friend *out, int max) {
 
 	if (!fl_ok(fl))
 		return MBOARD_E_FORMAT;
-	for (slot = 0; slot < MBOARD_FRIENDS && n < max; ++slot) {
+	for (slot = 0; slot < MBOARD_FRIENDS && (!out || n < max); ++slot) {
 		const uint8_t *e = fl + FL_HEAD + FL_ENTRY * slot;
-		mboard_friend *f = &out[n];
+		mboard_friend *f;
 
 		if (!get64(fl + 0x40 + 8 * slot))
 			continue;
+		if (!out) {   /* only counting */
+			++n;
+			continue;
+		}
+		f = &out[n];
 		memset(f, 0, sizeof(*f));
 		f->slot = slot;
 		f->type = (int) get32(e);
@@ -2078,7 +2085,8 @@ int mboard_play_name(uint16_t name[MBOARD_PLAY_NAME], const char *utf8) {
 	return one + two;
 }
 
-/* UTF-8 to UTF-16, at most max units; a bad sequence becomes U+FFFD. */
+/* UTF-8 to UTF-16, at most max units; a bad sequence becomes U+FFFD, and a
+ * pair that does not fit ends the text. */
 int mboard_utf16(uint16_t *out, int max, const char *in) {
 	const uint8_t *p = (const uint8_t *) in;
 	int n = 0;
@@ -2123,6 +2131,7 @@ const char *mboard_strerror(int result) {
 	case MBOARD_OK: return "done";
 	case MBOARD_COMBINED: return "added to the title's line";
 	case MBOARD_CREATED: return "today's first line";
+	case MBOARD_QUEUED: return "queued; WiiConnect24 sends it on its next round";
 	case MBOARD_E_IO: return "NAND error";
 	case MBOARD_E_FORMAT: return "unexpected file format, nothing written";
 	case MBOARD_E_FULL: return "full";
@@ -2136,7 +2145,6 @@ const char *mboard_strerror(int result) {
 	case MBOARD_E_NO_AHBPROT: return "needs AHBPROT (<ahb_access/> in meta.xml)";
 	case MBOARD_E_ISOLATED: return "this Wii's Miis do not mingle";
 	case MBOARD_E_NO_FRIENDS: return "no confirmed Wii in the Address Book";
-	case MBOARD_QUEUED: return "queued; WiiConnect24 sends it on its next round";
 	default: return "unknown error";
 	}
 }
@@ -2351,7 +2359,7 @@ static int commit(uint64_t to, const mboard_msg *msg, const exchange_arg *x) {
 	u8 *ctl = NULL, *fl = NULL;
 	mboard_env env;
 	mboard_io io;
-	s32 kd, fd, r;
+	s32 kd, fd;
 	int res;
 
 	ISFS_Initialize();
@@ -2404,8 +2412,7 @@ static int commit(uint64_t to, const mboard_msg *msg, const exchange_arg *x) {
 		IOS_Close(fd);
 	free(ctl);
 	free(fl);
-	r = kd_call(kd, KD_RESUME);
-	(void) r;
+	kd_call(kd, KD_RESUME);
 	/* KD uploads the send box on its own rounds; ask for one now. If it
 	 * will not, the message waits for the next (MBOARD_QUEUED). */
 	if (send && res == MBOARD_OK && kd_call(kd, KD_SEND_MAIL_NOW) < 0)
@@ -2421,11 +2428,11 @@ int mboard_app_take(uint32_t code, mboard_app_msg *out, int max) {
 	u16 group;
 	int res;
 
+	ISFS_Initialize();   /* first: app_identity asks ISFS too */
 	if (!code)
 		app_identity(&code, &group);
 	if (code == ICON_NEW_NONE)
 		return MBOARD_E_ARG;
-	ISFS_Initialize();
 	/* KD lets go of the mailboxes first, as for a post. */
 	kd = IOS_Open(kd_path, 0);
 	if (kd < 0)
@@ -2509,23 +2516,23 @@ static int rfl_isolated(void) {
 /* ---- IOS's NAND permission check -------------------------------------------
  * In IOS's FS module: `cmp r3, r1; beq allowed`. The patch makes the branch
  * unconditional (beq -> b) for the moment cdb.vff is written, then puts it
- * back: the Homebrew Channel's play log does the same (playtime.c). */
+ * back: the Homebrew Channel's play log does the same (nandperm.c). */
 
 static const u8 perm_check[] = { 0x42, 0x8B, 0xD0, 0x01, 0x25, 0x66 };
 
 #define MEM2_PROT 0x0D8B420A
-// MEM2_PROT before the patch, put back with the check: left at 2 (the PPC may
-// write IOS's memory) it outlives the app until IOS reloads, and the Homebrew
-// Channel then hangs on its next run (see the channel's nandperm.c).
+/* MEM2_PROT before the patch, put back with the check: left at 2 (the PPC may
+ * write IOS's memory) it outlives the app until IOS reloads, and the Homebrew
+ * Channel then hangs on its next run (see the channel's nandperm.c). */
 static u16 mem2_prot;
 
-// The one check: MEM2_PROT is read or written only after it.
+/* The one check: MEM2_PROT is read or written only after it. */
 static int ahbprot_open(void) {
 	return read32(0x0d800064) == 0xffffffff;
 }
 
-// Where the lift patched: the restore goes there instead of scanning MEM2
-// again. More sites than this are left as they are.
+/* Where the lift patched: the restore goes there instead of scanning MEM2
+ * again. More sites than this are left as they are. */
 #define PERM_SITES 8
 static u8 *perm_site[PERM_SITES];
 static int perm_sites;
@@ -2551,8 +2558,8 @@ static int fs_permissions(int lifted) {
 		mem2_prot = read16(MEM2_PROT);
 	write16(MEM2_PROT, 2);
 	if (lifted) {
-		// A word at a time: Thumb code starts on a halfword, so the check
-		// starts in either half of one.
+		/* A word at a time: Thumb code starts on a halfword, so the check
+		 * starts in either half of one. */
 		perm_sites = 0;
 		for (; w < end - 2 && perm_sites < PERM_SITES; ++w) {
 			if (*w >> 16 != 0x428B && (*w & 0xFFFF) != 0x428B)
@@ -2575,8 +2582,8 @@ static int fs_permissions(int lifted) {
 		}
 		perm_sites = 0;
 	}
-	// Put back with the check, or now if the lift found nothing to patch (no
-	// fs_permissions(0) follows a lift that changed nothing).
+	/* Put back with the check, or now if the lift found nothing to patch (no
+	 * fs_permissions(0) follows a lift that changed nothing). */
 	if (!lifted || !n)
 		write16(MEM2_PROT, mem2_prot);
 	return n;
