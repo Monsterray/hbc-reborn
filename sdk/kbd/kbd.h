@@ -14,6 +14,12 @@
  *
  * Text is UTF-8 (any Unicode character, kbd_utf8_get); the words predicted
  * and learned are BMP code points inside.
+ *
+ * Memory: nothing is allocated but a few short-lived buffers (the learned
+ * words' file, kbd_text.over's copy); every structure is the caller's, and
+ * a dictionary is read in place, so its bytes must outlive it. Threads: no
+ * locks and no globals that change; one keyboard (and its lexicon's
+ * learned words) belongs to one thread at a time.
  */
 
 #ifndef KBD_H
@@ -26,15 +32,15 @@
 extern "C" {
 #endif
 
-#define KBD_VERSION "0.5.0"
+#define KBD_VERSION "0.5.1"
 
 enum {
 	KBD_OK = 0,
 	KBD_E_FORMAT = -1,   /* not the expected file, or damaged */
 	KBD_E_SHORT = -2,    /* an offset or size runs past the end */
 	KBD_E_SPACE = -3,    /* the output (or the text buffer) is full */
-	KBD_E_NOTFOUND = -4,
-	KBD_E_IO = -5        /* a file could not be read or written */
+	KBD_E_NOTFOUND = -4, /* no such record, word, key or file; nothing to delete */
+	KBD_E_IO = -5        /* a file could not be read or written, or no memory for it */
 };
 
 #define KBD_WORD_MAX 32                      /* letters in a word */
@@ -49,9 +55,13 @@ enum {
  * (lytgx draws bad bytes as U+FFFD; valid text decodes the same in both). */
 /* One code point: the bytes used, or 0 for a bad sequence or n == 0. */
 int kbd_utf8_get(const char *s, size_t n, uint32_t *cp);
-/* Writes cp (no NUL): the bytes written (1-4), or 0 for an invalid cp. */
+/* Writes cp (no NUL; out has room for 4): the bytes written (1-4), or 0 for
+ * an invalid cp. */
 int kbd_utf8_put(uint32_t cp, char *out);
 
+/* Case of one code point. Latin-1 and Latin Extended-A, the letters of the
+ * Wii's European dictionaries, change; every other code point comes back as
+ * it is. */
 uint32_t kbd_lower(uint32_t cp);
 uint32_t kbd_upper(uint32_t cp);
 /* Lower case without accents (é -> e, Ä -> a): what typed text matches on. */
@@ -89,17 +99,31 @@ typedef struct {
 	uint32_t size, count;
 } kbd_words;
 
+/* Opens a .zsd (size bytes at data, read in place: keep them while z is
+ * used). The word list is required; the suffixes, prefixes, blocked words
+ * and multi-tap cycles are used when the file has them. KBD_OK,
+ * KBD_E_FORMAT (not a .zsd), KBD_E_SHORT (a section runs past the end); do
+ * not predict from z after an error. */
 int kbd_dict_open(kbd_dict *z, const void *data, size_t size);
+/* Opens a .znd word list in place, as kbd_dict_open: KBD_OK, KBD_E_FORMAT
+ * or KBD_E_SHORT. */
 int kbd_words_open(kbd_words *w, const void *data, size_t size);
-/* Word i of a .znd list as code points: its length, or a KBD_E_* error. */
+/* Word i of a .znd list as code points (at most max): its length, or
+ * KBD_E_NOTFOUND (no word i), KBD_E_SPACE (longer than max), KBD_E_FORMAT or
+ * KBD_E_SHORT (damaged). */
 int kbd_words_get(const kbd_words *w, uint32_t i, uint16_t *out, int max);
-/* Blocked word i (the watermark left out) as code points: its length, or an error. */
+/* Blocked word i (the watermark left out) as code points: its length, or
+ * KBD_E_NOTFOUND, KBD_E_SPACE as kbd_words_get. */
 int kbd_dict_blocked(const kbd_dict *z, uint32_t i, uint16_t *out, int max);
-/* The characters phone key 0-9 cycles through, lower or upper case: how many. */
+/* The characters phone key 0-9 cycles through, lower or upper case: how
+ * many, KBD_E_NOTFOUND (no cycles in the file, or key out of range) or
+ * KBD_E_SPACE (more than max). */
 int kbd_dict_taps(const kbd_dict *z, int key, int upper, uint16_t *out, int max);
 
 /* ---- Learned words --------------------------------------------------------- */
 
+/* Words a table keeps. To change it, define it the same for the library's
+ * build and every file that includes kbd.h (the table is inline). */
 #ifndef KBD_LEARNED_MAX
 #define KBD_LEARNED_MAX 256
 #endif
@@ -118,16 +142,29 @@ typedef struct {
 	uint32_t clock;   /* moves at each learn and unlearn: the table needs saving when it moved */
 } kbd_learned;
 
+/* An empty table. */
 void kbd_learned_init(kbd_learned *h);
+/* One more use of word (UTF-8, word characters of the BMP only, at most
+ * KBD_WORD_MAX of them), matched without case; the spelling with fewer
+ * capitals is kept. KBD_OK, or KBD_E_FORMAT for anything that is no word. */
 int kbd_learn(kbd_learned *h, const char *word);
+/* The word (without case) out of the table: KBD_OK, or KBD_E_NOTFOUND. */
 int kbd_unlearn(kbd_learned *h, const char *word);
-/* Text form, one "uses last word" line each: load replaces the table. */
+/* Text form, one "uses last word" line each. load replaces the table with
+ * the n bytes of text (lines that do not parse and repeats left out; always
+ * KBD_OK). save writes it to out with a NUL when there is room: the bytes
+ * written without the NUL, or KBD_E_SPACE when size is too small. */
 int kbd_learned_load(kbd_learned *h, const char *text, size_t n);
 long kbd_learned_save(const kbd_learned *h, char *out, size_t size);
-/* The text form in a file, through kbd_file_read and kbd_file_write: load
- * reads at most KBD_LEARNED_FILE_MAX bytes (a full table is about 16 KB) and
- * gives KBD_E_NOTFOUND without the file, KBD_E_IO when it cannot read it. */
-#define KBD_LEARNED_FILE_MAX (64 * 1024)
+/* The text form in a file, through kbd_file_read and kbd_file_write (a .part
+ * a cut-off save left is read too). load reads at most KBD_LEARNED_FILE_MAX
+ * bytes, an empty table without the file: KBD_OK, KBD_E_NOTFOUND (no file),
+ * KBD_E_IO (not read, or no memory). save: KBD_OK, KBD_E_IO or KBD_E_SPACE.
+ * Each allocates a KBD_LEARNED_FILE_MAX buffer for the call. The default is
+ * 256 bytes a word, room for a full table (a line is at most 114 bytes). */
+#ifndef KBD_LEARNED_FILE_MAX
+#define KBD_LEARNED_FILE_MAX (KBD_LEARNED_MAX * 256)
+#endif
 int kbd_learned_load_file(kbd_learned *h, const char *path);
 int kbd_learned_save_file(const kbd_learned *h, const char *path);
 
@@ -135,7 +172,9 @@ int kbd_learned_save_file(const kbd_learned *h, const char *path);
 
 /* A small file saved so a power cut cannot lose it (kbd_file.c, stdio): the
  * whole of it is written to "<path>.part", then put in place, so a cut leaves
- * the old file or the new one, or between the two steps only the .part. */
+ * the old file or the new one, or between the two steps only the .part.
+ * A path may be KBD_PATH_MAX bytes long (without its NUL); a longer one
+ * cannot be saved (KBD_E_IO) and its .part is not looked for. */
 #define KBD_PATH_MAX 256
 /* The file read into buf, at most max bytes; without it, the .part a cut-off
  * save left (*part = 1; part may be NULL). The bytes read, KBD_E_NOTFOUND
@@ -146,9 +185,10 @@ int kbd_file_write(const char *path, const void *data, size_t n);
 
 /* ---- Prediction ------------------------------------------------------------ */
 
-#define KBD_EXTRA_MAX 4
+#define KBD_EXTRA_MAX 4   /* extra word lists a lexicon takes */
 
-/* Where words come from. Any source may be absent (NULL). */
+/* Where words come from. Any source may be absent (NULL); each must live as
+ * long as the lexicon is used. */
 typedef struct {
 	const kbd_dict *dict;
 	const kbd_words *extra[KBD_EXTRA_MAX];
@@ -182,11 +222,17 @@ enum { KBD_CASE_LOWER, KBD_CASE_INITIAL, KBD_CASE_UPPER };
 
 /* The best candidates, best first: as long as what was typed before longer,
  * then the user's most used, then the shortest, then the dictionary's order
- * (most common first within one key sequence). Returns how many. */
+ * (most common first within one key sequence). Returns how many (0 to max;
+ * 0 for a query of no letters or more than KBD_WORD_MAX). A damaged
+ * dictionary gives fewer candidates, never a read outside it, and each
+ * search stops after 2 MB of reads. */
 int kbd_predict(const kbd_lexicon *lx, const kbd_query *q, kbd_candidate *out, int max);
-/* The phone key of a character for this lexicon: the dictionary's, else US. */
+/* The phone key of a character for this lexicon (lx may be NULL): the
+ * dictionary's, else US; KBD_NO_KEY for none. */
 int kbd_key_of(const kbd_lexicon *lx, uint32_t cp);
-/* The characters phone key 0-9 cycles through: the dictionary's, else US. */
+/* The characters phone key 0-9 cycles through: the dictionary's, else US
+ * (lx may be NULL). How many, or KBD_E_NOTFOUND, KBD_E_SPACE as
+ * kbd_dict_taps. */
 int kbd_taps(const kbd_lexicon *lx, int key, int upper, uint16_t *out, int max);
 
 /* ---- Text ------------------------------------------------------------------ */
@@ -223,7 +269,10 @@ typedef struct kbd_text {
  * t's already (set them, or zero t, first). KBD_OK,
  * KBD_E_SPACE when the limit stopped it, KBD_E_FORMAT when it left some out. */
 int kbd_text_init(kbd_text *t, char *buf, size_t cap, const char *initial);
+/* The characters (code points) in the text. */
 size_t kbd_text_chars(const kbd_text *t);
+/* Code point cp typed at the cursor (kbd_text_replace): KBD_OK, KBD_E_SPACE,
+ * or KBD_E_FORMAT (an invalid cp, or a non-digit in a digits field). */
 int kbd_text_insert(kbd_text *t, uint32_t cp);
 /* Replaces the bytes [from, cursor) with UTF-8 s; the cursor goes after it
  * (after what is left of it, when the limit cut into s). KBD_OK when the
@@ -231,8 +280,13 @@ int kbd_text_insert(kbd_text *t, uint32_t cp);
  * refuse_past_limit), KBD_E_FORMAT for bad UTF-8 or a non-digit in a digits
  * field. Every kbd function that types goes through here. */
 int kbd_text_replace(kbd_text *t, size_t from, const char *s);
+/* The character before (backspace) or at (delete) the cursor removed:
+ * KBD_OK, or KBD_E_NOTFOUND when there is none (a limit's over hook can
+ * still refuse it: KBD_E_SPACE). */
 int kbd_text_backspace(kbd_text *t);
 int kbd_text_delete(kbd_text *t);
+/* The cursor one character left or right, to the start or the end; it
+ * stays at an edge. */
 void kbd_text_left(kbd_text *t);
 void kbd_text_right(kbd_text *t);
 void kbd_text_home(kbd_text *t);
@@ -318,15 +372,21 @@ int kbd_board_keys(kbd_board b, int layer, int page, const kbd_key **keys);
 /* How many symbol pages there are (KBD_SYMBOL_PAGES), for the "n/10" text: page + 1. */
 int kbd_symbol_pages(void);
 
+/* What an input did (kbd_press, kbd_do and the others): nothing (refused,
+ * or nothing to do), changed the text, the board or the candidates (redraw),
+ * or ended the field with OK or Cancel. */
 enum { KBD_EV_NONE, KBD_EV_CHANGED, KBD_EV_OK, KBD_EV_CANCEL };
+/* kbd.composing: a multi-tap letter or a T9 word being formed. */
 enum { KBD_PHONE_TAP = 1, KBD_PHONE_T9 };
 
-#define KBD_CANDIDATES 8
+#define KBD_CANDIDATES 8   /* candidates a keyboard keeps (kbd.cand) */
 /* Multi-tap: a pause this long ends the letter. The Wii Menu's phone pad ends
  * it 90 frames (1.5 s at 60 Hz) after the last press while the key stays
  * pointed (cellphonetype::EventHandler::onTiEvent, 4.3U 0x8141b988). */
 #define KBD_TAP_MS 1500
 
+/* A keyboard. Read its fields to draw it; change them only through the
+ * functions below. */
 typedef struct {
 	kbd_text text;
 	const kbd_lexicon *lex;   /* NULL: no prediction */
@@ -354,12 +414,12 @@ typedef struct {
 	int composing;            /* 0, or KBD_PHONE_TAP or KBD_PHONE_T9 */
 	size_t compose;
 	int tap_key;              /* KBD_PHONE_TAP: the phone digit (0-9) of the letter being formed */
-	int tap_index, tap_upper;
-	uint32_t tap_time;
+	int tap_index, tap_upper; /* its place in the key's cycle (kbd_taps), and the cycle's case */
+	uint32_t tap_time;        /* the key's last press (now_ms) */
 	kbd_query typed;          /* T9: the keys pressed */
 	int choice;               /* T9: which candidate is shown */
 
-	kbd_candidate cand[KBD_CANDIDATES];
+	kbd_candidate cand[KBD_CANDIDATES];   /* for the word at the cursor, best first (kbd_predict) */
 	int cands;
 } kbd;
 
@@ -376,44 +436,59 @@ typedef struct {
 	int mode, page;         /* the phone pad's KBD_MODE_* and the symbols page it starts on */
 } kbd_field;
 
-/* The keyboard on QWERTY for field f in buf (cap bytes), prediction on when f's
- * lexicon has a dictionary. */
+/* The keyboard on QWERTY for field f in buf (cap bytes, the caller's: it
+ * must live as long as k), prediction on when f's lexicon has a dictionary.
+ * The initial text goes in as kbd_text_init puts it. */
 void kbd_init(kbd *k, char *buf, size_t cap, const kbd_field *f);
 /* The QWERTY layer (KBD_LAYER_*) Shift (or a button held as Shift) and Caps select
  * now: for kbd_board_keys. */
 int kbd_layer(const kbd *k);
-/* Input. now_ms is any millisecond clock; it times the multi-tap. */
-int kbd_press(kbd *k, int key, uint32_t now_ms);  /* key i of the board shown */
+/* Input. Each returns a KBD_EV_*. now_ms is any millisecond clock; it times
+ * the multi-tap. kbd_press: key i of the board shown (kbd_board_keys);
+ * KBD_EV_NONE for i out of range or a key the text refused. */
+int kbd_press(kbd *k, int key, uint32_t now_ms);
 /* Key i pressed the other way (the Wii Menu's phone pad, B on a key): a
  * multi-tap key steps back through its characters, and a new one starts at
  * its last (key 2: 2, C, B, A). Any other key does what kbd_press does. */
 int kbd_press_back(kbd *k, int key, uint32_t now_ms);
-int kbd_type(kbd *k, uint32_t cp);   /* a character (USB) */
+/* A character typed as it is (a USB keyboard), in Shift's case on QWERTY
+ * and the tab's on the phone pad: KBD_EV_CHANGED, or KBD_EV_NONE when the
+ * text refused it. A character that ends a word learns the word. */
+int kbd_type(kbd *k, uint32_t cp);
+/* An action (kbd_action): KBD_EV_OK for OK (and Enter in a one-line field),
+ * KBD_EV_CANCEL for Cancel, KBD_EV_CHANGED, or KBD_EV_NONE for KBD_NONE,
+ * KBD_LANGUAGE (the UI's), a refused Backspace and an action that does
+ * nothing here. */
 int kbd_do(kbd *k, kbd_action a);
 /* A button held down as Shift (the Wii Menu's B on QWERTY): while held, the
  * keys come from the Shift layer and Shift shows lit (kbd_layer). Its release
  * turns Shift off, as the Menu does, even when the Shift key had turned it on.
  * Only on QWERTY: held elsewhere it does nothing (KBD_EV_NONE). */
 int kbd_hold_shift(kbd *k, int held);
-/* Call each frame: ends a multi-tap letter after KBD_TAP_MS. */
+/* Call each frame: ends a multi-tap letter after KBD_TAP_MS (KBD_EV_CHANGED),
+ * else KBD_EV_NONE. */
 int kbd_tick(kbd *k, uint32_t now_ms);
 /* Ends a multi-tap letter now (KBD_EV_CHANGED), as the Wii Menu does when the
  * pointer leaves its key; KBD_EV_NONE when none is being formed. */
 int kbd_tap_end(kbd *k);
 /* Selects a phone tab (KBD_MODE_*): the case the pad types in, or digits only. Ends
- * the letter being formed. KBD_TO_PHONE keeps the mode (Abc at the start). */
+ * the letter being formed. KBD_TO_PHONE keeps the mode (Abc at the start).
+ * KBD_EV_CHANGED, or KBD_EV_NONE for a mode out of range. */
 int kbd_set_phone_mode(kbd *k, int mode);
 /* Predicts from lex from now on (another dictionary, the UI's dialog behind
- * the Eng key): ends the letter or T9 word being formed, as it stands, and
- * finds the candidates again. Prediction stays on or off. */
+ * the Eng key; NULL: no prediction): ends the letter or T9 word being formed,
+ * as it stands, and finds the candidates again. Prediction stays on or off.
+ * KBD_EV_CHANGED. */
 int kbd_set_lexicon(kbd *k, const kbd_lexicon *lex);
 /* The text of key i of board b (k->board: the one shown; another: the board under the
  * symbols window) as the keyboard's shift, page and phone mode show it, as UTF-8
- * (NUL-ended): its length. A phone key reads ".,?@", "ABC" .. "WXYZ", "_0" (lower case in
- * abc) or, in 123, its digit; a character key its character; an action key (Eng, More) is
- * empty. */
+ * (NUL-ended; size at least 8, else 0 and "" when size > 0): its length. A phone key reads ".,?@", "ABC" ..
+ * "WXYZ", "_0" (lower case in abc) or, in 123, its digit; a character key its character;
+ * an action key (Eng, More, the digits board's backspace) is empty. */
 int kbd_key_label(const kbd *k, kbd_board b, int i, char *out, size_t size);
-/* Takes candidate i in place of the word being typed. */
+/* Takes candidate i in place of the word being typed, then types a space
+ * (left out when the limit refuses it). KBD_EV_CHANGED, or KBD_EV_NONE for i
+ * out of range or a word the limit refused. */
 int kbd_pick(kbd *k, int i);
 /* The cursor to byte `at` of the text (the text's end when past it, back to
  * a character's start), as KBD_LEFT moves it: the letter or word being

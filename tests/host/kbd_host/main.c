@@ -23,6 +23,7 @@
  *          --no-learn  --multiline  --digits  --dot (with --digits: '.' too)
  *          --save FILE (learned words, at the end)  --refuse (refuse_past_limit)
  *          --over N (a kbd_text.over hook: the characters past N, as kbdui's rows)
+ *          --under N (an over hook the other way: the characters short of N)
  */
 
 #include <stdio.h>
@@ -77,7 +78,7 @@ typedef struct {
 	kbd_learned learned;
 	kbd_lexicon lx;
 	int keys, max, learn, multiline, digits, dot, refuse;
-	size_t cap, max_chars, over;
+	size_t cap, max_chars, over, under;
 	const char *save;
 } setup;
 
@@ -88,6 +89,16 @@ static unsigned over_chars(void *ctx, const kbd_text *t) {
 	for (i = 0; i < t->len; ++i)
 		n += ((unsigned char) t->buf[i] & 0xC0) != 0x80;
 	return n > *(size_t *) ctx ? (unsigned) (n - *(size_t *) ctx) : 0;
+}
+
+/* The other way round: how many characters text t is short of *ctx, a limit a
+ * deletion can take the text further past. */
+static unsigned under_chars(void *ctx, const kbd_text *t) {
+	size_t n = 0, i;
+
+	for (i = 0; i < t->len; ++i)
+		n += ((unsigned char) t->buf[i] & 0xC0) != 0x80;
+	return n < *(size_t *) ctx ? (unsigned) (*(size_t *) ctx - n) : 0;
 }
 
 static int options(setup *s, int argc, char **argv, int i) {
@@ -131,6 +142,9 @@ static int options(setup *s, int argc, char **argv, int i) {
 			++i;
 		} else if (!strcmp(o, "--over") && v) {
 			s->over = (size_t) atoi(v);
+			++i;
+		} else if (!strcmp(o, "--under") && v) {
+			s->under = (size_t) atoi(v);
 			++i;
 		} else if (!strcmp(o, "--blocked")) {
 			s->lx.blocked_words = 1;
@@ -303,7 +317,8 @@ static int script(setup *s) {
 	bare.learned = &s->learned;
 	kbd_init(&k, buf, s->cap, &(kbd_field) { .lex = &s->lx, .learned = s->learn ? &s->learned : NULL,
 		.multiline = s->multiline, .max_chars = s->max_chars, .digits = s->digits, .dot = s->dot,
-		.refuse_past_limit = s->refuse, .over = s->over ? over_chars : NULL, .over_ctx = &s->over });
+		.refuse_past_limit = s->refuse, .over = s->over ? over_chars : s->under ? under_chars : NULL,
+		.over_ctx = s->over ? &s->over : &s->under });
 	while (fgets(line, sizeof(line), stdin)) {
 		char cmd[32], arg[64];
 		unsigned long t = 0;

@@ -369,6 +369,31 @@ class KbdTest(unittest.TestCase):
         self.script("type 70", "type 77", "do ok", args=("--no-learn", "--save", path))
         self.assertEqual(path.read_text("utf-8"), "")
 
+    def test_full_table_fits_its_file(self):
+        """A full table of the longest lines (uses 65535, a 10-digit clock, 32 three-byte letters) saves and loads
+        whole, at the default KBD_LEARNED_MAX and at 1024 words: kbd 0.5.0's fixed 64 KB file buffer cut a larger
+        table's load short and refused its save (KBD_E_IO)."""
+        for words in (256, 1024):
+            with self.subTest(words=words):
+                exe = self.exe if words == 256 else hostcc.build(
+                    "kbd_host_1024", ["-std=c99", "-O1", "-g", "-Wall", "-Wextra", "-Werror",
+                                      "-D_CRT_SECURE_NO_WARNINGS", "-DKBD_LEARNED_MAX=1024", "-I", SDK,
+                                      root / "tests/host/kbd_host/main.c", *sorted(SDK.glob("*.c"))], asan=True)
+                text = "".join(f"65535 {4000000000 + i} {chr(0x4E00 + i)}{chr(0x4E01) * 31}\n" for i in range(words))
+                src, out = self.dir / f"full{words}.txt", self.dir / f"full{words}-saved.txt"
+                src.write_bytes(text.encode("utf-8"))
+                r = hostcc.run(self, [exe, "script", "--learned", src, "--save", out], input=b"")
+                self.assertEqual(r.stdout.decode().split(), ["learned", "0", "save", "0"])
+                self.assertEqual(out.read_bytes(), text.encode("utf-8"))
+
+    def test_delete_refused_keeps_the_cursor(self):
+        """kbd_text_delete refused by the over hook (here a limit a deletion takes the text further past): the text
+        and the cursor stay. Before kbd 0.5.1 the cursor moved past the character it had not deleted."""
+        s = self.script("type 61", "type 62", "type 63", "type 64", "do left", "do left", "do delete",
+                        args=("--refuse", "--under", 4))
+        self.assertEqual(s[-1][1], "ab|cd")
+        self.assertEqual(self.script("type 61", "type 62", "do left", "do delete", args=("--refuse",))[-1][1], "a|")
+
     def test_enter_and_limits(self):
         self.assertEqual(self.script("type 61", "do enter")[-1][0], EV_OK)
         self.assertEqual(self.script("type 61", "do enter", args=("--multiline",))[-1][1], "a\\n|")

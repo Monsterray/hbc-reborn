@@ -11,6 +11,10 @@
 
 #include "kbd.h"
 
+/* The longest line is 5 + 1 + 10 + 1 + (KBD_WORD_BYTES - 1) + 1 bytes: a full
+ * table always fits the file buffer. */
+typedef char kbd_learned_file_fits[KBD_LEARNED_FILE_MAX / KBD_LEARNED_MAX >= KBD_WORD_BYTES + 17 ? 1 : -1];
+
 void kbd_learned_init(kbd_learned *h) {
 	memset(h, 0, sizeof(*h));
 }
@@ -191,7 +195,7 @@ int kbd_learned_load_file(kbd_learned *h, const char *path) {
 int kbd_learned_save_file(const kbd_learned *h, const char *path) {
 	char *buf = malloc(KBD_LEARNED_FILE_MAX);
 	long n = buf ? kbd_learned_save(h, buf, KBD_LEARNED_FILE_MAX) : KBD_E_IO;
-	int r = n >= 0 ? kbd_file_write(path, buf, (size_t) n) : KBD_E_IO;
+	int r = n >= 0 ? kbd_file_write(path, buf, (size_t) n) : (int) n;
 
 	free(buf);
 	return r;

@@ -112,10 +112,10 @@ int kbd_text_replace(kbd_text *t, size_t from, const char *s) {
 		// kbdui's other rule, the option: a change that does not fit is refused whole. A text already past
 		// max_chars (set so, as a prefilled field's) takes a change that leaves it no longer, uncut: a Backspace
 		// deletes it back under the limit. The bytes cannot be past it already (the buffer holds no more).
-		size_t was = count_chars(t->buf, t->len);
-		size_t will = was - count_chars(t->buf + from, gone) + count_chars(s, n);
+		size_t had = count_chars(t->buf, t->len);
+		size_t will = had - count_chars(t->buf + from, gone) + count_chars(s, n);
 
-		if (from + n + (t->len - t->cursor) > t->cap - 1 || will > was) {
+		if (from + n + (t->len - t->cursor) > t->cap - 1 || will > had) {
 			++t->limit_hits;
 			return KBD_E_SPACE;
 		}
@@ -130,7 +130,8 @@ int kbd_text_replace(kbd_text *t, size_t from, const char *s) {
 		if (head == from && !mid && !gone && tail == t->len - t->cursor)
 			return KBD_E_SPACE;
 	}
-	// The caller's limit (over) is measured on the text itself, so the change is made and undone from a copy.
+	// The caller's limit (over) is measured on the text itself, so the change is made and undone from a copy
+	// (no memory for the copy: refused, as past the limit).
 	if (t->over && t->refuse_past_limit) {
 		if (!(was = malloc(t->len + 1)))
 			return KBD_E_SPACE;
@@ -217,10 +218,15 @@ int kbd_text_backspace(kbd_text *t) {
 }
 
 int kbd_text_delete(kbd_text *t) {
-	if (t->cursor == t->len)
+	size_t at = t->cursor;
+	int r;
+
+	if (at == t->len)
 		return KBD_E_NOTFOUND;
-	t->cursor = forward(t, t->cursor);
-	return kbd_text_backspace(t);
+	t->cursor = forward(t, at);
+	if ((r = kbd_text_backspace(t)) != KBD_OK)
+		t->cursor = at;   // refused (the over hook): the cursor stays too
+	return r;
 }
 
 void kbd_text_left(kbd_text *t) {

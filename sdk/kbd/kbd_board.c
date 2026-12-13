@@ -199,7 +199,8 @@ int kbd_key_label(const kbd *k, kbd_board b, int i, char *out, size_t size) {
 	const kbd_key *keys;
 	int n = kbd_board_keys(b, kbd_layer(k), k->page, &keys), len = 0;
 
-	out[0] = 0;
+	if (size)
+		out[0] = 0;
 	if (i < 0 || i >= n || size < 8)
 		return 0;
 	if (keys[i].ch) {
