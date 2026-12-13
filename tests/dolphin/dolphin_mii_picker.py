@@ -18,8 +18,9 @@ data: its heads draw nothing visible, so the coins look plain).
      as HBC starts it), and HBC comes back with the same Mii.
 
 With MII_REAL_BODIES (your own maleBody.brres and femaleBody.brres) the
-Miis stand on the Mii Channel's bodies. With MII_REAL_EFFECTS, a folder with your own effect_nigaoe.breff and
-.breft, step 4's new Mii also appears in a poof of the Mii Channel's dust.
+Miis stand on the Mii Channel's bodies. With MII_REAL_EFFECTS, a folder with
+your own effect_nigaoe.breff and .breft, step 4's new Mii also appears in a
+poof of the Mii Channel's dust. Both are test data (tests/lib/testenv.py).
 
 Pictures of the picker go to OUTDIR (default: a temporary folder). Needs
 the retail WAD (make -C channel) and tests/apps/agent_app/agent_app.dol.
@@ -27,7 +28,6 @@ the retail WAD (make -C channel) and tests/apps/agent_app/agent_app.dol.
 usage: tests/dolphin/dolphin_mii_picker.py [OUTDIR]
 """
 
-import os
 import pathlib
 import struct
 import sys
@@ -93,11 +93,11 @@ def main():
     files = {"Config/WiimoteNew.ini": PAD_MAP,
              "Wii/shared2/menu/FaceLib/RFL_DB.dat": database(),
              "Load/WiiSDSync/mii/RFL_Res.dat": test_miidraw.resource()}
-    bodies = os.environ.get("MII_REAL_BODIES")
+    bodies = testenv.data("MII_REAL_BODIES")
     if bodies:   # your own Mii Channel bodies (deleted with Dolphin)
         for name in ("maleBody.brres", "femaleBody.brres"):
             files[f"Load/WiiSDSync/mii/{name}"] = (pathlib.Path(bodies) / name).read_bytes()
-    effects = os.environ.get("MII_REAL_EFFECTS")
+    effects = testenv.data("MII_REAL_EFFECTS")
     if effects:   # your own Mii Channel effects, for the poof (deleted with Dolphin)
         for name in ("effect_nigaoe.breff", "effect_nigaoe.breft"):
             files[f"Load/WiiSDSync/mii/{name}"] = (pathlib.Path(effects) / name).read_bytes()

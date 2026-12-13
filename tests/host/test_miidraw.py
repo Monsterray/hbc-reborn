@@ -9,8 +9,11 @@
 - the Wii drawing against a GX that records what it sends
   (tests/host/miigx_host): the registers libogc thinks set are the GPU's,
   and each primitive's TEV set-up, the GPU's faces and effects included;
-- with MII_REAL_RES (your own RFL_Res.dat, from HOME > HBC > Save Wii Menu art)
-  and MII_REAL_DB (your RFL_DB.dat): every Mii in the database builds.
+- with the user's own files, test data named in tests/lib/testenv.py:
+  MII_REAL_RES (RFL_Res.dat, from HOME > HBC > Save Wii Menu art), the real
+  heads; with MII_REAL_DB (RFL_DB.dat) too, every Mii in the database builds;
+  MII_REAL_BODIES (the Mii Channel's bodies), their levels, shadow, pose and
+  fuzzing; MII_REAL_EFFECTS, the effects placed on those bodies.
 """
 
 import hashlib
@@ -33,6 +36,11 @@ import mii_cues  # noqa: E402
 import hostcc  # noqa: E402
 import test_miifx  # noqa: E402
 import test_sdk_quickstarts  # noqa: E402
+
+REAL_RES = testenv.data("MII_REAL_RES")
+REAL_DB = testenv.data("MII_REAL_DB")
+REAL_BODIES = testenv.data("MII_REAL_BODIES")
+REAL_EFFECTS = testenv.data("MII_REAL_EFFECTS")
 
 # RFL's archives in order, with the file counts a Wii's copy has.
 ARCHIVES = [("beard", 4), ("eye", 50), ("eyebrow", 24), ("faceline", 8), ("facetex", 12),
@@ -327,11 +335,10 @@ class MiiDrawTest(unittest.TestCase):
             self.assertLess(tris[3], tris[0] * 0.6, stdout)
         return tris
 
+    @testenv.needs("MII_REAL_RES")
     def test_head_lods_real_faces(self):
-        if not os.environ.get("MII_REAL_RES"):
-            self.skipTest("set MII_REAL_RES to your own RFL_Res.dat")
         for sex in ("0", "1"):
-            r, _ = self.run_host(os.environ["MII_REAL_RES"], "-d", sex, "64", "64", "5")
+            r, _ = self.run_host(REAL_RES, "-d", sex, "64", "64", "5")
             self.assertEqual(r.returncode, 0, r.stdout)
             print("head levels:", self.check_head_lods(r.stdout, real=True))
             # Strips: every triangle back, the same way round, and far fewer
@@ -492,8 +499,8 @@ class MiiDrawTest(unittest.TestCase):
         res = self.dir / "RFL_Res.dat"
         res.write_bytes(resource())
         cases = [(str(res), [])]
-        if os.environ.get("MII_REAL_RES"):
-            cases += [(os.environ["MII_REAL_RES"], ["-d", "0", h, "64", "0"]) for h in ("0", "64", "127")]
+        if REAL_RES:
+            cases += [(REAL_RES, ["-d", "0", h, "64", "0"]) for h in ("0", "64", "127")]
         for path, mii in cases:
             with self.subTest(res=path, mii=mii):
                 r = subprocess.run([str(self.exe), path, *mii, str(self.dir)], capture_output=True, text=True,
@@ -554,8 +561,7 @@ class MiiDrawTest(unittest.TestCase):
         MII_REAL_BODIES the user's own bodies NAMES: [(name, path)]."""
         sheet = self.dir / "sheet.brres"
         sheet.write_bytes(body(15))
-        real = os.environ.get("MII_REAL_BODIES")
-        return [("sheet", sheet)] + [(name, pathlib.Path(real) / name) for name in names if real]
+        return [("sheet", sheet)] + [(name, pathlib.Path(REAL_BODIES) / name) for name in names if REAL_BODIES]
 
     def test_body_lods(self):
         # Levels of detail: four, each list the body's own vertices, fewer
@@ -594,6 +600,7 @@ class MiiDrawTest(unittest.TestCase):
             self.assertEqual([line for line in r.stdout.splitlines() if line.startswith("memo:")],
                              ["memo: hits 1, same 1"], name)
 
+    @testenv.needs("MII_REAL_BODIES")
     def test_shadow_under_feet(self):
         # The shadow under the feet at every height and build (sdk/mii
         # 1.5.1), 0 to 128 every 8, both bodies. On the floor: within 1.5
@@ -604,10 +611,8 @@ class MiiDrawTest(unittest.TestCase):
         # within 5 in Wait and Walk: Walk's stride sways the ankles' midpoint
         # up to 4 from the root the shadow follows, under a seventh of the
         # narrowest shadow's half side (18).
-        if not os.environ.get("MII_REAL_BODIES"):
-            self.skipTest("set MII_REAL_BODIES")
         for name in ("maleBody.brres", "femaleBody.brres"):
-            r = self.run_body(pathlib.Path(os.environ["MII_REAL_BODIES"]) / name)
+            r = self.run_body(pathlib.Path(REAL_BODIES) / name)
             self.assertEqual(r.returncode, 0, r.stdout)
             m = re.search(r"shadow sizes: (\d+), y off ([\d.]+) at .*, centre off ([\d.]+) at", r.stdout)
             self.assertTrue(m, r.stdout)
@@ -794,20 +799,19 @@ class MiiDrawTest(unittest.TestCase):
         out = self.fuzz(seed, 2000, 1)
         self.assertNotIn(" 0 attached", out, "some mutations still attach")
 
-    @unittest.skipUnless(os.environ.get("MII_REAL_BODIES"), "set MII_REAL_BODIES for the user's own body")
+    @testenv.needs("MII_REAL_BODIES")
     def test_body_fuzz_real(self):
         # The same on the user's own maleBody.brres, which has all of it;
         # MII_FUZZ_N runs more by hand (a long run: MII_FUZZ_N=200000, and
         # build miidraw_host with -fsanitize=address to see reads a crash
         # would not show).
         n = int(os.environ.get("MII_FUZZ_N", "300"))
-        out = self.fuzz(pathlib.Path(os.environ["MII_REAL_BODIES"]) / "maleBody.brres", n, 1)
+        out = self.fuzz(pathlib.Path(REAL_BODIES) / "maleBody.brres", n, 1)
         print(out.strip())
 
-    @unittest.skipUnless(os.environ.get("MII_REAL_BODIES"),
-                         "set MII_REAL_BODIES to a folder with your own maleBody.brres and femaleBody.brres")
+    @testenv.needs("MII_REAL_BODIES")
     def test_real_bodies(self):
-        folder = pathlib.Path(os.environ["MII_REAL_BODIES"])
+        folder = pathlib.Path(REAL_BODIES)
         for name in ("maleBody.brres", "femaleBody.brres"):
             body = folder / name
             r = self.run_body(body)
@@ -848,7 +852,7 @@ class MiiDrawTest(unittest.TestCase):
             x, y, z, px, py, pz, fx_, fy, fz = map(float, m.groups())
             for got, want in ((px, z + 100), (py, y + 5), (pz, -x - 50), (fx_, 1), (fy, 0), (fz, 0)):
                 self.assertAlmostEqual(got, want, delta=0.02, msg=r.stdout)
-            effects = os.environ.get("MII_REAL_EFFECTS")
+            effects = REAL_EFFECTS
             if effects:
                 # The effects there (your own effect files): the sneeze's
                 # splash about 110 in front of the face; talk's balloons in
@@ -965,12 +969,11 @@ class MiiDrawTest(unittest.TestCase):
                 r = self.run_body(cut)
                 self.assertIn(r.returncode, (0, 1), (size, r.stdout, r.stderr))
 
-    @unittest.skipUnless(os.environ.get("MII_REAL_RES") and os.environ.get("MII_REAL_DB"),
-                         "set MII_REAL_RES and MII_REAL_DB to your own files")
+    @testenv.needs("MII_REAL_RES", "MII_REAL_DB")
     def test_real_database(self):
         built = 0
         for slot in range(100):
-            r, out = self.run_host(os.environ["MII_REAL_RES"], os.environ["MII_REAL_DB"], slot)
+            r, out = self.run_host(REAL_RES, REAL_DB, slot)
             if r.returncode == 1 and "db: no Mii there" in r.stdout:
                 continue   # an empty slot
             self.assertEqual(r.returncode, 0, (slot, r.stdout))

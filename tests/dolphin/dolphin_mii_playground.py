@@ -5,8 +5,9 @@ Nintendo data: the head draws nothing visible), and, with MII_REAL_BODIES
 set to a folder holding your own maleBody.brres and femaleBody.brres (from
 the Mii Channel), those bodies on the throwaway SD card too, for the real
 animations; with MII_REAL_EFFECTS, a folder with your own effect_nigaoe.breff
-and .breft, the effects too. Nothing of Nintendo's is kept: the NAND and the card are deleted
-with Dolphin.
+and .breft, the effects too (both are test data: tests/lib/testenv.py).
+Nothing of Nintendo's is kept: the NAND and the card are deleted with
+Dolphin.
 
   1. `hbc.py buttons p` opens it (HOME > HBC > Mii playground does the
      same); the Mii stands at the screen's middle on the floor.
@@ -27,7 +28,6 @@ Pictures go to OUTDIR (default: a temporary folder). Needs the retail WAD
 usage: tests/dolphin/dolphin_mii_playground.py [OUTDIR]
 """
 
-import os
 import pathlib
 import struct
 import sys
@@ -85,11 +85,11 @@ def main():
     files = {"Config/WiimoteNew.ini": PAD_MAP,
              "Wii/shared2/menu/FaceLib/RFL_DB.dat": database(),
              "Load/WiiSDSync/mii/RFL_Res.dat": test_miidraw.resource()}
-    bodies = os.environ.get("MII_REAL_BODIES")
+    bodies = testenv.data("MII_REAL_BODIES")
     if bodies:
         for name in ("maleBody.brres", "femaleBody.brres"):
             files[f"Load/WiiSDSync/mii/{name}"] = (pathlib.Path(bodies) / name).read_bytes()
-    effects = os.environ.get("MII_REAL_EFFECTS")
+    effects = testenv.data("MII_REAL_EFFECTS")
     if effects:
         for name in ("effect_nigaoe.breff", "effect_nigaoe.breft"):
             files[f"Load/WiiSDSync/mii/{name}"] = (pathlib.Path(effects) / name).read_bytes()

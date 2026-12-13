@@ -6,8 +6,9 @@
   child emitters, the emitter's own curves, placing by a matrix, the pools;
 - damaged and cut files, and a name one byte past its section, refused
   without a crash or an AddressSanitizer report;
-- with MII_REAL_EFFECTS set to a folder holding your own
-  effect_nigaoe.breff and .breft (the Mii Channel's Character.szs/effect):
+- with MII_REAL_EFFECTS (test data, tests/lib/testenv.py) naming a folder
+  with your own effect_nigaoe.breff and .breft (the Mii Channel's
+  Character.szs/effect; its nw4r_defcursor_all01 pair, when there, loads too):
   every emitter loads, and a few facts about how they play.
 """
 
@@ -26,6 +27,7 @@ sys.path.insert(0, str(root / "tests" / "lib"))
 import testenv  # noqa: E402,F401  tools/ and every test layer on sys.path
 import hostcc  # noqa: E402
 
+REAL_EFFECTS = testenv.data("MII_REAL_EFFECTS")
 
 REAL_NAMES = ["Nc_sneeze01", "Nc_talk01", "nc_talk01_b", "Nc_bodyslip01", "Nc_run_smoke01", "Nc_favor_pants01",
               "Nc_favor_pants01fm", "Nc_favor_pants02", "Nc_favor_pants02fm", "Nc_favor_on01", "Nc_change_parts01",
@@ -443,10 +445,9 @@ class MiiFxTest(unittest.TestCase):
         self.assertEqual((r.returncode, r.stdout),
                          (1, "load: the data is not as the Wii makes it; nothing was written\n"))
 
-    @unittest.skipUnless(os.environ.get("MII_REAL_EFFECTS"),
-                         "set MII_REAL_EFFECTS to a folder with your own effect_nigaoe.breff and .breft")
+    @testenv.needs("MII_REAL_EFFECTS")
     def test_real_effects(self):
-        d = pathlib.Path(os.environ["MII_REAL_EFFECTS"])
+        d = pathlib.Path(REAL_EFFECTS)
         eff, tex = d / "effect_nigaoe.breff", d / "effect_nigaoe.breft"
 
         def run(*args):
@@ -477,9 +478,9 @@ class MiiFxTest(unittest.TestCase):
         if cursor.exists():
             hostcc.run(self, [self.exe, cursor, d / "nw4r_defcursor_all01.breft"])
 
-    @unittest.skipUnless(os.environ.get("MII_REAL_EFFECTS"), "set MII_REAL_EFFECTS")
+    @testenv.needs("MII_REAL_EFFECTS")
     def test_real_effects_cut(self):
-        d = pathlib.Path(os.environ["MII_REAL_EFFECTS"])
+        d = pathlib.Path(REAL_EFFECTS)
         eff = (d / "effect_nigaoe.breff").read_bytes()
         tex = (d / "effect_nigaoe.breft").read_bytes()
         cuts = [(eff[:cut], tex, "-") for cut in range(0, len(eff), 97)]

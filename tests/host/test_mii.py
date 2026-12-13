@@ -5,13 +5,13 @@ Python's binascii.crc_hqx (CRC-16/XMODEM), and the database and Wii Remote
 layouts are built here byte by byte, so the C code is checked against
 something it does not share.
 
-Set MII_REAL_DB to a copy of a Wii's /shared2/menu/FaceLib/RFL_DB.dat to
-also check the library on real data (a scratch copy is edited, never the
-file; nothing from it is printed). `tests/wii/wii_mii.py backup` makes one."""
+Name a copy of a Wii's /shared2/menu/FaceLib/RFL_DB.dat as MII_REAL_DB (test
+data: tests/lib/testenv.py) to also check the library on real data (a scratch
+copy is edited, never the file; nothing from it is printed).
+`tests/wii/wii_mii.py backup` makes one."""
 
 import binascii
 import datetime
-import os
 import pathlib
 import random
 import shutil
@@ -30,7 +30,7 @@ from dolphin_mboard import test_mii  # noqa: E402
 OK, E_FORMAT, E_FULL, E_ARG, E_INVALID, E_EXISTS, E_EMPTY, E_CRC = 0, -2, -3, -5, -6, -7, -8, -9
 DB_FILE_SIZE, DB_SIZE, DB_CRC, NODES, HDATA = 0xBE6C0, 0x1F1E0, 0x1F1DE, 0x1D08, 0x1F1E0
 BLOCK = 0x2F0
-REAL_DB = os.environ.get("MII_REAL_DB", "")
+REAL_DB = testenv.data("MII_REAL_DB")
 
 # docs/mii/README.md: (offset, [(name, bits), ...]) from the top bit down.
 WORDS = [
@@ -776,7 +776,7 @@ class MiiLibrary(unittest.TestCase):
 
     # ---- real data -------------------------------------------------------------------
 
-    @unittest.skipUnless(REAL_DB and pathlib.Path(REAL_DB).is_file(), "no RFL_DB.dat copy (MII_REAL_DB)")
+    @testenv.needs("MII_REAL_DB")
     def test_a_real_database(self):
         real = pathlib.Path(REAL_DB).read_bytes()
         lines, after = self.db(real, "count", "iso", name="real")
