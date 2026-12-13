@@ -1475,7 +1475,8 @@ class HBCToolTest(unittest.TestCase):
         self.assertEqual(ops.count("g"), len(self.MOVE_FILES))
         self.assertEqual(ops.count("H"), 1)
         self.assertLess(ops.index("H"), ops.index("E"))
-        self.assertIn(f"undo: hbc.py put -r {copy} sd:/mo/data", text)
+        # The PC path is quoted when it needs it (a TMP with a space).
+        self.assertIn(f"undo: hbc.py put -r {hbc.quote_arg(str(copy))} sd:/mo/data", text)
         self.assertIn("op H", text)
 
     def test_move_a_card_that_differs_deletes_nothing(self):
@@ -1563,7 +1564,8 @@ class HBCToolTest(unittest.TestCase):
         self.assertEqual((out / "one.bin.SHA256SUMS").read_text(), f"{digest}  one.bin\n")
         self.assertNotIn("sd:/mo/data/one.bin", self.fake.files)
         self.assertIn("sd:/mo/data/a.txt", self.fake.files)
-        self.assertIn(f"undo: hbc.py put {out / 'one.bin'} sd:/mo/data/one.bin", text)
+        self.assertIn(f"undo: hbc.py put {hbc.quote_arg(str(out / 'one.bin'))} sd:/mo/data/one.bin",
+                      text)
 
     def test_move_refusals_delete_and_copy_nothing(self):
         out = self.move_setup()
