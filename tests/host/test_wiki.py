@@ -1,6 +1,7 @@
-"""tools/wiki.py: every published doc exists, every link on every page works
-on the wiki (a page of its own, or a GitHub URL), and the sidebar lists every
-page. Builds in memory; nothing is written or pushed."""
+"""tools/wiki.py: every published doc exists, every SDK's README is published,
+every link on every page works on the wiki (a page of its own, or a GitHub
+URL), and the sidebar lists every page. Builds in memory; nothing is written
+or pushed."""
 
 import pathlib
 import re
@@ -23,6 +24,13 @@ class Wiki(unittest.TestCase):
     def test_sources_exist(self):
         for page, src, _ in wiki.PAGES:
             self.assertTrue((root / src).is_file(), f"{page}: {src} is gone; update tools/wiki.py")
+
+    def test_every_sdk_published(self):
+        # wiifmt, lytgx, kbd and kbdui were left off the wiki when they came in.
+        published = {src for _, src, _ in wiki.PAGES}
+        for readme in sorted(root.glob("sdk/*/README.md")):
+            src = readme.relative_to(root).as_posix()
+            self.assertIn(src, published, f"{src} has no wiki page; add it to tools/wiki.py's PAGES")
 
     def test_no_bad_links(self):
         self.assertEqual(self.problems, [])

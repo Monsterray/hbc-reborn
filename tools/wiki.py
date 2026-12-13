@@ -41,6 +41,10 @@ PAGES = [
     ("SDK-usbguard", "sdk/usbguard/README.md", "SDKs"),
     ("SDK-mboard", "sdk/mboard/README.md", "SDKs"),
     ("SDK-mii", "sdk/mii/README.md", "SDKs"),
+    ("SDK-wiifmt", "sdk/wiifmt/README.md", "SDKs"),
+    ("SDK-lytgx", "sdk/lytgx/README.md", "SDKs"),
+    ("SDK-kbd", "sdk/kbd/README.md", "SDKs"),
+    ("SDK-kbdui", "sdk/kbdui/README.md", "SDKs"),
     ("Message-Board", "docs/mboard/README.md", "Guides"),
     ("Miis", "docs/mii/README.md", "Guides"),
 ]
