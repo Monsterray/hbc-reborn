@@ -1,11 +1,9 @@
 """The SDK READMEs' quick starts compile as written: each "## Quick start"
-C block of the SDKs in CHECKED (hbc_agent, hbc_netlog, mboard, mii,
-wiifmt, slotled, wiispk and usbguard), put together in order (a block of bare
-statements goes inside a function of its own), through devkitPPC's gcc
--fsyntax-only against libogc's headers, with -Wall -Werror (unused names
-allowed). An SDK whose quick start is still a fragment with "..." and the
-app's own names is left out of CHECKED. Skipped without devkitPPC (it runs
-in CI's devkitPPC job)."""
+C block of every SDK in CHECKED (all eleven under sdk/), put together in
+order (a block of bare statements goes inside a function of its own),
+through devkitPPC's gcc -fsyntax-only against libogc's headers, with -Wall
+-Werror (unused names allowed). Skipped without devkitPPC (it runs in CI's
+devkitPPC job)."""
 
 import concurrent.futures
 import os
@@ -21,7 +19,8 @@ sys.path.insert(0, str(root / "tests" / "lib"))
 import testenv  # noqa: E402,F401  tools/ and every test layer on sys.path
 import hbc  # noqa: E402
 
-CHECKED = ("hbc_agent", "hbc_netlog", "mboard", "mii", "wiifmt", "slotled", "wiispk", "usbguard")
+CHECKED = ("hbc_agent", "hbc_netlog", "kbd", "kbdui", "lytgx", "mboard", "mii", "slotled",
+           "usbguard", "wiifmt", "wiispk")
 GCC = hbc.devkit_tool("powerpc-eabi-gcc")
 # A definition at the left margin: a type and a name, then "(" ... ")" and "{"
 # on the same line or the next.

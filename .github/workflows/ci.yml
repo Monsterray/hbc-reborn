@@ -61,6 +61,8 @@ jobs:
           make -C sdk/mii/examples/minimal EXTRA_CFLAGS="$EXTRA_CFLAGS"
           make -C sdk/mii/examples/draw EXTRA_CFLAGS="$EXTRA_CFLAGS"
           make -C sdk/kbdui/examples/minimal EXTRA_CFLAGS="$EXTRA_CFLAGS"
+          make -C sdk/kbd/examples/minimal EXTRA_CFLAGS="$EXTRA_CFLAGS"
+          make -C sdk/lytgx/examples/minimal EXTRA_CFLAGS="$EXTRA_CFLAGS"
           make -C sdk/usbguard/examples/minimal EXTRA_CFLAGS="$EXTRA_CFLAGS"
           make -C sdk/slotled/examples/minimal EXTRA_CFLAGS="$EXTRA_CFLAGS"
           make -C sdk/wiispk/examples/minimal EXTRA_CFLAGS="$EXTRA_CFLAGS"
