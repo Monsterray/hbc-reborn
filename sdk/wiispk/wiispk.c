@@ -275,8 +275,11 @@ static void stream(int chan) {
 	spk[chan].playing = true;
 	spk[chan].next = NULL;
 	_CPU_ISR_Restore(level);
-	if (!timer)
-		SYS_CreateAlarm(&timer);
+	if (!timer && SYS_CreateAlarm(&timer) < 0) {
+		timer = 0;                   // no alarm free: the sound is dropped
+		spk[chan].playing = false;
+		return;
+	}
 	if (!timer_on) {
 		timer_on = true;
 		SYS_SetPeriodicAlarm(timer, &period, &period, tick, NULL);
@@ -436,13 +439,17 @@ void wiispk_shutdown(void) {
 
 	for (chan = 0; chan < 4; ++chan)
 		wiispk_off(chan);
-	if (timer_on) {
-		SYS_CancelAlarm(timer);
-		timer_on = false;
+	if (timer) {
+		SYS_RemoveAlarm(timer);      // cancels it too; wiispk_play makes a new one
+		timer = 0;
 	}
+	timer_on = false;
+	last_tick = 0;
 }
 
 void wiispk_get_stats(int chan, wiispk_stats *out) {
+	if (!out)
+		return;
 	if ((unsigned) chan <= 3)
 		*out = spk[chan].stats;
 	else
@@ -565,6 +572,10 @@ static int mem_read(void *ctx, float *dst, int max) {
 s16 *wiispk_resample(const s16 *in, u32 count, int in_rate, int out_rate, u32 *out_count) {
 	mem_ctx m = { in, count };
 
+	if (!out_count || (!in && count)) {
+		errno = EINVAL;
+		return NULL;
+	}
 	return convert(mem_read, &m, in_rate, out_rate, 0xffffffff, out_count);
 }
 
@@ -626,16 +637,19 @@ static int wav_read(void *ctx, float *dst, int max) {
 }
 
 s16 *wiispk_load_wav(const char *path, int max_s, u32 *out_count) {
-	wav_ctx *w = calloc(1, sizeof(*w));
+	wav_ctx *w;
 	u8 hdr[12], ch[8], fmt[40];
 	int rate = 0, bits = 0, tag = 0;
 	bool have_fmt = false;
 	s16 *out = NULL;
 	u32 i, peak = 0;
 
-	if (max_s <= 0 || !w) {
-		free(w);
-		errno = max_s <= 0 ? EINVAL : ENOMEM;
+	if (max_s <= 0 || !path || !out_count) {
+		errno = EINVAL;
+		return NULL;
+	}
+	if (!(w = calloc(1, sizeof(*w)))) {
+		errno = ENOMEM;
 		return NULL;
 	}
 	w->f = fopen(path, "rb");

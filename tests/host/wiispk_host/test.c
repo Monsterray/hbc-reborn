@@ -32,7 +32,16 @@ struct wiimote_t **wiispk_host_remotes;
 // Stubs for what the driver half calls.
 void *hci_dev;
 static int alarms_started;   // on a real alarm: libogc refuses handle 0
-s32 SYS_CreateAlarm(syswd_t *a) { *a = 1; return 0; }
+static int alarms_made, alarms_removed;
+static bool create_fails;    // no alarm free
+s32 SYS_CreateAlarm(syswd_t *a) {
+	if (create_fails)
+		return -1;
+	alarms_made++;
+	*a = 1;
+	return 0;
+}
+s32 SYS_RemoveAlarm(syswd_t a) { (void) a; alarms_removed++; return 0; }
 s32 SYS_SetPeriodicAlarm(syswd_t a, const struct timespec *s, const struct timespec *p, alarmcallback cb,
 						 void *arg) {
 	(void) s; (void) p; (void) cb; (void) arg;
@@ -283,6 +292,50 @@ static int test_errors(const char *wav) {
 	realloc_fails = true;     // past the first 6000 output samples
 	refused("nomem", wiispk_resample(in, 20000, 6000, 6000, &n));
 	realloc_fails = false;
+	// NULL arguments (up to 1.2.1 they were dereferenced).
+	errno = 0;
+	refused("nullpath", wiispk_load_wav(NULL, 1, &n));
+	errno = 0;
+	refused("nullcount", wiispk_load_wav(wav, 1, NULL));
+	errno = 0;
+	refused("resnullcount", wiispk_resample(in, 100, 6000, 6000, NULL));
+	errno = 0;
+	refused("resnullin", wiispk_resample(NULL, 100, 6000, 6000, &n));
+	wiispk_get_stats(0, NULL);
+	printf("stats_null=1\n");
+	return 0;
+}
+
+// The timer's alarm: none free drops the sound (1.2.1 marked the timer on
+// with no alarm, and nothing played again); wiispk_shutdown frees it and the
+// next sound makes a new one.
+static int test_alarm(void) {
+	static struct wiimote_t fake;
+	static struct wiimote_t *table[4];
+	static s16 sound[100];
+	int guard;
+
+	fake.unid = 0;
+	fake.state = ST_CONNECTED;
+	table[0] = &fake;
+	wiispk_host_remotes = table;
+	create_fails = true;
+	wiispk_play(0, sound, 100, WIISPK_ADPCM);
+	wiispk_update();
+	wiispk_update();
+	printf("nofree_busy=%d\nnofree_timer_on=%d\n", wiispk_busy(0), timer_on);
+	create_fails = false;
+	wiispk_play(0, sound, 100, WIISPK_ADPCM);
+	wiispk_update();
+	printf("then_busy=%d\nthen_started=%d\n", wiispk_busy(0), alarms_started);
+	wiispk_shutdown();
+	printf("shutdown_removed=%d\nshutdown_timer=%d\n", alarms_removed, (int) timer);
+	wiispk_play(0, sound, 100, WIISPK_ADPCM);
+	wiispk_update();
+	wiispk_update();
+	for (guard = 0; wiispk_busy(0) && guard < 100; ++guard)
+		tick(0, NULL);
+	printf("again_made=%d\nagain_started=%d\nagain_done=%d\n", alarms_made, alarms_started, !wiispk_busy(0));
 	return 0;
 }
 
@@ -293,6 +346,8 @@ int main(int argc, char **argv) {
 		return test_resample();
 	if (argc > 2 && !strcmp(argv[1], "errors"))
 		return test_errors(argv[2]);
+	if (argc > 1 && !strcmp(argv[1], "alarm"))
+		return test_alarm();
 	if (argc > 1 && !strcmp(argv[1], "tick")) {
 		tick_run("odd", 101, 77, -1, true);    // odd counts: a padding nibble ends each sound
 		tick_run("fail", 120, 80, 1, false);   // the second report's write fails; no wiispk_init

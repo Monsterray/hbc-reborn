@@ -146,8 +146,10 @@ class WiiSpkTest(unittest.TestCase):
         wav = pathlib.Path(self.tmp.name, "ok.wav")
         riff(wav, 1, 1, 16, b"".join(struct.pack("<h", int(x * 32767)) for x in tone(0.2)))
         v = self.run_test("errors", wav)
-        for name, err in (("rate0", 22), ("max0", 22), ("maxneg", 22), ("nomem", 12)):
+        for name, err in (("rate0", 22), ("max0", 22), ("maxneg", 22), ("nomem", 12), ("nullpath", 22),
+                          ("nullcount", 22), ("resnullcount", 22), ("resnullin", 22)):
             self.assertEqual((v[name + "_null"], v[name + "_errno"]), (1, err), name)
+        self.assertEqual(v["stats_null"], 1)          # wiispk_get_stats(chan, NULL) does nothing
         # A frame wider than the reader's 4 KiB buffer reads nothing: EINVAL, not an empty sound.
         wide = pathlib.Path(self.tmp.name, "wide.wav")
         riff(wide, 1, 4096, 16, bytes(4096 * 2 * 8))
@@ -183,6 +185,15 @@ class WiiSpkTest(unittest.TestCase):
         # with or without wiispk_init (the HOME overlay may play before it).
         self.assertEqual(v["odd_alarms_started"], 2)
         self.assertEqual(v["fail_alarms_started"], 2)
+
+    def test_alarm(self):
+        """With no alarm free the sound is dropped and the next one still plays (1.2.1 left the timer marked on
+        with no alarm, so nothing played again); wiispk_shutdown frees the alarm and a later sound makes one."""
+        v = self.run_test("alarm")
+        self.assertEqual((v["nofree_busy"], v["nofree_timer_on"]), (0, 0))
+        self.assertEqual((v["then_busy"], v["then_started"]), (1, 1))
+        self.assertEqual((v["shutdown_removed"], v["shutdown_timer"]), (1, 0))
+        self.assertEqual((v["again_made"], v["again_started"], v["again_done"]), (2, 2, 1))
 
 
 if __name__ == "__main__":

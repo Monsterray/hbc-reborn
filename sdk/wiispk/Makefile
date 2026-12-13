@@ -13,7 +13,7 @@ PREFIX = $(DEVKITPPC)/bin/powerpc-eabi-
 CC = $(PREFIX)gcc
 AR = $(PREFIX)ar
 
-CFLAGS = -DGEKKO -mrvl -mcpu=750 -meabi -mhard-float -O2 -Wall $(EXTRA_CFLAGS) \
+CFLAGS = -DGEKKO -mrvl -mcpu=750 -meabi -mhard-float -O2 -Wall -Wextra $(EXTRA_CFLAGS) \
 	-I$(DEVKITPRO)/libogc/include
 
 libwiispk.a: build/wiispk.o
