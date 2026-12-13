@@ -67,6 +67,7 @@ In `hbc_netlog.h`'s order.
 | `HBC_NETLOG_LIB_VERSION` | This header's version, `"2.0.2"`. |
 | `HBC_NETLOG_DEFAULT_PORT` | 4405, the PC's log port when `hbc.py` sets none. |
 | `HBC_NETLOG_*_MS` | The limits below: `INIT` 3000, `BUSY` 10000, `CONNECT` 2000, `STALL` 2000, `LINGER` 1500. |
+| `HBC_NETLOG_POLLIN`, `HBC_NETLOG_POLLOUT`, `HBC_NETLOG_IOS_NONBLOCK` | IOS's poll events for readable and writable (1, 8) and its non-blocking flag for `net_fcntl` (4), which libogc does not export; the header's own use. |
 
 For HBC and the agent, `HBC_NETLOG_LAYOUT_ONLY` before the include gives
 only the block, with nothing beyond `gctypes.h`:
