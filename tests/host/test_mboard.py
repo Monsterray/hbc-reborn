@@ -9,8 +9,9 @@ its own result, MBOARD_E_NO_AHBPROT.
 Receive box: a post must leave what the SDK's NWC24CommitMsg() leaves for a
 game's message to its own Wii (docs/mboard/README.md), checked here with a FAT
 reader of its own; a post it refuses must leave both files as they were.
-Set MBOARD_REAL_BOX to a folder holding a Wii's wc24recv.ctl and .mbx to
-also post into a copy of those.
+With MBOARD_REAL_BOX naming a folder holding a Wii's wc24recv.ctl and .mbx
+(test data: tests/lib/testenv.py, as are MBOARD_WIIID_PAIR and
+MBOARD_WII_NUMBERS), it also posts into a copy of those.
 
 The full message (mboard_msg: a Mii face, a JPEG, board data, Reply, delay,
 filing date) is checked against a rebuild from the SDK's own format strings
@@ -26,7 +27,6 @@ import datetime
 import email
 import email.policy
 import hashlib
-import os
 import random
 import pathlib
 import re
@@ -736,7 +736,7 @@ class MboardTest(unittest.TestCase):
         self.assertEqual(self.host("play", img, name, tid, start, end, now, want.hex()), 2)
         msg, _ = self.day_message(img)
         self.assertEqual(img.read_bytes()[msg + 8:msg + 16], want)
-        pair = os.environ.get("MBOARD_WIIID_PAIR")
+        pair = testenv.data("MBOARD_WIIID_PAIR")
         if pair:   # never printed: a MAC and a console ID identify a Wii
             got = dict(l.split(None, 1) for l in pathlib.Path(pair).read_text().splitlines() if l.strip())
             self.assertTrue(self.run_host("wiiid", got["mac"]) == [got["wiiid"]],
@@ -760,7 +760,7 @@ class MboardTest(unittest.TestCase):
         self.assertEqual(got, [str(int(wii_number_ok(n))) for n in typos])
         self.assertLess(got.count("1"), 3)
         self.assertEqual(self.run_host("number", 0, 10 ** 16, OTHER + 1, NEW + 1), ["0"] * 4)
-        real = os.environ.get("MBOARD_WII_NUMBERS")
+        real = testenv.data("MBOARD_WII_NUMBERS")
         if real:   # never printed
             numbers = re.findall(r"\bw(\d{16})@", pathlib.Path(real).read_text())
             self.assertTrue(numbers)
@@ -1875,9 +1875,9 @@ class MboardTest(unittest.TestCase):
         want = expected_full(1, "WiiStation", "big", jpeg=jpeg, to=OTHER)[0]
         self.assertEqual(fat.read(ent), want + bytes(-len(want) % 32))
 
-    @unittest.skipUnless(os.environ.get("MBOARD_REAL_BOX"), "MBOARD_REAL_BOX not set")
+    @testenv.needs("MBOARD_REAL_BOX")
     def test_post_into_a_real_box(self):
-        real = pathlib.Path(os.environ["MBOARD_REAL_BOX"])
+        real = pathlib.Path(testenv.data("MBOARD_REAL_BOX"))
         ctl0, mbx0 = (real / "wc24recv.ctl").read_bytes(), (real / "wc24recv.mbx").read_bytes()
         c, m = self.box(ctl0, mbx0, name="real")
         self.assertEqual(self.post(c, m), 0)

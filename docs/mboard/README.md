@@ -546,7 +546,8 @@ profile's), checked by tracing it in Dolphin:
   - a long message over several clusters, and two posts in a row;
   - a half-finished post retried;
   - ten refusals that change nothing;
-  - a post into a copy of the bench Wii's real receive box (`MBOARD_REAL_BOX`).
+  - a post into a copy of the bench Wii's real receive box (`MBOARD_REAL_BOX`,
+    test data named in `tests/lib/testenv.py`).
 - **The same file, the full message:** every option at once, each alone,
   board data at its limit, a large photo, and ten option refusals. Each is
   compared with a rebuild from the SDK's format strings, and Python's
