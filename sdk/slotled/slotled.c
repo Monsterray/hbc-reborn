@@ -382,6 +382,10 @@ static int tick(player *p)
 
 /* ---- Directly --------------------------------------------------------- */
 
+#ifndef SLOTLED_GPIOB               /* the host test gives its own */
+#define SLOTLED_GPIOB 0xCD0000C0    /* HW_GPIOB_OUT, uncached */
+#endif
+
 static volatile u32 *gpio;          /* HW_GPIOB_OUT; [1] is HW_GPIOB_DIR */
 static int was_on;
 static syswd_t period_alarm, off_alarm;
@@ -450,7 +454,7 @@ static void start_ticking(void)
 
 int slotled_init(void)
 {
-	volatile u32 *const bank = (volatile u32 *)0xCD0000C0;
+	volatile u32 *const bank = (volatile u32 *)SLOTLED_GPIOB;
 
 	if (gpio)
 		return SLOTLED_OK;

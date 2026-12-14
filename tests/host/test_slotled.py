@@ -3,7 +3,9 @@ builders and their limits (no step over 65535 ms), the step engine, the
 timer's tick() period by period against the step engine (a steady off or
 full stops it; a flash over an effect is extended, never cut short, hands
 back to the held level and lets the effect run on beneath it), the
-SYSCONF patcher, and that slotled.c uses no register behind AHBPROT.
+SYSCONF patcher and libogc's copy (a 2-byte IPL.IDL only), slotled_init's
+results (no pin, no alarm), and that slotled.c uses no register behind
+AHBPROT.
 
 Times are what slotled's timer counts on the Wii (4 ms periods), so a
 level here is the level the light shows at that moment there."""
@@ -21,7 +23,7 @@ sys.path.insert(0, str(root / "tests" / "lib"))
 import testenv  # noqa: E402,F401  tools/ and every test layer on sys.path
 import hostcc  # noqa: E402
 
-E_ARG, E_FORMAT, E_TOO_LONG = -2, -5, -6
+E_NO_PIN, E_ARG, E_FORMAT, E_TOO_LONG, E_NO_ALARM = -1, -2, -5, -6, -7
 
 
 def sysconf(entries):
@@ -55,7 +57,9 @@ class SlotledTest(unittest.TestCase):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.dir = pathlib.Path(cls.tmp.name)
         cls.exe = hostcc.build("slotled_host", ["-std=c99", "-O2", "-Wall", "-Wextra", "-Werror",
-                                                "-D_CRT_SECURE_NO_WARNINGS", "-DSLOTLED_NO_OGC",
+                                                "-Wno-unused-parameter", "-D_CRT_SECURE_NO_WARNINGS",
+                                                "-I", root / "tests/host/slotled_host/ogc_stub",
+                                                "-I", root / "tests/host/ogc_common",
                                                 root / "tests/host/slotled_host/main.c"])
 
     @classmethod
@@ -266,6 +270,24 @@ class SlotledTest(unittest.TestCase):
                     sysconf([(3, b"IPL.IDL", b"\x01")]),        # not an array
                     good[:40]):                                 # offsets past the end
             self.assertEqual(self.patch(bad, 2), (E_FORMAT, bad))
+
+    def test_libogc_copy_only_two_bytes(self):
+        # slotled_save_level puts the new byte in libogc's copy too
+        # (conf_copy), only into a 2-byte IPL.IDL as in the file. Before
+        # slotled 1.2.0 a 3-byte one got it at its third byte.
+        self.assertEqual(self.run_host("conf", 1, 1, 2), ["1", "1"])
+        self.assertEqual(self.run_host("conf", 1, 1, 0, 2), ["1", "0", "2"])
+        self.assertEqual(self.run_host("conf", 1, 2), ["2"])
+
+    # ---- slotled_init -----------------------------------------------------
+
+    def test_init_says_which_it_lacks(self):
+        # HW_GPIOB_DIR without the pin: E_NO_PIN. No alarm left for the
+        # period or the off edge: E_NO_ALARM (E_NO_PIN before slotled 1.2.0).
+        self.assertEqual(self.run_host("init", 2, 0), [str(E_NO_PIN)])
+        self.assertEqual(self.run_host("init", 0, 0x20), [str(E_NO_ALARM)])
+        self.assertEqual(self.run_host("init", 1, 0x20), [str(E_NO_ALARM)])
+        self.assertEqual(self.run_host("init", 2, 0x20), ["0"])
 
 
 if __name__ == "__main__":
