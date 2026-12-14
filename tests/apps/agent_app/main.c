@@ -308,12 +308,16 @@ int main(int argc, char **argv) {
 	const char *mode = argc > 1 ? argv[1] : AGENT_APP_MODE;
 	u32 seconds = 300, frames = 0, flip_every = 0;
 	bool fat;
-	s32 res;
+	s32 res, netlog;
+	u64 t0;
+	u32 netlog_ms;
 
 	video_init();
 	WPAD_Init();
 	fat = fatInitDefault();
-	hbc_netlog_init();
+	t0 = gettime();
+	netlog = hbc_netlog_init();
+	netlog_ms = ticks_to_millisecs(diff_ticks(t0, gettime()));
 
 	cfg.name = "agent_app";
 	cfg.hang_s = 5;  // the test's hang; apps leave it at the default 60
@@ -337,7 +341,10 @@ int main(int argc, char **argv) {
 			   (int) (a2 - SYS_GetArena2Size()));
 	}
 	hbc_agent_set_slot(0, "Hello", hello, NULL);
-	printf("agent_app: agent %d, fat %d, mode '%s'\n", res, fat, mode);
+	// netlog's result reaches the PC only when it is 0; the agent's kept log
+	// (hbc.py lastlog) has it either way.
+	printf("agent_app: agent %d, fat %d, netlog %d (%u ms), mode '%s'\n", res, fat,
+		   (int) netlog, (unsigned) netlog_ms, mode);
 
 	if (!strcmp(mode, "exit"))
 		return 0;

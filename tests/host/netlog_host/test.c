@@ -85,11 +85,39 @@ static u32 flags_at_connect;
 static s32 poll_default;     // what net_poll returns (0: timed out)
 static s32 recv_default;     // what net_recv returns (0: the PC closed)
 static u32 sock_flags = 2;   // some flag IOS had set before us
-static int sockets_open, closes, shutdowns, shutdown_how = -1;
+static int sockets_open, sockets_made, closes, shutdowns, shutdown_how = -1;
+static int connect_on_socket;  // when > 0: in progress until this socket, which connects
 
-s32 net_get_status(void) { return 0; }
-s32 net_init(void) { return 0; }
-s32 net_socket(u32 d, u32 t, u32 p) { (void) d; (void) t; (void) p; sockets_open++; return SOCK; }
+// The network start-up, as libogc's net_init_async and net_get_status: up (0)
+// unless a case sets it otherwise. Each start-up takes startup_ms and ends with
+// the next result in startup_script (the last one repeats). -EBUSY while one
+// runs, and net_init_async refuses a second one with -EBUSY.
+static s32 net_status;
+static s32 startup_script[8];
+static int startup_script_len, startups;
+static u32 startup_ms;
+static u64 startup_done;    // when the start-up in progress ends
+
+s32 net_get_status(void) {
+	if (net_status == -EBUSY && startup_done && now >= startup_done) {
+		net_status = startup_script[startups <= startup_script_len ? startups - 1 : startup_script_len - 1];
+		startup_done = 0;
+	}
+	return net_status;
+}
+s32 net_init_async(void *cb, void *user) {
+	CHECK(!cb && !user);
+	if (net_get_status() == -EBUSY)
+		return -EBUSY;
+	CHECK(startup_script_len > 0);
+	startups++;
+	net_status = -EBUSY;
+	startup_done = now + startup_ms;
+	return 0;
+}
+// libogc's net_init never returns while another start-up runs: never called.
+s32 net_init(void) { CHECK(!"net_init called"); return 0; }
+s32 net_socket(u32 d, u32 t, u32 p) { (void) d; (void) t; (void) p; sockets_open++; sockets_made++; return SOCK; }
 s32 net_close(s32 s) { CHECK(s == SOCK); closes++; sockets_open--; return 0; }
 s32 net_shutdown(s32 s, u32 how) { CHECK(s == SOCK); shutdowns++; shutdown_how = how; return 0; }
 s32 net_recv(s32 s, void *mem, s32 len, u32 f) { (void) s; (void) mem; (void) len; (void) f; return recv_default; }
@@ -116,6 +144,8 @@ s32 net_connect(s32 s, struct sockaddr *sa, u32 len) {
 	CHECK(in->sin_family == AF_INET && in->sin_port == 4405 && in->sin_addr.s_addr == 0xc0a80102);
 	flags_at_connect = sock_flags;
 	connect_calls++;
+	if (connect_on_socket)
+		return sockets_made < connect_on_socket ? -EINPROGRESS : -EISCONN;
 	return connect_script[connect_calls <= connect_script_len ? connect_calls - 1 : connect_script_len - 1];
 }
 
@@ -216,6 +246,58 @@ static void case_no_block(void) {
 	CHECK(hbc_netlog_init() == -ENOENT);
 	CHECK(sockets_open == 0 && connect_calls == 0 && atexit_calls == 0);
 	CHECK(devoptab_list[STD_OUT] == &console);
+}
+
+// #63: after an app launch's IOS reload a start-up can fail (libogc gives up on
+// the Wii's address after 10 s) where the next one works. Init starts another
+// and connects, rather than losing the app's whole log.
+static void case_net_retry(void) {
+	s32 script[] = { -ETIMEDOUT, 0 };
+	u64 t = now;
+
+	good_block();
+	connect_script_len = 1;
+	net_status = -ENETDOWN;   // libogc's status before any start-up
+	memcpy(startup_script, script, sizeof(script));
+	startup_script_len = 2;
+	startup_ms = 14000;       // the failed start-up on the bench Wii took 14 s
+	CHECK(hbc_netlog_init() == 0);
+	CHECK(startups == 2 && connect_calls == 1 && sockets_open == 1);
+	CHECK(now - t >= 28000 && now - t <= 28200);
+	CHECK(devoptab_list[STD_OUT] != &console);
+}
+
+// A network that never comes up: start-up after start-up for 30 s in all, then
+// -ETIMEDOUT, nothing opened and stdout untouched.
+static void case_net_gives_up(void) {
+	u64 t = now;
+
+	good_block();
+	net_status = -ENETDOWN;
+	startup_script[0] = -ETIMEDOUT;
+	startup_script_len = 1;
+	startup_ms = 3000;
+	CHECK(hbc_netlog_init() == -ETIMEDOUT);
+	CHECK(now - t >= 30000 && now - t <= 30100);
+	CHECK(startups == 10 && sockets_open == 0 && connect_calls == 0);
+	CHECK(devoptab_list[STD_OUT] == &console && atexit_calls == 0);
+}
+
+// Another thread's start-up in progress (the agent's): init waits for it and
+// starts none of its own.
+static void case_net_busy(void) {
+	u64 t = now;
+
+	good_block();
+	connect_script_len = 1;
+	net_status = -EBUSY;
+	startup_script[0] = 0;
+	startup_script_len = 1;
+	startups = 1;             // that thread's
+	startup_done = now + 8000;
+	CHECK(hbc_netlog_init() == 0);
+	CHECK(startups == 1 && sockets_open == 1);
+	CHECK(now - t >= 8000 && now - t <= 8100);
 }
 
 // Output reaches the console and, in pieces of at most 1024 bytes, the PC.
@@ -348,8 +430,9 @@ static void case_connect(void) {
 	CHECK(sockets_open == 1 && atexit_calls == 1);
 }
 
-// A PC that never answers (a firewall drops the SYN): about 2 s, then
-// -ETIMEDOUT, the socket closed and stdout untouched.
+// A PC that never answers (a firewall drops the SYN): three attempts of about
+// 2 s, each on a new socket, then -ETIMEDOUT, the sockets closed and stdout
+// untouched.
 static void case_connect_timeout(void) {
 	u64 t = now;
 
@@ -357,9 +440,25 @@ static void case_connect_timeout(void) {
 	connect_script[0] = -EINPROGRESS;
 	connect_script_len = 1;
 	CHECK(hbc_netlog_init() == -ETIMEDOUT);
-	CHECK(now - t >= 2000 && now - t <= 2200);
+	CHECK(now - t >= 6000 && now - t <= 6600);
+	CHECK(sockets_made == 3 && closes == 3);
 	CHECK(sockets_open == 0 && sock_flags == 2);
 	CHECK(devoptab_list[STD_OUT] == &console && atexit_calls == 0);
+}
+
+// #63: just after the start-up a real Wii's first SYNs went unanswered for
+// over 2 s. A new socket's attempt that connects is the log.
+static void case_connect_retry(void) {
+	u64 t = now;
+
+	good_block();
+	connect_on_socket = 2;
+	CHECK(hbc_netlog_init() == 0);
+	CHECK(now - t >= 2000 && now - t <= 2300);
+	CHECK(sockets_made == 2 && closes == 1 && sockets_open == 1);
+	CHECK(sock_flags == 2 && devoptab_list[STD_OUT] != &console);
+	out(5);
+	CHECK(wire_len == 5);
 }
 
 // A refusal is reported as itself, not as a timeout.
@@ -448,6 +547,9 @@ static const struct { const char *name; void (*fn)(void); } cases[] = {
 	{ "check", case_check },
 	{ "valid_fill", case_valid_fill },
 	{ "no_block", case_no_block },
+	{ "net_retry", case_net_retry },
+	{ "net_gives_up", case_net_gives_up },
+	{ "net_busy", case_net_busy },
 	{ "chunks", case_chunks },
 	{ "partial", case_partial },
 	{ "retry", case_retry },
@@ -456,6 +558,7 @@ static const struct { const char *name; void (*fn)(void); } cases[] = {
 	{ "mute", case_mute },
 	{ "connect", case_connect },
 	{ "connect_timeout", case_connect_timeout },
+	{ "connect_retry", case_connect_retry },
 	{ "connect_refused", case_connect_refused },
 	{ "close", case_close },
 	{ "close_linger", case_close_linger },
@@ -494,10 +597,16 @@ static void reset(void) {
 	wire_len = 0;
 	memset(connect_script, 0, sizeof(connect_script));
 	connect_script_len = connect_calls = 0;
+	net_status = 0;
+	memset(startup_script, 0, sizeof(startup_script));
+	startup_script_len = startups = 0;
+	startup_ms = 0;
+	startup_done = 0;
 	flags_at_connect = 0;
 	poll_default = recv_default = 0;
 	sock_flags = 2;
-	sockets_open = closes = shutdowns = 0;
+	sockets_open = sockets_made = closes = shutdowns = 0;
+	connect_on_socket = 0;
 	shutdown_how = -1;
 	memset(text, 0, sizeof(text));
 }

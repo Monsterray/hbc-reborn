@@ -82,7 +82,7 @@ def main():
         log.server.register(wii)
         wii_checks.send_app(wii, str(tmp / "agent_app.dol"), ["stay", "240"])
         agent_checks.wait_agent(wii)
-        log.wait_for("agent_app: network 0", 30)
+        log.wait_for("agent_app: network 0", agent_checks.APP_START_S)
         m = re.search(r"init cost heap (-?\d+) bytes \(in use\), arena1 (-?\d+), arena2 (-?\d+)",
                       log.text)
         report["init"] = {"heap": int(m[1]), "arena1": int(m[2]), "arena2": int(m[3])}

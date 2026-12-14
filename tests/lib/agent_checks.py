@@ -197,40 +197,53 @@ def check_move(wii, base, apps=False):
 class LogCollector:
     """Accept any number of app log connections and keep their text."""
 
-    def __init__(self, port):
+    def __init__(self, port, wii=None):
         self.server = hbc.LogServer(port)
+        self.wii = wii   # asked for the app's own log when a line never comes
         self.lock = threading.Lock()
         self.text = ""
         self.since = 0   # wait_for ignores text before this offset (mark)
+        self.marked = time.monotonic()
         self.closed = 0
+        self.events = []  # (monotonic time, what happened), for a failure's message
         threading.Thread(target=self.serve, daemon=True).start()
+
+    def note(self, what):
+        with self.lock:
+            self.events.append((time.monotonic(), what))
 
     def serve(self):
         while True:
             try:
-                conn, _ = self.server.sock.accept()
+                conn, (addr, port) = self.server.sock.accept()
             except TimeoutError:
                 continue
-            except OSError:
+            except OSError as exc:
+                self.note(f"accept ended: {exc!r}")
                 return
-            threading.Thread(target=self.read, args=(conn,), daemon=True).start()
+            self.note(f"{addr}:{port} connected")
+            threading.Thread(target=self.read, args=(conn, f"{addr}:{port}"), daemon=True).start()
 
-    def read(self, conn):
+    def read(self, conn, who):
         conn.settimeout(1)
+        got, end = 0, "closed"
         with conn:
             while True:
                 try:
                     chunk = conn.recv(4096)
                 except TimeoutError:
                     continue
-                except (ConnectionResetError, OSError):
+                except (ConnectionResetError, OSError) as exc:
+                    end = f"ended by {type(exc).__name__}"
                     break  # IOS closes sockets with a reset
                 if not chunk:
                     break
+                got += len(chunk)
                 with self.lock:
                     self.text += chunk.decode("utf-8", "replace")
         with self.lock:
             self.closed += 1
+        self.note(f"{who} {end} after {got} bytes")
 
     def mark(self):
         """From here on wait_for looks only at text that arrives after this
@@ -238,6 +251,7 @@ class LogCollector:
         line cannot answer for the new one."""
         with self.lock:
             self.since = len(self.text)
+            self.marked = time.monotonic()
 
     def wait_for(self, needle, seconds):
         deadline = time.monotonic() + seconds
@@ -248,13 +262,40 @@ class LogCollector:
             time.sleep(0.2)
         with self.lock:
             fresh = self.text[self.since:]
-        raise AssertionError(f"no {needle!r} in the app log since the last mark; got {fresh!r}")
+            seen = [f"{t - self.marked:+.1f} s {what}" for t, what in self.events
+                    if t >= self.marked - 5]
+        raise AssertionError(f"no {needle!r} in the app log since the last mark; got {fresh!r}; "
+                             f"connections from 5 s before the mark: {seen or 'none'}; "
+                             f"{self.kept_log()}")
+
+    def kept_log(self):
+        """The app's own record of its output (the agent's, or HBC's after it),
+        which has what it printed even when its network log never connected."""
+        if not self.wii:
+            return "no kept log asked for"
+        for attempt in range(3):   # the app may be on its way back to HBC
+            try:
+                kept = hbc.lastlog(self.wii)
+                break
+            except (OSError, hbc.HBCError) as exc:
+                if attempt == 2:
+                    return f"kept log unavailable: {exc!r}"
+                time.sleep(5)
+        if not kept:
+            return "no kept log"
+        return f"kept log ({kept['why']}, {kept['app']}) ends {kept['text'][-600:]!r}"
 
     def close(self):
         self.server.close()
 
 
-def wait_agent(wii, seconds=30):
+# An app that starts hbc_netlog first (agent_app does) may wait up to 36 s for
+# the network and the PC (HBC_NETLOG_INIT_MS, then three connects of 2 s) before
+# its agent starts and its first line arrives, so waits for either allow 45 s.
+APP_START_S = 45
+
+
+def wait_agent(wii, seconds=APP_START_S):
     deadline, last = time.monotonic() + seconds, None
     while time.monotonic() < deadline:
         try:
@@ -286,7 +327,7 @@ def check_agent(wii, log_port=0, crash_mode="crash", back_in_hbc=None):
     if reports_crash:
         hbc.request(wii, b"HBCC")
 
-    log = LogCollector(log_port)
+    log = LogCollector(log_port, wii)
     try:
         log.server.register(wii)
 
@@ -294,7 +335,7 @@ def check_agent(wii, log_port=0, crash_mode="crash", back_in_hbc=None):
         log.mark()
         hbc.send(wii, str(APP), ["stay", "180"])
         text = wait_agent(wii)
-        log.wait_for("agent_app: network 0", 30)
+        log.wait_for("agent_app: network 0", APP_START_S)
         st = hbc.status(wii)
         print("agent status:", st)
         assert text == st["version"] + hbc.AGENT_SUFFIX, (text, st)
@@ -363,7 +404,7 @@ def check_agent(wii, log_port=0, crash_mode="crash", back_in_hbc=None):
         # log line shows it ran.
         log.mark()
         hbc.send(wii, str(APP), [crash_mode])
-        log.wait_for(f"agent_app: crashing ({crash_mode})", 30)
+        log.wait_for(f"agent_app: crashing ({crash_mode})", APP_START_S)
         hbc.hbc_wait(wii, 60)
         # The first HBC back takes the report (an installed 1.5.0 or later
         # does too), before back() may send this tree's DOL.
@@ -386,7 +427,7 @@ def check_agent(wii, log_port=0, crash_mode="crash", back_in_hbc=None):
                            ("exit", "mode 'exit'")):
             log.mark()
             hbc.send(wii, str(APP), [mode])
-            log.wait_for(line, 30)
+            log.wait_for(line, APP_START_S)
             hbc.hbc_wait(wii, 90)
             first = hbc.status(wii)
             if first.get("proto", 1) < 4:

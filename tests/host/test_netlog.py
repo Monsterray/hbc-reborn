@@ -1,9 +1,12 @@
 """The network log header (sdk/hbc_netlog) on a PC, against stub libogc
 headers and a scripted fake network (tests/host/netlog_host): the block's
-check, fill and validity, sends in 1024-byte pieces with partial sends looped, no-room and
-out-of-memory results waited out, a 2 s stall or a hard error ending the log
-(the rest dropped, the error kept), the agent's mute switch, a connect that
-is in progress, refused or never answered, the drain at close, and init
+check, fill and validity, the network start-up (waited for, started again
+after a failed one for 30 s in all, never with net_init (#63)), sends in
+1024-byte pieces with partial sends looped, no-room and out-of-memory results
+waited out, a 2 s stall or a hard error ending the log (the rest dropped, the
+error kept), the agent's mute switch, a connect that is in progress, refused,
+never answered (three 2 s attempts on new sockets) or answered on a later
+attempt (#63), the drain at close, and init
 again after the stream broke or closed (no recursion, one exit handler,
 the old error cleared).
 
@@ -22,8 +25,9 @@ import hostcc  # noqa: E402
 
 host = root / "tests/host/netlog_host"
 
-CASES = ["check", "valid_fill", "no_block", "chunks", "partial", "retry", "stall", "hard_error", "connect",
-         "connect_timeout", "connect_refused", "close", "close_linger", "reinit_after_break",
+CASES = ["check", "valid_fill", "no_block", "net_retry", "net_gives_up", "net_busy", "chunks", "partial",
+         "retry", "stall", "hard_error", "connect",
+         "connect_timeout", "connect_retry", "connect_refused", "close", "close_linger", "reinit_after_break",
          "reinit_after_close"]
 AGENT_CASES = ["mute", "chunks"]   # built with the agent's hbc_agent_log_muted
 
