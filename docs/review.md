@@ -305,7 +305,7 @@ Carried over from the 1.1.x review and not re-checked since; some may be done.
 
 | Version | Sections | Range |
 | --- | --- | --- |
-| [1.16](history/1.16.md) | 12 | 1.16.0 to 1.16.12 |
+| [1.16](history/1.16.md) | 13 | 1.16.0 to 1.16.13 |
 | [1.15](history/1.15.md) | 15 | 1.15.0 to 1.15.21 |
 | [1.14](history/1.14.md) | 17 | 1.14.0 to 1.14.31 |
 | [1.13](history/1.13.md) | 2 | 1.13.0 |
