@@ -25,7 +25,7 @@ import hostcc  # noqa: E402
 
 host = root / "tests/host/netlog_host"
 
-CASES = ["check", "valid_fill", "no_block", "net_retry", "net_gives_up", "net_busy", "chunks", "partial",
+CASES = ["check", "valid_fill", "no_block", "net_retry", "net_gives_up", "net_busy", "net_refused", "chunks", "partial",
          "retry", "stall", "hard_error", "connect",
          "connect_timeout", "connect_retry", "connect_refused", "close", "close_linger", "reinit_after_break",
          "reinit_after_close"]

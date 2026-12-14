@@ -342,8 +342,10 @@ static inline s32 hbc_netlog_init(void) {
 	while ((res = net_get_status()) != 0) {
 		if (ticks_to_millisecs(diff_ticks(start, gettime())) >= HBC_NETLOG_INIT_MS)
 			return res == -EBUSY ? -ETIMEDOUT : res;
-		if (res != -EBUSY)
-			net_init_async(NULL, NULL);   /* -EBUSY: another thread just began one */
+		/* -EBUSY: another thread just began one. Any other refusal (no heap
+		 * or alarm left) will not change by waiting. */
+		if (res != -EBUSY && (s = net_init_async(NULL, NULL)) < 0 && s != -EBUSY)
+			return s;
 		usleep(50 * 1000);
 	}
 

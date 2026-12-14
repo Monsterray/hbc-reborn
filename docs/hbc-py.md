@@ -110,6 +110,7 @@ python3 tools/hbc.py status                         # IOS, AHBPROT, memory after
 To install an app permanently, `sync` or `put -r` its folder (with
 `boot.dol` and `meta.xml`) to `sd:/apps/<name>/`, or `send` a ZIP.
 
-`hbc_netlog_init()` gives up within about 5 s when the PC is unreachable, and
+`hbc_netlog_init()` gives up within about 6 s (three tries of 2 s) when the PC
+does not answer, and
 `run` and `log` clear HBC's log target when they exit, so a stale target
 never stalls later apps.

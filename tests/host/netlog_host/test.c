@@ -97,6 +97,7 @@ static s32 startup_script[8];
 static int startup_script_len, startups;
 static u32 startup_ms;
 static u64 startup_done;    // when the start-up in progress ends
+static s32 async_refuse;    // when < 0: net_init_async refuses at once with it
 
 s32 net_get_status(void) {
 	if (net_status == -EBUSY && startup_done && now >= startup_done) {
@@ -107,6 +108,8 @@ s32 net_get_status(void) {
 }
 s32 net_init_async(void *cb, void *user) {
 	CHECK(!cb && !user);
+	if (async_refuse)
+		return async_refuse;
 	if (net_get_status() == -EBUSY)
 		return -EBUSY;
 	CHECK(startup_script_len > 0);
@@ -298,6 +301,19 @@ static void case_net_busy(void) {
 	CHECK(hbc_netlog_init() == 0);
 	CHECK(startups == 1 && sockets_open == 1);
 	CHECK(now - t >= 8000 && now - t <= 8100);
+}
+
+// A start-up libogc refuses at once (no heap or alarm left): its error at once,
+// not 30 s of retries ending in the stale status.
+static void case_net_refused(void) {
+	u64 t = now;
+
+	good_block();
+	net_status = -ENETDOWN;
+	async_refuse = -ENOMEM;
+	CHECK(hbc_netlog_init() == -ENOMEM);
+	CHECK(now - t <= 100 && sockets_open == 0);
+	CHECK(devoptab_list[STD_OUT] == &console);
 }
 
 // Output reaches the console and, in pieces of at most 1024 bytes, the PC.
@@ -550,6 +566,7 @@ static const struct { const char *name; void (*fn)(void); } cases[] = {
 	{ "net_retry", case_net_retry },
 	{ "net_gives_up", case_net_gives_up },
 	{ "net_busy", case_net_busy },
+	{ "net_refused", case_net_refused },
 	{ "chunks", case_chunks },
 	{ "partial", case_partial },
 	{ "retry", case_retry },
@@ -602,6 +619,7 @@ static void reset(void) {
 	startup_script_len = startups = 0;
 	startup_ms = 0;
 	startup_done = 0;
+	async_refuse = 0;
 	flags_at_connect = 0;
 	poll_default = recv_default = 0;
 	sock_flags = 2;

@@ -46,7 +46,7 @@ Version 2.2.1 (`MBOARD_VERSION`). History:
   `mboard_app_take`): a message can be an app message that makes a
   channel's icon say "New" on the Wii Menu, and a channel takes its own
   ([below](#a-channels-new)).
-- **2.2.1**: `mboard_friends` and `mboard_book_parse` with `out` NULL count
+- **2.2.1** (HBC 1.16.13): `mboard_friends` and `mboard_book_parse` with `out` NULL count
   the contacts (they wrote through NULL); `mboard_app_take` starts ISFS
   before it asks for the title's group; every call's results in the
   header; comments and docs that match the code.

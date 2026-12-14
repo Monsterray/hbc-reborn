@@ -24,7 +24,7 @@ LIBS    = -logc
 
 int main(int argc, char **argv) {
     // ... VIDEO_Init, console setup, etc. ...
-    hbc_netlog_init();                   // 0 when connected; harmless otherwise
+    hbc_netlog_init();                   // 0 when connected; see below for waits
     printf("hello from the Wii, argc=%d\n", argc);
     return 0;                            // exit() closes the log
 }

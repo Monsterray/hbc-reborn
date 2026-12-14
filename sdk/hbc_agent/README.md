@@ -54,7 +54,7 @@ int main(int argc, char **argv) {
     // ... the rest of the video setup ...
     WPAD_Init();                 // the HOME overlay reads the remotes itself
     fatInitDefault();            // mount first: the agent serves what the app mounted
-    hbc_netlog_init();           // 0 when connected; harmless otherwise
+    hbc_netlog_init();           // 0 when connected; may wait, see hbc_netlog
     hbc_agent_init(&cfg);        // one low-priority thread
     while (!hbc_agent_exit_requested()) {   // `hbc.py run` or `exit` asked
         WPAD_ScanPads();

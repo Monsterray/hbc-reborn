@@ -1129,7 +1129,7 @@ The data part:
   age, as RFL's middle database; `mii_db_format`, a new database, isolated;
   `mii_db_isolated` answers 1 with no database, as RFL (it answered 0);
   `mii_letter_face`, a Mii as the Menu puts it on a letter (for issue #45).
-- **2.1.1** (after HBC 1.16.12): a clean-up, no API change. Every call in
+- **2.1.1** (HBC 1.16.13): a clean-up, no API change. Every call in
   `mii.h` has its comment; `mii_remote_read` reads into the Remote's own
   buffer (one static copy fewer); `MII_E_UNSUPPORTED` says what it means:
   libogc2's `WPAD_Rumble` has the same code as libogc 3's, so the Remote
@@ -1213,7 +1213,7 @@ The drawing code first shipped with HBC 1.10.21. Its history:
   invalidate the texture cache for each expression (a part's texture in
   memory the last one freed drew a stray texel from the old one); the
   examples build with libogc2 (`LIBOGC=`). Upgrading from 2.1: see above.
-- **2.6.1** (after HBC 1.16.12): a clean-up, no API change. The free calls
+- **2.6.1** (HBC 1.16.13): a clean-up, no API change. The free calls
   say what they free and when; `mii_fx_draw_alpha` is in the effects
   table; the memory figures agree between `miidraw.h` and this README;
   `MIIDRAW_VERSION`'s history moved here.
