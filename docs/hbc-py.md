@@ -23,7 +23,7 @@ python3 tools/hbc.py [--wii ADDR] [--json] [--log-port PORT] [--timeout S] COMMA
 | `wait [SECONDS]` | Wait until HBC answers (default 90 s). |
 | `send FILE [ARG ...]` | Send a DOL, ELF, or ZIP over Wiiload. A ZIP is installed to the SD card after you confirm on the Wii, or at once with `--yes`. Fails with HBC's reason when the Wii cannot load it. `--no-wait` returns as soon as HBC shows its verdict or stops answering (at most 8 s), for a test app that replaces HBC and is followed by `hbc.py wait`. |
 | `run FILE [ARG ...]` | Register for logs, send `FILE`, and print its output until it exits (`--timeout`, default 300 s). Fails at once with HBC's reason when the Wii cannot load it. |
-| `log` | Register for logs and print app output until Ctrl+C. Use it when you launch apps from the Wii itself. |
+| `log` | Register for logs and print app output until Ctrl+C. Use it when you launch apps from the Wii itself. Each app's connection is read on its own, in whole lines, so a crashed app's connection, which never closes, does not hold back later apps. |
 | `ls REMOTE` | List a directory, e.g. `sd:/apps`. Lines are `d DATE TIME name` or `f size DATE TIME name` (when it last changed, by the Wii's clock), then the FAT attributes set: `r` read-only, `h` hidden, `s` system, `a` archive. |
 | `stat REMOTE` | One file or directory: size, when it last changed, its attributes. |
 | `attrib [--recursive] [+r\|-r] [+h\|-h] [+s\|-s] [+a\|-a] REMOTE...` | Show or change FAT attributes, as Windows' `attrib` does. A read-only file cannot be written over or deleted, nor a read-only folder deleted, until `-r`. HBC 1.10.15 and its agent. |

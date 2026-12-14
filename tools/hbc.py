@@ -1718,6 +1718,8 @@ class LogServer:
         self.sock.settimeout(0.5)  # short waits keep ^C working on Windows
         self.port = self.sock.getsockname()[1]
         self.done = threading.Event()
+        self.lock = threading.Lock()  # one connection writes at a time
+        self.midline = None  # the connection whose text stopped mid-line
 
     @staticmethod
     def write(chunk):
@@ -1729,6 +1731,10 @@ class LogServer:
         sys.stdout.flush()
 
     def serve(self, once=False):
+        """Print every app's log, each connection on its own thread: a crashed
+        or hung app's connection never closes (IOS reboots without a FIN or
+        RST), and later apps must not wait behind it (#65). `once` reads only
+        the first connection and returns when it closes."""
         while True:
             try:
                 conn, (addr, _) = self.sock.accept()
@@ -1737,24 +1743,50 @@ class LogServer:
             except OSError:
                 return  # the socket was closed
             print(f"[hbc log] {addr} connected", file=sys.stderr, flush=True)
-            if once and self.wii:
+            if not once:
+                threading.Thread(target=self.read, args=(conn, addr), daemon=True).start()
+                continue
+            if self.wii:
                 threading.Thread(target=self.probe_agent, daemon=True).start()
-            with conn:
-                conn.settimeout(0.5)
-                while True:
-                    try:
-                        chunk = conn.recv(4096)
-                    except socket.timeout:
-                        continue
-                    except ConnectionResetError:
-                        break  # IOS closes sockets with a reset
-                    if not chunk:
-                        break
-                    self.write(chunk)
-            print(f"[hbc log] {addr} closed", file=sys.stderr, flush=True)
-            if once:
-                self.done.set()
-                return
+            self.read(conn, addr)
+            self.done.set()
+            return
+
+    def read(self, conn, addr):
+        """Copy one connection to stdout in whole lines, so two apps' lines do
+        not mix. An unfinished line goes out after 0.5 s of quiet or at the
+        close (a crashed app's last words)."""
+        rest = b""
+        with conn:
+            conn.settimeout(0.5)
+            while True:
+                try:
+                    chunk = conn.recv(4096)
+                except socket.timeout:
+                    self.emit(conn, rest)
+                    rest = b""
+                    continue
+                except OSError:
+                    break  # IOS closes sockets with a reset
+                if not chunk:
+                    break
+                rest += chunk
+                cut = rest.rfind(b"\n") + 1
+                self.emit(conn, rest[:cut])
+                rest = rest[cut:]
+            self.emit(conn, rest)
+        print(f"[hbc log] {addr} closed", file=sys.stderr, flush=True)
+
+    def emit(self, who, data):
+        """Write `data` for connection `who`, starting a new line first when
+        another connection's text stopped mid-line."""
+        if not data:
+            return
+        with self.lock:
+            if self.midline not in (None, who):
+                data = b"\n" + data
+            self.write(data)
+            self.midline = None if data.endswith(b"\n") else who
 
     def probe_agent(self, seconds=5):
         """Note whether the app that connected runs an agent, so `run` can
