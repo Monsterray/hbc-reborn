@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
-"""tests/apps/netprobe in Dolphin: every mode runs to its end without a fault.
+"""tests/apps/netprobe in Dolphin: every mode runs to its end without a fault, the joins with the CPU cache emulated.
 
 Dolphin's network is the PC's, always up and "wired", and it answers the scan
 with one made-up network: this proves the app's calls and buffers, not how a
 Wii joins (that is tests/wii/wii_netprobe.py). The made-up network shows as
 channel 0: Dolphin's BSSInfo leaves out the 4-byte rate set, so its channel is
 not where IOS puts it.
+
+The join modes run with Dolphin's AccurateCPUCache, off by default: without it
+a buffer handed to IOS may share a cache line with other data and still work
+(sdk/netjoin 1.0.0 before 278b2d7 hung on a Wii that way, and passed here).
 
 usage: tests/dolphin/dolphin_netprobe.py [watch|info|scan|apply|"join libogc"|"join netjoin" ...]
 (after make -C tests/apps/netprobe)"""
@@ -34,7 +38,8 @@ WANT = {
 
 def check(mode):
     files = {"Load/WiiSDSync/netprobe/args.txt": mode + "\n"}
-    run = dolphin_smoke.Dolphin(APP, sd=True, net=False, files=files)
+    run = dolphin_smoke.Dolphin(APP, sd=True, net=False, files=files,
+                                extra=dolphin_smoke.CPU_CACHE if mode.startswith("join") else ())
     result = run.profile / "Load" / "WiiSDSync" / "netprobe" / "result.txt"
     time.sleep(40)
     # A normal close, so Dolphin copies its SD card back to the folder.

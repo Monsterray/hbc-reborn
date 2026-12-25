@@ -106,6 +106,9 @@ SD_SETTINGS = [
     "Dolphin.Core.WiiSDCardAllowWrites=True",
     "Dolphin.Core.WiiSDCardEnableFolderSync=True",
 ]
+# The guest's data cache, emulated: a write lost with a cache line that libogc
+# invalidates when IOS answers is lost here too, as on a Wii.
+CPU_CACHE = ["Dolphin.Core.AccurateCPUCache=True"]
 
 
 def find_dolphin():
@@ -208,7 +211,11 @@ class Dolphin:
         else:
             # cwd: the GPU driver writes its logs (NVIDIA Corporation/umdlogs)
             # into the working folder, so keep them in the profile
-            self.proc = subprocess.Popen([self.dolphin] + args, cwd=self.profile)
+            start = None
+            if os.name == "nt":   # minimized, and never in front of other windows
+                start = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW,
+                                               wShowWindow=7)   # SW_SHOWMINNOACTIVE
+            self.proc = subprocess.Popen([self.dolphin] + args, cwd=self.profile, startupinfo=start)
         self.address = host_address()
         print(f"dolphin: {self.dolphin}\nprofile: {self.profile}\nimage: {image}")
 
