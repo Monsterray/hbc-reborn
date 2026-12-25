@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
-"""Boot the channel DOL in an isolated Dolphin profile and check it over TCP.
+"""Boot the channel DOL in an isolated Dolphin profile, its CPU cache emulated, and check it over TCP.
 
 Dolphin's IOS socket emulation opens real host sockets, so the guest's
 Wiiload listener on TCP 4299 answers on this machine's LAN address. A
 matching HBCV reply shows that the DOL booted, reached its menu loop, and
 brought up networking.
+
+Every run has Dolphin's AccurateCPUCache on; it costs no time here. It is no
+proof against a buffer that shares a cache line with other data: HBC with the
+netjoin that hung on a Wii passes (3 of 3), where the smaller app of
+dolphin_netprobe.py "join netjoin" hangs as the Wii did.
 
 With --devnet the run also enables an emulated SD card and exercises the
 developer protocol through tools/hbc.py: status, mkdir, put, ls, get, rm,
@@ -525,7 +530,7 @@ def main():
         raise SystemExit("--agent needs the retail WAD (make -C channel): an app's exit "
                          "cannot return to a DOL-booted HBC in Dolphin")
 
-    run = Dolphin(image, sd=devnet or agent, mmu=agent)
+    run = Dolphin(image, sd=devnet or agent, mmu=agent, extra=CPU_CACHE)
     expected_faults = []
     result = 1
     try:
