@@ -89,7 +89,6 @@ static inline void netjoin_info(netjoin_report *r);
 /* ---- How it works ------------------------------------------------------------- */
 
 typedef struct {
-	ioctlv v[1] __attribute__((aligned(32)));
 	volatile u32 lock;
 	int step;
 	bool sent;                 /* an IOS call is out; its answer sets done and res */
@@ -97,7 +96,13 @@ typedef struct {
 	volatile s32 res;
 	bool hung, stop, again;    /* again: start once more after the closing */
 	s32 ncd, top, kd;          /* IOS handles, -1 when closed */
-	s32 *buf;                  /* 0x20 bytes in MEM2, for IOS's answers */
+	/* IOS's answers and the ioctlv vector, 0x20 bytes each, in a block of
+	 * their own. Never inside this struct: libogc drops the cache lines of
+	 * both when the answer comes (DCInvalidateRange), and with them any
+	 * write to a neighbour that had not reached memory yet. A real Wii then
+	 * loses the unlock; Dolphin's default CPU cache does not show it. */
+	s32 *buf;
+	ioctlv *v;
 	u64 start_at, step_at, call_at, address_at, pause_at;   /* 0: not yet, no pause */
 	netjoin_report r;
 } netjoin_state;
@@ -377,7 +382,9 @@ static inline s32 netjoin_start(void) {
 		s32 heap = iosCreateHeap(1024);
 
 		if (heap >= 0)
-			s->buf = (s32 *) iosAlloc(heap, 0x20);
+			s->buf = (s32 *) iosAlloc(heap, 0x40);
+		if (s->buf)
+			s->v = (ioctlv *) (s->buf + 8);
 	}
 	if (!s->buf)
 		res = -ENOMEM;

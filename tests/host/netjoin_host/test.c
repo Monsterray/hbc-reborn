@@ -37,7 +37,7 @@ static u64 answer_at, sockets_at;
 static s32 answer;
 static ipccallback answer_cb;
 static void *answer_arg;
-static u32 mem2[8];
+static u32 mem2[16];   /* the answer, then the ioctlv vector: a block apart from the state */
 static u64 longest_status;
 
 u64 gettime(void) { return now; }
@@ -115,12 +115,13 @@ s32 IOS_IoctlvAsync(s32 fd, s32 cmd, s32 in, s32 io, ioctlv *v, ipccallback cb, 
 
 	CHECK(fd == NCD && open_now[0] > 0 && cmd == 7 && in == 0 && io == 1);
 	CHECK(v[0].data == mem2 && v[0].len == 0x20);
+	CHECK((void *) v == (void *) (mem2 + 8));   /* libogc drops its cache line: not in the state */
 	((s32 *) v[0].data)[1] = down ? 4 : 5;
 	return send_call("link", 0, cb, arg);
 }
 
 s32 iosCreateHeap(s32 size) { (void) size; return 1; }
-void *iosAlloc(s32 heap, s32 size) { (void) heap; CHECK(size == 0x20); return mem2; }
+void *iosAlloc(s32 heap, s32 size) { (void) heap; CHECK(size == 0x40); return mem2; }
 
 s32 net_get_status(void) {
 	if (libogc == -EBUSY && now >= libogc_done)
