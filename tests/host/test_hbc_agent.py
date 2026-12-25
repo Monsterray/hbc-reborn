@@ -287,6 +287,12 @@ class OgcHostTest(unittest.TestCase):
         does not go on at the next open."""
         self.run_host("calclose")
 
+    def test_overlay_never_waits_for_an_address(self):
+        """libogc's net_gethostip() sleeps 5 x 100 ms while the Wii has no
+        address, and poll() runs every frame: the overlay asks agent_ip()."""
+        for name in ("overlay.c", "info.c"):
+            self.assertNotIn("net_gethostip(", (AGENT / name).read_text(encoding="utf-8"), name)
+
     def test_ext(self):
         """overlay.c's poll() sets every field of ov_ext (ov_ui.h) that ov_ui.c
         reads: an unset `searching` once kept a "Press 1+2..." label that

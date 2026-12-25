@@ -266,13 +266,14 @@ home_action home_show(void) {
 	u32 size = VIDEO_GetFrameBufferSize(vmode);
 	u8 *fb0 = (u8 *) HOME_FB_ADDR;
 	u8 *fb1 = fb0 + ((size + 31) & ~31);
-	u32 ip = net_gethostip();
+	// Not while the network starts: net_gethostip() then sleeps half a second.
+	u32 ip = loader_tcp_initialized() ? net_gethostip() : 0;
 
 	// Refresh the info rows; the overlay copies them each frame.
 	snprintf(version_text, sizeof(version_text), "%s", CHANNEL_BUILD_STR);
 	snprintf(ios_text, sizeof(ios_text), "IOS%d v%d.%d", IOS_GetVersion(),
 			 IOS_GetRevisionMajor(), IOS_GetRevisionMinor());
-	if (loader_tcp_initialized() && ip)
+	if (ip)
 		snprintf(network_text, sizeof(network_text), "%u.%u.%u.%u", ip >> 24,
 				 (ip >> 16) & 0xff, (ip >> 8) & 0xff, ip & 0xff);
 	else

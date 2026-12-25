@@ -311,6 +311,10 @@ s32 USB_GetDeviceList(usb_device_entry *list, u8 size, u8 cls, u8 *found) {
 	return 0;
 }
 s32 IOS_Open(const char *path, u32 mode) { (void) path; (void) mode; return -6; }
+s32 IOS_Ioctl(s32 fd, s32 cmd, void *in, s32 inlen, void *out, s32 outlen) {
+	(void) fd; (void) cmd; (void) in; (void) inlen; (void) out; (void) outlen;
+	return -6;
+}
 s32 IOS_Ioctlv(s32 fd, s32 cmd, s32 in, s32 out, ioctlv *v) {
 	(void) fd; (void) cmd; (void) in; (void) out; (void) v;
 	return -6;

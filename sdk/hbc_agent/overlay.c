@@ -1225,7 +1225,7 @@ static void poll(ov_run *r, const ov_ui *ui) {
 	const hbc_agent_config *cfg = agent_cfg();
 	time_t now = time(NULL);
 	struct tm *tm = localtime(&now);
-	u32 up = agent_uptime_ms() / 60000, ip = net_gethostip();
+	u32 up = agent_uptime_ms() / 60000, ip = agent_ip();
 	int chan;
 
 	snprintf(e->app, sizeof(e->app), "%s%s%s", cfg->name, cfg->version[0] ? " " : "", cfg->version);

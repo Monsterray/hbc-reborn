@@ -356,6 +356,15 @@ static s32 top_open(void) {
 	return top_fd;
 }
 
+u32 agent_ip(void) {
+	s32 ip;
+
+	if (net_get_status() != 0 || top_open() < 0)
+		return 0;
+	ip = IOS_Ioctl(top_fd, 16, NULL, 0, NULL, 0);   // SO_GETHOSTID
+	return ip < 0 && ip > -1024 ? 0 : (u32) ip;     // an IOS error, not an address
+}
+
 static void ip_text(char *out, size_t size, u32 a) {
 	snprintf(out, size, "%u.%u.%u.%u", a >> 24, (a >> 16) & 0xff, (a >> 8) & 0xff, a & 0xff);
 }
@@ -370,7 +379,7 @@ static void network_page(ov_page *pg) {
 	s32 fd, n, i;
 
 	if (net_get_status() == 0) {
-		ip_text(a, sizeof(a), net_gethostip());
+		ip_text(a, sizeof(a), agent_ip());
 		fd = top_open();
 		if (fd >= 0 && if_opt(fd, 0x4003, buf, 12) >= 12) {
 			ip_text(b, sizeof(b), buf[1]);

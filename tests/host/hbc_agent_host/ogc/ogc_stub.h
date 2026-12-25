@@ -294,6 +294,7 @@ s32 USB_GetDeviceList(usb_device_entry *list, u8 size, u8 cls, u8 *found);
 #define IPC_OPEN_NONE 0
 typedef struct { void *data; u32 len; } ioctlv;
 s32 IOS_Open(const char *path, u32 mode);
+s32 IOS_Ioctl(s32 fd, s32 cmd, void *in, s32 inlen, void *out, s32 outlen);
 s32 IOS_Ioctlv(s32 fd, s32 cmd, s32 in, s32 out, ioctlv *v);
 s32 net_get_mac_address(void *mac);
 

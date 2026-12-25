@@ -114,6 +114,10 @@ int safety_json(char *buf, int size);
 struct _gx_rmodeobj;
 bool agent_info_gather(void *pages, const struct _gx_rmodeobj *rmode, u32 mask);
 s32 agent_info_json(char *buf, int size, u32 mask);
+// The Wii's address, 0 while it has none. For code that runs every frame:
+// libogc's net_gethostip() sleeps 5 x 100 ms when there is no address, so the
+// overlay drew under 2 frames a second while the Wii was joining the network.
+u32 agent_ip(void);
 
 /* alloc_wrap.c, linked only with -Wl,--wrap=malloc,... */
 typedef struct {
