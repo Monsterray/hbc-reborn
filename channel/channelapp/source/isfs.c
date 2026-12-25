@@ -18,7 +18,13 @@ static void isfs_free(u8 *buf, bool use_blob) {
 		free(buf);
 }
 
-static fstats __st ATTRIBUTE_ALIGN(32);
+// Alone in its cache line (the attribute on the type pads it to 32 bytes):
+// libogc drops the line when IOS answers, with whatever another thread had
+// just written beside these 8 bytes.
+static struct {
+	fstats st;
+} ATTRIBUTE_ALIGN(32) stats;
+_Static_assert(sizeof(stats) == 32, "IOS's answer must own its cache line");
 
 s32 isfs_get(const char *path, u8 **buf, u32 expected, u32 maxsize, bool use_blob) {
 	s32 ret;
@@ -34,42 +40,42 @@ s32 isfs_get(const char *path, u8 **buf, u32 expected, u32 maxsize, bool use_blo
 
 	fd = ret;
 
-	ret = ISFS_GetFileStats(fd, &__st);
+	ret = ISFS_GetFileStats(fd, &stats.st);
 	if (ret < 0) {
 		gprintf("ISFS_GetFileStats failed (%d)\n", ret);
 		ISFS_Close(fd);
 		return ret;
 	}
-	DCInvalidateRange(&__st, sizeof(__st));
+	DCInvalidateRange(&stats.st, sizeof(stats));
 
-	if ((__st.file_length == 0) ||
-			(maxsize && (__st.file_length > maxsize)) ||
-			(expected && (__st.file_length != expected))) {
-		gprintf("invalid size: %u\n", __st.file_length);
+	if ((stats.st.file_length == 0) ||
+			(maxsize && (stats.st.file_length > maxsize)) ||
+			(expected && (stats.st.file_length != expected))) {
+		gprintf("invalid size: %u\n", stats.st.file_length);
 		ISFS_Close(fd);
 		return -1;
 	}
 
 	if (use_blob) {
-		__buf = blob_alloc(ROUNDUP32B(__st.file_length + 1));
+		__buf = blob_alloc(ROUNDUP32B(stats.st.file_length + 1));
 		if (!__buf)
 			panic();
 	} else {
-		__buf = pmemalign(32, ROUNDUP32B(__st.file_length + 1));
+		__buf = pmemalign(32, ROUNDUP32B(stats.st.file_length + 1));
 	}
 
-	gprintf("reading %u bytes\n", __st.file_length);
-	ret = ISFS_Read(fd, __buf, __st.file_length);
+	gprintf("reading %u bytes\n", stats.st.file_length);
+	ret = ISFS_Read(fd, __buf, stats.st.file_length);
 	if (ret < 0) {
 		gprintf("ISFS_Read failed (%d)\n", ret);
 		isfs_free(__buf, use_blob);
 		ISFS_Close(fd);
 		return ret;
 	}
-	DCInvalidateRange(__buf, __st.file_length + 1);
-	__buf[__st.file_length] = 0;
+	DCInvalidateRange(__buf, stats.st.file_length + 1);
+	__buf[stats.st.file_length] = 0;
 
-	if (ret != __st.file_length) {
+	if (ret != stats.st.file_length) {
 		gprintf("ISFS_Read short read (%d)\n", ret);
 		isfs_free(__buf, use_blob);
 		ISFS_Close(fd);
@@ -84,7 +90,7 @@ s32 isfs_get(const char *path, u8 **buf, u32 expected, u32 maxsize, bool use_blo
 	}
 
 	*buf = __buf;
-	return __st.file_length;
+	return stats.st.file_length;
 }
 
 s32 isfs_put(const char *path, const void *buf, u32 len) {

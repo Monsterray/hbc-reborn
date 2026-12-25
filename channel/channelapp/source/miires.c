@@ -66,6 +66,13 @@
 #define OLD_DIR "sd:/mii"                 // before 1.16.2
 #define DEST_TMP_SUFFIX ".part"   // written whole, then renamed
 
+// What ISFS_GetFileStats fills, alone in its cache line: libogc drops the line
+// when IOS answers, with any write to a neighbour. As isfs.c.
+typedef struct {
+	fstats st;
+} ATTRIBUTE_ALIGN(32) stats_line;
+_Static_assert(sizeof(stats_line) == 32, "IOS's answer must own its cache line");
+
 static mutex_t lock = LWP_MUTEX_NULL;
 
 static u32 be32(const u8 *p) {
@@ -257,16 +264,16 @@ static u8 *yaz0(const u8 *d, u32 size, u32 *out_size) {
 #define MAP_ENTRY 28
 
 static u8 *read_content_map(u32 *len) {
-	static fstats st ATTRIBUTE_ALIGN(32);
+	static stats_line stats;
 	u8 *map = NULL;
 	s32 fd = ISFS_Open("/shared1/content.map", ISFS_OPEN_READ);
 
 	*len = 0;
 	if (fd < 0)
 		return NULL;
-	if (ISFS_GetFileStats(fd, &st) >= 0 && st.file_length <= 64 * 1024 &&
-			(map = memalign(32, (st.file_length + 31) & ~31))) {
-		*len = st.file_length;
+	if (ISFS_GetFileStats(fd, &stats.st) >= 0 && stats.st.file_length <= 64 * 1024 &&
+			(map = memalign(32, (stats.st.file_length + 31) & ~31))) {
+		*len = stats.st.file_length;
 		if (ISFS_Read(fd, map, *len) != (s32) *len)
 			*len = 0;
 	}
@@ -391,7 +398,7 @@ typedef struct {
 // Where each file is: one walk of /shared1, newest content first, until all
 // are found. Each file's res says if it was.
 static void locate_shared(shared_file *f, int n) {
-	static fstats st ATTRIBUTE_ALIGN(32);
+	static stats_line stats;
 	u32 map_len, e, table_len, count, i;
 	u8 *map = read_content_map(&map_len), *table;
 	int k, missing = n;
@@ -416,7 +423,7 @@ static void locate_shared(shared_file *f, int n) {
 					if (!s->res || strncasecmp((const char *) table + at, s->name, table_len - at))
 						continue;
 					s->off = s->whole ? 0 : be32(node + 4);
-					s->len = s->whole ? (ISFS_GetFileStats(fd, &st) >= 0 ? st.file_length : 0)
+					s->len = s->whole ? (ISFS_GetFileStats(fd, &stats.st) >= 0 ? stats.st.file_length : 0)
 					                  : be32(node + 8);
 					if (s->len >= 16 && s->len <= s->max) {
 						strcpy(s->path, path);
