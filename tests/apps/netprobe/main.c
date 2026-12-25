@@ -11,8 +11,13 @@
 //   apply    puts SLOT (1-3) of the saved settings, or with no SLOT the one
 //            in use, in the RUNNING settings and joins without an IOS reload,
 //            then puts the saved ones back. Writes nothing to the NAND.
+//   join libogc|netjoin [SECONDS]
+//            starts the network once as an app does, with net_init_async() or
+//            with sdk/netjoin, and logs the time to an address, whether a
+//            socket opens, and that the address stays for 5 s: run both by
+//            turns to compare them.
 //
-// watch and info make only calls that libogc or HBC already make. scan and
+// watch, info and join make only calls that libogc or HBC already make. scan and
 // apply make calls first tried here: run them with someone at the Wii.
 //
 // The log goes to the TV, sd:/netprobe/result.txt and, if there is one, a USB
@@ -34,6 +39,8 @@
 #include <ogc/ipc.h>
 #include <ogc/lwp_watchdog.h>
 #include <ogc/usbgecko.h>
+
+#include "../../../sdk/netjoin/netjoin.h"
 
 extern void __exception_setreload(int t);
 
@@ -458,6 +465,54 @@ static void mode_apply(u32 seconds, int slot) {
 		set_running();
 }
 
+static void mode_join(const char *kind, u32 seconds) {
+	bool patient = !strcmp(kind, "netjoin");
+	netjoin_report r, was;
+	u32 start = now_ms(), ms, i, ip;
+	s32 res, s;
+
+	if (!patient && strcmp(kind, "libogc")) {
+		say("join: libogc or netjoin?\n");
+		return;
+	}
+	memset(&was, 0xff, sizeof(was));
+	res = patient ? netjoin_start() : net_init_async(NULL, NULL);
+	say("start: %d\n", (int) res);
+	if (res < 0)
+		return;
+	while ((res = patient ? netjoin_status() : net_get_status()) == -EBUSY &&
+			now_ms() - start < (seconds + 60) * 1000) {
+		netjoin_info(&r);
+		if (patient && (r.step != was.step || r.link != was.link))
+			say("+%u step %d, link %d (%s), waited %u ms for an address\n", (unsigned) r.ms,
+				r.step, (int) r.link, link_name(r.link), (unsigned) r.address_ms);
+		was = r;
+		usleep(20 * 1000);
+	}
+	ms = now_ms() - start;
+	say("RESULT join %s: %s after %u ms (%d)\n", kind, res ? "NOT JOINED" : "joined", (unsigned) ms,
+		(int) res);
+	if (res == 0) {
+		if (patient) {
+			netjoin_info(&r);
+			say("address after %u ms of waiting, up %u ms after the start\n",
+				(unsigned) r.address_ms, (unsigned) r.ms);
+		}
+		s = net_socket(AF_INET, SOCK_STREAM, IPPROTO_IP);
+		say("a socket: %s (%d)\n", s >= 0 ? "works" : "FAILED", (int) s);
+		if (s >= 0)
+			net_close(s);
+		for (i = 0; i < 50 && (ip = net_gethostip()); ++i)
+			usleep(100 * 1000);
+		say("the address %s\n", ip ? "stayed" : "WENT AWAY");
+	}
+	if (res == NETJOIN_HUNG || res == -EBUSY)
+		return;                    // the way out reloads IOS
+	start = now_ms();
+	res = netjoin_stop();          // net_deinit() too
+	say("stop: %d after %u ms\n", (int) res, (unsigned) (now_ms() - start));
+}
+
 static void *mem2(u32 size) {
 	u32 p = ((u32) SYS_GetArena2Hi() - size) & ~31;
 
@@ -468,7 +523,7 @@ static void *mem2(u32 size) {
 }
 
 int main(int argc, char **argv) {
-	const char *mode = "watch";
+	const char *mode = "watch", *kind = NULL;
 	u32 seconds = 60;
 	int slot = 0, i;
 	void *xfb;
@@ -510,6 +565,11 @@ int main(int argc, char **argv) {
 	}
 	if (argc > 1)
 		mode = argv[1];
+	if (!strcmp(mode, "join")) {      // its KIND comes before SECONDS
+		kind = argc > 2 ? argv[2] : "";
+		--argc;
+		++argv;
+	}
 	if (argc > 2)
 		seconds = atoi(argv[2]);
 	if (argc > 3)
@@ -522,6 +582,10 @@ int main(int argc, char **argv) {
 		(int) IOS_GetVersion(), (int) IOS_GetRevision(),
 		gecko < 0 ? "none" : gecko ? "in slot B" : "in slot A");
 
+	if (kind) {
+		mode_join(kind, seconds);
+		goto out;
+	}
 	// NCD's buffers go in MEM2: a MEM1 one gave a wrong MAC on the bench Wii.
 	answer = mem2(0x20);
 	config = mem2(CONFIG_SIZE);
@@ -542,6 +606,7 @@ int main(int argc, char **argv) {
 			mode_watch(seconds);
 		}
 	}
+out:
 	say("done\n");
 	if (report) {
 		fclose(report);

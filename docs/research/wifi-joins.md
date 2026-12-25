@@ -30,8 +30,8 @@ trigger, but neither piece of evidence points to it.
 - **What gives up** (read in the source):
   - libogc's `net_init` asks for the address 100 times, 100 ms apart, then
     closes the network with `-ETIMEDOUT`: about 10 s after the socket start-up.
-  - HBC tries again for 30 s in all, then waits 2, 4, ... 32 s between tries.
-    All of these are in the same IOS.
+  - HBC up to 1.16.13 tries again for 30 s in all, then waits 2, 4, ... 32 s
+    between tries. All of these are in the same IOS.
   - IOS itself goes on after libogc's 10 s and can still get an address (below).
 - Every app launch and every return reloads IOS, so each is a new join. A bench
   day makes hundreds of them, which gives either fault many chances. The
@@ -68,6 +68,24 @@ a fresh IOS. Times are from the end of the socket start-up.
 - Not shown: whether libogc's restart after its limit makes a join slower or
   loses it. One Wii, one access point, one evening.
 
+## netjoin: waiting longer than libogc
+
+[`sdk/netjoin`](../../sdk/netjoin/README.md) makes libogc's IOS calls on its own
+handles, waits up to 60 s for the address, then calls libogc's
+`net_init_async()`, which finds it at once. HBC, hbc_agent and hbc_netlog start
+the network with it. HBC stays on libogc 3.1.0; a fix for libogc itself is
+separate work. With libogc's limit out of the way, HBC no longer closes and
+reopens the network every 10 s of a slow join.
+
+Checked on a PC and in Dolphin, not yet on a Wii. What a Wii must show:
+
+| Question | Where to look |
+| --- | --- |
+| Is the second start-up (WiiConnect24's and the sockets') harmless after ours? | `join netjoin`: step 11 (libogc's start) short and with no error, "a socket: works", "the address stayed" |
+| Does it join where libogc gives up? | the table: `libogc` with "no" rounds, `netjoin` without |
+| Does it cost anything on a quick join? | the medians |
+| Can the network start again after a stop? | HBC's Restart network, and "stop: 0" |
+
 ## The slow HOME menu while the Wii joins
 
 Found and fixed in hbc_agent 1.1.8. libogc's `net_gethostip()` sleeps 100 ms up
@@ -85,6 +103,7 @@ and a time stamp, and logs every change of the link and the address.
 | Mode | What it does | Unattended |
 | --- | --- | --- |
 | `watch` | joins, waits up to 60 s, then once more in the same IOS | yes |
+| `join libogc` or `join netjoin` | starts the network once as an app does, then tries a socket | yes |
 | `info` | shows the running and saved settings, without names or keys | yes |
 | `scan` | lists the 2.4 GHz networks by channel, then joins | no: new IOS calls |
 | `apply` | sets a saved slot running and joins with no IOS reload, then restores | no: new IOS calls |
@@ -97,6 +116,10 @@ keep it out of git.
     python tests/dolphin/dolphin_netprobe.py
     wiibench.py add --wii dev --name netprobe --timeout 2400 --cwd REPO -- \
         python tests/wii/wii_netprobe.py --rounds 10
+
+`wii_netprobe.py --rounds 20 join` takes the two starts by turns and prints a
+table. To compare a patched libogc, build with `LIBOGC_INC` and `LIBOGC_LIB`
+(the Makefile says how) and run `join libogc`.
 
 Read a failed round so:
 
@@ -127,8 +150,7 @@ shows where the DHCP request is lost.
 
 ## Next
 
-1. A start of our own that waits up to 60 s, in HBC, the agent and hbc_netlog,
-   compared round by round with libogc's.
+1. netjoin compared round by round with libogc's start on a Wii.
 2. A failing round next to an access point recording.
 3. For A: the same Wii on another access point or channel, or on a LAN adapter.
 4. For a join that still fails: one IOS reload when a restart did not help. PR 22's limits still apply

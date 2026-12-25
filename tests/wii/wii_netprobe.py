@@ -6,10 +6,14 @@ tests/apps/netprobe), waits for HBC to come back, and reads the app's timed
 log from the SD card. Each round is two network starts after an IOS reload:
 the app's, which it logs step by step, and HBC's own afterwards, timed here.
 
-watch (the default) and info make only IOS calls libogc and HBC already make.
+join starts the network once as an app does. With no KIND the rounds take
+libogc's own start and sdk/netjoin's by turns, and a table compares them.
+
+watch (the default), info and join make only IOS calls libogc and HBC already make.
 scan and apply make new ones: run those with someone at the Wii.
 
 usage: tests/wii/wii_netprobe.py [--rounds N] [watch|info|scan|apply] [SECONDS] [SLOT]
+       tests/wii/wii_netprobe.py [--rounds N] join [libogc|netjoin] [SECONDS]
 queue: wiibench.py add --wii dev --name netprobe --timeout 1800 --cwd REPO -- \\
            python tests/wii/wii_netprobe.py --rounds 10
 """
@@ -17,6 +21,8 @@ queue: wiibench.py add --wii dev --name netprobe --timeout 1800 --cwd REPO -- \\
 import argparse
 import os
 import pathlib
+import re
+import statistics
 import sys
 import tempfile
 import time
@@ -27,6 +33,7 @@ import testenv  # noqa: E402,F401  tools/ and every test layer on sys.path
 import hbc  # noqa: E402
 
 DOL = root / "tests" / "apps" / "netprobe" / "netprobe.dol"
+KINDS = ["libogc", "netjoin"]
 BACK_S = 300        # two starts of 60 s in the app, then HBC's own retries
 
 
@@ -52,6 +59,19 @@ def one_round(wii, args, out):
     return (text if text.rstrip().endswith("done") else None), back
 
 
+def table(rows):
+    """What each way of starting did, (kind, ms or None) a round: joins, and their times."""
+    lines = ["| Start | Joined | Median | Slowest | Rounds, s |", "| --- | --- | --- | --- | --- |"]
+    for kind in KINDS:
+        mine = [ms for k, ms in rows if k == kind]
+        got = [ms for ms in mine if ms is not None]
+        if mine:
+            lines.append(f"| {kind} | {len(got)} of {len(mine)} | "
+                         + (f"{statistics.median(got) / 1000:.1f} s | {max(got) / 1000:.1f} s | " if got else "- | - | ")
+                         + ", ".join("no" if ms is None else f"{ms / 1000:.1f}" for ms in mine) + " |")
+    return "\n".join(lines)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--rounds", type=int, default=1)
@@ -63,16 +83,25 @@ def main():
     print(f"Wii {os.environ.get('WII_BENCH_WII') or wii}: HBC {hbc.version(wii)}", flush=True)
     folder = pathlib.Path(os.environ.get("WII_BENCH_OUT") or tempfile.mkdtemp())
     bad = 0
+    rows = []
     try:        # an older run's report must not pass for round 1's
         last = hbc.get_file(wii, "sd:/netprobe/result.txt").decode(errors="replace")
     except (OSError, hbc.HBCError):
         last = None
     for n in range(1, opt.rounds + 1):
-        report, back = one_round(wii, opt.app, folder / f"netprobe_{n:02}.txt")
+        app = opt.app
+        if app[:1] == ["join"] and app[1:2] not in ([KINDS[0]], [KINDS[1]]):
+            app = ["join", KINDS[(n - 1) % 2]] + app[1:]
+        report, back = one_round(wii, app, folder / f"netprobe_{n:02}.txt")
         if report is None or report == last:
             sys.exit(f"round {n}: no finished report from this round")
         last = report
         found = results(report)
+        if app[:1] == ["join"]:
+            ms = re.search(r"RESULT join \w+: joined after (\d+) ms", report)
+            rows.append((app[1], int(ms.group(1)) if ms else None))
+            if ms and not all(w in report for w in ("a socket: works", "the address stayed", "stop: 0")):
+                found.append("but the network did not work")
         if n == 1 or len(found) != 1 or "joined" not in found[0]:
             print(report, flush=True)
         # One good result is a clean round; info has no result at all.
@@ -81,6 +110,8 @@ def main():
         print(f"round {n}: {'ok' if ok else 'BAD'}, HBC back after {back:.1f} s; "
               + (" | ".join(found) or "no join in this mode"), flush=True)
     print(f"{opt.rounds - bad} of {opt.rounds} rounds joined at the first start")
+    if rows:
+        print(table(rows))
     print(f"reports: {folder}")
 
 

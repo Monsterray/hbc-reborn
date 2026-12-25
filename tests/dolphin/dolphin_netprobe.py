@@ -7,7 +7,8 @@ Wii joins (that is tests/wii/wii_netprobe.py). The made-up network shows as
 channel 0: Dolphin's BSSInfo leaves out the 4-byte rate set, so its channel is
 not where IOS puts it.
 
-usage: tests/dolphin/dolphin_netprobe.py [watch|info|scan|apply ...]   (after make -C tests/apps/netprobe)"""
+usage: tests/dolphin/dolphin_netprobe.py [watch|info|scan|apply|"join libogc"|"join netjoin" ...]
+(after make -C tests/apps/netprobe)"""
 
 import pathlib
 import subprocess
@@ -25,6 +26,8 @@ WANT = {
     "info": ["running:", "saved:"],
     "scan": ["scan: 1 networks", "dolphin-emu", "unlock the Wi-Fi driver: 0, 0",
              "RESULT after the scan: joined"],
+    "join libogc": ["RESULT join libogc: joined", "a socket: works", "the address stayed", "stop: 0"],
+    "join netjoin": ["RESULT join netjoin: joined", "a socket: works", "the address stayed", "stop: 0"],
     "apply": ["set running settings: 0", "RESULT applied settings: joined"],
 }
 
