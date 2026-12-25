@@ -151,7 +151,7 @@ writes that copy and the app's last output as an app stops.)
 
 | Version | HBC | Changes |
 | --- | --- | --- |
-| 2.2.0 | next | The network start is netjoin's, so a Wi-Fi join of over 10 s no longer costs a second start; `HBC_NETLOG_INIT_MS` is 60 s, was 30. Copying the header now means copying `netjoin.h` too. |
+| 2.2.0 | 1.16.14 | The network start is netjoin's, so a Wi-Fi join of over 10 s no longer costs a second start; `HBC_NETLOG_INIT_MS` is 60 s, was 30. Copying the header now means copying `netjoin.h` too. |
 | 2.1.0 | 1.16.13 | Init starts the network again after a failed start-up, for up to 30 s in all (`HBC_NETLOG_INIT_MS`; `HBC_NETLOG_BUSY_MS` is gone), with `net_init_async()` only, and tries an unanswered connect twice more on a new socket (`HBC_NETLOG_CONNECT_TRIES`): one failed start-up or connect after an app launch's IOS reload lost the app's whole log (#63). |
 | 2.0.2 | 1.16.5 | Builds as C++ too (with and without `HBC_NETLOG_LAYOUT_ONLY`): no `_Static_assert`, no partial initializers; `tests/host/test_sdk_cxx.py` checks it. |
 | 2.0.1 | 1.16.5 | The API at the top of the header; this README; `examples/minimal`; includes `ogc/ipc.h`, so it builds with libogc2 r1. |

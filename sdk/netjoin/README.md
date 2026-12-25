@@ -8,7 +8,7 @@ uses `net_socket()` and the others as before.
 
 One header, public domain, needs only libogc 1.8.23 or later, or libogc2. It is for
 the time until libogc itself waits longer.
-Version 1.0.0 (`NETJOIN_VERSION`), with HBC's next release.
+Version 1.0.0 (`NETJOIN_VERSION`), with HBC since 1.16.14.
 
 ## Quick start
 
@@ -94,6 +94,12 @@ Nothing is written. No AHBPROT needed.
 - **libogc's `net_init()` elsewhere in the app** still has its 10 s limit.
   netjoin waits for one that is running and goes on by itself when it fails.
   Don't call `net_init()` while netjoin runs.
+- **IOS's buffers have a block of their own**, never in the state struct:
+  libogc drops the cache lines of an ioctlv's vector and data when the answer
+  comes, and a neighbour's write that had not reached memory goes with them.
+  The vector once sat beside the lock, whose unlock was lost: every start
+  hung on a Wii. Dolphin shows it only with `AccurateCPUCache` on, which the
+  test below sets.
 - **Tests**: [`tests/host/test_netjoin.py`](../../tests/host/test_netjoin.py)
   on a PC, `tests/dolphin/dolphin_netprobe.py "join netjoin"`, and
   `tests/wii/wii_netprobe.py --rounds N join`, which compares it with libogc's

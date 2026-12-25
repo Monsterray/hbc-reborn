@@ -573,7 +573,7 @@ every numbered agent has both calls.
 
 | Version | HBC | Changes |
 | --- | --- | --- |
-| 1.1.8 | next | The HOME overlay no longer drops under 2 frames a second while the Wii joins the network: libogc's `net_gethostip()` sleeps half a second when there is no address, and the overlay called it every frame. The agent's network start waits up to 60 s for an address ([netjoin](../netjoin/README.md)), not libogc's 10 s. |
+| 1.1.8 | 1.16.14 | The HOME overlay no longer drops under 2 frames a second while the Wii joins the network: libogc's `net_gethostip()` sleeps half a second when there is no address, and the overlay called it every frame. The agent's network start waits up to 60 s for an address ([netjoin](../netjoin/README.md)), not libogc's 10 s. |
 | 1.1.7 | 1.16.13 | `hbc_agent_home()` draws into framebuffers of its own from MEM2 too, instead of over the app's frame (the VI scans MEM2); `hbc_agent_push_keys(NULL)` presses nothing instead of crashing; the header documents every error return (`hbc_agent_home()`'s `-EBUSY` and `-ENODEV`, `hbc_agent_stop()`'s `-EDEADLK`), what is copied and what is kept by pointer; `examples/minimal` and the quick start open the HOME overlay and block once a frame; `sysmenu.h`'s calls are in the API list. |
 | 1.1.6 | 1.16.7 | Builds on a PC with `-DAGENT_HOST` (no change on the Wii), so `agent.c` and `overlay.c` have behaviour tests against a libogc stub (`tests/host/hbc_agent_host/ogc_test.c`). |
 | 1.1.5 | 1.16.6 | DEV > Info names a vWii a Wii U with AHBPROT closed too, by its Wii Menu version. |

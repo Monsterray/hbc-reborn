@@ -77,7 +77,10 @@ the network with it. HBC stays on libogc 3.1.0; a fix for libogc itself is
 separate work. With libogc's limit out of the way, HBC no longer closes and
 reopens the network every 10 s of a slow join.
 
-Checked on a PC and in Dolphin, not yet on a Wii. What a Wii must show:
+On a Wii (lrwii, 2026-12-25) the first version hung at the link status in 7 of
+7 rounds: its ioctlv vector shared a cache line with its lock (fixed in
+278b2d7; [1.16.14](../history/1.16.md)). One round of the fixed one joined
+after 22.5 s, where stock libogc gave up. What more rounds must show:
 
 | Question | Where to look |
 | --- | --- |
