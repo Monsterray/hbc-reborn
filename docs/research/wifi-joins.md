@@ -1,9 +1,10 @@
 # Why a Wii does not join its Wi-Fi, and how to watch it
 
-Research note (2026-12-24). The hardware run of the test app is still to come;
-what is proved so far, and by what, is marked.
+Research note (2026-12-24). What is proved so far, and by what, is marked.
 
-**Short answer.** At least two different faults look the same from the PC:
+**Short answer.** On lrwii every one of 10 joins worked, but 3 took longer than
+the about 10 s libogc waits: libogc gives up on joins that would have worked.
+Two worse cases, where no address ever came, are also reported:
 
 | | Link (NCD) | Address | Seen by |
 | --- | --- | --- | --- |
@@ -31,12 +32,41 @@ trigger, but neither piece of evidence points to it.
     closes the network with `-ETIMEDOUT`: about 10 s after the socket start-up.
   - HBC tries again for 30 s in all, then waits 2, 4, ... 32 s between tries.
     All of these are in the same IOS.
-  - Whether IOS would still get an address after libogc's 10 s is not known:
-    netprobe keeps waiting to find out.
+  - IOS itself goes on after libogc's 10 s and can still get an address (below).
 - Every app launch and every return reloads IOS, so each is a new join. A bench
   day makes hundreds of them, which gives either fault many chances. The
   reporter's last idea (2026-12-10), apps with `<no_ios_reload/>` and
   `<ahb_access/>`, avoids joins instead of fixing them.
+
+## Ten joins on lrwii (2026-12-24, netprobe `watch`)
+
+Bench job 20261224-165347-c0317f, IOS58, WPA2 AES, automatic IP. Each round is
+a fresh IOS. Times are from the end of the socket start-up.
+
+| Round | Address after | What the link did |
+| --- | --- | --- |
+| 1 | 2.2 s | up at 1.9 s |
+| 2 | 4.5 s | up, down at 0.05 s, up at 1.9 s |
+| 3 | **10.3 s** | as 2, then down again 5.9-7.8 s |
+| 4 | 4.2 s | up, down at 0.05 s, up at 3.6 s |
+| 5 | **24.0 s** | up the whole time |
+| 6 | 6.6 s | up the whole time |
+| 7 | 4.2 s | up the whole time |
+| 8 | 4.4 s | up at 1.9 s |
+| 9 | 9.4 s | up at 1.9 s, down 5.8-7.8 s |
+| 10 | **15.7 s** | up the whole time |
+
+- **Nothing was lost by waiting.** All 10 got an address in one start, and none
+  dropped in the 15 s after it. Rounds 3, 5 and 10 were past the 10 s mark; 3 only
+  just, so libogc might still have caught that one.
+- **A link that drops during a join is normal here.** Issue 27's pattern (up for
+  50 ms, down, up at about 1.9 s) is in rounds 2-4, and IOS recovered alone.
+- **The slow part is the address, not the link.** In rounds 5 and 10 the link was
+  up throughout. That fits DHCP requests getting lost, as in fault A, but this
+  log cannot show it.
+- `agent_ip()`'s second handle gave the same address in all 10.
+- Not shown: whether libogc's restart after its limit makes a join slower or
+  loses it. One Wii, one access point, one evening.
 
 ## The slow HOME menu while the Wii joins
 
@@ -97,10 +127,10 @@ shows where the DHCP request is lost.
 
 ## Next
 
-1. The 10 `watch` rounds on a dev Wii, then more until one fails.
+1. A start of our own that waits up to 60 s, in HBC, the agent and hbc_netlog,
+   compared round by round with libogc's.
 2. A failing round next to an access point recording.
 3. For A: the same Wii on another access point or channel, or on a LAN adapter.
-4. Only then change HBC: a longer wait, or one IOS reload when link 5 has no
-   address and a restart did not help. PR 22's limits still apply
+4. For a join that still fails: one IOS reload when a restart did not help. PR 22's limits still apply
    ([history 1.14](../history/1.14.md)): a network that never works must not
    reload HBC again and again.
