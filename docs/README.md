@@ -54,5 +54,6 @@ are not instructions.
 | [slotled/RESEARCH.md](../sdk/slotled/RESEARCH.md) | What is still to find out about the disc-slot light (help wanted) |
 | [research/ios-tcp.md](research/ios-tcp.md) | IOS's TCP stack on real Wiis: the 2.5-minute outage, send/close/poll quirks, ideas for a networking cIOS |
 | [research/wifi-joins.md](research/wifi-joins.md) | Why a Wii does not join its Wi-Fi: the two faults seen, what gives up when, the netprobe test app, and wired ways to watch it |
+| [research/libogc-join-wait-upstream.md](research/libogc-join-wait-upstream.md) | Drafts of the libogc issue and pull request for its 10 s address wait; not posted |
 | [research/network-settings.md](research/network-settings.md) | The Wii's three network connections: the format, IOS's commands, how to add, edit, remove, try and apply one |
 | [design/wii-remote-icons.svg](design/wii-remote-icons.svg) | Wii Remote icon designs |
