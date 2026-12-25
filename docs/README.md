@@ -53,5 +53,6 @@ are not instructions.
 | [research/channel-forwarder.md](research/channel-forwarder.md) | Every Wii channel forwarder found, what the System Menu offers a channel, and a phased plan for one universal forwarder |
 | [slotled/RESEARCH.md](../sdk/slotled/RESEARCH.md) | What is still to find out about the disc-slot light (help wanted) |
 | [research/ios-tcp.md](research/ios-tcp.md) | IOS's TCP stack on real Wiis: the 2.5-minute outage, send/close/poll quirks, ideas for a networking cIOS |
+| [research/wifi-joins.md](research/wifi-joins.md) | Why a Wii does not join its Wi-Fi: the two faults seen, what gives up when, the netprobe test app, and wired ways to watch it |
 | [research/network-settings.md](research/network-settings.md) | The Wii's three network connections: the format, IOS's commands, how to add, edit, remove, try and apply one |
 | [design/wii-remote-icons.svg](design/wii-remote-icons.svg) | Wii Remote icon designs |

@@ -202,6 +202,9 @@ backup on the SD card without asking.
 
 ## Open questions
 
+`tests/apps/netprobe` answers 2 (`apply`) and 3 (`scan`); see
+[wifi-joins.md](wifi-joins.md).
+
 Each needs the bench Wii. The test app must log to the SD card: it cuts its own
 network link, and it must put the saved config back by itself.
 

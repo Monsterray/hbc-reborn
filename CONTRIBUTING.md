@@ -110,6 +110,7 @@ lists every one with what it covers.
 | Developer network on a real Wii | `python3 tests/wii/wii_devnet.py WII-IP` | Wii in any HBC |
 | The overlay with a MotionPlus remote: Test switches it on (the gyro, live), closing switches it back off | `python3 tests/wii/wii_mplus.py WII-IP [--chan N] [--hbc]` (`--hbc`: HBC's own HOME menu) | Wii in any HBC, a MotionPlus remote |
 | What a Wii's DNS answers from a fresh network start (WiiLink's user agreement server, Pi-hole), read-only | queue `python tests/wii/wii_dns.py [NAME...]` (build `tests/apps/dnscheck` first) | the bench queue |
+| Why a Wii does not join its Wi-Fi ([how to read it](docs/research/wifi-joins.md)): every step of the start, timed; `watch` and `info` unattended, `scan` and `apply` with someone at the Wii | queue `python tests/wii/wii_netprobe.py [--rounds N] [MODE]` (build `tests/apps/netprobe` first) | the bench queue |
 | Why User Agreements will not open: the hidden EULA channel (HAKx), the IOS it needs, and IOS56, read-only | queue `python tests/wii/wii_eulacheck.py` (build `tests/apps/eulacheck` first) | the bench queue |
 | Message Board library (`sdk/mboard`) on the PC: posts, the full message, sending, play history, byte for byte | `python3 tests/host/test_mboard.py` | C compiler |
 | Message Board library with the real Wii Menu 4.3U filing the post (`--full` for the Mii, photo and board data) | `python3 tests/dolphin/dolphin_mboard.py --restore` (build `tests/apps/mboard_app` first) | Dolphin, the Wii Menu profile |

@@ -125,6 +125,7 @@ test's own docstring: edit the docstring, then run the script.
 | [`dolphin_mii.py`](dolphin/dolphin_mii.py) | sdk/mii end to end in Dolphin: the database on its NAND and an emulated Wii Remote's Miis, with nobody at a Wii. |
 | [`dolphin_mii_picker.py`](dolphin/dolphin_mii_picker.py) | HBC's Mii picker in Dolphin, driven as a person would: the retail WAD in a throwaway NAND whose Mii Channel database holds 20 Miis (19 in slots 0-18, one in slot 40), and a synthetic RFL_Res.dat on the SD card (no Nintendo data: its heads draw nothing visible, so the coins look plain). |
 | [`dolphin_mii_playground.py`](dolphin/dolphin_mii_playground.py) | HBC's Mii playground in Dolphin, driven as a person would: the retail WAD in a throwaway NAND with one Mii, a synthetic RFL_Res.dat on the SD card (no Nintendo data: the head draws nothing visible), and, with MII_REAL_BODIES set to a folder holding your own maleBody.brres and femaleBody.brres (from the Mii Channel), those bodies on the throwaway SD card too, for the real animations; with MII_REAL_EFFECTS, a folder with your own effect_nigaoe.breff and .breft, the effects too (both are test data: tests/lib/testenv.py). |
+| [`dolphin_netprobe.py`](dolphin/dolphin_netprobe.py) | tests/apps/netprobe in Dolphin: every mode runs to its end without a fault. |
 | [`dolphin_network_recovery.py`](dolphin/dolphin_network_recovery.py) | A network cleanup that never returns: HBC carries on, or reloads if set to. |
 | [`dolphin_network_retry.py`](dolphin/dolphin_network_retry.py) | A failed network start is cleaned up, then retried without a reload. |
 | [`dolphin_ogc_crash.py`](dolphin/dolphin_ogc_crash.py) | Crash an agent app in Dolphin, and check the agent recorded it and handed the crash on to libogc's crash screen. |
@@ -176,6 +177,7 @@ Through the bench queue (see [CONTRIBUTING.md](../CONTRIBUTING.md#testing)). Tes
 | [`wii_mplus.py`](wii/wii_mplus.py) | The agent's overlay with a MotionPlus remote, on a Wii. |
 | [`wii_net_restart.py`](wii/wii_net_restart.py) | HOME > HBC > Restart network, on a Wii or in Dolphin. |
 | [`wii_netbench.py`](wii/wii_netbench.py) | Measure developer-network throughput on a real Wii (or Dolphin). |
+| [`wii_netprobe.py`](wii/wii_netprobe.py) | Why a Wii does not join its Wi-Fi (tests/apps/netprobe), as a bench queue job. |
 | [`wii_overlay_return.py`](wii/wii_overlay_return.py) | HBC's HOME overlay right after an app returns to HBC, against later. |
 | [`wii_overlay_speed.py`](wii/wii_overlay_speed.py) | How fast HBC's HOME overlay draws: the first opening after HBC starts, then later ones (HBCS "overlay": frames drawn, average and worst time each). |
 | [`wii_port_outage.py`](wii/wii_port_outage.py) | Does HBC's port 4299 stop answering for minutes? |
@@ -207,6 +209,7 @@ Through the bench queue (see [CONTRIBUTING.md](../CONTRIBUTING.md#testing)). Tes
 | [`nandput/`](apps/nandput/) | Put NAND files back from the SD card: the restore half of tests/apps/nandget, for undoing a test's writes to the Wii Menu's data (cdb.vff) or the WiiConnect24 mailboxes from a nandget backup. |
 | [`netblock/`](apps/netblock/) | Network block-size experiment: is the Wii's TCP throughput bound by the size of each IOS socket call? |
 | [`netlog_app/`](apps/netlog_app/) | Test app for the HBC network log: prints its arguments to the PC and exits. |
+| [`netprobe/`](apps/netprobe/) | Why a Wii does not join its Wi-Fi: every step of the network start, timed. |
 | [`rtc_shift/`](apps/rtc_shift/) | Move the Wii's RTC (its battery-backed clock) by a number of seconds, then exit back to the loader. |
 | [`slotled_app/`](apps/slotled_app/) | Test app for sdk/slotled on a Wii (tests/wii/wii_slotled.py drives it). |
 | [`usbguard_app/`](apps/usbguard_app/) | Test app for sdk/usbguard on a Wii or in Dolphin (tests/dolphin/dolphin_usbguard.py drives the check; the stuck run is attended). |

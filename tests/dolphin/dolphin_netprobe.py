@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""tests/apps/netprobe in Dolphin: every mode runs to its end without a fault.
+
+Dolphin's network is the PC's, always up and "wired", and it answers the scan
+with one made-up network: this proves the app's calls and buffers, not how a
+Wii joins (that is tests/wii/wii_netprobe.py). The made-up network shows as
+channel 0: Dolphin's BSSInfo leaves out the 4-byte rate set, so its channel is
+not where IOS puts it.
+
+usage: tests/dolphin/dolphin_netprobe.py [watch|info|scan|apply ...]   (after make -C tests/apps/netprobe)"""
+
+import pathlib
+import subprocess
+import sys
+import time
+
+root = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root / "tests" / "lib"))
+import testenv  # noqa: E402,F401  tools/ and every test layer on sys.path
+import dolphin_smoke  # noqa: E402
+
+APP = root / "tests" / "apps" / "netprobe" / "netprobe.dol"
+WANT = {
+    "watch": ["RESULT start 1: joined", "second handle: the same"],
+    "info": ["running:", "saved:"],
+    "scan": ["scan: 1 networks", "dolphin-emu", "unlock the Wi-Fi driver: 0, 0",
+             "RESULT after the scan: joined"],
+    "apply": ["set running settings: 0", "RESULT applied settings: joined"],
+}
+
+
+def check(mode):
+    files = {"Load/WiiSDSync/netprobe/args.txt": mode + "\n"}
+    run = dolphin_smoke.Dolphin(APP, sd=True, net=False, files=files)
+    result = run.profile / "Load" / "WiiSDSync" / "netprobe" / "result.txt"
+    time.sleep(40)
+    # A normal close, so Dolphin copies its SD card back to the folder.
+    subprocess.run(["taskkill", "/PID", str(run.proc.pid)], capture_output=True)
+    try:
+        run.proc.wait(timeout=20)
+    except subprocess.TimeoutExpired:
+        run.stop()
+    text = result.read_text(errors="replace") if result.exists() else ""
+    print(f"-- {mode} --\n" + (text or "(no report)"))
+    missing = [w for w in WANT[mode] + ["done"] if w not in text]
+    faults = run.faults()
+    for line in missing:
+        print("missing: " + line)
+    for line in faults:
+        print("fault: " + line[:160])
+    run.close()
+    return not missing and not faults
+
+
+def main():
+    if not APP.exists():
+        sys.exit(f"{APP} is missing: make -C tests/apps/netprobe")
+    bad = [m for m in sys.argv[1:] or list(WANT) if not check(m)]
+    print("FAIL: " + ", ".join(bad) if bad else "PASS")
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

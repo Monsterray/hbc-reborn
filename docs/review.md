@@ -110,6 +110,10 @@ rounds on each of lrwii (back in 15.6-27.5 s) and devwii (9.3-16.6 s), no
 loss. Every round had `net_starts` 1, no `tcp_last_failure`, and `init_ms`
 about 950, so HBC's own start never retried or timed out.
 
+Update 2026-12-24: [research/wifi-joins.md](research/wifi-joins.md) has a second,
+different fault (link up, no address) and `tests/apps/netprobe`, which tells
+them apart.
+
 HBC never reads NCD's link status itself; libogc's `net_init` samples it once.
 Two leads, each needing a Wii that shows the fault: (a) libogc's private
 `_init_busy` flag is the only thing that stops a restart in the same HBC
