@@ -12,7 +12,8 @@ API, and exactly what the library changes on the Wii, and an
 
 | SDK | Version | What it gives your app | Licence | Changes on the Wii |
 | --- | --- | --- | --- | --- |
-| [hbc_netlog](hbc_netlog/README.md) | 2.1.0 | Your app's `printf` output on the PC, through `tools/hbc.py log` | Public domain | Nothing lasting: a TCP connection to the PC while the app runs |
+| [netjoin](netjoin/README.md) | 1.0.0 | A network start that waits up to 60 s for a slow Wi-Fi, where libogc gives up after 10 s | Public domain | Nothing |
+| [hbc_netlog](hbc_netlog/README.md) | 2.2.0 | Your app's `printf` output on the PC, through `tools/hbc.py log` | Public domain | Nothing lasting: a TCP connection to the PC while the app runs |
 | [hbc_agent](hbc_agent/README.md) | 1.1.8 | HBC's tools inside your running app: files, status, restart, crash reports, a HOME overlay, the app's last output kept in MEM2 for `hbc.py lastlog` | **GPL v2+** | Listens on TCP 4299 while the app runs; writes files only when the PC asks |
 | [wiispk](wiispk/README.md) | 1.2.2 | Clean Wii Remote speaker sound, and any PCM WAV file as the speaker's 6 kHz sound | zlib | Nothing saved; the remote's Bluetooth link stays in sniff mode once set, as the Wii's own software leaves it |
 | [slotled](slotled/README.md) | 1.2.0 | The disc-slot light: levels, effects, IOS patterns, the saved setting | zlib | Only the light, except `slotled_save_level`, which writes one byte of SYSCONF |
@@ -40,7 +41,7 @@ details.
 | hbc_agent | The way out's last reset (`HW_RESETS`) for a wedged IOS | STM's reset or the reload stub |
 | mboard | The play history (`mboard_log_play`) | `MBOARD_E_NO_AHBPROT` |
 | usbguard | Seeing pulls and replugs on the EHCI ports, `usbguard_free`, `usbguard_check` | The replug is waited for by time; no software unplug |
-| slotled, hbc_netlog, wiispk, mii, wiifmt, lytgx, kbd, kbdui | Nothing | |
+| slotled, hbc_netlog, netjoin, wiispk, mii, wiifmt, lytgx, kbd, kbdui | Nothing | |
 
 ## Using one
 
@@ -51,7 +52,8 @@ README's Needs for others). Then, for any SDK:
    `LDFLAGS`, `LIBS` in link order) and a short example;
    `tests/host/test_sdk_quickstarts.py` compiles every quick start as written.
 2. **Add it to your build**, one of two ways:
-   - **Source:** `hbc_netlog` (one header), `mboard` and `mii`. Copy the files
+   - **Source:** `netjoin` (one header), `hbc_netlog` (one header, and
+     netjoin's), `mboard` and `mii`. Copy the files
      into your project, or point your compiler at the folder and compile its
      `.c` files with yours:
 
@@ -92,7 +94,7 @@ removed those paths: use `-I<hbc-reborn>/sdk/hbc_agent` and
 HBC itself is GPL v2 or later ([COPYING](../COPYING)). The SDKs are licensed
 so that apps of any licence can use them, apart from the agent:
 
-- **Public domain** (`hbc_netlog`, `mboard`, `mii`, `usbguard`, `wiifmt`, `lytgx`, `kbd`, `kbdui`): no conditions. Copy,
+- **Public domain** (`hbc_netlog`, `netjoin`, `mboard`, `mii`, `usbguard`, `wiifmt`, `lytgx`, `kbd`, `kbdui`): no conditions. Copy,
   change and ship them in anything, open or closed, with no credit needed.
 - **zlib** (`wiispk`, `slotled`): use them in anything, including closed apps,
   on three conditions:

@@ -123,7 +123,10 @@ old path is gone, so use `-I<hbc-reborn>/sdk/hbc_agent`.
   it; a loop that never blocks starves it, and the tools time out.
 - **The network.** If your app calls `net_init()` itself, call it before
   `hbc_agent_init()`, or call `hbc_agent_net_wait()` first. libogc's
-  `net_init()` hangs if it runs while another thread is starting the network.
+  `net_init()` can hang if it runs while another thread is starting the network,
+  and gives up on a slow Wi-Fi after 10 s where the agent waits 60. While the
+  agent starts it, `net_get_status()` says nothing useful: ask
+  `hbc_agent_net_wait(0)`.
   `hbc_netlog_init()` already waits for a start-up in progress.
 - **Exit requests.** With `app_polls_exit`, `hbc.py run` and `exit` set
   `hbc_agent_exit_requested()` and give the app `exit_grace_ms` (5 s) to
@@ -161,7 +164,7 @@ itself does.
 | `s32 hbc_agent_stop(void)` | Undoes `hbc_agent_init()` completely, before the app hands the console to something else without `exit()`: threads ended, listening socket and connection closed (a transfer in progress fails for its client), hang watchdog off, hooks restored (vertical blank callback, stack breakpoint, Reset and Power, reset function, stdout and stderr, crash handler; a hook the app replaced since keeps the app's), overlay sounds and threads gone. It does not unmount, flush or shut down the network, write a crash report or kept log, or return to HBC. Call it from any app thread with interrupts on, never from the overlay's callbacks. Returns within about a second: 0, or `-ETIMEDOUT` when an agent thread was blocked in IOS (everything else is still undone); `-EDEADLK`, undoing nothing, from one of the agent's own threads (`on_exit` runs in one). Calling it twice, or before `hbc_agent_init()`, returns 0. Afterwards `hbc_agent_alive()` and `hbc_agent_hold()` do nothing, `hbc_agent_exit_requested()` and `hbc_agent_home_pending()` are false and `hbc_agent_home()` returns `-ENODEV`, until `hbc_agent_init()` again. |
 | `s32 hbc_agent_listen(bool on)` | The DEV > "hbc.py connection" switch, for the app. `false` closes the listening socket on TCP 4299 (ending a transfer in progress with an error for its client) and leaves the network as the app has it, until `true`. Returns once the port is free: 0, or `-ETIMEDOUT` after about a second. `true` listens again on the agent's next loop and returns at once. Does nothing and returns 0 before `hbc_agent_init()`, after `hbc_agent_stop()`, or with `no_network`. |
 | `bool hbc_agent_exit_requested(void)` | True once `hbc.py exit` or `hbc.py run` asked the app to exit. |
-| `s32 hbc_agent_net_wait(u32 ms)` | Waits up to `ms` for a network start-up in progress: 0 when the network is up, `-ETIMEDOUT` when it is still starting, else `net_get_status()`'s error, at once when no start-up is in progress. |
+| `s32 hbc_agent_net_wait(u32 ms)` | Waits up to `ms` for a network start-up in progress: 0 when the network is up, `-ETIMEDOUT` when it is still starting, else the start-up's error, at once when none is in progress. |
 | `void hbc_agent_fatal(u32 code, const char *fmt, ...)` | Stops the app on a failure that is not a CPU exception and reports it like one (`hbc.py crash`): the caller's backtrace, your `code` (never interpreted) and a printf-style reason cut to 63 characters, also printed so it ends the kept log. Then calls `exit(0)`, so `atexit` handlers and the SD and USB caches still run; if `exit()` has not reloaded HBC 15 s later, the monitor thread takes [the way out](#the-way-out). Does not return. Works before `hbc_agent_init()`, but without the monitor. |
 | `void hbc_agent_fatal_now(u32 code, const char *fmt, ...)` | The same, straight to the way out, for when the app's state cannot be trusted (a lock may be held, or IOS may be stuck). Does not return. |
 | `void hbc_agent_alive(void)` | Arms the hang watchdog on the first call; after that, a gap of more than `hang_s` seconds between two calls is a hang. Call it wherever the app makes progress; once a frame is fine. Does nothing before `hbc_agent_init()`. |
@@ -570,7 +573,7 @@ every numbered agent has both calls.
 
 | Version | HBC | Changes |
 | --- | --- | --- |
-| 1.1.8 | next | The HOME overlay no longer drops under 2 frames a second while the Wii joins the network: libogc's `net_gethostip()` sleeps half a second when there is no address, and the overlay called it every frame. |
+| 1.1.8 | next | The HOME overlay no longer drops under 2 frames a second while the Wii joins the network: libogc's `net_gethostip()` sleeps half a second when there is no address, and the overlay called it every frame. The agent's network start waits up to 60 s for an address ([netjoin](../netjoin/README.md)), not libogc's 10 s. |
 | 1.1.7 | 1.16.13 | `hbc_agent_home()` draws into framebuffers of its own from MEM2 too, instead of over the app's frame (the VI scans MEM2); `hbc_agent_push_keys(NULL)` presses nothing instead of crashing; the header documents every error return (`hbc_agent_home()`'s `-EBUSY` and `-ENODEV`, `hbc_agent_stop()`'s `-EDEADLK`), what is copied and what is kept by pointer; `examples/minimal` and the quick start open the HOME overlay and block once a frame; `sysmenu.h`'s calls are in the API list. |
 | 1.1.6 | 1.16.7 | Builds on a PC with `-DAGENT_HOST` (no change on the Wii), so `agent.c` and `overlay.c` have behaviour tests against a libogc stub (`tests/host/hbc_agent_host/ogc_test.c`). |
 | 1.1.5 | 1.16.6 | DEV > Info names a vWii a Wii U with AHBPROT closed too, by its Wii Menu version. |

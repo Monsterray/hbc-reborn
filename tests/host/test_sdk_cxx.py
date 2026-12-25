@@ -1,5 +1,5 @@
 """The SDK headers an app includes (sdk/hbc_netlog and sdk/hbc_agent, with and
-without their LAYOUT_ONLY, sdk/mboard, sdk/mii (miidraw.h with MII_NO_OGC: the
+without their LAYOUT_ONLY, sdk/netjoin, sdk/mboard, sdk/mii (miidraw.h with MII_NO_OGC: the
 stubs have no GX), sdk/slotled, sdk/usbguard, sdk/wiifmt, sdk/wiispk, and the
 keyboard's sdk/kbd, sdk/lytgx and sdk/kbdui with kbdui_app.h) compile
 as C++ with warnings as errors, against the host tests' stub libogc headers: a C-only construct (hbc_netlog 2.0.1's _Static_assert) broke every C++ app.
@@ -18,7 +18,7 @@ import hostcc  # noqa: E402
 
 SOURCES = {
     "layout_only": '#define HBC_NETLOG_LAYOUT_ONLY\n#include "hbc_netlog.h"\n',
-    "all": "".join(f'#include "{h}"\n' for h in ("hbc_netlog.h", "mboard.h", "slotled.h", "usbguard.h",
+    "all": "".join(f'#include "{h}"\n' for h in ("hbc_netlog.h", "netjoin.h", "mboard.h", "slotled.h", "usbguard.h",
                                                   "wiispk.h")),
     "hbc_agent": '#include "hbc_agent.h"\n',
     "hbc_agent_layout_only": '#define HBC_AGENT_LAYOUT_ONLY\n#include "hbc_agent.h"\n',
@@ -34,7 +34,7 @@ class SdkCxxTest(unittest.TestCase):
     def test_headers_compile_as_cxx(self):
         src = hostcc.sources("sdk_cxx", {name + ".cpp": text for name, text in SOURCES.items()})
         includes = [f"-I{root / d}" for d in ("sdk/hbc_agent", "sdk/hbc_netlog", "sdk/kbd", "sdk/kbdui",
-                                              "sdk/lytgx", "sdk/mboard", "sdk/mii",
+                                              "sdk/lytgx", "sdk/mboard", "sdk/mii", "sdk/netjoin",
                                               "sdk/slotled", "sdk/usbguard", "sdk/wiifmt", "sdk/wiispk",
                                               "tests/host/netlog_host/include",
                                               "tests/host/usbguard_host/include", "tests/host/ogc_common")]

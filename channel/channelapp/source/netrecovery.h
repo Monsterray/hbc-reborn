@@ -3,10 +3,10 @@
 
 #include <stdbool.h>
 
-// libogc's net_deinit() waits for an IOS callback that may never come. The
+// Closing the network waits for IOS, which may never answer. The
 // TCP worker reports each cleanup here without taking its own mutex, so the
 // menu can see one that has hung: the network is then off until HBC starts
-// again (libogc keeps its start busy for good), but nothing else waits on it.
+// again, but nothing else waits on it.
 #define HBC_NET_CLEANUP_TIMEOUT_MS 5000u
 
 void netrecovery_reset(void);
@@ -20,9 +20,9 @@ void netrecovery_ready(void);
 void netrecovery_ready_unless(const volatile bool *restart);
 void netrecovery_cleanup_begin(void);
 // The same, for a cleanup that has to wait out an IOS step a cancelled start
-// left in flight (net_deinit() waits for it): such a step can legitimately
-// take as long as a start (HBC_NET_INIT_TIMEOUT_MS, 30 s), so a reload before
-// that would call a slow IOS hung.
+// left in flight: one IOS call can legitimately take as long as netjoin allows
+// it (NETJOIN_CALL_MS, 30 s), so a reload before that would call a slow IOS
+// hung. The 60 s wait for an address is many short calls: it does not count.
 #define HBC_NET_CLEANUP_AFTER_START_TIMEOUT_MS 30000u
 void netrecovery_cleanup_begin_after_start(void);
 void netrecovery_cleanup_complete(void);

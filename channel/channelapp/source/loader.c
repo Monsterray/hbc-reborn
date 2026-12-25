@@ -24,6 +24,7 @@
 #include "panic.h"
 
 #include "loader.h"
+#include "../../../sdk/netjoin/netjoin.h"
 #include "netinit.h"
 #include "netrecovery.h"
 #include "devfile.h"
@@ -193,22 +194,22 @@ static void discover_stop(void) {
 // Restart and stop requests, read by the worker even while a busy start
 // holds its mutex: the menu never waits on that mutex for them.
 static volatile bool tcp_restart, tcp_stop;
-// A start was cancelled by a restart or stop, or ran out of its 30 s while
-// IOS was still busy: its IOS step may still be running.
+// A start was cancelled by a restart or stop, or IOS did not answer one of its
+// calls: that call may still be running.
 static bool start_cancelled;
 
-// libogc's net_deinit() waits for an IOS callback. The menu watches it from
+// Closing the network waits for IOS. The menu watches it from
 // outside (netrecovery.c), so a cleanup that never returns can be escaped.
 // The listener, if *listener holds one, is closed inside the watch too:
 // net_close() waits on IOS as well, and a Restart used to close it first,
 // where a hang had no watchdog at all.
 static void tcp_net_deinit (const char *reason, int *listener) {
 	(void) reason;
-	// A restart (or exit) cancels a start between its IOS steps, and
-	// net_deinit() then waits for the step in flight. That step may take most
-	// of the start's own 30 s, so the 5 s cleanup watchdog would reload HBC
-	// for a slow IOS that is not hung. After a cancelled start the watchdog
-	// gets the start's budget; any other cleanup keeps 5 s.
+	// A restart (or exit) cancels a start between its IOS calls, and the
+	// cleanup then waits for the one in flight. That one may take up to 30 s,
+	// so the 5 s cleanup watchdog would reload HBC for a slow IOS that is not
+	// hung. After a cancelled start the watchdog gets those 30 s; any other
+	// cleanup keeps 5 s.
 	if (start_cancelled) {
 		start_cancelled = false;
 		netrecovery_cleanup_begin_after_start();
@@ -216,7 +217,7 @@ static void tcp_net_deinit (const char *reason, int *listener) {
 		netrecovery_cleanup_begin();
 	}
 	// Every path that closes the network stops discovery first: its socket
-	// belongs to the stack that net_deinit() takes down. Inside the watchdog,
+	// belongs to the stack that netjoin_stop() takes down. Inside the watchdog,
 	// because net_close() waits on IOS too.
 	discover_stop();
 	if (listener && *listener >= 0) {
@@ -228,7 +229,9 @@ static void tcp_net_deinit (const char *reason, int *listener) {
 	if (!strcmp(reason, "Restart"))
 		for (;;) usleep(50 * 1000);
 #endif
-	net_deinit();
+	// For as long as it takes, a second at a time: the menu's watchdog ends it.
+	while (netjoin_stop() < 0)
+		;
 	netrecovery_cleanup_complete();
 }
 
@@ -244,8 +247,6 @@ static void * ld_tcp_func (void *arg) {
 	s32 res;
 	u8 buf[16];
 	u16 wiiload_version;
-	u8 retries;
-	u64 init_start;
 
 	mask = 0;
 
@@ -285,44 +286,16 @@ static void * ld_tcp_func (void *arg) {
 		if (ta->cmd == LDTCPCMD_INIT) {
 			ta->cmd = LDTCPCMD_IDLE;
 
-			init_start = gettime();
-			retries = 32;
 			ta->state = LDTCPS_INITIALIZING;
 
-			while (retries) {
-				res = BOOTLOG("net_init_async", net_init_async(NULL, NULL));
-
-				if (res) {
-					gprintf("net_init_async failed: %d\n", res);
-					break;
-				}
-
-				// One 30 s budget for all the attempts; restart and stop are
-				// seen every 50 ms, so a start that IOS never finishes no
-				// longer holds the worker, or an app launch, forever.
-				res = BOOTLOG("net_init (wait)", netinit_wait(init_start, &tcp_stop, &tcp_restart));
-
-				if (res == -ECANCELED) {
-					start_cancelled = true;
-					break;
-				}
-				if (ticks_to_millisecs(gettime() - init_start) >= HBC_NET_INIT_TIMEOUT_MS) {
-					// netinit_wait's own -ETIMEDOUT: IOS never answered, so
-					// the cleanup waits out that step like a cancelled one.
-					if (res == -ETIMEDOUT)
-						start_cancelled = true;
-					break;
-				}
-
-				if ((res == -EAGAIN) || (res == -ETIMEDOUT)) {
-					gprintf ("net_init failed: %d, trying again...\n", res);
-					retries--;
-					usleep(50 * 1000);
-					continue;
-				}
-
-				break;
-			}
+			// Restart and stop are seen every 50 ms, so a slow start never
+			// holds the worker, or an app launch.
+			res = BOOTLOG("netjoin_start", netjoin_start());
+			if (!res)
+				res = BOOTLOG("net_init (wait)", netinit_wait(&tcp_stop, &tcp_restart));
+			// Its IOS call may still be out: the cleanup waits for that.
+			if (res == -ECANCELED || res == NETJOIN_HUNG)
+				start_cancelled = true;
 
 #ifdef HBC_TEST_INIT_FAILURE
 			// Test builds only: the first start that succeeds is failed instead.
@@ -357,7 +330,7 @@ static void * ld_tcp_func (void *arg) {
 
 			s = BOOTLOG("tcp_listen", tcp_listen (LD_TCP_PORT, 3));
 
-			if ((s == -ENETRESET) && retries) {
+			if (s == -ENETRESET) {
 				gprintf("ENETRESET, reiniting\n");
 				netrecovery_request();
 				tcp_net_deinit("Network reset", NULL);

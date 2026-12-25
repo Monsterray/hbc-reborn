@@ -1,20 +1,26 @@
-// channel/channelapp/source/netinit.c's network wait on a PC, against a busy
-// or failed IOS, with a fake clock that usleep advances
-// (tests/host/test_netinit.py). Exits 0 when every check holds.
+// channel/channelapp/source/netinit.c's network wait on a PC, against a slow
+// or failed start, with a fake clock that usleep advances
+// (tests/host/test_netinit.py). Exits 0 when every check holds. The start
+// itself, and its time limits, are sdk/netjoin's (tests/host/test_netjoin.py).
 
+#undef NDEBUG
 #include <assert.h>
 #include <errno.h>
 #include <unistd.h>
-#include "netinit.h"
+#include <gctypes.h>
 
-u64 now;
+#define NETJOIN_H
+static s32 netjoin_status(void);
+#include "netinit.c"
+
+static u64 now;
 static volatile bool stop, restart;
 static int polls, sleeps, mode;
 
-s32 net_get_status(void)
+static s32 netjoin_status(void)
 {
 	polls++;
-	if (mode == 1 && now >= 12100)
+	if (mode == 1 && now >= 24000)
 		return 0;
 	if (mode == 2)
 		return -EIO;
@@ -42,34 +48,24 @@ static void reset(int m)
 
 int main(void)
 {
-	// A perpetually busy IOS cannot keep HBC polling forever.
-	reset(0);
-	assert(netinit_wait(0, &stop, &restart) == -ETIMEDOUT);
-	assert(now == HBC_NET_INIT_TIMEOUT_MS);
-	assert(sleeps == 600 && polls == 600);
-	// The observed 12.1-second successful connection remains allowed.
+	// lrwii's slowest join, 24 s: polled every 50 ms until it is there.
 	reset(1);
-	assert(netinit_wait(0, &stop, &restart) == 0);
-	assert(now == 12100);
+	assert(netinit_wait(&stop, &restart) == 0);
+	assert(now == 24000 && sleeps == 480 && polls == 481);
 	reset(2);
-	assert(netinit_wait(0, &stop, &restart) == -EIO);
+	assert(netinit_wait(&stop, &restart) == -EIO);
 	assert(!sleeps);
-	// Restart/exit interrupt an already-busy wait at the next poll.
+	// Restart/exit interrupt a busy wait at the next poll.
 	reset(3);
-	assert(netinit_wait(0, &stop, &restart) == -ECANCELED);
+	assert(netinit_wait(&stop, &restart) == -ECANCELED);
 	assert(now == 150 && restart && !stop);
 	reset(4);
-	assert(netinit_wait(0, &stop, &restart) == -ECANCELED);
+	assert(netinit_wait(&stop, &restart) == -ECANCELED);
 	assert(now == 150 && stop && !restart);
-	// Pending cancellation wins even before querying IOS.
-	reset(0);
+	// Pending cancellation wins even before asking.
+	reset(1);
 	restart = true;
-	assert(netinit_wait(0, &stop, &restart) == -ECANCELED);
+	assert(netinit_wait(&stop, &restart) == -ECANCELED);
 	assert(!polls && !sleeps);
-	// Retry attempts share the original deadline, rather than extending it.
-	reset(0);
-	now = 29950;
-	assert(netinit_wait(0, &stop, &restart) == -ETIMEDOUT);
-	assert(now == 30000 && sleeps == 1);
 	return 0;
 }

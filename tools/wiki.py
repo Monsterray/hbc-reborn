@@ -35,6 +35,7 @@ PAGES = [
     ("Developer-network", "docs/devnet.md", "Develop"),
     ("SDKs", "sdk/README.md", "SDKs"),
     ("SDK-hbc_netlog", "sdk/hbc_netlog/README.md", "SDKs"),
+    ("SDK-netjoin", "sdk/netjoin/README.md", "SDKs"),
     ("SDK-hbc_agent", "sdk/hbc_agent/README.md", "SDKs"),
     ("SDK-wiispk", "sdk/wiispk/README.md", "SDKs"),
     ("SDK-slotled", "sdk/slotled/README.md", "SDKs"),

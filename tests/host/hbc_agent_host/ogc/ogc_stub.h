@@ -296,6 +296,13 @@ typedef struct { void *data; u32 len; } ioctlv;
 s32 IOS_Open(const char *path, u32 mode);
 s32 IOS_Ioctl(s32 fd, s32 cmd, void *in, s32 inlen, void *out, s32 outlen);
 s32 IOS_Ioctlv(s32 fd, s32 cmd, s32 in, s32 out, ioctlv *v);
+typedef s32 (*ipccallback)(s32 result, void *usrdata);
+s32 iosCreateHeap(s32 size);
+void *iosAlloc(s32 hid, s32 size);
+s32 IOS_OpenAsync(const char *path, u32 mode, ipccallback cb, void *arg);
+s32 IOS_CloseAsync(s32 fd, ipccallback cb, void *arg);
+s32 IOS_IoctlAsync(s32 fd, s32 cmd, void *in, s32 inlen, void *out, s32 outlen, ipccallback cb, void *arg);
+s32 IOS_IoctlvAsync(s32 fd, s32 cmd, s32 in, s32 out, ioctlv *v, ipccallback cb, void *arg);
 s32 net_get_mac_address(void *mac);
 
 /* malloc.h: newlib's memalign and mallinfo, on the PC's heap (its size_t is

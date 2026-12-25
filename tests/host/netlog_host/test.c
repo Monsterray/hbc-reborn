@@ -28,6 +28,11 @@ static int test_atexit(void (*fn)(void)) {
 }
 #define atexit test_atexit
 
+// netjoin.h has its own test (test_netjoin.py): here it is the scripted start-up.
+#define NETJOIN_H
+#include <gctypes.h>
+static s32 netjoin_status(void);
+static s32 netjoin_start(void);
 #include "hbc_netlog.h"
 
 #ifdef NETLOG_TEST_AGENT
@@ -106,7 +111,7 @@ s32 net_get_status(void) {
 	}
 	return net_status;
 }
-s32 net_init_async(void *cb, void *user) {
+s32 net_init_async(netcallback cb, void *user) {
 	CHECK(!cb && !user);
 	if (async_refuse)
 		return async_refuse;
@@ -120,6 +125,12 @@ s32 net_init_async(void *cb, void *user) {
 }
 // libogc's net_init never returns while another start-up runs: never called.
 s32 net_init(void) { CHECK(!"net_init called"); return 0; }
+static s32 netjoin_status(void) { return net_get_status(); }
+static s32 netjoin_start(void) {
+	s32 res = net_init_async(NULL, NULL);
+
+	return res == -EBUSY ? 0 : res;
+}
 s32 net_socket(u32 d, u32 t, u32 p) { (void) d; (void) t; (void) p; sockets_open++; sockets_made++; return SOCK; }
 s32 net_close(s32 s) { CHECK(s == SOCK); closes++; sockets_open--; return 0; }
 s32 net_shutdown(s32 s, u32 how) { CHECK(s == SOCK); shutdowns++; shutdown_how = how; return 0; }
@@ -251,8 +262,8 @@ static void case_no_block(void) {
 	CHECK(devoptab_list[STD_OUT] == &console);
 }
 
-// #63: after an app launch's IOS reload a start-up can fail (libogc gives up on
-// the Wii's address after 10 s) where the next one works. Init starts another
+// #63: after an app launch's IOS reload a start-up can fail where the next one
+// works. Init starts another
 // and connects, rather than losing the app's whole log.
 static void case_net_retry(void) {
 	s32 script[] = { -ETIMEDOUT, 0 };
@@ -270,7 +281,7 @@ static void case_net_retry(void) {
 	CHECK(devoptab_list[STD_OUT] != &console);
 }
 
-// A network that never comes up: start-up after start-up for 30 s in all, then
+// A network that never comes up: start-up after start-up for 60 s in all, then
 // -ETIMEDOUT, nothing opened and stdout untouched.
 static void case_net_gives_up(void) {
 	u64 t = now;
@@ -281,8 +292,8 @@ static void case_net_gives_up(void) {
 	startup_script_len = 1;
 	startup_ms = 3000;
 	CHECK(hbc_netlog_init() == -ETIMEDOUT);
-	CHECK(now - t >= 30000 && now - t <= 30100);
-	CHECK(startups == 10 && sockets_open == 0 && connect_calls == 0);
+	CHECK(now - t >= 60000 && now - t <= 60100);
+	CHECK(startups == 20 && sockets_open == 0 && connect_calls == 0);
 	CHECK(devoptab_list[STD_OUT] == &console && atexit_calls == 0);
 }
 
@@ -304,7 +315,7 @@ static void case_net_busy(void) {
 }
 
 // A start-up libogc refuses at once (no heap or alarm left): its error at once,
-// not 30 s of retries ending in the stale status.
+// not 60 s of retries ending in the stale status.
 static void case_net_refused(void) {
 	u64 t = now;
 

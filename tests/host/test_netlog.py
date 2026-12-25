@@ -1,7 +1,7 @@
 """The network log header (sdk/hbc_netlog) on a PC, against stub libogc
 headers and a scripted fake network (tests/host/netlog_host): the block's
 check, fill and validity, the network start-up (waited for, started again
-after a failed one for 30 s in all, never with net_init (#63)), sends in
+after a failed one for 60 s in all, never with net_init (#63)), sends in
 1024-byte pieces with partial sends looped, no-room and out-of-memory results
 waited out, a 2 s stall or a hard error ending the log (the rest dropped, the
 error kept), the agent's mute switch, a connect that is in progress, refused,

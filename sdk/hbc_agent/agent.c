@@ -48,6 +48,7 @@
 
 #define HBC_NETLOG_LAYOUT_ONLY
 #include "../hbc_netlog/hbc_netlog.h"
+#include "../netjoin/netjoin.h"
 #include "hbc_agent.h"
 
 #define AGENT_STACK (12 * 1024)
@@ -725,17 +726,12 @@ static void nap(u32 my, u32 ms) {
 
 // Starts the network unless it is up or starting; 0 once it is up.
 static s32 net_start(u32 my) {
-	s32 res = net_get_status();
+	s32 res = netjoin_status();
 
-	if (res == -EBUSY || res < 0) {
-		if (res != -EBUSY) {
-			res = net_init_async(NULL, NULL);
-			if (res < 0 && res != -EBUSY)
-				return res;
-		}
-		while ((res = net_get_status()) == -EBUSY && may_listen(my))
-			usleep(50 * 1000);
-	}
+	if (res < 0 && res != -EBUSY && (res = netjoin_start()) < 0)
+		return res;
+	while ((res = netjoin_status()) == -EBUSY && may_listen(my))
+		usleep(50 * 1000);
 	return res < 0 ? res : 0;
 }
 
@@ -771,7 +767,7 @@ static void *agent_thread(void *arg) {
 			ls = listen_sock = tcp_listen(LD_TCP_PORT, 3);
 			if (ls < 0) {
 				if (ls == -ENETRESET && my == gen)
-					net_deinit();
+					netjoin_stop();
 				nap(my, AGENT_RETRY_MS);
 				continue;
 			}
@@ -809,9 +805,9 @@ static void *agent_thread(void *arg) {
 			net_close(ls);
 			ls = listen_sock = -1;
 			if (s == -ENETRESET && my == gen)
-				net_deinit();
+				netjoin_stop();
 			if (udp >= 0) {
-				// net_deinit has already dropped it.
+				// netjoin_stop has already dropped it.
 				if (s != -ENETRESET)
 					net_close(udp);
 				udp = discover_sock = -1;
@@ -1341,10 +1337,9 @@ s32 hbc_agent_init(const hbc_agent_config *config) {
 		return 0;
 
 	// Start the network now, so hbc_agent_net_wait() and hbc_netlog_init()
-	// see a start-up in progress rather than none.
-	res = net_get_status();
-	if (res < 0 && res != -EBUSY)
-		net_init_async(NULL, NULL);
+	// see a start-up in progress rather than none. Each of them, and the
+	// agent's thread, moves it on.
+	netjoin_start();
 
 	stack = agent_lasting(AGENT_MEM_STACK);
 	if (stack)
@@ -1386,6 +1381,7 @@ s32 hbc_agent_stop(void) {
 	lwp_t self = LWP_GetSelf();
 	u32 old = gen;
 	u64 start = gettime();
+	netjoin_report net;
 	s32 res = 0;
 
 	if (state != AGENT_RUNNING)
@@ -1412,6 +1408,11 @@ s32 hbc_agent_stop(void) {
 		res = -ETIMEDOUT;
 	alive_thread = NULL;
 	hold_count = 0;
+	// Nothing moves an unfinished start on any more, and an IOS reload would
+	// leave it with handles of the old IOS.
+	netjoin_info(&net);
+	if (net.step > NETJOIN_OTHER && net.step < NETJOIN_LIBOGC)
+		netjoin_stop();
 
 	safety_stop();
 	if (agent_overlay_stop)
@@ -1455,7 +1456,7 @@ s32 hbc_agent_net_wait(u32 ms) {
 	u64 t = gettime();
 	s32 res;
 
-	while ((res = net_get_status()) == -EBUSY) {
+	while ((res = netjoin_status()) == -EBUSY) {
 		if (ticks_to_millisecs(diff_ticks(t, gettime())) >= ms)
 			return -ETIMEDOUT;
 		usleep(20 * 1000);

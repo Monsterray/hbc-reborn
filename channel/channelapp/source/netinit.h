@@ -4,9 +4,9 @@
 #include <stdbool.h>
 #include <gctypes.h>
 
-#define HBC_NET_INIT_TIMEOUT_MS 30000u
-
-// One budget across all attempts. Cancellation does not need the TCP mutex.
-s32 netinit_wait(u64 started, const volatile bool *stop, const volatile bool *restart);
+// Waits for netjoin's start (sdk/netjoin), which has its own time limits: 60 s
+// for the address, 30 s for an IOS call. -ECANCELED once *stop or *restart is
+// set, else netjoin_status(). Cancellation does not need the TCP mutex.
+s32 netinit_wait(const volatile bool *stop, const volatile bool *restart);
 
 #endif

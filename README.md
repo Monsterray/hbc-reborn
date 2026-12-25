@@ -80,6 +80,7 @@ README has a quick start, the API, and what it changes on the Wii.
 | SDK | What it gives your app |
 | --- | --- |
 | [hbc_netlog](sdk/hbc_netlog/README.md) | Your app's `printf` output on the PC |
+| [netjoin](sdk/netjoin/README.md) | A network start that waits for a slow Wi-Fi, where libogc gives up after 10 s (HBC, the agent and hbc_netlog use it) |
 | [hbc_agent](sdk/hbc_agent/README.md) | HBC's tools inside your running app: `hbc.py` file commands, status and restart, crash reports, a HOME overlay |
 | [wiispk](sdk/wiispk/README.md) | Clean Wii Remote speaker sound (HBC's HOME menu uses it) |
 | [mboard](sdk/mboard/README.md) | Message Board posts, mail to other Wiis, the Address Book, the play history (HBC's play log is its writer) |
@@ -136,7 +137,7 @@ the WAD, every test and what it needs, and the rules for changes.
 
 Unless a file header says otherwise, the source code is released under the
 GNU General Public License, version 2 or later; see [COPYING](COPYING).
-[`sdk/hbc_netlog`](sdk/hbc_netlog/README.md), [`sdk/mboard`](sdk/mboard),
+[`sdk/hbc_netlog`](sdk/hbc_netlog/README.md), [`sdk/netjoin`](sdk/netjoin), [`sdk/mboard`](sdk/mboard),
 [`sdk/mii`](sdk/mii), [`sdk/usbguard`](sdk/usbguard), [`sdk/wiifmt`](sdk/wiifmt),
 [`sdk/lytgx`](sdk/lytgx), [`sdk/kbd`](sdk/kbd) and [`sdk/kbdui`](sdk/kbdui) are
 public domain so apps can include them freely, and

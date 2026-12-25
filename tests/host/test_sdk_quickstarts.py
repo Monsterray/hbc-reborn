@@ -1,5 +1,5 @@
 """The SDK READMEs' quick starts compile as written: each "## Quick start"
-C block of every SDK in CHECKED (all eleven under sdk/), put together in
+C block of every SDK in CHECKED (all twelve under sdk/), put together in
 order (a block of bare statements goes inside a function of its own),
 through devkitPPC's gcc -fsyntax-only against libogc's headers, with -Wall
 -Werror (unused names allowed). Skipped without devkitPPC (it runs in CI's
@@ -19,7 +19,7 @@ sys.path.insert(0, str(root / "tests" / "lib"))
 import testenv  # noqa: E402,F401  tools/ and every test layer on sys.path
 import hbc  # noqa: E402
 
-CHECKED = ("hbc_agent", "hbc_netlog", "kbd", "kbdui", "lytgx", "mboard", "mii", "slotled",
+CHECKED = ("hbc_agent", "hbc_netlog", "kbd", "kbdui", "lytgx", "mboard", "mii", "netjoin", "slotled",
            "usbguard", "wiifmt", "wiispk")
 GCC = hbc.devkit_tool("powerpc-eabi-gcc")
 # A definition at the left margin: a type and a name, then "(" ... ")" and "{"

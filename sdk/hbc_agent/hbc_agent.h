@@ -62,7 +62,7 @@
  * starves it, and the tools time out.
  *
  * Networking: the agent starts the network in its thread if the app has not.
- * libogc's net_init() hangs if it runs while another thread's start-up is in
+ * libogc's net_init() can hang if it runs while another thread's start-up is in
  * progress, so an app that calls net_init() itself must call it before
  * hbc_agent_init(), or first call hbc_agent_net_wait(). hbc_netlog.h already
  * waits for a start-up in progress.
@@ -265,7 +265,7 @@ bool hbc_agent_exit_requested(void);
 
 /* Waits up to ms for a network start-up in progress (the agent's, or the
  * app's own net_init_async()). 0 when the network is up; -ETIMEDOUT when the
- * start-up is still going after ms; else net_get_status()'s error, at once
+ * start-up is still going after ms; else the start-up's error, at once
  * when none is in progress (no_network, or a start-up that failed). */
 s32 hbc_agent_net_wait(u32 ms);
 

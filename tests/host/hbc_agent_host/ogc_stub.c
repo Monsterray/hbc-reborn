@@ -319,4 +319,19 @@ s32 IOS_Ioctlv(s32 fd, s32 cmd, s32 in, s32 out, ioctlv *v) {
 	(void) fd; (void) cmd; (void) in; (void) out; (void) v;
 	return -6;
 }
+// netjoin.h (its own test is test_netjoin.py): no memory, so no start.
+s32 iosCreateHeap(s32 size) { (void) size; return -1; }
+void *iosAlloc(s32 hid, s32 size) { (void) hid; (void) size; return NULL; }
+s32 IOS_OpenAsync(const char *path, u32 mode, ipccallback cb, void *arg) {
+	(void) path; (void) mode; (void) cb; (void) arg; return -6;
+}
+s32 IOS_CloseAsync(s32 fd, ipccallback cb, void *arg) { (void) fd; (void) cb; (void) arg; return -4; }
+s32 IOS_IoctlAsync(s32 fd, s32 cmd, void *in, s32 inlen, void *out, s32 outlen, ipccallback cb, void *arg) {
+	(void) fd; (void) cmd; (void) in; (void) inlen; (void) out; (void) outlen; (void) cb; (void) arg;
+	return -4;
+}
+s32 IOS_IoctlvAsync(s32 fd, s32 cmd, s32 in, s32 out, ioctlv *v, ipccallback cb, void *arg) {
+	(void) fd; (void) cmd; (void) in; (void) out; (void) v; (void) cb; (void) arg;
+	return -4;
+}
 s32 net_get_mac_address(void *mac) { (void) mac; return -1; }

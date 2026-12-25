@@ -6,8 +6,10 @@ app set up first working as before. It finds the PC by itself: `hbc.py`
 tells the Homebrew Channel its address, and HBC hands it to the next app it
 starts.
 
-One header, public domain, needs only libogc (libogc2 r1 builds it too).
-Version 2.1.0 (`HBC_NETLOG_LIB_VERSION`), with HBC since 1.2.0.
+A header, public domain, needs only libogc (libogc2 r1 builds it too). It
+includes [`netjoin.h`](../netjoin/README.md): from `../netjoin`, or, if you
+copy the headers into your project, from beside it.
+Version 2.2.0 (`HBC_NETLOG_LIB_VERSION`), with HBC since 1.2.0.
 
 ## Quick start
 
@@ -61,12 +63,12 @@ In `hbc_netlog.h`'s order.
 
 | Name | What it does |
 | --- | --- |
-| `s32 hbc_netlog_init(void)` | Connects to the PC HBC named and sends `stdout` and `stderr` there as well. 0 when connected (also when already connected). `-ENOENT`: HBC named no PC. `-ETIMEDOUT`: the network was not up within 30 s, or the PC did not answer three attempts of 2 s. `-ENOMEM`: no mutex left. Otherwise the error the last network start-up, `net_socket` or the connection gave (`-ECONNREFUSED`, `-EHOSTUNREACH`, ...). After the stream broke, calling it again reconnects and clears the old error. |
+| `s32 hbc_netlog_init(void)` | Connects to the PC HBC named and sends `stdout` and `stderr` there as well. 0 when connected (also when already connected). `-ENOENT`: HBC named no PC. `-ETIMEDOUT`: the network was not up within 60 s, or the PC did not answer three attempts of 2 s. `-ENOMEM`: no mutex left. Otherwise the error the last network start-up, `net_socket` or the connection gave (`-ECONNREFUSED`, `-EHOSTUNREACH`, ...). After the stream broke, calling it again reconnects and clears the old error. |
 | `void hbc_netlog_stats(u32 *sent, u32 *dropped, s32 *last_error)` | Bytes the network accepted, bytes lost after the stream broke, and the error that ended the stream (0: none). Any pointer may be NULL. Print `dropped` before your last line so a short log is explained. Accepted bytes can still be lost if the PC resets the connection; a clean close rules that out. |
 | `void hbc_netlog_close(void)` | Flushes, sends the end of the stream, waits (at most 1.5 s in all) for the PC to read it and close its side, closes, and puts `stdout` and `stderr` back. `exit()` calls it; call it before leaving any other way (a loader that jumps to a game). Safe to call twice. |
-| `HBC_NETLOG_LIB_VERSION` | This header's version, `"2.1.0"`. |
+| `HBC_NETLOG_LIB_VERSION` | This header's version, `"2.2.0"`. |
 | `HBC_NETLOG_DEFAULT_PORT` | 4405, the PC's log port when `hbc.py` sets none. |
-| `HBC_NETLOG_*_MS` | The limits below: `INIT` 30000, `CONNECT` 2000 (each of `HBC_NETLOG_CONNECT_TRIES`, 3), `STALL` 2000, `LINGER` 1500. |
+| `HBC_NETLOG_*_MS` | The limits below: `INIT` 60000, `CONNECT` 2000 (each of `HBC_NETLOG_CONNECT_TRIES`, 3), `STALL` 2000, `LINGER` 1500. |
 | `HBC_NETLOG_POLLIN`, `HBC_NETLOG_POLLOUT`, `HBC_NETLOG_IOS_NONBLOCK` | IOS's poll events for readable and writable (1, 8) and its non-blocking flag for `net_fcntl` (4), which libogc does not export; the header's own use. |
 
 For HBC and the agent, `HBC_NETLOG_LAYOUT_ONLY` before the include gives
@@ -100,10 +102,10 @@ writes that copy and the app's last output as an app stops.)
 - **Connecting is bounded; the network start-up is waited for.** Each
   connect is non-blocking with a 2 s limit, on a new socket each time, three
   times, so a firewall that drops the attempts costs 6 s. Init waits up to
-  30 s in all for the network: a start-up in progress (the agent's, for
+  60 s in all for the network: a start-up in progress (the agent's, for
   example), its own, and a new one after a failed one. It starts the network
-  with `net_init_async()`, never `net_init()`, which does not return if it
-  runs while another thread's start-up is in progress. With the network
+  with [netjoin](../netjoin/README.md), which waits longer for an address than
+  libogc's 10 s. With the network
   already up, no PC costs at most about 6 s, so a release build can keep the
   call.
 - **Why it tries again (#63).** After the IOS reload of an app launch, the
@@ -149,6 +151,7 @@ writes that copy and the app's last output as an app stops.)
 
 | Version | HBC | Changes |
 | --- | --- | --- |
+| 2.2.0 | next | The network start is netjoin's, so a Wi-Fi join of over 10 s no longer costs a second start; `HBC_NETLOG_INIT_MS` is 60 s, was 30. Copying the header now means copying `netjoin.h` too. |
 | 2.1.0 | 1.16.13 | Init starts the network again after a failed start-up, for up to 30 s in all (`HBC_NETLOG_INIT_MS`; `HBC_NETLOG_BUSY_MS` is gone), with `net_init_async()` only, and tries an unanswered connect twice more on a new socket (`HBC_NETLOG_CONNECT_TRIES`): one failed start-up or connect after an app launch's IOS reload lost the app's whole log (#63). |
 | 2.0.2 | 1.16.5 | Builds as C++ too (with and without `HBC_NETLOG_LAYOUT_ONLY`): no `_Static_assert`, no partial initializers; `tests/host/test_sdk_cxx.py` checks it. |
 | 2.0.1 | 1.16.5 | The API at the top of the header; this README; `examples/minimal`; includes `ogc/ipc.h`, so it builds with libogc2 r1. |

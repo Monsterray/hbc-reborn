@@ -1,6 +1,7 @@
 /*
  * hbc_netlog.h - an app's stdout and stderr on a PC, over the network.
- * Public domain: copy it into your project. Header only, needs only libogc.
+ * Public domain: copy it and netjoin.h (../netjoin) into your project. Headers
+ * only, needs only libogc.
  * README.md has a quick start, the reference and the design notes;
  * examples/minimal is a whole app.
  *
@@ -28,7 +29,7 @@
 
 #include <gctypes.h>
 
-#define HBC_NETLOG_LIB_VERSION "2.1.0"   /* this header; HBC_NETLOG_VERSION is the block's */
+#define HBC_NETLOG_LIB_VERSION "2.2.0"   /* this header; HBC_NETLOG_VERSION is the block's */
 
 /* The block sits just past the reload stub's return-title words, where the
  * next app HBC starts finds it. IOS clears low memory when it boots a title,
@@ -97,6 +98,12 @@ static inline void hbc_netlog_fill(hbc_netlog_block *b, u32 ip, u16 port) {
 #include <ogc/lwp_watchdog.h>
 #include <ogc/mutex.h>
 
+#if __has_include("../netjoin/netjoin.h")
+#include "../netjoin/netjoin.h"
+#else
+#include "netjoin.h"   /* copied beside this header */
+#endif
+
 /* ---- The API (defined below) ------------------------------------------------ */
 
 /* Connects to the PC HBC named and sends stdout and stderr there too. Returns 0
@@ -104,7 +111,8 @@ static inline void hbc_netlog_fill(hbc_netlog_block *b, u32 ip, u16 port) {
  * valid block (HBC named no PC); -ETIMEDOUT when the network is not up within
  * HBC_NETLOG_INIT_MS, or the PC does not answer HBC_NETLOG_CONNECT_TRIES
  * attempts of HBC_NETLOG_CONNECT_MS each;
- * -ENOMEM when no mutex is left; else the last network start-up's error,
+ * -ENOMEM when no mutex or no memory for the network start is left; else the
+ * last network start-up's error (netjoin_status()'s),
  * net_socket's or the
  * connection's own error (-ECONNREFUSED, -EHOSTUNREACH, ...). Init again after
  * the stream broke reconnects and clears the error. */
@@ -122,11 +130,11 @@ static inline void hbc_netlog_close(void);
 /* ---- How it works ------------------------------------------------------------- */
 
 /* How long hbc_netlog_init waits for the network (its own start-up, another
- * thread's, and new start-ups after a failed one) and for the PC. After the IOS
- * reload of an app launch, a real Wii took 4-14 s to get its address, and a
- * start-up sometimes failed (after 2 to 14 s; libogc gives up on the address
- * after 10 s) when the next one would have worked. */
-#define HBC_NETLOG_INIT_MS 30000
+ * thread's, and new start-ups after a failed one). After the IOS reload of an
+ * app launch, real Wiis took 2-24 s to get their address (libogc alone gives up
+ * after 10 s, netjoin does not), and a start-up sometimes failed after 2 s when
+ * the next one worked. */
+#define HBC_NETLOG_INIT_MS 60000
 /* Each connect attempt waits this long for the PC, on a new socket each time. */
 #define HBC_NETLOG_CONNECT_MS 2000
 #define HBC_NETLOG_CONNECT_TRIES 3
@@ -336,15 +344,13 @@ static inline s32 hbc_netlog_init(void) {
 
 	/* Start the network, or wait for a start-up in progress, and start it again
 	 * after a failed one: HBC named this PC, so the network is expected to come
-	 * up. net_init_async, not net_init: libogc's net_init() never returns if it
-	 * runs while another thread's start-up is in progress (it gets -EBUSY). */
+	 * up. The agent's start, if it is linked in, is the same one (netjoin.h). */
 	start = gettime();
-	while ((res = net_get_status()) != 0) {
+	while ((res = netjoin_status()) != 0) {
 		if (ticks_to_millisecs(diff_ticks(start, gettime())) >= HBC_NETLOG_INIT_MS)
 			return res == -EBUSY ? -ETIMEDOUT : res;
-		/* -EBUSY: another thread just began one. Any other refusal (no heap
-		 * or alarm left) will not change by waiting. */
-		if (res != -EBUSY && (s = net_init_async(NULL, NULL)) < 0 && s != -EBUSY)
+		/* A refusal (no memory left, IOS stuck) will not change by waiting. */
+		if (res != -EBUSY && (s = netjoin_start()) < 0)
 			return s;
 		usleep(50 * 1000);
 	}

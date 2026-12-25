@@ -21,7 +21,9 @@ struct sockaddr_in {
 struct pollsd { s32 socket; u32 events; u32 revents; };
 
 s32 net_init(void);
-s32 net_init_async(void *cb, void *usrdata);
+typedef s32 (*netcallback)(s32 result, void *usrdata);
+s32 net_init_async(netcallback cb, void *usrdata);
+void net_deinit(void);
 s32 net_get_status(void);
 s32 net_socket(u32 domain, u32 type, u32 protocol);
 s32 net_connect(s32 s, struct sockaddr *sa, u32 len);
