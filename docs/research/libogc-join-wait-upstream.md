@@ -22,7 +22,8 @@ point.
 
 On a real Wii a join that works can take longer than that. I measured ten joins,
 each after an IOS reload, with a test app that makes the same IOS calls as
-`net_init` and then keeps asking for the address instead of giving up:
+`net_init` (it also reads the network settings first and polls the link
+status) and then keeps asking for the address instead of giving up:
 
 | Round | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -30,13 +31,16 @@ each after an IOS reload, with a test app that makes the same IOS calls as
 
 All ten got an address from one start. Three came after libogc's limit (10.3 s
 is at the edge). In rounds 5 and 10 the NCD link status said "Wi-Fi up" for the
-whole wait, so the access point was joined and only the DHCP answer was late.
-In three rounds the link status dropped to "Wi-Fi down" during the join and
-came back by itself within about 4 s.
+whole wait; I have no recording of the DHCP traffic. In four rounds (2, 3, 4
+and 9) the link status dropped to "Wi-Fi down" during the join and came back
+by itself within about 4 s.
+
+A longer wait does not fix every failure: in a later run one start got no
+address in 60 s either.
 
 What a user sees: an app that calls `net_init()` or `net_init_async()` once
 reports "no network" on a Wii whose network works. `if_config()` hides it by
-calling `net_init()` again, up to 32 times, but each try closes the handle and
+calling `net_init()` up to 32 times in all, but each try closes the handle and
 starts the sockets again.
 
 Setup: libogc 3.1.0; the file is the same on master. (Before posting: add the
@@ -56,11 +60,15 @@ Fixes #NNN.
   returns as early as before. `net_deinit()` still cancels the wait.
 - `if_configex` called `net_init()` again after every `-ETIMEDOUT`, up to 32
   times. With the longer wait that would be 32 minutes, so it now stops after
-  5 timeouts: about the same five minutes as before. `-EAGAIN` is retried as
+  5 timeouts: by calculation about the same five minutes as before (5 x 60 s
+against 32 x 10 s). `-EAGAIN` is retried as
   before.
 
 The cost: on a Wii that has a connection set up but cannot get an address,
-a single `net_init()` now takes 60 s to fail instead of 10 s.
+a single `net_init()` now waits 60 s for the address instead of 10 s (the
+whole call took 65 s against 14 to 15 s on my Wii). And where a restart would
+have rescued a stuck join, `if_config()` now makes it after 60 s, not 10 s; I
+have not measured whether a restart ever helps.
 
 Tested: compiles without warnings on master and on v3.1.0 (devkitPPC, Wii
 preset); the built object has 600 where the old one has 100. (Add: the Wii
