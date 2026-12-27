@@ -20,6 +20,8 @@ static unsigned us_left;
 // The script.
 static u64 ncd_at;             // NCD's device is there from now on
 static u64 address_after;      // ms from the socket start-up to an address
+static s32 address;            // the address then; 0: gone
+static s32 ios;                // IOS_GetVersion()
 static u64 down_from, down_to; // the link is 4 in between, ms from the same
 static int kd_busy;            // answers of -29 still to come
 static const char *silent;     // the call that is never answered
@@ -106,7 +108,7 @@ s32 IOS_IoctlAsync(s32 fd, s32 cmd, void *in, s32 inlen, void *out, s32 outlen, 
 	CHECK(cmd == 16);
 	++polls;
 	return send_call("address", address_after != NEVER && now - sockets_at >= address_after
-					 ? (s32) IP : 0, cb, arg);
+					 ? address : 0, cb, arg);
 }
 
 s32 IOS_IoctlvAsync(s32 fd, s32 cmd, s32 in, s32 io, ioctlv *v, ipccallback cb, void *arg) {
@@ -120,6 +122,7 @@ s32 IOS_IoctlvAsync(s32 fd, s32 cmd, s32 in, s32 io, ioctlv *v, ipccallback cb, 
 	return send_call("link", 0, cb, arg);
 }
 
+s32 IOS_GetVersion(void) { return ios; }
 s32 iosCreateHeap(s32 size) { (void) size; return 1; }
 void *iosAlloc(s32 heap, s32 size) { (void) heap; CHECK(size == 0x40); return mem2; }
 
@@ -147,11 +150,13 @@ void net_deinit(void) {
 }
 
 static void reset(void) {
-	memset(&netjoin_shared_1, 0, sizeof(netjoin_shared_1));
+	memset(&netjoin_shared_2, 0, sizeof(netjoin_shared_2));
 	now = 1000000;
 	us_left = 0;
 	ncd_at = down_from = down_to = libogc_done = sockets_at = longest_status = 0;
 	address_after = 2000;
+	address = IP;
+	ios = 58;
 	kd_busy = calls = deinits = saw_down = polls = libogc_starts = 0;
 	silent = NULL;
 	delay = 1;
@@ -232,20 +237,23 @@ static void case_link_drop(void) {
 	CHECK(r.link == 5);
 }
 
-// Every call that can stay unanswered: told as NETJOIN_HUNG after 30 s, with
+// Every call that can stay unanswered: told as NETJOIN_HUNG after 30 s (60 for
+// "kd", in which IOS starts the network: devwii, 2026-12-26, round 11), with
 // no further call, start or stop waiting on it; a late answer frees it.
 static void case_silent(void) {
 	static const char *const names[] = { "open", "link", "kd", "sockets", "address", "close" };
 	unsigned i;
 	u64 t;
 	int made;
+	u64 limit;
 
 	for (i = 0; i < sizeof(names) / sizeof(*names); ++i) {
 		reset();
 		silent = names[i];
 		t = now;
 		CHECK(netjoin_start() == 0 && join() == NETJOIN_HUNG);
-		CHECK(now - t >= 30000 && now - t < 33000 && longest_status <= 6);
+		limit = !strcmp(silent, "kd") ? 60000 : 30000;
+		CHECK(now - t >= limit && now - t < limit + 3000 && longest_status <= 6);
 		made = calls;
 		CHECK(netjoin_start() == NETJOIN_HUNG && netjoin_status() == NETJOIN_HUNG);
 		t = now;
@@ -259,6 +267,15 @@ static void case_silent(void) {
 		CHECK(!open_now[0] && !open_now[1] && !open_now[2]);
 		CHECK(netjoin_start() == 0 && join() == 0);
 	}
+	// WiiConnect24's start-up answered after 45 s: a slow join, not a hang.
+	reset();
+	silent = "kd";
+	CHECK(netjoin_start() == 0);
+	for (t = now; now - t < 45000; usleep(50000))
+		CHECK(netjoin_status() == -EBUSY);
+	silent = NULL;
+	answer_at = now;
+	CHECK(join() == 0 && libogc_starts == 1);
 }
 
 static void case_stop(void) {
@@ -307,11 +324,110 @@ static void case_other(void) {
 	libogc_done = now + 10000;
 	address_after = 15000;
 	CHECK(netjoin_start() == 0 && join() == 0 && libogc_starts == 2);
-	// The app took the network down itself, then a new start.
+}
+
+// The app took the network down itself, then a new start: the old handle is
+// closed, unless the app reloaded IOS.
+static void case_again(void) {
+	int i;
+
+	for (i = 1; i < 5; ++i) {
+		CHECK(netjoin_start() == 0 && join() == 0 && opens[1] == i && open_now[1] == 1);
+		net_deinit();
+		CHECK(netjoin_status() == -ENETDOWN);
+	}
+	ios = 249;
+	open_now[1] = 0;           // closed by the reload: another close fails the CHECK
+	CHECK(netjoin_start() == 0 && join() == 0 && open_now[1] == 1);
+	// The app's own net_init() runs as ours is asked for: ours stays open, as
+	// closing it may stop the app's sockets.
 	net_deinit();
-	open_now[1] = 0;           // as after an IOS reload: not ours to close
-	CHECK(netjoin_status() == -ENETDOWN);
+	libogc = -EBUSY;
+	libogc_done = now + 3000;
+	i = opens[1];
+	CHECK(netjoin_start() == 0 && join() == 0 && opens[1] == i && open_now[1] == 1);
+	// And when that fails, ours closes and a start of our own follows.
+	net_deinit();
+	libogc = -EBUSY;
+	libogc_starts = 1;
+	libogc_ends[0] = -ETIMEDOUT;
+	libogc_done = now + 3000;
+	CHECK(netjoin_start() == 0 && join() == 0 && opens[1] == i + 1 && open_now[1] == 1);
+	// A close that IOS never answers is bounded like any other call.
+	net_deinit();
+	silent = "close";
+	CHECK(netjoin_start() == 0 && join() == NETJOIN_HUNG);
+}
+
+// ms of an app asking netjoin_lost() every 200 ms: how long until it said so,
+// 0 if it did not. It takes no time.
+static u64 lost_after(u64 ms) {
+	u64 t = now;
+	bool lost;
+
+	while (now - t < ms) {
+		u64 was = now;
+
+		lost = netjoin_lost();
+		CHECK(now == was);
+		if (lost)
+			return now - t;
+		usleep(200000);
+	}
+	return 0;
+}
+
+static void case_lost(void) {
+	netjoin_report r;
+	u64 t;
+
+	CHECK(!netjoin_lost() && calls == 0);           // before any start
+	CHECK(netjoin_start() == 0 && !netjoin_lost() && join() == 0);
+	calls = 0;
+	CHECK(!lost_after(60000) && calls >= 10 && calls <= 12);   // every 5 s, no more
+	address = 0;                                    // away for 20 s: not lost
+	CHECK(!lost_after(20000));
+	address = IP;
+	CHECK(!lost_after(60000));
+	address = 0;                                    // away for good
+	t = lost_after(60000);
+	CHECK(t >= 30000 && t <= 41000);
+	CHECK(netjoin_stop() == 0 && !netjoin_lost());
+	address = IP;
+	CHECK(netjoin_start() == 0 && join() == 0 && !lost_after(20000));
+	address = IP + 1;                               // another one: at the next question
+	t = lost_after(60000);
+	CHECK(t && t <= 6000);
+	CHECK(netjoin_stop() == 0 && netjoin_start() == 0 && join() == 0 && !lost_after(20000));
+	netjoin_info(&r);
+	CHECK(r.ip == IP + 1);
+	// The app closed the network: no question, no verdict.
+	net_deinit();
+	calls = 0;
+	CHECK(!lost_after(60000) && calls == 0);
+	// An error is no address.
+	reset();
 	CHECK(netjoin_start() == 0 && join() == 0);
+	address = -4;
+	CHECK(lost_after(60000) >= 30000);
+	// IOS stops answering: netjoin_status() says so, once.
+	reset();
+	CHECK(netjoin_start() == 0 && join() == 0);
+	silent = "address";
+	CHECK(!lost_after(60000) && netjoin_status() == NETJOIN_HUNG);
+	// Someone else's network: a handle of our own, then the same.
+	reset();
+	libogc = 0;
+	CHECK(netjoin_start() == 0 && netjoin_status() == 0 && calls == 0);
+	sockets_at = 1;
+	CHECK(!lost_after(20000) && opens[1] == 1);
+	address = 0;
+	CHECK(lost_after(60000) >= 30000);
+	// One that never tells an address is not called lost.
+	reset();
+	libogc = 0;
+	address = 0;
+	CHECK(netjoin_start() == 0 && !lost_after(120000));
 }
 
 static void case_errors(void) {
@@ -337,7 +453,7 @@ int main(void) {
 	static const struct { const char *name; void (*run)(void); } cases[] = {
 		{ "address_after", case_address_after }, { "no_address", case_no_address },
 		{ "link_drop", case_link_drop }, { "silent", case_silent }, { "stop", case_stop },
-		{ "other", case_other }, { "errors", case_errors },
+		{ "other", case_other }, { "again", case_again }, { "lost", case_lost }, { "errors", case_errors },
 	};
 	unsigned i;
 

@@ -13,6 +13,7 @@
  *                      -EBUSY: still going; 0: the network is up; else an error
  *   netjoin_stop()     cancels, or closes the network; instead of net_deinit()
  *   netjoin_info()     what it is doing now, for a screen or a log
+ *   netjoin_lost()     once up: has the Wii lost its address since?
  *
  * No thread, no callback into the app. Any thread may call these, never an
  * interrupt handler. Everything linked into one app shares one start.
@@ -27,17 +28,25 @@
 
 #include <gctypes.h>
 #include <network.h>
+#include <ogc/ios.h>
 #include <ogc/ipc.h>
 #include <ogc/lwp_watchdog.h>
 
-#define NETJOIN_VERSION "1.0.0"
+#define NETJOIN_VERSION "1.1.0"
 
 /* An address may take this long, from the end of the socket start-up. */
 #define NETJOIN_ADDRESS_MS 60000
 /* One IOS call may take this long; after that netjoin_status() is NETJOIN_HUNG. */
 #define NETJOIN_CALL_MS 30000
+/* But this long for WiiConnect24's start-up: IOS starts the network inside that
+ * call, about 2 s as a rule, over 30 s once in 10 joins of one Wii. */
+#define NETJOIN_KD_MS 60000
 /* netjoin_stop() returns after this, done or not. */
 #define NETJOIN_STOP_MS 1000
+/* netjoin_lost() asks IOS for the address this often, and an address that has
+ * been missing for this long is lost. */
+#define NETJOIN_WATCH_MS 5000
+#define NETJOIN_GONE_MS 30000
 
 /* IOS did not answer. netjoin makes no IOS call until it does. */
 #define NETJOIN_HUNG (-9999)
@@ -57,7 +66,7 @@ enum {
 	NETJOIN_NCD_CLOSE,
 	NETJOIN_LIBOGC,      /* has one; libogc's own start runs */
 	NETJOIN_UP,
-	NETJOIN_CLOSING      /* after a stop or an error */
+	NETJOIN_CLOSING      /* after a stop or an error, or an old handle before a start */
 };
 
 typedef struct {
@@ -66,7 +75,7 @@ typedef struct {
 	                      * 4 during a join is normal: IOS tries again by itself */
 	u32 ms;              /* since the start; stops when it is up or has failed */
 	u32 address_ms;      /* of those, waiting for the address */
-	u32 ip;              /* the address, 0 while there is none */
+	u32 ip;              /* the address it came up with, 0 before that */
 	s32 error;           /* why the last start failed, 0 if it did not */
 } netjoin_report;
 
@@ -85,6 +94,11 @@ static inline s32 netjoin_status(void);
 static inline s32 netjoin_stop(void);
 /* What it is doing. Makes no call and does not move the start on. */
 static inline void netjoin_info(netjoin_report *r);
+/* True once the network is up but its address has changed, or has been missing for
+ * NETJOIN_GONE_MS: netjoin_stop(), then start again. Call it as often as you like,
+ * at least every few seconds: it never waits, asks IOS every NETJOIN_WATCH_MS at
+ * most, and gives the last answer. False while starting or stopped. */
+static inline bool netjoin_lost(void);
 
 /* ---- How it works ------------------------------------------------------------- */
 
@@ -95,6 +109,8 @@ typedef struct {
 	volatile bool done;
 	volatile s32 res;
 	bool hung, stop, again;    /* again: start once more after the closing */
+	bool ask, lost;            /* netjoin_lost(): ask IOS now; the verdict */
+	s32 ios;                   /* the IOS the handles are from */
 	s32 ncd, top, kd;          /* IOS handles, -1 when closed */
 	/* IOS's answers and the ioctlv vector, 0x20 bytes each, in a block of
 	 * their own. Never inside this struct: libogc drops the cache lines of
@@ -104,12 +120,13 @@ typedef struct {
 	s32 *buf;
 	ioctlv *v;
 	u64 start_at, step_at, call_at, address_at, pause_at;   /* 0: not yet, no pause */
+	u64 asked_at, gone_at;     /* netjoin_lost(): 0: the address is there */
 	netjoin_report r;
 } netjoin_state;
 
 /* Weak, so that every file and library of an app that includes this header has
  * the same one. The number changes with the layout. */
-__attribute__((weak, aligned(32))) netjoin_state netjoin_shared_1;
+__attribute__((weak, aligned(32))) netjoin_state netjoin_shared_2;
 
 static inline u32 netjoin_since(u64 t) {
 	return ticks_to_millisecs(diff_ticks(t, gettime()));
@@ -143,11 +160,11 @@ static inline void netjoin_go(netjoin_state *s, int step) {
 }
 
 static inline void netjoin_begin(netjoin_state *s) {
-	/* A handle left from before an app's net_deinit() is forgotten, not
-	 * closed: after an IOS reload its number can be another device's. */
-	s->ncd = s->top = s->kd = -1;
-	s->address_at = s->pause_at = 0;
-	s->start_at = gettime();
+	/* top can still be open here, from before an app's net_deinit():
+	 * netjoin_libogc() closes it. */
+	s->ask = s->lost = false;
+	s->address_at = s->pause_at = s->gone_at = 0;
+	s->start_at = s->asked_at = gettime();
 	memset(&s->r, 0, sizeof(s->r));
 	s->r.link = -1;
 	netjoin_go(s, net_get_status() == 0 ? NETJOIN_UP : NETJOIN_OTHER);
@@ -164,6 +181,31 @@ static inline void netjoin_fail(netjoin_state *s, s32 err) {
 	netjoin_ended(s);
 	s->r.error = err;
 	netjoin_go(s, NETJOIN_CLOSING);
+}
+
+/* The answer to netjoin_lost()'s question. */
+static inline void netjoin_watched(netjoin_state *s, s32 res) {
+	u32 ip = res < 0 && res > -1024 ? 0 : (u32) res;
+
+	if (s->top < 0) {                     /* someone else's net_init(): our handle first */
+		if (res >= 0)
+			s->top = res;
+	} else if (ip && (ip == s->r.ip || !s->r.ip)) {
+		s->r.ip = ip;
+		s->gone_at = 0;
+	} else if (ip) {
+		s->lost = true;
+	} else if (s->r.ip) {                 /* never seen one: no verdict */
+		if (!s->gone_at)
+			s->gone_at = gettime();
+		s->lost |= netjoin_since(s->gone_at) >= NETJOIN_GONE_MS;
+	}
+}
+
+/* How long the step's call, or libogc's start with the same call in it, may take. */
+static inline u32 netjoin_limit(const netjoin_state *s) {
+	return s->step == NETJOIN_KD_START || s->step == NETJOIN_OTHER || s->step == NETJOIN_LIBOGC
+		? NETJOIN_KD_MS : NETJOIN_CALL_MS;
 }
 
 /* An IOS call's answer: where to go next. */
@@ -238,6 +280,9 @@ static inline void netjoin_reply(netjoin_state *s, s32 res) {
 		if (!s->stop && (res = net_init_async(NULL, NULL)) < 0 && res != -EBUSY)
 			netjoin_fail(s, res);
 		break;
+	case NETJOIN_UP:
+		netjoin_watched(s, res);
+		break;
 	default:                              /* closing: the next handle */
 		break;
 	}
@@ -248,7 +293,7 @@ static inline bool netjoin_libogc(netjoin_state *s) {
 	s32 res = net_get_status();
 
 	if (res == -EBUSY) {
-		s->hung = netjoin_since(s->step_at) >= NETJOIN_CALL_MS;
+		s->hung = netjoin_since(s->step_at) >= netjoin_limit(s);
 		return false;
 	}
 	s->hung = false;
@@ -257,9 +302,10 @@ static inline bool netjoin_libogc(netjoin_state *s) {
 		netjoin_go(s, NETJOIN_UP);        /* top stays open: README.md, Design notes */
 		return false;
 	}
-	if (s->step == NETJOIN_OTHER)
-		netjoin_go(s, NETJOIN_NCD_OPEN);
-	else if (res == -ETIMEDOUT && netjoin_since(s->address_at) < NETJOIN_ADDRESS_MS) {
+	if (s->step == NETJOIN_OTHER) {
+		s->again = s->top >= 0;           /* the last start's: close it, then begin */
+		netjoin_go(s, s->again ? NETJOIN_CLOSING : NETJOIN_NCD_OPEN);
+	} else if (res == -ETIMEDOUT && netjoin_since(s->address_at) < NETJOIN_ADDRESS_MS) {
 		s->r.ip = s->r.address_ms = 0;    /* the address went away again */
 		netjoin_go(s, NETJOIN_NCD_OPEN);
 	} else
@@ -274,7 +320,7 @@ static inline bool netjoin_call(netjoin_state *s) {
 	static const char kd_name[] __attribute__((aligned(32))) = "/dev/net/kd/request";
 	s32 *fd, res;
 
-	if (s->step == NETJOIN_IDLE || s->step == NETJOIN_UP)
+	if (s->step == NETJOIN_IDLE || (s->step == NETJOIN_UP && !s->ask))
 		return false;
 	if (s->step == NETJOIN_OTHER || s->step == NETJOIN_LIBOGC)
 		return netjoin_libogc(s);
@@ -315,6 +361,14 @@ static inline bool netjoin_call(netjoin_state *s) {
 	case NETJOIN_SOCKETS:
 		res = IOS_IoctlAsync(s->top, 31, NULL, 0, NULL, 0, netjoin_answer, s);
 		break;
+	case NETJOIN_UP:                      /* netjoin_lost() */
+		s->ask = false;
+		s->asked_at = s->call_at;
+		if (s->top < 0) {
+			res = IOS_OpenAsync(top_name, 0, netjoin_answer, s);
+			break;
+		}
+		/* fall through */
 	case NETJOIN_ADDRESS:
 		res = IOS_IoctlAsync(s->top, 16, NULL, 0, NULL, 0, netjoin_answer, s);
 		break;
@@ -338,12 +392,18 @@ static inline bool netjoin_advance(netjoin_state *s) {
 	if (!netjoin_trylock(s))
 		return false;                     /* another thread is at it */
 	if (s->sent && !s->done) {
-		s->hung = netjoin_since(s->call_at) >= NETJOIN_CALL_MS;
+		s->hung = netjoin_since(s->call_at) >= netjoin_limit(s);
 		more = !s->hung;
 	} else {
 		if (s->sent) {
 			s->sent = s->hung = false;
 			netjoin_reply(s, s->res);
+		}
+		if (s->ios != IOS_GetVersion()) {
+			/* The first call, or the app reloaded IOS: numbers of the old one,
+			 * which can be another device's by now, are not closed. */
+			s->ios = IOS_GetVersion();
+			s->ncd = s->top = s->kd = -1;
 		}
 		if (s->stop) {
 			if (s->step != NETJOIN_IDLE)
@@ -357,7 +417,7 @@ static inline bool netjoin_advance(netjoin_state *s) {
 }
 
 static inline s32 netjoin_status(void) {
-	netjoin_state *s = &netjoin_shared_1;
+	netjoin_state *s = &netjoin_shared_2;
 	u64 t = gettime();
 	s32 res;
 
@@ -373,7 +433,7 @@ static inline s32 netjoin_status(void) {
 }
 
 static inline s32 netjoin_start(void) {
-	netjoin_state *s = &netjoin_shared_1;
+	netjoin_state *s = &netjoin_shared_2;
 	s32 res = 0;
 
 	netjoin_status();                     /* a late answer may have come */
@@ -399,7 +459,7 @@ static inline s32 netjoin_start(void) {
 }
 
 static inline s32 netjoin_stop(void) {
-	netjoin_state *s = &netjoin_shared_1;
+	netjoin_state *s = &netjoin_shared_2;
 	u64 t = gettime();
 
 	netjoin_lock(s);
@@ -421,8 +481,19 @@ static inline s32 netjoin_stop(void) {
 	return -EBUSY;
 }
 
+static inline bool netjoin_lost(void) {
+	netjoin_state *s = &netjoin_shared_2;
+
+	if (s->step != NETJOIN_UP || net_get_status() != 0)
+		return false;
+	if (netjoin_since(s->asked_at) >= NETJOIN_WATCH_MS)
+		s->ask = true;
+	netjoin_advance(s);
+	return s->step == NETJOIN_UP && s->lost;
+}
+
 static inline void netjoin_info(netjoin_report *r) {
-	netjoin_state *s = &netjoin_shared_1;
+	netjoin_state *s = &netjoin_shared_2;
 
 	*r = s->r;
 	r->step = s->step;

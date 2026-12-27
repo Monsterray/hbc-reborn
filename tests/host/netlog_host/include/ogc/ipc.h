@@ -6,6 +6,7 @@
 #define IPC_ENOMEM -22   /* newlib's EINVAL is 22 too */
 typedef struct { void *data; u32 len; } ioctlv;
 typedef s32 (*ipccallback)(s32 result, void *usrdata);
+s32 IOS_GetVersion(void);
 s32 iosCreateHeap(s32 size);
 void *iosAlloc(s32 hid, s32 size);
 s32 IOS_OpenAsync(const char *path, u32 mode, ipccallback cb, void *arg);
