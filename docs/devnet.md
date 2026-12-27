@@ -552,9 +552,9 @@ use that memory costs only the copy, which its check word then rejects.
 
 HBC waits up to 60 s for an address, then tries again after 2 s, 4 s, up to
 32 s. Tries in the same IOS have never cured a Wii that dropped off, a fresh HBC
-start has, so after two failed starts in a row, or one that IOS never answers,
-HBC reloads the installed channel, once. It does so only in the menu, with
-nothing loading and no button pressed for 10 s, and never without a connection
+start has, so after two failed starts in a row, or a start or clean-up that IOS never
+answers, HBC reloads the installed channel, once. It does so only in the menu, with
+nothing loading and no button pressed or released for 10 s, and never without a connection
 in the Wii's settings or with a stuck USB drive. A Wii with a working connection
 but no network in reach restarts once and then goes on trying.
 
