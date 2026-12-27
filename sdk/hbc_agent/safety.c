@@ -456,6 +456,7 @@ static void flush_storage(void) {
 static s32 on_system_reset(s32 final) {
 	static bool flushed;
 
+	agent_exiting = true;
 	if (!final) {
 		if (!flushed && !(off & HBC_AGENT_NO_FLUSH)) {
 			flushed = true;

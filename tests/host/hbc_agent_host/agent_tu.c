@@ -66,3 +66,81 @@ void test_status(void) {
 	CHECK(past < 0, "no size writes past its buffer (first: %d)", past);
 	CHECK(len < 0, "every size answers its text's length, below the size (first wrong: %d)", len);
 }
+
+/* The agent's thread, run here: stub.tick changes the world at `when` ms and
+ * ends the run (a new generation) at 60 s. */
+static u32 when;
+static void (*what)(void);
+static u64 run_from;
+
+static u32 run_ms(void) { return ticks_to_millisecs(diff_ticks(run_from, stub.now)); }
+
+static void run_tick(void) {
+	if (what && run_ms() >= when) {
+		void (*f)(void) = what;
+
+		what = NULL;
+		f();
+	}
+	if (run_ms() >= 60000)
+		gen++;
+}
+
+/* Returns when the thread ended, in ms. */
+static u32 run_agent(u32 ms, void (*f)(void)) {
+	hbc_agent_config c = { .name = "network" };
+
+	hbc_agent_stop();
+	stub_reset();
+	stub.net = 0;
+	memset(&netjoin_shared_2, 0, sizeof(netjoin_shared_2));
+	if (hbc_agent_init(&c))
+		return 0;
+	stub.net_starts = 0;       // init's own
+	what = f;
+	when = ms;
+	run_from = stub.now;
+	stub.tick = run_tick;
+	agent_thread((void *) (uintptr_t) gen);
+	stub.tick = NULL;
+	return run_ms();
+}
+
+static void app_closes(void) { stub.net = -ENETDOWN; }
+static void app_exits(void) { lastlog_at_exit(); }
+static void closes_then_exits(void) { app_closes(); what = app_exits; when = run_ms() + 3000; }
+static void address_lost(void) { netjoin_shared_2.step = NETJOIN_UP; netjoin_shared_2.lost = true; }
+static void reset_exit(void) {
+	if (!setjmp(stub_out))
+		agent_exit();
+}
+
+/* An app that closes the network and leaves gets no new join from the agent,
+ * whichever way it leaves; one that stays gets it back after a wait. */
+void test_network(void) {
+	u32 ended = run_agent(0, NULL);
+
+	CHECK(ended >= 60000 && stub.binds == 1 && stub.bound == 0, "listens once, on every address");
+	CHECK(stub.net_starts == 0 && stub.net_closes == 1, "no start while up; a stop closes the listener");
+
+	ended = run_agent(1000, closes_then_exits);
+	CHECK(ended < 4500 && stub.net_starts == 0, "net_deinit(), then exit() 3 s later: no start (ended at %u ms)",
+		  (unsigned) ended);
+
+	ended = run_agent(1000, app_exits);
+	CHECK(ended < 1500 && stub.net_starts == 0 && stub.net_closes == 0,
+		  "exit(): the thread ends and leaves its sockets to the reload");
+	CHECK(listen_sock >= 0 && hbc_agent_stop() == 0 && listen_sock < 0 && stub.net_closes == 1,
+		  "a stop after that closes them");
+
+	ended = run_agent(1000, reset_exit);
+	CHECK(ended < 1500 && strstr(stub.calls, "exit(0)") && stub.net_starts == 0, "agent_exit(): the same");
+
+	ended = run_agent(1000, app_closes);
+	CHECK(stub.net_starts > 0 && ended >= 60000, "net_deinit() in an app that goes on: started again");
+	CHECK(ticks_to_millisecs(diff_ticks(run_from, stub.net_start_at)) >= 6000, "and not within 5 s");
+
+	run_agent(1000, address_lost);
+	CHECK(stub.net_deinits == 1 && stub.net_starts > 0, "a lost address: the network closed, then started again");
+	hbc_agent_stop();
+}

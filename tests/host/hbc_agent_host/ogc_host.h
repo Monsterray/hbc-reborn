@@ -41,6 +41,13 @@ typedef struct {
 	u32 prii_at_reset, prii_at_leave;   /* Priiloader's word (0x8132fffb) at those calls */
 	u16 menu;                 /* the Wii Menu's TMD version (ES_GetStoredTMD); 0: no TMD */
 	char model[16];           /* setting.txt's MODEL (ISFS_Read); "": no setting.txt */
+	void (*tick)(void);       /* called as usleep() and net_poll() move the clock */
+	s32 net;                  /* net_get_status(); not 0: accept fails too */
+	int net_starts;           /* netjoin_start()s that got as far as its memory (none is left) */
+	u64 net_start_at;         /* the first one */
+	int net_deinits, net_closes;
+	u32 bound;                /* net_bind()'s address, and its calls */
+	int binds;
 	bool vwii;                /* agent_vwii(): HW_CHIPREVID read, and a Wii U's */
 } stub_state;
 extern stub_state stub;

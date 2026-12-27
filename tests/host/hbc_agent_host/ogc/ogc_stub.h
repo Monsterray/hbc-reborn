@@ -223,6 +223,9 @@ void wiiuse_set_ir(wiimote *wm, int status);
 #define AF_INET 2
 #define PF_INET AF_INET
 #define SOCK_DGRAM 2
+#define SOL_SOCKET 0xffff
+#define SO_REUSEADDR 4
+#define INADDR_ANY 0
 #ifndef F_GETFL
 #define F_GETFL 3
 #define F_SETFL 4
@@ -241,6 +244,9 @@ s32 net_fcntl(s32 s, u32 cmd, u32 flags);
 s32 net_send(s32 s, const void *data, s32 len, u32 flags);
 s32 net_recv(s32 s, void *mem, s32 len, u32 flags);
 s32 net_close(s32 s);
+s32 net_setsockopt(s32 s, u32 level, u32 name, const void *v, u32 len);
+s32 net_bind(s32 s, struct sockaddr *sa, u32 len);
+s32 net_listen(s32 s, u32 backlog);
 s32 net_get_status(void);
 s32 net_init_async(void *cb, void *user);
 void net_deinit(void);

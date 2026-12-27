@@ -59,6 +59,9 @@
 #define AGENT_TRANSFER_BOOST 8
 #define AGENT_ACCEPT_POLL_MS 200
 #define AGENT_RETRY_MS 1000
+// After the network went away under the agent. An app that closes it is
+// usually on its way out, and a start then would run into the IOS reload.
+#define AGENT_RESTART_MS 5000
 
 _Static_assert(HBC_CRASH_ADDR >= HBC_NETLOG_KEEP_ADDR + sizeof(hbc_netlog_block),
 			   "the crash block must not overlap the kept log target");
@@ -84,6 +87,8 @@ static u64 start_ticks;
 // reloaded HBC, or the monitor takes the way out.
 static volatile u64 exit_by;
 static volatile bool exit_requested;
+// The app is on its way out: the agent's thread ends, and starts no network.
+volatile bool agent_exiting;
 
 // hbc_agent_stop(). Each agent thread runs while the generation it started
 // with is current; a stop moves to the next, and the thread ends as it next
@@ -257,6 +262,7 @@ bool agent_reset_recently(void) {
 }
 
 static void lastlog_at_exit(void) {
+	agent_exiting = true;
 	if (state == AGENT_RUNNING)
 		lastlog_write(HBC_LASTLOG_EXIT);
 }
@@ -628,7 +634,7 @@ static void set_log_target(u32 ip, u16 port) {
 
 // Leaves the app for HBC, through the reload stub like any other exit().
 void agent_exit(void) {
-	exit_requested = true;
+	exit_requested = agent_exiting = true;
 
 	if (cfg.app_polls_exit) {
 		u64 t = gettime();
@@ -648,7 +654,7 @@ void agent_exit(void) {
 // The Power button (safety.c): the app's on_exit, then libogc powers off,
 // writing back SD and USB on the way (safety.c's reset function).
 void agent_power_off(void) {
-	exit_requested = true;
+	exit_requested = agent_exiting = true;
 	LWP_SetThreadPriority(LWP_GetSelf(), LWP_PRIO_HIGHEST);
 	if (cfg.on_exit)
 		cfg.on_exit(cfg.user);
@@ -711,10 +717,15 @@ static void handle(s32 s, const u8 *hdr, u32 client_ip) {
 	tcp_close(s);
 }
 
-// The agent thread may use the network: its generation is current and
-// listening is on (hbc_agent_listen(), the overlay's switch).
+// The agent thread runs: its generation is current and the app is not leaving.
+static bool may_run(u32 my) {
+	return my == gen && !agent_exiting;
+}
+
+// It may use the network: listening is on too (hbc_agent_listen(), the
+// overlay's switch).
 static bool may_listen(u32 my) {
-	return my == gen && agent_listen_enabled;
+	return may_run(my) && agent_listen_enabled;
 }
 
 // Sleeps ms in short steps, ending early once listening may not go on, so a
@@ -735,13 +746,36 @@ static s32 net_start(u32 my) {
 	return res < 0 ? res : 0;
 }
 
+// tcp_listen(), but on every address: a listener bound to the Wii's own hears
+// nothing once that has changed.
+static s32 listen_open(void) {
+	struct sockaddr_in sa;
+	u32 reuse = 1;
+	s32 s = tcp_socket(), res;
+
+	if (s < 0)
+		return s;
+	net_setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
+	memset(&sa, 0, sizeof(sa));
+	sa.sin_family = AF_INET;
+	sa.sin_len = sizeof(sa);
+	sa.sin_port = htons(LD_TCP_PORT);
+	sa.sin_addr.s_addr = INADDR_ANY;
+	if ((res = net_bind(s, (struct sockaddr *) &sa, sizeof(sa))) < 0 ||
+			(res = net_listen(s, 3)) < 0) {
+		net_close(s);
+		return res;
+	}
+	return s;
+}
+
 static void *agent_thread(void *arg) {
 	struct sockaddr_in sa;
 	u32 len_sa, mask = 0, my = (u32) arg;
 	s32 ls = -1, udp = -1, s;
 	u8 hdr[16];
 
-	while (my == gen) {
+	while (may_run(my)) {
 		safety_poll(false);
 		// hbc_agent_listen(false) or the overlay's "hbc.py connection" switch.
 		if (!may_listen(my)) {
@@ -764,11 +798,11 @@ static void *agent_thread(void *arg) {
 			if (!may_listen(my))
 				continue;
 			mask = net_gethostip() & 0xffff0000;
-			ls = listen_sock = tcp_listen(LD_TCP_PORT, 3);
+			ls = listen_sock = listen_open();
 			if (ls < 0) {
-				if (ls == -ENETRESET && my == gen)
+				if (ls == -ENETRESET && may_run(my))
 					netjoin_stop();
-				nap(my, AGENT_RETRY_MS);
+				nap(my, net_get_status() ? AGENT_RESTART_MS : AGENT_RETRY_MS);
 				continue;
 			}
 			s = discover_open();
@@ -796,6 +830,10 @@ static void *agent_thread(void *arg) {
 		sa.sin_len = sizeof(sa);
 		len_sa = sizeof(sa);
 		s = net_accept(ls, (struct sockaddr *) &sa, &len_sa);
+		if (s == -EAGAIN && netjoin_lost()) {
+			printf("agent: the Wii lost its network address: starting the network again\n");
+			s = -ENETRESET;
+		}
 		if (s == -EAGAIN) {
 			idle_wakes++;
 			idle_ticks += diff_ticks(woke, gettime());
@@ -804,7 +842,7 @@ static void *agent_thread(void *arg) {
 		if (s < 0) {
 			net_close(ls);
 			ls = listen_sock = -1;
-			if (s == -ENETRESET && my == gen)
+			if (s == -ENETRESET && may_run(my))
 				netjoin_stop();
 			if (udp >= 0) {
 				// netjoin_stop has already dropped it.
@@ -812,6 +850,7 @@ static void *agent_thread(void *arg) {
 					net_close(udp);
 				udp = discover_sock = -1;
 			}
+			nap(my, AGENT_RESTART_MS);
 			continue;
 		}
 
@@ -825,12 +864,13 @@ static void *agent_thread(void *arg) {
 		in_request = false;
 		request_ticks += diff_ticks(woke, gettime());
 	}
-	// Stopped. The socket is ours to close unless stop gave up on us.
-	if (ls >= 0 && my != abandoned) {
+	// Stopped. The sockets are ours to close unless stop gave up on us, or the
+	// app is leaving: IOS may be reloading, which drops them (a stop closes them).
+	if (ls >= 0 && my != abandoned && !agent_exiting) {
 		net_close(ls);
 		listen_sock = -1;
 	}
-	if (udp >= 0 && my != abandoned) {
+	if (udp >= 0 && my != abandoned && !agent_exiting) {
 		net_close(udp);
 		discover_sock = -1;
 	}
@@ -1312,7 +1352,7 @@ s32 hbc_agent_init(const hbc_agent_config *config) {
 	start_ticks = gettime();
 	clock_base = (u32) time(NULL) - (u32) ticks_to_secs(start_ticks);
 	note_last_reset();
-	exit_requested = false;
+	exit_requested = agent_exiting = false;
 	agent_listen_enabled = true;
 	state = AGENT_RUNNING;
 	if (!at_exit_set)   // once: atexit() has no undo, and a stop makes it a no-op
@@ -1396,14 +1436,16 @@ s32 hbc_agent_stop(void) {
 
 	if (!end_thread(&thread, &stack, AGENT_MEM_STACK, &agent_ended, old, start)) {
 		abandoned = old;
-		if (listen_sock >= 0)
-			net_close(listen_sock);   // so the app can bind the port
-		listen_sock = -1;
-		if (discover_sock >= 0)
-			net_close(discover_sock);
-		discover_sock = -1;
 		res = -ETIMEDOUT;
 	}
+	// Left by a thread we gave up on, or one that saw the app leaving: closed
+	// here, so the app can bind the port.
+	if (listen_sock >= 0)
+		net_close(listen_sock);
+	listen_sock = -1;
+	if (discover_sock >= 0)
+		net_close(discover_sock);
+	discover_sock = -1;
 	if (!end_thread(&wd_thread, &wd_stack, AGENT_MEM_WATCHDOG, &monitor_ended, old, start))
 		res = -ETIMEDOUT;
 	alive_thread = NULL;

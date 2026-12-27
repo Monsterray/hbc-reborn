@@ -51,6 +51,9 @@ void agent_set_screen_size(u16 w, u16 h);
 void agent_log_raw(const char *s, u32 len);
 void agent_stop_record(u32 kind, u32 code, const char *reason, u32 pc, u32 lr, u32 sp);
 void agent_lastlog(u32 why);
+/* Set as the app leaves (agent_exit(), the Power button, exit(), a system
+ * reset): the agent's thread ends and starts no network from then on. */
+extern volatile bool agent_exiting;
 void agent_exit(void) __attribute__((noreturn));
 void agent_power_off(void) __attribute__((noreturn));
 extern void __reload(void) __attribute__((noreturn));

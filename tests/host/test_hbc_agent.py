@@ -10,7 +10,8 @@ header line fits its 64 bytes with any app name. And agent.c, overlay.c,
 sysmenu.c and info.c built on the PC against a libogc stub by
 tests/host/hbc_agent_host/ogc_test.c, with the Wii's memory mapped at its
 real addresses: HBCS and HBCH parse in every buffer size; DEV > Info's
-Console row; no monitor before init; hbc_agent_home() draws into its own
+Console row; no monitor before init; the agent's thread starts no
+network while the app leaves, and starts it again after a lost address; hbc_agent_home() draws into its own
 framebuffers, from MEM2 too, and its -EBUSY and -ENODEV; an Exit whose reset comes back
 leaves through the way out; a Find whose chime fails says so; closing ends
 a calibration; poll() sets every ov_ext field; and what a pointer costs the
@@ -201,6 +202,14 @@ class OgcHostTest(unittest.TestCase):
         hang_s before init set it, once, for good. A fatal then still writes
         the crash block and exits; after init, alive starts the monitor once."""
         self.run_host("monitor")
+
+    def test_network(self):
+        """The agent's thread run against a scripted network: it listens on
+        every address; starts no join once the app is leaving (exit(), the
+        agent's own exit, net_deinit() a few seconds before exit()); starts
+        again 5 s after a net_deinit() in an app that goes on, and after a
+        lost address (netjoin_lost())."""
+        self.run_host("network")
 
     def test_status(self):
         """HBCS (agent.c's status_json, with overlay.c's members) in every

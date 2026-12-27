@@ -10,7 +10,7 @@
 | **Changes on the Wii** | Nothing lasting, but it opens TCP port 4299 (see [below](#what-it-changes-on-the-wii)) |
 | **Since** | HBC 1.5.0 |
 
-Version 1.1.8 (`HBC_AGENT_VERSION_MAJOR`, `_MINOR`, `_PATCH`; HBCS
+Version 1.1.10 (`HBC_AGENT_VERSION_MAJOR`, `_MINOR`, `_PATCH`; HBCS
 `agent_version`). What changed in each: [Versions](#versions).
 
 **Contents:** [What it does](#what-it-does) · [Quick start](#quick-start) ·
@@ -573,6 +573,7 @@ every numbered agent has both calls.
 
 | Version | HBC | Changes |
 | --- | --- | --- |
+| 1.1.10 | 1.16.15 | An app that closes the network and then exits no longer gets a new network start from the agent in between, which could run into the IOS reload: the agent's thread ends as the app leaves (`exit()`, a system reset, the agent's own exits), and waits 5 s before it starts a network that went away. The agent listens on every address, and starts the network again when the Wii's address has changed or has been missing for 30 s ([netjoin](../netjoin/README.md) 1.1.0). |
 | 1.1.8 | 1.16.14 | The HOME overlay no longer drops under 2 frames a second while the Wii joins the network: libogc's `net_gethostip()` sleeps half a second when there is no address, and the overlay called it every frame. The agent's network start waits up to 60 s for an address ([netjoin](../netjoin/README.md)), not libogc's 10 s. |
 | 1.1.7 | 1.16.13 | `hbc_agent_home()` draws into framebuffers of its own from MEM2 too, instead of over the app's frame (the VI scans MEM2); `hbc_agent_push_keys(NULL)` presses nothing instead of crashing; the header documents every error return (`hbc_agent_home()`'s `-EBUSY` and `-ENODEV`, `hbc_agent_stop()`'s `-EDEADLK`), what is copied and what is kept by pointer; `examples/minimal` and the quick start open the HOME overlay and block once a frame; `sysmenu.h`'s calls are in the API list. |
 | 1.1.6 | 1.16.7 | Builds on a PC with `-DAGENT_HOST` (no change on the Wii), so `agent.c` and `overlay.c` have behaviour tests against a libogc stub (`tests/host/hbc_agent_host/ogc_test.c`). |

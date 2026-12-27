@@ -28,6 +28,7 @@ void stub_reset(void) {
 	stub.mode.efbHeight = stub.mode.xfbHeight = 480;
 	stub.arena2_hi = 0x93400000;
 	stub.vsync_limit = 2000;
+	stub.net = -ENXIO;
 }
 
 #define US(us) ((u64) (us) * TB_TIMER_CLOCK / 1000)
@@ -40,7 +41,12 @@ void stub_exit(int code) {
 }
 
 int stub_atexit(void (*fn)(void)) { (void) fn; return 0; }
-int stub_usleep(unsigned us) { stub.now += US(us); return 0; }
+int stub_usleep(unsigned us) {
+	stub.now += US(us);
+	if (stub.tick)
+		stub.tick();
+	return 0;
+}
 int stub_access(const char *path, int mode) { (void) path; (void) mode; return -1; }
 int stub_mkdir(const char *path, int mode) { (void) path; (void) mode; return -1; }
 int stub_statvfs(const char *path, struct statvfs *st) { (void) path; (void) st; return -1; }
@@ -139,7 +145,7 @@ void wiiuse_set_leds(wiimote *wm, int leds, void *cb) { (void) wm; (void) leds; 
 void wiiuse_set_ir(wiimote *wm, int status) { (void) wm; (void) status; }
 void wiiuse_send_next_command(struct wiimote_t *wm) { (void) wm; }
 
-/* No network: nothing answers. */
+/* No network, or one (stub.net 0) where nobody connects. */
 u32 net_gethostip(void) { return 0; }
 struct hostent *net_gethostbyname(const char *name) { (void) name; return NULL; }
 s32 net_socket(u32 domain, u32 type, u32 protocol) { (void) domain; (void) type; (void) protocol; return -1; }
@@ -147,12 +153,24 @@ s32 net_connect(s32 s, struct sockaddr *addr, u32 len) { (void) s; (void) addr; 
 s32 net_fcntl(s32 s, u32 cmd, u32 flags) { (void) s; (void) cmd; (void) flags; return 0; }
 s32 net_send(s32 s, const void *data, s32 len, u32 flags) { (void) s; (void) data; (void) len; (void) flags; return -1; }
 s32 net_recv(s32 s, void *mem, s32 len, u32 flags) { (void) s; (void) mem; (void) len; (void) flags; return -1; }
-s32 net_close(s32 s) { (void) s; return 0; }
-s32 net_get_status(void) { return -ENXIO; }
+s32 net_close(s32 s) { (void) s; stub.net_closes++; return 0; }
+s32 net_get_status(void) { return stub.net; }
 s32 net_init_async(void *cb, void *user) { (void) cb; (void) user; return -ENXIO; }
-void net_deinit(void) {}
-s32 net_poll(struct pollsd *sds, s32 n, s32 timeout) { (void) sds; (void) n; (void) timeout; return 0; }
-s32 net_accept(s32 s, struct sockaddr *addr, u32 *len) { (void) s; (void) addr; (void) len; return -EAGAIN; }
+void net_deinit(void) { stub.net_deinits++; stub.net = -ENETDOWN; }
+s32 net_setsockopt(s32 s, u32 level, u32 name, const void *v, u32 len) {
+	(void) s; (void) level; (void) name; (void) v; (void) len;
+	return 0;
+}
+s32 net_bind(s32 s, struct sockaddr *sa, u32 len) {
+	(void) s; (void) len;
+	stub.bound = ((struct sockaddr_in *) sa)->sin_addr.s_addr;
+	stub.binds++;
+	return 0;
+}
+s32 net_listen(s32 s, u32 backlog) { (void) s; (void) backlog; return 0; }
+s32 tcp_socket(void) { return stub.net ? -1 : 5; }
+s32 net_poll(struct pollsd *sds, s32 n, s32 timeout) { (void) sds; (void) n; stub_usleep(timeout * 1000); return 0; }
+s32 net_accept(s32 s, struct sockaddr *addr, u32 *len) { (void) s; (void) addr; (void) len; return stub.net ? -ENXIO : -EAGAIN; }
 
 const devoptab_t *devoptab_list[STD_MAX];
 int FindDevice(const char *name) { (void) name; return -1; }
@@ -170,7 +188,6 @@ bool devfile_reply(s32 s, s32 status, const void *data, u32 len) {
 }
 void devfile_abort(void) {}
 void devstream_release(void) {}
-s32 tcp_listen(u16 port, s32 backlog) { (void) port; (void) backlog; return -1; }
 bool tcp_read(s32 s, u8 *buffer, u32 length, const mutex_t *mutex, u32 *progress) {
 	(void) s; (void) buffer; (void) length; (void) mutex; (void) progress;
 	return false;
@@ -320,7 +337,12 @@ s32 IOS_Ioctlv(s32 fd, s32 cmd, s32 in, s32 out, ioctlv *v) {
 	return -6;
 }
 // netjoin.h (its own test is test_netjoin.py): no memory, so no start.
-s32 iosCreateHeap(s32 size) { (void) size; return -1; }
+s32 iosCreateHeap(s32 size) {
+	(void) size;
+	if (!stub.net_starts++)
+		stub.net_start_at = stub.now;
+	return -1;
+}
 void *iosAlloc(s32 hid, s32 size) { (void) hid; (void) size; return NULL; }
 s32 IOS_OpenAsync(const char *path, u32 mode, ipccallback cb, void *arg) {
 	(void) path; (void) mode; (void) cb; (void) arg; return -6;
