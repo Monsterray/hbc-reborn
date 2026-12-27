@@ -10,8 +10,6 @@ and HBC counts one successful network start.
 Usage: python3 tests/dolphin/dolphin_network_retry.py TEST-IMAGE
 """
 import pathlib
-import shutil
-import subprocess
 import sys
 import time
 
@@ -31,7 +29,6 @@ def main():
     image = pathlib.Path(sys.argv[1]).resolve()
     run = smoke.Dolphin(image, extra=smoke.CPU_CACHE)
     started = time.monotonic()
-    passed = False
     try:
         # The injected failure, its cleanup and the 2 s retry all come first.
         smoke.wait_version(run, 90)
@@ -41,25 +38,18 @@ def main():
         # and started again: a clean boot opens it once.
         opens = count(run, NET_OPEN)
         assert opens >= 2, f"the IP device opened {opens} time(s): no failed start retried"
-        assert hbc.status(run.address)["net_starts"] == 1
+        assert smoke.status(run)["net_starts"] == 1
         # Long enough for the 5 s watchdog and the 10 s countdown, had either run.
         time.sleep(20)
         assert count(run, IOS_START) == ios_starts, "IOS reloaded: HBC relaunched"
-        status = hbc.status(run.address)
+        status = smoke.status(run)
         assert status["net_starts"] == 1, status["net_starts"]
         assert status["version"] == smoke.expected
         assert not run.faults(), run.faults()[:10]
         print(f"PASS: failed start retried with no input and no reload; online "
               f"{online:.0f} s after launch", flush=True)
-        passed = True
     finally:
-        if run.dolphin.endswith(".app"):
-            subprocess.run(["pkill", "-KILL", "-f", str(run.profile)], check=False)
-        run.stop()
-        if passed:
-            shutil.rmtree(run.profile, ignore_errors=True)
-        else:
-            print(f"Retained profile: {run.profile}", flush=True)
+        run.close()   # HBC_KEEP_PROFILE=1 keeps the profile
 
 
 if __name__ == "__main__":

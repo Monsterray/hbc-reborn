@@ -30,25 +30,25 @@ def main():
     result = 1
     try:
         smoke.wait_version(run, 90)
-        assert hbc.status(run.address)["net_starts"] == 1
+        assert smoke.status(run)["net_starts"] == 1
         end = time.monotonic() + 90 * smoke.SLOW
         starts = 1
         while starts == 1 and time.monotonic() < end:
             time.sleep(1)
             try:
-                starts = hbc.status(run.address)["net_starts"]
+                starts = smoke.status(run)["net_starts"]
             except (OSError, hbc.HBCError):
                 pass
         assert starts == 2, f"net_starts {starts}: the lost address was not noticed"
         time.sleep(5)
-        assert hbc.status(run.address)["net_starts"] == 2, "started again more than once"
+        assert smoke.status(run)["net_starts"] == 2, "started again more than once"
         print("PASS: a lost address: the network started again, and HBC answers", flush=True)
 
-        for buttons in ("h", "l", "a", "d", "l"):
+        for buttons in ("h", "l", "a", "d"):
             hbc.send_keys(run.address, buttons)
             time.sleep(0.7 * smoke.SLOW)
-        state = hbc.status(run.address)["overlay_ui"]
-        assert state["menu"] == 4 and state["focus"] == 204, state   # Exit to System Menu
+        state = smoke.status(run)["overlay_ui"]
+        assert state["menu"] == 4 and state["focus"] == 205, state   # Exit to System Menu (home.c: 200 + item)
         before = count(run, STM_OPEN)
         hbc.send_keys(run.address, "a")
         pressed = time.monotonic()
