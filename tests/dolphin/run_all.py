@@ -11,11 +11,13 @@ needs and is not built yet (mboard_app's Dolphin DOL, agent_app's crash DOLs, th
 other test apps) is built first, in devkitPro's MSYS2 shell on Windows, with
 devkitPPC r41-2 for the libogc2 DOLs (see tests/README.md).
 
---special also builds the two fault-injection channels in a temporary git
-worktree of HEAD (EXTRA_CFLAGS=-DHBC_TEST_INIT_FAILURE for a DOL, then
--DHBC_TEST_STUCK_NET_CLEANUP for a WAD; loader.o is deleted between the two
-builds) and runs dolphin_network_retry.py and dolphin_network_recovery.py (default
-and --reload) on them. Never put those builds on a Wii. They are built from the
+--special also builds four fault-injection channels in a temporary git
+worktree of HEAD (EXTRA_CFLAGS=-DHBC_TEST_INIT_FAILURE for a DOL, the same =2
+and -DHBC_TEST_STUCK_NET_CLEANUP for WADs, -DHBC_TEST_LOST_ADDRESS with
+-DHBC_TEST_STUCK_LEAVE for a DOL; loader.o and main.o are deleted between the
+builds) and runs dolphin_network_retry.py, dolphin_network_reload.py (default and
+--no-connection), dolphin_network_recovery.py (default and --wait) and
+dolphin_network_lost.py on them. Never put those builds on a Wii. They are built from the
 last commit, so commit a change first.
 
 usage: tests/dolphin/run_all.py [--only NAME,NAME] [--skip NAME,NAME] [--special]
@@ -28,6 +30,7 @@ Exit status 0 only when every test passed.
 import argparse
 import os
 import pathlib
+import shlex
 import shutil
 import subprocess
 import sys
@@ -110,7 +113,7 @@ def make(directory, args, cwd_root=root):
     """make -C directory args, with devkitPro's environment; raises on failure."""
     bash = msys_bash()
     py = sys.executable
-    margs = " ".join(args)
+    margs = " ".join(shlex.quote(a) for a in args)
     if bash:
         script = ("export DEVKITPRO=/opt/devkitpro DEVKITPPC=/opt/devkitpro/devkitPPC; "
                   "export PATH=$DEVKITPPC/bin:$DEVKITPRO/tools/bin:$PATH; "
@@ -203,9 +206,18 @@ def run_test(name, script, args, seconds, out, wait, attempt=1):
     return rc == 0, took, note
 
 
+# The fault-injection images and what builds them.
+SPECIAL = {
+    "init_failure-channel.dol": "-DHBC_TEST_INIT_FAILURE",
+    "init_failures-channel.wad": "-DHBC_TEST_INIT_FAILURE=2",
+    "stuck_net_cleanup-channel.wad": "-DHBC_TEST_STUCK_NET_CLEANUP",
+    "lost_address-channel.dol": "-DHBC_TEST_LOST_ADDRESS -DHBC_TEST_STUCK_LEAVE",
+}
+
+
 def build_special(out):
     """The fault-injection channels, built from HEAD in a temporary worktree.
-    Returns (init-failure DOL, stuck-cleanup WAD) copied into `out`."""
+    Copies the four images (SPECIAL) into `out`."""
     tree = pathlib.Path(tempfile.mkdtemp(prefix="hbc-special-"))
     tree.rmdir()
     subprocess.run(["git", "-C", str(root), "worktree", "add", "--detach", str(tree), "HEAD"],
@@ -213,16 +225,16 @@ def build_special(out):
     try:
         pyarg = f"PYTHON={posix(sys.executable) if msys_bash() else sys.executable}"
         make(tree / "wiipax", [], tree)
-        make(tree / "channel/channelapp", ["channel", "EXTRA_CFLAGS=-DHBC_TEST_INIT_FAILURE"], tree)
-        dol = out / "init_failure-channel.dol"
-        shutil.copy(tree / "channel/channelapp/channelapp-channel.dol", dol)
-        for o in (tree / "channel/channelapp").rglob("loader.o"):
-            o.unlink()
-        make(tree / "channel/channelapp", ["channel", "EXTRA_CFLAGS=-DHBC_TEST_STUCK_NET_CLEANUP"], tree)
-        make(tree / "channel", [pyarg], tree)
-        wad = out / "stuck_net_cleanup-channel.wad"
-        shutil.copy(tree / "channel/title/channel_retail.wad", wad)
-        return dol, wad
+        for name, flags in SPECIAL.items():
+            for o in ("loader.o", "main.o"):
+                for f in (tree / "channel/channelapp").rglob(o):
+                    f.unlink()
+            make(tree / "channel/channelapp", ["channel", f"EXTRA_CFLAGS={flags}"], tree)
+            built = tree / "channel/channelapp/channelapp-channel.dol"
+            if name.endswith(".wad"):
+                make(tree / "channel", [pyarg], tree)
+                built = tree / "channel/title/channel_retail.wad"
+            shutil.copy(built, out / name)
     finally:
         subprocess.run(["git", "-C", str(root), "worktree", "remove", "--force", str(tree)],
                        capture_output=True)
@@ -240,8 +252,9 @@ def main():
     opts = ap.parse_args()
     tests = [t for t in TESTS]
     if opts.list:
-        print("\n".join(t[0] for t in tests) + ("\nnetwork_retry\nnetwork_recovery\n"
-              "network_recovery --reload  (with --special)"))
+        print("\n".join(t[0] for t in tests) + ("\nnetwork_retry\nnetwork_reload\n"
+              "network_reload --no-connection\nnetwork_recovery\nnetwork_recovery --wait\n"
+              "network_lost  (with --special)"))
         return 0
     only = [s.strip() for s in opts.only.split(",") if s.strip()]
     skip = [s.strip() for s in opts.skip.split(",") if s.strip()]
@@ -255,13 +268,16 @@ def main():
     special = []
     if opts.special:
         if not opts.no_build:
-            dol, wad = build_special(out)
-        else:
-            dol, wad = out / "init_failure-channel.dol", out / "stuck_net_cleanup-channel.wad"
-        special = [("network_retry", "dolphin_network_retry.py", [str(dol)], 300),
-                   ("network_recovery", "dolphin_network_recovery.py", [str(wad)], 300),
-                   ("network_recovery --reload", "dolphin_network_recovery.py",
-                    ["--reload", str(wad)], 300)]
+            build_special(out)
+        dol, fails, wad, lost = (str(out / name) for name in SPECIAL)
+        special = [("network_retry", "dolphin_network_retry.py", [dol], 300),
+                   ("network_reload", "dolphin_network_reload.py", [fails], 400),
+                   ("network_reload --no-connection", "dolphin_network_reload.py",
+                    ["--no-connection", fails], 400),
+                   ("network_lost", "dolphin_network_lost.py", [lost], 300),
+                   ("network_recovery", "dolphin_network_recovery.py", [wad], 300),
+                   ("network_recovery --wait", "dolphin_network_recovery.py",
+                    ["--wait", wad], 300)]
         if only:
             special = [s for s in special if any(s[0] == o or s[0].startswith(o + " ") for o in only)]
     if not opts.no_build:

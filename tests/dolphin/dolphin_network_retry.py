@@ -29,7 +29,7 @@ def count(run, text):
 
 def main():
     image = pathlib.Path(sys.argv[1]).resolve()
-    run = smoke.Dolphin(image)
+    run = smoke.Dolphin(image, extra=smoke.CPU_CACHE)
     started = time.monotonic()
     passed = False
     try:
