@@ -69,6 +69,7 @@ static struct {
 	FILE *f;
 	u32 size;
 	bool compress;
+	bool note;             // an upload: sync once, after the first frame
 	volatile s32 result;   // the worker's, read by the receive loop
 	devstream_stats *stats;
 } job;
@@ -175,6 +176,11 @@ static void *put_worker(void *arg) {
 
 		if (!err && fwrite(slot->data, 1, slot->raw_len, job.f) != slot->raw_len)
 			err = errno ? -errno : -ENOSPC;
+		if (!err && job.note) {
+			job.note = false;
+			if (fflush(job.f) || fsync(fileno(job.f)))
+				err = errno ? -errno : -EIO;
+		}
 
 		job.stats->cpu += diff_ticks(t0, t2);
 		job.stats->disk += diff_ticks(t2, gettime());
@@ -200,6 +206,10 @@ s32 devstream_put(s32 s, const char *path, const char *part, u32 size,
 		return -errno;
 	job.stats = stats;
 	job.result = 0;
+	// FatFs notes where a new file's data starts only at a sync or the close.
+	// A drive that failed there too left a file with no data to delete, and
+	// what was written took room that no file had.
+	job.note = size > FRAME_MAX;
 
 	if (!setup()) {
 		fclose(job.f);
