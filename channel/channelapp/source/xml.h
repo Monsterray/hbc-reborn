@@ -47,8 +47,8 @@ typedef struct {
 	// HOME > Controller settings > GameCube rumble, kept here too: off, as
 	// before it existed (controls_rumble).
 	int gc_rumble;
-	// A hung network cleanup reloads the channel (netrecovery.h) instead of
-	// leaving the network off: developers only, `hbc.py net-hang`, no menu.
+	// A network that fails twice or hangs reloads the channel, once
+	// (netreload.h): on unless `hbc.py net-hang wait` turned it off; no menu.
 	int net_hang_reload;
 	char app_sel[64];
 	// The avatar's Mii, chosen in the Mii picker: its creation ID in hex.

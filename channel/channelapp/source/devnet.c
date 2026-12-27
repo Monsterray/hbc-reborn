@@ -527,8 +527,9 @@ bool devnet_handle(s32 s, const u8 *hdr, u32 client_ip) {
 		return true;
 	}
 
-	// HBCR: header byte 4, 'r' or 'w': what a hung network cleanup does,
-	// reload the channel or wait for the next start (`hbc.py net-hang`).
+	// HBCR: header byte 4, 'r' or 'w': what a network that fails twice or
+	// hangs does, reload the channel once (netreload.h) or wait for the next
+	// start (`hbc.py net-hang`).
 	// Saved with the other settings when HBC exits or launches an app.
 	if (!memcmp(hdr, "HBCR", 4)) {
 		if (hdr[4] != 'r' && hdr[4] != 'w') {

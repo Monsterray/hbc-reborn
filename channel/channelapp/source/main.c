@@ -7,6 +7,7 @@
 #include <unistd.h>
 #include <locale.h>
 #include <ctype.h>
+#include <time.h>
 
 #include <ogcsys.h>
 #include <ogc/machine/processor.h>
@@ -37,6 +38,9 @@
 #include "browser.h"
 #include "home.h"
 #include "netrecovery.h"
+#include "netreload.h"
+#include "leave.h"
+#include "isfs.h"
 #include "loader.h"
 #include "devnet.h"
 #include "bootlog.h"
@@ -361,6 +365,52 @@ static void load_text(void)
 	text_error_delete = _("Error deleting '%s'");
 }
 
+// The last network reload's note (netreload.h), read before anything can write
+// over it.
+static netreload_note reload_note;
+_Static_assert(NETRELOAD_ADDR >= HBC_CRASH_ADDR + sizeof(hbc_crash_block) &&
+			   NETRELOAD_ADDR + sizeof(netreload_note) <= HBC_LASTLOG_ADDR,
+			   "the note overlaps the crash block or the kept log");
+
+static void reload_note_read(void) {
+	DCInvalidateRange((void *) NETRELOAD_ADDR, sizeof(reload_note));
+	reload_note = *(netreload_note *) NETRELOAD_ADDR;
+}
+
+static void reload_note_write(u32 up) {
+	netreload_fill(&reload_note, up ? reload_note.at : (u32) time(NULL), up);
+	*(netreload_note *) NETRELOAD_ADDR = reload_note;
+	DCFlushRange((void *) NETRELOAD_ADDR, sizeof(reload_note));
+}
+
+// Called each idle frame of the menu: whether to start HBC again for its network.
+static bool network_reload_due(void) {
+	netreload_trouble t;
+	u8 *cfg = NULL;
+	s32 len;
+
+	if (loader_tcp_initialized()) {
+		if (netreload_valid(&reload_note) && !reload_note.up)
+			reload_note_write(1);
+		return false;
+	}
+	loader_net_trouble(&t);
+	// A reload waits behind a stuck USB drive too: not until it is out.
+	if (!netreload_due(&t, &reload_note, time(NULL)) || usbstart_stuck() ||
+			usbstart_replug_needed())
+		return false;
+	// Only now, and once: this reads the NAND.
+	static s8 no_connection = -1;
+	if (no_connection < 0) {
+		len = isfs_get("/shared2/sys/net/02/config.dat", &cfg, 0, 0x4000, false);
+		no_connection = len > 0 && netreload_none_selected(cfg, len);
+		free(cfg);
+		if (no_connection)
+			hlog("Network: no connection is set up, no restart for it\n");
+	}
+	return !no_connection;
+}
+
 static void refresh_theme(view *v, app_entry *app, u8 *data, u32 data_len) {
 	browser_gen_view(BA_REMOVE, NULL);
 	view_fade(v, TEX_LAYER_CURSOR + 1, 0, 0, 0, 0, 32, 8);
@@ -405,6 +455,7 @@ void main_real(void) {
 	// Set when a network cleanup hung: HBC leaves through a fresh IOS and
 	// starts the installed channel again (only when there is one).
 	bool network_reload = false;
+	u64 input_at = gettime();
 	bool can_reload;
 	u32 contents = 0;
 
@@ -489,20 +540,28 @@ void main_real(void) {
 		if (diff_sec(hbc_start, gettime()) >= 8)
 			{ vu32 *volatile bad = (vu32 *) 10; *bad = 0; }
 #endif
+		// The network failed twice or IOS stopped answering, and nobody is
+		// using the menu: HBC starts itself again, once, for a fresh IOS
+		// (netreload.h; `hbc.py net-hang wait` turns it off). If that did not
+		// help, the TCP thread's own slow retry goes on.
+		if (settings.net_hang_reload && can_reload && v_current == v_browser &&
+				!loading && !app_entry_is_loading() && !loader_handshaked() &&
+				diff_sec(input_at, gettime()) >= NETRELOAD_IDLE_S && network_reload_due()) {
+			hlog("Network: does not start, restarting HBC once\n");
+			network_reload = true;
+			should_exit = true;
+			break;
+		}
 		// A network cleanup has hung inside IOS (netrecovery.c): libogc
 		// cannot start the network again until HBC starts again, but the
 		// menu and app launches carry on without it (an app gets a fresh
-		// IOS). Only a developer's Wii, set with `hbc.py net-hang reload`,
-		// reloads the installed channel instead. A failed start alone never
-		// comes here; the TCP thread's own retry handles that.
+		// IOS). Said only when the reload above will not come: it is off, or
+		// has been used.
 		if (netrecovery_take_hang()) {
 			hlog("Network: a cleanup never returned, off until HBC starts again\n");
-			if (settings.net_hang_reload && can_reload) {
-				hlog("Network: reloading HBC (net-hang reload)\n");
-				network_reload = true;
-				should_exit = true;
-				break;
-			}
+			loader_net_hung();
+			if (settings.net_hang_reload && can_reload && network_reload_due())
+				continue;
 			show_message_timed(v_current, DLGMT_INFO, DLGB_OK,
 				"The network stopped responding.\nIt comes back the next time HBC starts.",
 				0, NET_POPUP_TIMEOUT_S);
@@ -588,6 +647,8 @@ void main_real(void) {
 			app_entry_scan();
 
 		view_plot (v_current, DIALOG_MASK_COLOR, &bd, &bh, &bu);
+		if (bd | bh | bu)
+			input_at = gettime();
 		// hbc.py keeps getting answers while an app's details or About
 		// show (the app list signals below, once it knows nothing loads).
 		if (v_current != v_browser) {
@@ -982,6 +1043,11 @@ void main_real(void) {
 
 	view_fade (v_current, TEX_LAYER_CURSOR + 1, 0, 0, 0, 0, 32, 8);
 
+	// From here the screen is black and IOS is asked without a limit. An app
+	// launch or BootMii has no limit: loading them may take long.
+	if (network_reload || !(reloced || launch_bootmii))
+		leave_watchdog(LEAVE_CLEANUP_MS);
+
 	WiiDVD_ShutDown();
 	controls_deinit();
 
@@ -1028,6 +1094,8 @@ void main_real(void) {
 	if (network_reload) {
 		// Skips the network cleanup that hung: the old worker stays parked
 		// with its buffers until the channel starts again.
+		leave_watchdog(LEAVE_RELOAD_MS);
+		reload_note_write(0);
 		s32 result = __IOS_LaunchNewIOS(IOS_GetVersion());
 		gprintf("network recovery IOS reload: %d\n", result);
 		(void) result;
@@ -1039,6 +1107,7 @@ void main_real(void) {
 		DCFlushRange((void *) 0x80001800, stub_bin_size);
 		DCFlushRange(conf_magic, 16);
 		ICInvalidateRange((void *) 0x80001800, stub_bin_size);
+		leave_watchdog(0);
 		loader_exec((entry_point) 0x80001800);
 	}
 
@@ -1077,6 +1146,11 @@ void main_real(void) {
 		loader_exec (ep);
 	}
 
+	leave_watchdog(LEAVE_RESET_MS);
+#ifdef HBC_TEST_STUCK_LEAVE
+	// Test builds only: the way out never returns.
+	for (;;) usleep(50 * 1000);
+#endif
 	if (shutdown) {
 		gprintf ("shutting down\n");
 		hbc_leave(HBC_LEAVE_POWER_OFF);
@@ -1101,6 +1175,7 @@ int main(int argc, char *argv[]) {
 #endif
 	hbc_start = gettime();
 	devnet_early_init();
+	reload_note_read();
 	zmem_init();
 	main_pre();
 	main_real();
