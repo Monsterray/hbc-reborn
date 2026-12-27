@@ -213,14 +213,22 @@ static void discover_run(u32 mask) {
 	}
 }
 
+// The menu watches these calls too.
+static void discover_watched(u32 mask) {
+	s64 t = tcp_call_begin(TCP_CALL_MS);
+
+	discover_run(mask);
+	tcp_call_end("discover", t);
+}
+
 // Restart and stop requests, read by the worker even while a busy start
 // holds its mutex: the menu never waits on that mutex for them.
 static volatile bool tcp_restart, tcp_stop;
 // A start was cancelled by a restart or stop, or IOS did not answer one of its
 // calls: that call may still be running.
 static bool start_cancelled;
-// For loader_net_trouble(): starts that failed in a row, IOS not answering one
-// (until its cleanup returns after all), and the link status IOS gave.
+// For loader_net_trouble(): starts that failed in a row, IOS not answering
+// (until it does after all), and the link status IOS gave.
 static volatile u32 net_fails;
 static volatile bool net_hung;
 static volatile s32 net_link;
@@ -370,15 +378,15 @@ static void * ld_tcp_func (void *arg) {
 
 			gprintf ("net_init success: %d\n", res);
 			{
-				struct in_addr ip = { net_gethostip () };
+				struct in_addr ip = { TCP_CALL("address", net_gethostip ()) };
 
 				hlog("Network: up at %s\n", inet_ntoa(ip));
 			}
 			net_starts++;
 
-			mask = net_gethostip () & 0xffff0000;
+			mask = TCP_CALL("address", net_gethostip ()) & 0xffff0000;
 
-			s = BOOTLOG("tcp_listen", tcp_listen (LD_TCP_PORT, 3));
+			s = BOOTLOG("tcp_listen", TCP_CALL("listen", tcp_listen (LD_TCP_PORT, 3)));
 
 			if (s == -ENETRESET) {
 				gprintf("ENETRESET, reiniting\n");
@@ -401,7 +409,7 @@ static void * ld_tcp_func (void *arg) {
 			}
 
 			discover_closed_at = 0;
-			discover_run(mask);
+			discover_watched(mask);
 
 			net_fails = 0;
 			ta->state = LDTCPS_INITIALIZED;
@@ -412,7 +420,23 @@ static void * ld_tcp_func (void *arg) {
 
 		if (ta->cmd == LDTCPCMD_ACCEPT) {
 			ta->cmd = LDTCPCMD_IDLE;
-			discover_run(mask);
+			discover_watched(mask);
+
+			// IOS may stop answering while the network is up. One that no longer
+			// says the address is netjoin's to see; one that never comes back
+			// from a call here, the menu's (netrecovery.h). An answer that comes
+			// after all takes it back.
+			bool silent = netjoin_status() == NETJOIN_HUNG;
+#ifdef HBC_TEST_SILENT_IOS
+			// Test builds only (=2): from 20 s on the address is not told.
+			static u64 since;
+			if (!since)
+				since = gettime();
+			silent |= HBC_TEST_SILENT_IOS == 2 && diff_sec(since, gettime()) >= 20;
+#endif
+			if (silent && !net_hung)
+				hlog("Network: IOS does not answer any more\n");
+			net_hung = silent;
 
 			// The Wii lost its address, or has another one: nothing reaches the
 			// listener, and accept says only that nobody called. Start again.
@@ -464,12 +488,12 @@ static void * ld_tcp_func (void *arg) {
 
 			if ((sa.sin_addr.s_addr & 0xffff0000) != mask) {
 				gprintf ("non local ip (%x)\n", sa.sin_addr.s_addr);
-				net_close (sn);
+				TCP_CALL ("close", net_close (sn));
 				continue;
 			}
 
 			if (!tcp_read_timeout (sn, buf, 16, NULL, NULL, LD_HEADER_TIMEOUT)) {
-				net_close (sn);
+				TCP_CALL ("close", net_close (sn));
 				continue;
 			}
 
@@ -497,7 +521,7 @@ static void * ld_tcp_func (void *arg) {
 					(ta->data_len_un > LD_MAX_SIZE)) {
 				gprintf ("invalid upload request\n");
 				hlog("Wiiload from %s: refused (bad header)\n", inet_ntoa(sa.sin_addr));
-				net_close (sn);
+				TCP_CALL ("close", net_close (sn));
 				continue;
 			}
 

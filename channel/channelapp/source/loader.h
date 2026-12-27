@@ -51,7 +51,7 @@ bool loader_tcp_initialized (void);
 // Why the network is not up: failed starts in a row, or IOS that never answered.
 // no_config: IOS itself says that no connection is set up.
 void loader_net_trouble (netreload_trouble *t);
-// The menu's watch (netrecovery.h) found a cleanup that does not return.
+// The menu's watch (netrecovery.h) found a cleanup or a call that does not return.
 void loader_net_hung (void);
 // Times the network came up since HBC started.
 u32 loader_net_starts (void);

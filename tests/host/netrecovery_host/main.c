@@ -89,5 +89,41 @@ int main(void)
 	netrecovery_cleanup_begin();
 	now += HBC_NET_CLEANUP_TIMEOUT_MS;
 	assert(netrecovery_take_hang());
+
+	// IOS goes silent while the network is up: a call that does not come back
+	// is a hang, though nobody asked for a restart and nothing cleans up.
+	netrecovery_reset();
+	netrecovery_call_begin(30000);
+	now += 29999;
+	assert(!netrecovery_take_hang());
+	now++;
+	assert(netrecovery_take_hang());
+	now += 100000;
+	assert(!netrecovery_take_hang()); // said once
+	netrecovery_call_end();
+	netrecovery_call_begin(30000); // it answered after all, and hangs again
+	now += 30000;
+	assert(netrecovery_take_hang());
+	// A long upload is many calls that come back: never a hang.
+	netrecovery_reset();
+	for (int i = 0; i < 1000; i++) {
+		netrecovery_call_begin(30000);
+		now += 10000;
+		assert(!netrecovery_take_hang());
+		netrecovery_call_end();
+	}
+	// Nor is an hour with no call out: a big file hashed, or nothing to do.
+	now += 3600000;
+	assert(!netrecovery_take_hang());
+	// Each call has its own limit: a blocking send may take minutes.
+	netrecovery_call_begin(300000);
+	now += 190000;
+	assert(!netrecovery_take_hang());
+	netrecovery_call_end();
+	// A new start of the network forgets a call.
+	netrecovery_call_begin(30000);
+	netrecovery_reset();
+	now += 30000;
+	assert(!netrecovery_take_hang());
 	return 0;
 }

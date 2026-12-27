@@ -11,13 +11,13 @@ needs and is not built yet (mboard_app's Dolphin DOL, agent_app's crash DOLs, th
 other test apps) is built first, in devkitPro's MSYS2 shell on Windows, with
 devkitPPC r41-2 for the libogc2 DOLs (see tests/README.md).
 
---special also builds five fault-injection channels in a temporary git
+--special also builds seven fault-injection channels in a temporary git
 worktree of HEAD (EXTRA_CFLAGS=-DHBC_TEST_INIT_FAILURE for a DOL, the same =2
 and -DHBC_TEST_STUCK_NET_CLEANUP for WADs, -DHBC_TEST_LOST_ADDRESS with
--DHBC_TEST_STUCK_LEAVE and -DHBC_TEST_MENU_STALL for DOLs; loader.o and main.o are deleted between the
-builds) and runs dolphin_network_retry.py, dolphin_network_reload.py (default and
---no-connection), dolphin_network_recovery.py (default and --wait) and
-dolphin_network_lost.py and dolphin_menu_stall.py on them. Never put those builds on a Wii. They are built from the
+-DHBC_TEST_STUCK_LEAVE and -DHBC_TEST_MENU_STALL for DOLs, -DHBC_TEST_SILENT_IOS and
+the same =2 for WADs; loader.o, main.o and tcp.o are deleted between the builds) and runs dolphin_network_retry.py, dolphin_network_reload.py (default and
+--no-connection), dolphin_network_recovery.py (default and --wait),
+dolphin_network_silent.py (default and --address), dolphin_network_lost.py and dolphin_menu_stall.py on them. Never put those builds on a Wii. They are built from the
 last commit, so commit a change first.
 
 usage: tests/dolphin/run_all.py [--only NAME,NAME] [--skip NAME,NAME] [--special]
@@ -213,6 +213,8 @@ SPECIAL = {
     "stuck_net_cleanup-channel.wad": "-DHBC_TEST_STUCK_NET_CLEANUP",
     "lost_address-channel.dol": "-DHBC_TEST_LOST_ADDRESS -DHBC_TEST_STUCK_LEAVE",
     "menu_stall-channel.dol": "-DHBC_TEST_MENU_STALL",
+    "silent_ios-channel.wad": "-DHBC_TEST_SILENT_IOS",
+    "silent_address-channel.wad": "-DHBC_TEST_SILENT_IOS=2",
 }
 
 
@@ -227,7 +229,7 @@ def build_special(out):
         pyarg = f"PYTHON={posix(sys.executable) if msys_bash() else sys.executable}"
         make(tree / "wiipax", [], tree)
         for name, flags in SPECIAL.items():
-            for o in ("loader.o", "main.o"):
+            for o in ("loader.o", "main.o", "tcp.o"):
                 for f in (tree / "channel/channelapp").rglob(o):
                     f.unlink()
             make(tree / "channel/channelapp", ["channel", f"EXTRA_CFLAGS={flags}"], tree)
@@ -255,7 +257,7 @@ def main():
     if opts.list:
         print("\n".join(t[0] for t in tests) + ("\nnetwork_retry\nnetwork_reload\n"
               "network_reload --no-connection\nnetwork_recovery\nnetwork_recovery --wait\n"
-              "network_lost\nmenu_stall  (with --special)"))
+              "network_lost\nnetwork_silent\nnetwork_silent --address\nmenu_stall  (with --special)"))
         return 0
     only = [s.strip() for s in opts.only.split(",") if s.strip()]
     skip = [s.strip() for s in opts.skip.split(",") if s.strip()]
@@ -270,7 +272,7 @@ def main():
     if opts.special:
         if not opts.no_build:
             build_special(out)
-        dol, fails, wad, lost, stall = (str(out / name) for name in SPECIAL)
+        dol, fails, wad, lost, stall, silent, silent_address = (str(out / name) for name in SPECIAL)
         special = [("network_retry", "dolphin_network_retry.py", [dol], 300),
                    ("network_reload", "dolphin_network_reload.py", [fails], 400),
                    ("network_reload --no-connection", "dolphin_network_reload.py",
@@ -279,6 +281,9 @@ def main():
                    ("network_recovery", "dolphin_network_recovery.py", [wad], 300),
                    ("network_recovery --wait", "dolphin_network_recovery.py",
                     ["--wait", wad], 300),
+                   ("network_silent", "dolphin_network_silent.py", [silent], 400),
+                   ("network_silent --address", "dolphin_network_silent.py",
+                    ["--address", silent_address], 400),
                    ("menu_stall", "dolphin_menu_stall.py", [stall], 300)]
         if only:
             special = [s for s in special if any(s[0] == o or s[0].startswith(o + " ") for o in only)]

@@ -13,6 +13,7 @@
 
 #include "../config.h"
 #include "tcp.h"
+#include "netrecovery.h"
 
 // The longest single call into IOS's network on the measured thread (the
 // loader's net thread), for HBCS "net_longest": a call that sits for minutes
@@ -26,12 +27,21 @@ void tcp_measure_this_thread (void) {
 	net_thread = LWP_GetSelf ();
 }
 
-static void net_note (const char *op, s64 t0) {
+s64 tcp_call_begin (u32 ms) {
+	if (LWP_GetSelf () == net_thread)
+		netrecovery_call_begin (ms);
+	return gettime ();
+}
+
+void tcp_call_end (const char *op, s64 t0) {
 	u32 ms;
 
 	if (LWP_GetSelf () != net_thread)
 		return;
 
+	netrecovery_call_end ();
+	if (!op)
+		return;
 	ms = ticks_to_millisecs (diff_ticks (t0, gettime ()));
 	if (ms > longest_ms) {
 		longest_op = op;
@@ -47,10 +57,18 @@ int tcp_longest_json (char *buf, int size) {
 }
 
 s32 tcp_accept (s32 s, struct sockaddr *sa, u32 *len) {
-	s64 t = gettime ();
+	s64 t = tcp_call_begin (TCP_CALL_MS);
+#if defined(HBC_TEST_SILENT_IOS) && HBC_TEST_SILENT_IOS != 2
+	// Test builds only: from 20 s after the first accept IOS never answers one.
+	static s64 first;
+	if (!first)
+		first = t;
+	while (diff_sec (first, gettime ()) >= 20)
+		usleep (50 * 1000);
+#endif
 	s32 res = net_accept (s, sa, len);
 
-	net_note ("accept", t);
+	tcp_call_end ("accept", t);
 	if (res >= 0 && LWP_GetSelf () == net_thread)
 		accepts++;
 	return res;
@@ -217,9 +235,9 @@ static u32 tcp_wait (s32 s, u32 events, s32 ms) {
 	sd.socket = s;
 	sd.events = events;
 	sd.revents = 0;
-	t0 = gettime ();
+	t0 = tcp_call_begin (TCP_CALL_MS);
 	res = net_poll (&sd, 1, ms > 0 ? ms : 0);
-	net_note ("poll", t0);
+	tcp_call_end ("poll", t0);
 	trace_add ("p%x/%d ", sd.revents, res);
 	if (res < 0) {
 		usleep (1000);
@@ -261,9 +279,9 @@ bool tcp_read_timeout (s32 s, u8 *buffer, u32 length, const mutex_t *mutex,
 		if (block > TCP_IO_BLOCK)
 			block = TCP_IO_BLOCK;
 
-		t0 = gettime ();
+		t0 = tcp_call_begin (TCP_CALL_MS);
 		res = net_read (s, buffer, block);
-		net_note ("read", t0);
+		tcp_call_end ("read", t0);
 		if (res <= 0)
 			trace_add ("r%d ", res, 0);
 
@@ -341,9 +359,9 @@ bool tcp_write (s32 s, const u8 *buffer, u32 length, const mutex_t *mutex,
 		if (block > TCP_IO_BLOCK)
 			block = TCP_IO_BLOCK;
 
-		t0 = gettime ();
+		t0 = tcp_call_begin (TCP_SEND_CALL_MS);
 		res = net_write (s, p, block);
-		net_note ("write", t0);
+		tcp_call_end ("write", t0);
 
 		if (res == 0 && hangup) {
 			gprintf ("tcp_write: peer closed\n");
@@ -388,11 +406,11 @@ void tcp_close (s32 s) {
 	s64 t;
 	s32 res;
 
-	res = net_fcntl (s, F_GETFL, 0);
+	res = TCP_CALL ("close", net_fcntl (s, F_GETFL, 0));
 	if (res >= 0)
-		net_fcntl (s, F_SETFL, res | 4);
+		TCP_CALL ("close", net_fcntl (s, F_SETFL, res | 4));
 
-	net_shutdown (s, 1);
+	TCP_CALL ("close", net_shutdown (s, 1));
 
 	t = gettime ();
 	while (true) {
@@ -401,7 +419,7 @@ void tcp_close (s32 s) {
 		if (idle >= 1000)
 			break;
 
-		res = net_read (s, drain, sizeof (drain));
+		res = TCP_CALL ("read", net_read (s, drain, sizeof (drain)));
 		if (res == -EAGAIN) {
 			// IOS's poll can report the peer's close only when its timeout
 			// ends (a 1 s wait per request), but a read sees it at once: poll
@@ -413,7 +431,5 @@ void tcp_close (s32 s) {
 			break;
 	}
 
-	t = gettime ();
-	net_close (s);
-	net_note ("close", t);
+	TCP_CALL ("close", net_close (s));
 }

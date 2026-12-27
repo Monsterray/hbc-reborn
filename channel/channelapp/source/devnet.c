@@ -211,7 +211,7 @@ static s32 status_json(char *buf, size_t bufsize) {
 	// newlib's heap spans MEM1 and MEM2, so mallinfo's "used" figure counts
 	// the gap between them; only the free figure is meaningful.
 	struct mallinfo heap = mallinfo();
-	u32 ip = net_gethostip();
+	u32 ip = TCP_CALL("address", net_gethostip());
 	int i, n, mark = 0;
 
 	n = grow(0, size, snprintf(buf, size,
@@ -450,7 +450,11 @@ bool devnet_handle(s32 s, const u8 *hdr, u32 client_ip) {
 
 	// `hbc.py key` and `screen`: HOME-overlay presses and the TV picture,
 	// answered by the agent that draws HBC's HOME menu (home.c).
-	if (hbc_agent_handle(s, hdr))
+	s64 t0 = tcp_call_begin(TCP_SEND_CALL_MS);
+	bool handled = hbc_agent_handle(s, hdr);
+
+	tcp_call_end(NULL, t0);
+	if (handled)
 		return true;
 
 	if (!memcmp(hdr, "HBCS", 4)) {

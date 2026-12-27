@@ -1,6 +1,7 @@
 #ifndef HBC_NETRECOVERY_H
 #define HBC_NETRECOVERY_H
 
+#include <gctypes.h>
 #include <stdbool.h>
 
 // Closing the network waits for IOS, which may never answer. The
@@ -27,8 +28,16 @@ void netrecovery_cleanup_begin(void);
 #define HBC_NET_CLEANUP_AFTER_START_TIMEOUT_MS 65000u
 void netrecovery_cleanup_begin_after_start(void);
 void netrecovery_cleanup_complete(void);
+// The network's thread is about to wait for IOS in one call, which cannot take
+// timeout_ms if IOS is alive; and it has come back. For the calls made while the
+// network is up: an IOS that goes silent then leaves the thread in accept() for
+// good. Only calls count, so nothing the thread does on a drive, or no work at
+// all, ever looks like a hang.
+void netrecovery_call_begin(u32 timeout_ms);
+void netrecovery_call_end(void);
 // True once when a watched cleanup has not returned for the timeout (and
-// once more for each Restart network asked for after it).
+// once more for each Restart network asked for after it), or a call has not.
+// Makes no IOS call.
 bool netrecovery_take_hang(void);
 
 #endif

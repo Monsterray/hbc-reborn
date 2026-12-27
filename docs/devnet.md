@@ -111,7 +111,7 @@ did not fit and went to the heap (0 if none). `tcp_last_failure` records
 what IOS returned during the last receive that failed: `r<n>` per `net_read`
 result, `p<events>/<result>` per poll, then the reason. `net_longest`
 (1.16.1) is the longest single call HBC's network thread has made into IOS
-since it started, `{"op":"accept"|"read"|"write"|"poll"|"close","ms":N}`,
+since it started, `{"op":"accept"|"read"|"write"|"poll"|"close"|"listen"|"address"|"discover","ms":N}`,
 and `accepts` how many connections that thread has accepted; a call over 5 s
 is also written to the log (`Network: write took 190000 ms`). A call that
 sits for minutes keeps HBC from accepting, and the port goes quiet while
@@ -552,8 +552,13 @@ use that memory costs only the copy, which its check word then rejects.
 
 HBC waits up to 60 s for an address, then tries again after 2 s, 4 s, up to
 32 s. Tries in the same IOS have never cured a Wii that dropped off, a fresh HBC
-start has, so after two failed starts in a row, or a start or clean-up that IOS never
-answers, HBC reloads the installed channel, once. It does so only in the menu, with
+start has, so after two failed starts in a row, or when IOS stops answering, HBC
+reloads the installed channel, once. IOS has stopped answering when a start or a
+clean-up never comes back, or, with the network up, when it has not said the
+address for 30 s, or a call of HBC's network thread has not come back for 30 s (a
+send: 5 minutes, since one to a PC that is gone waits until TCP gives up). Only a
+single call counts: a long transfer, or a long job on a drive, is no hang. An
+answer that comes after all takes it back. HBC reloads only in the menu, with
 nothing loading and no button pressed or released for 10 s, and never without a connection
 in the Wii's settings or with a stuck USB drive. A Wii with a working connection
 but no network in reach restarts once and then goes on trying.

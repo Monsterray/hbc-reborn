@@ -135,6 +135,7 @@ test's own docstring: edit the docstring, then run the script.
 | [`dolphin_network_recovery.py`](dolphin/dolphin_network_recovery.py) | A network cleanup that never returns: HBC reloads, or carries on if set to. |
 | [`dolphin_network_reload.py`](dolphin/dolphin_network_reload.py) | A network that never starts: HBC starts itself again once, then only retries. |
 | [`dolphin_network_retry.py`](dolphin/dolphin_network_retry.py) | A failed network start is cleaned up, then retried without a reload. |
+| [`dolphin_network_silent.py`](dolphin/dolphin_network_silent.py) | IOS that goes silent while the network is up: HBC starts itself again once. |
 | [`dolphin_ogc_crash.py`](dolphin/dolphin_ogc_crash.py) | Crash an agent app in Dolphin, and check the agent recorded it and handed the crash on to libogc's crash screen. |
 | [`dolphin_options_edges.py`](dolphin/dolphin_options_edges.py) | Options > Grid edges in Dolphin (PR 7): the retail WAD in a throwaway NAND. |
 | [`dolphin_replug.py`](dolphin/dolphin_replug.py) | Unplug and replug the emulated SD card while HBC runs, in Dolphin. |

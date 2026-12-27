@@ -66,14 +66,14 @@ static void put_u32(u8 *p, u32 v) {
 // block as sent after queueing only part of it (seen on a Wii at the 4 KiB
 // mark; Dolphin uses host sockets and does not). Send blocking instead.
 bool devfile_send_all(s32 s, const void *data, u32 len) {
-	s32 flags = net_fcntl(s, F_GETFL, 0);
+	s32 flags = TCP_CALL("write", net_fcntl(s, F_GETFL, 0));
 	bool ok;
 
 	if (flags >= 0)
-		net_fcntl(s, F_SETFL, flags & ~4);
+		TCP_CALL("write", net_fcntl(s, F_SETFL, flags & ~4));
 	ok = tcp_write(s, data, len, NULL, NULL);
 	if (flags >= 0)
-		net_fcntl(s, F_SETFL, flags);
+		TCP_CALL("write", net_fcntl(s, F_SETFL, flags));
 	return ok;
 }
 

@@ -6,11 +6,14 @@
 static bool requested, cleaning;
 static u64 cleanup_started;
 static u32 cleanup_timeout_ms = HBC_NET_CLEANUP_TIMEOUT_MS;
+static bool calling;   // a call is out, and not reported as hung yet
+static u64 call_started;
+static u32 call_timeout_ms;
 
 void netrecovery_reset(void) {
 	u32 level;
 	_CPU_ISR_Disable(level);
-	requested = cleaning = false;
+	requested = cleaning = calling = false;
 	cleanup_started = 0;
 	cleanup_timeout_ms = HBC_NET_CLEANUP_TIMEOUT_MS;
 	_CPU_ISR_Restore(level);
@@ -62,6 +65,22 @@ void netrecovery_cleanup_complete(void) {
 	_CPU_ISR_Restore(level);
 }
 
+void netrecovery_call_begin(u32 timeout_ms) {
+	u32 level;
+	_CPU_ISR_Disable(level);
+	call_started = gettime();
+	call_timeout_ms = timeout_ms;
+	calling = true;
+	_CPU_ISR_Restore(level);
+}
+
+void netrecovery_call_end(void) {
+	u32 level;
+	_CPU_ISR_Disable(level);
+	calling = false;
+	_CPU_ISR_Restore(level);
+}
+
 bool netrecovery_take_hang(void) {
 	u32 level;
 	bool hung;
@@ -70,6 +89,10 @@ bool netrecovery_take_hang(void) {
 		ticks_to_millisecs(gettime() - cleanup_started) >= cleanup_timeout_ms;
 	if (hung)
 		requested = false;
+	if (calling && ticks_to_millisecs(gettime() - call_started) >= call_timeout_ms) {
+		calling = false;
+		hung = true;
+	}
 	_CPU_ISR_Restore(level);
 	return hung;
 }

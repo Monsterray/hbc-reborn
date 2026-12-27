@@ -563,13 +563,14 @@ void main_real(void) {
 			should_exit = true;
 			break;
 		}
-		// A network cleanup has hung inside IOS (netrecovery.c): libogc
+		// A network cleanup has hung inside IOS (netrecovery.c), or a call
+		// made while the network was up: libogc
 		// cannot start the network again until HBC starts again, but the
 		// menu and app launches carry on without it (an app gets a fresh
 		// IOS). Said only when the reload above will not come: it is off, or
 		// has been used.
 		if (netrecovery_take_hang()) {
-			hlog("Network: a cleanup never returned, off until HBC starts again\n");
+			hlog("Network: IOS does not answer, off until HBC starts again\n");
 			loader_net_hung();
 			if (settings.net_hang_reload && can_reload && network_reload_due())
 				continue;
