@@ -9,6 +9,7 @@
 #include "loader_reloc.h"
 #include "appentry.h"
 #include "view.h"
+#include "netreload.h"
 
 typedef enum {
 	LT_UNKNOWN = 0,
@@ -35,7 +36,7 @@ typedef struct {
 } loader_result;
 
 void loader_init (void);
-// False when the TCP worker did not stop: a channel reload must reset IOS.
+// Takes up to 3 s. False when the TCP worker did not stop: a channel reload must reset IOS.
 bool loader_deinit (void);
 // Suspends a worker that did not stop, before IOS and HBC are replaced.
 void loader_tcp_park (void);
@@ -47,6 +48,11 @@ void loader_signal_threads (void);
 bool loader_gecko_initialized (void);
 bool loader_tcp_initializing (void);
 bool loader_tcp_initialized (void);
+// Why the network is not up: failed starts in a row, or IOS that never answered.
+// no_config: IOS itself says that no connection is set up.
+void loader_net_trouble (netreload_trouble *t);
+// The menu's watch (netrecovery.h) found a cleanup that does not return.
+void loader_net_hung (void);
 // Times the network came up since HBC started.
 u32 loader_net_starts (void);
 u32 loader_tcp_stack_used (void);

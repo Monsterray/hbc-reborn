@@ -183,11 +183,33 @@ typedef struct {
 static volatile u32 net_starts;
 // UDP discovery (HBCU) on the Wiiload port; reopened with each network start.
 static s32 discover_fd = -1;
+static u64 discover_closed_at;
 
 static void discover_stop(void) {
 	if (discover_fd >= 0) {
 		net_close(discover_fd);
 		discover_fd = -1;
+	}
+}
+
+// Opens it, and after an error opens it again every 5 s: hbc.py find would
+// otherwise miss this Wii until the next network start.
+static void discover_run(u32 mask) {
+	s32 res;
+
+	if (discover_fd < 0) {
+		if (discover_closed_at &&
+				ticks_to_millisecs(diff_ticks(discover_closed_at, gettime())) < 5000)
+			return;
+		res = discover_fd = discover_open();
+	} else {
+		res = discover_poll(discover_fd, mask, "Homebrew Channel", false);
+	}
+	if (res < 0) {
+		gprintf("discovery failed: %d\n", res);
+		discover_stop();
+		discover_fd = -1;
+		discover_closed_at = gettime();
 	}
 }
 
@@ -197,6 +219,14 @@ static volatile bool tcp_restart, tcp_stop;
 // A start was cancelled by a restart or stop, or IOS did not answer one of its
 // calls: that call may still be running.
 static bool start_cancelled;
+// For loader_net_trouble(): starts that failed in a row, IOS not answering one
+// (until its cleanup returns after all), and the link status IOS gave.
+static volatile u32 net_fails;
+static volatile bool net_hung;
+static volatile s32 net_link;
+
+_Static_assert(HBC_NET_CLEANUP_AFTER_START_TIMEOUT_MS > NETJOIN_KD_MS,
+			   "a cleanup must outwait netjoin's slowest call");
 
 // Closing the network waits for IOS. The menu watches it from
 // outside (netrecovery.c), so a cleanup that never returns can be escaped.
@@ -206,9 +236,9 @@ static bool start_cancelled;
 static void tcp_net_deinit (const char *reason, int *listener) {
 	(void) reason;
 	// A restart (or exit) cancels a start between its IOS calls, and the
-	// cleanup then waits for the one in flight. That one may take up to 30 s,
+	// cleanup then waits for the one in flight. That one may take up to 60 s,
 	// so the 5 s cleanup watchdog would reload HBC for a slow IOS that is not
-	// hung. After a cancelled start the watchdog gets those 30 s; any other
+	// hung. After a cancelled start the watchdog gets those 60 s; any other
 	// cleanup keeps 5 s.
 	if (start_cancelled) {
 		start_cancelled = false;
@@ -232,7 +262,18 @@ static void tcp_net_deinit (const char *reason, int *listener) {
 	// For as long as it takes, a second at a time: the menu's watchdog ends it.
 	while (netjoin_stop() < 0)
 		;
+	net_hung = false;
 	netrecovery_cleanup_complete();
+}
+
+void loader_net_trouble (netreload_trouble *t) {
+	t->fails = net_fails;
+	t->hung = net_hung;
+	t->no_config = net_link == 2;   // NCD: none set up
+}
+
+void loader_net_hung (void) {
+	net_hung = true;
 }
 
 u32 loader_net_starts (void) {
@@ -296,11 +337,18 @@ static void * ld_tcp_func (void *arg) {
 			// Its IOS call may still be out: the cleanup waits for that.
 			if (res == -ECANCELED || res == NETJOIN_HUNG)
 				start_cancelled = true;
+			{
+				netjoin_report r;
+
+				netjoin_info(&r);
+				net_link = r.link;
+			}
 
 #ifdef HBC_TEST_INIT_FAILURE
-			// Test builds only: the first start that succeeds is failed instead.
+			// Test builds only: the first start that succeeds is failed instead,
+			// or with -DHBC_TEST_INIT_FAILURE=2 every one.
 			static bool injected_init_failure;
-			if (!injected_init_failure && res >= 0) {
+			if ((!injected_init_failure || HBC_TEST_INIT_FAILURE == 2) && res >= 0) {
 				injected_init_failure = true;
 				res = -ETIMEDOUT;
 			}
@@ -311,6 +359,8 @@ static void * ld_tcp_func (void *arg) {
 				// Clean up the half-started stack before the menu's retry; a
 				// cancelled start is cleaned up by the restart or exit above.
 				if (res != -ECANCELED) {
+					net_fails++;
+					net_hung = res == NETJOIN_HUNG;
 					netrecovery_request();
 					tcp_net_deinit("Failed INIT", NULL);
 				}
@@ -332,6 +382,7 @@ static void * ld_tcp_func (void *arg) {
 
 			if (s == -ENETRESET) {
 				gprintf("ENETRESET, reiniting\n");
+				net_fails++;
 				netrecovery_request();
 				tcp_net_deinit("Network reset", NULL);
 				s = -1;
@@ -342,18 +393,17 @@ static void * ld_tcp_func (void *arg) {
 
 			if (s < 0) {
 				gprintf ("tcp_listen failed: %d\n",s);
+				net_fails++;
 				netrecovery_request();
 				tcp_net_deinit("Listener failure", NULL);
 				ta->state = LDTCPS_UNINITIALIZED;
 				continue;
 			}
 
-			discover_fd = discover_open();
-			if (discover_fd < 0) {
-				gprintf("discover_open failed: %d\n", discover_fd);
-				discover_fd = -1;
-			}
+			discover_closed_at = 0;
+			discover_run(mask);
 
+			net_fails = 0;
 			ta->state = LDTCPS_INITIALIZED;
 			netrecovery_ready_unless(&tcp_restart);
 
@@ -362,9 +412,27 @@ static void * ld_tcp_func (void *arg) {
 
 		if (ta->cmd == LDTCPCMD_ACCEPT) {
 			ta->cmd = LDTCPCMD_IDLE;
-			if (discover_fd >= 0 &&
-					discover_poll(discover_fd, mask, "Homebrew Channel", false) < 0)
-				discover_stop();
+			discover_run(mask);
+
+			// The Wii lost its address, or has another one: nothing reaches the
+			// listener, and accept says only that nobody called. Start again.
+			bool lost = netjoin_lost();
+#ifdef HBC_TEST_LOST_ADDRESS
+			// Test builds only: the first start's address is lost after 15 s.
+			static u64 up_at;
+			if (!up_at)
+				up_at = gettime();
+			lost |= net_starts == 1 && diff_sec(up_at, gettime()) >= 15;
+#endif
+			if (lost) {
+				hlog("Network: the address was lost, starting again\n");
+				netrecovery_request();
+				tcp_net_deinit("Lost address", &s);
+				ta->state = LDTCPS_UNINITIALIZED;
+				ta->cmd = LDTCPCMD_INIT;
+				continue;
+			}
+
 			memset (&sa, 0, sizeof (struct sockaddr_in));
 			sa.sin_family = AF_INET;
 			sa.sin_len = sizeof (struct sockaddr_in);
@@ -516,7 +584,22 @@ void loader_init (void) {
 	}
 }
 
+// How long the TCP worker gets to stop: a start it is in ends within 50 ms,
+// but the cleanup waits for the IOS call that start had out.
+#define TCP_STOP_MS 3000
+
+// Waits for the worker's mutex, until TCP_STOP_MS after t0.
+static bool tcp_lock_until (u64 t0) {
+	while (LWP_MutexTryLock (ta_tcp.cmutex) != 0) {
+		if (ticks_to_millisecs (diff_ticks (t0, gettime ())) >= TCP_STOP_MS)
+			return false;
+		usleep (20 * 1000);
+	}
+	return true;
+}
+
 bool loader_deinit (void) {
+	u64 t0;
 	u8 i;
 
 	// Published before trying the mutex: a busy start holds it while polling.
@@ -529,36 +612,35 @@ bool loader_deinit (void) {
 	if (ta_tcp.running) {
 		gprintf ("stopping tcp thread\n");
 
-		for (i = 0; i < 25; ++i) {
-			if (LWP_MutexTryLock (ta_tcp.cmutex) == 0)
-				break;
-			usleep (20 * 1000);
-		}
-		if (i >= 25) {
-			gprintf("tcp thread didn't shutdown gracefully!\n");
-		} else {
+		t0 = gettime ();
+		if (tcp_lock_until (t0)) {
 			gprintf ("sending tcp entry thread the exit cmd\n");
 			ta_tcp.cmd = LDTCPCMD_EXIT;
 			LWP_SetThreadPriority (ld_tcp_thread, LWP_PRIO_HIGHEST);
 			LWP_CondBroadcast (ta_tcp.cond);
 			LWP_MutexUnlock (ta_tcp.cmutex);
 
-			for (i = 0; i < 25; ++i) {
-				if (LWP_MutexTryLock (ta_tcp.cmutex) == 0) {
-					if (!ta_tcp.running)
-						break;
-					LWP_MutexUnlock (ta_tcp.cmutex);
+			// The worker may not have woken yet: then running is still set.
+			while (tcp_lock_until (t0)) {
+				bool running = ta_tcp.running;
+
+				LWP_MutexUnlock (ta_tcp.cmutex);
+				if (!running) {
+					LWP_JoinThread(ld_tcp_thread, NULL);
+					LWP_CondDestroy (ta_tcp.cond);
+					LWP_MutexDestroy (ta_tcp.cmutex);
+					break;
 				}
+				if (ticks_to_millisecs (diff_ticks (t0, gettime ())) >= TCP_STOP_MS)
+					break;
 				usleep (20 * 1000);
 			}
-			if (i >= 25) {
-				gprintf("tcp thread didn't shutdown gracefully!\n");
-			} else {
-				LWP_MutexUnlock (ta_tcp.cmutex);
-				LWP_JoinThread(ld_tcp_thread, NULL);
-				LWP_CondDestroy (ta_tcp.cond);
-				LWP_MutexDestroy (ta_tcp.cmutex);
-			}
+		}
+		if (ta_tcp.running) {
+			netjoin_report r;
+
+			netjoin_info (&r);
+			hlog ("Network: did not stop in %u ms (step %d): parked\n", TCP_STOP_MS, r.step);
 		}
 	}
 

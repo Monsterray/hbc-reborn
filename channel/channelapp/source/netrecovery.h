@@ -21,9 +21,10 @@ void netrecovery_ready_unless(const volatile bool *restart);
 void netrecovery_cleanup_begin(void);
 // The same, for a cleanup that has to wait out an IOS step a cancelled start
 // left in flight: one IOS call can legitimately take as long as netjoin allows
-// it (NETJOIN_CALL_MS, 30 s), so a reload before that would call a slow IOS
-// hung. The 60 s wait for an address is many short calls: it does not count.
-#define HBC_NET_CLEANUP_AFTER_START_TIMEOUT_MS 30000u
+// it (WiiConnect24's start-up, NETJOIN_KD_MS, 60 s), and the handles close
+// after it, so a reload before that would call a slow IOS hung. The 60 s wait
+// for an address is many short calls: it does not count.
+#define HBC_NET_CLEANUP_AFTER_START_TIMEOUT_MS 65000u
 void netrecovery_cleanup_begin_after_start(void);
 void netrecovery_cleanup_complete(void);
 // True once when a watched cleanup has not returned for the timeout (and

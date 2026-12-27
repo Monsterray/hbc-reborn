@@ -159,7 +159,9 @@ s32 tcp_listen (u16 port, s32 backlog) {
 	memset(&sa, 0, sizeof (struct sockaddr_in));
 	sa.sin_family = PF_INET;
 	sa.sin_port = htons (port);
-	sa.sin_addr.s_addr = net_gethostip ();
+	// Every address, not today's: a listener on an address the Wii no longer
+	// has would hear nothing.
+	sa.sin_addr.s_addr = htonl (INADDR_ANY);
 	sa.sin_len = sizeof (struct sockaddr_in);
 
 	res = net_bind (s, (struct sockaddr *) &sa, sizeof (struct sockaddr_in));
