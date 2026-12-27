@@ -574,6 +574,20 @@ While that last field is 0 HBC does not reload again; after it, not within 10
 minutes of the last. A power cut clears it. HBC also starts the network again
 when the Wii loses its address or gets another.
 
+An app with the agent has none of this watch: the agent shares HBC's `tcp.c`, but
+its calls into `netrecovery.c` are empty there (#74), and a hung call stays hung
+until the app exits.
+
+## An exit that hangs
+
+HBC leaves behind a black screen through IOS calls that have no time limit, so an
+alarm (`source/leave.c`) resets the Wii when one runs out: 30 s for HBC's own
+clean-up, 15 s for the way out itself (more than the 10 s the agent gives an ES
+launch), 20 s for the reload above. The reset asks STM first, waiting at most 0.5 s
+for IOS's ack and 1 s for the open's reply, then uses `HW_RESETS` with AHBPROT open,
+never on a vWii. A power off that hangs ends in a restart. An app launch and
+BootMii have no limit.
+
 ## Discovery (HBCU)
 
 HBC does not answer a scan of the subnet. The menu and the in-app agent also
