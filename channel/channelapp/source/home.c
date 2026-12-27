@@ -159,6 +159,8 @@ static void on_frame(void *user) {
 	pressed[n] = 0;
 	if (n)
 		hbc_agent_push_keys(pressed);
+	if (main_exit_asked())   // RESET or Power: HOME closes the overlay
+		hbc_agent_push_keys("h");
 }
 
 // ---- BootMii --------------------------------------------------------------

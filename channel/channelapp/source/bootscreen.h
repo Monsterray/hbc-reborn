@@ -19,6 +19,8 @@ void bootscreen_menu_up(void);
 
 // The main thread draws a frame (view_plot, and the HOME overlay's on_frame).
 void bootscreen_tick(void);
+// How long ago that was, 0 before the menu is up. From an interrupt, too.
+u32 bootscreen_still_ms(void);
 
 // HBC leaves its menu: nothing is drawn any more, and a draw in progress ends
 // first.

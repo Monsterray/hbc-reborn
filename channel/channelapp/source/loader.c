@@ -29,6 +29,7 @@
 #include "netrecovery.h"
 #include "devfile.h"
 #include "devnet.h"
+#include "leave.h"
 #include "bootlog.h"
 #include "usbstart.h"
 #include "discover.h"
@@ -1374,6 +1375,7 @@ bool loader_load_executable(entry_point *ep, loader_result *result,
 		return false;
 	}
 
+	leave_busy(true);   // reads and writes the card or drive, draws nothing
 	// A network launch of an installed app's own file (hbc.py send/run of
 	// apps/X/boot.dol): its run counts. Checked before the loader touches the data.
 	if (result->remote && settings.new_badges && devnet_upload_caption(caption, sizeof(caption)))
@@ -1393,6 +1395,7 @@ bool loader_load_executable(entry_point *ep, loader_result *result,
 	// clears (Options > App badges).
 	else if (settings.new_badges && !app_run_record(result->args))
 		gprintf("could not save app launch marker\n");
+	leave_busy(false);
 
 	blob_free(result->data);
 

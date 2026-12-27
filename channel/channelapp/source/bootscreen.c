@@ -197,6 +197,10 @@ void bootscreen_tick(void) {
 		hlog("Menu: the main loop stood still for %u s\n", (unsigned) (still / 1000));
 }
 
+u32 bootscreen_still_ms(void) {
+	return menu_up ? devnet_boot_ms() - tick_ms : 0;
+}
+
 void bootscreen_stop(void) {
 	stopped = true;
 	wait_for_draw();

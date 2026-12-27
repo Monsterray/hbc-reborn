@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A menu that stops drawing puts HBC's call list on the TV, and goes on after.
+"""A menu that stops drawing: the call list on the TV, and RESET ends in a reset.
 
 Requires an image built with HBC_TEST_MENU_STALL, whose main loop stops for 30 s,
 10 s into the menu. Never put that build on a Wii. Dolphin's frame dump must show
@@ -7,7 +7,11 @@ the list (its red row is the call with no answer), then the menu again, and HBC 
 answer. The picture goes to OUTDIR (default: a temporary folder) and says after how
 many seconds it was drawn. Dolphin dumps the list once, as it was last drawn, so the
 20 s it waits first are not checked.
-Usage: python3 tests/dolphin/dolphin_menu_stall.py TEST-IMAGE [OUTDIR]
+
+--reset takes an image built with HBC_TEST_MENU_STALL=2, where RESET is pressed as
+the loop stops: 10 s later (LEAVE_PRESS_MS) HBC must ask STM for a reset, and not
+sooner. Dolphin resets for neither STM nor HW_RESETS, so only the attempt shows.
+Usage: python3 tests/dolphin/dolphin_menu_stall.py [--reset] TEST-IMAGE [OUTDIR]
 """
 import pathlib
 import re
@@ -22,6 +26,7 @@ import dolphin_smoke as smoke
 
 hbc = smoke.hbc
 CALL = "test menu stall"
+STM_OPEN = "Opening /dev/stm/immediate"
 DUMP = ["Dolphin.Movie.DumpFrames=True", "Graphics.Settings.DumpFramesAsImages=True",
         "Graphics.Settings.PNGCompressionLevel=1",
         # the list is written with the CPU: show the framebuffer itself
@@ -46,7 +51,38 @@ def number(path):
     return [int(n) for n in re.findall(r"\d+", path.name)]
 
 
+def stm_opens(run):
+    path = run.profile / "Logs/dolphin.log"
+    return path.read_text(errors="replace").count(STM_OPEN) if path.exists() else 0
+
+
+def reset(image):
+    run = smoke.Dolphin(image, extra=smoke.CPU_CACHE)
+    result = 1
+    try:
+        smoke.wait_version(run, 90)
+        uptime = smoke.status(run)["uptime_ms"] / 1000
+        asked, before = time.monotonic(), stm_opens(run)
+        assert uptime < 10, f"{uptime:.0f} s after the start already: the stall may have begun"
+        while stm_opens(run) == before:
+            assert time.monotonic() - asked < 45 * smoke.SLOW, "no reset: RESET does nothing in a frozen menu"
+            time.sleep(0.25)
+        # The stall and the press come 10 s after the start.
+        took = time.monotonic() - asked + uptime - 10
+        assert took >= 9, f"a reset {took:.1f} s after RESET: too early"
+        assert not run.faults(), run.faults()[:10]
+        print(f"PASS: RESET in a frozen menu: a reset asked for {took:.0f} s later", flush=True)
+        result = 0
+    except (AssertionError, OSError, hbc.HBCError) as exc:
+        print(f"FAIL: {exc!r}", flush=True)
+    finally:
+        run.close()
+    sys.exit(result)
+
+
 def main():
+    if sys.argv[1] == "--reset":
+        reset(pathlib.Path(sys.argv[2]).resolve())
     image = pathlib.Path(sys.argv[1]).resolve()
     out = pathlib.Path(sys.argv[2] if len(sys.argv) > 2 else tempfile.mkdtemp(prefix="hbc-stall-"))
     out.mkdir(parents=True, exist_ok=True)

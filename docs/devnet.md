@@ -249,7 +249,8 @@ Both build with `EXTRA_CFLAGS=-D...` and are for Dolphin or a bench Wii:
 - `HBC_TEST_BOOT_STALL`: a start-up call named `test stall` that takes 12 s,
   so the TV list shows.
 - `HBC_TEST_MENU_STALL` (Dolphin only, `tests/dolphin/dolphin_menu_stall.py`):
-  the main loop stops for 30 s, 10 s into the menu.
+  the main loop stops for 30 s, 10 s into the menu; `=2` (its `--reset`) also
+  presses RESET as it stops.
 
 ### Files
 
@@ -587,6 +588,17 @@ launch), 20 s for the reload above. The reset asks STM first, waiting at most 0.
 for IOS's ack and 1 s for the open's reply, then uses `HW_RESETS` with AHBPROT open,
 never on a vWii. A power off that hangs ends in a restart. An app launch and
 BootMii have no limit.
+
+A menu that is frozen never looks at RESET or Power. So the press also starts a
+count: when the menu, a dialog or the HOME overlay has drawn no frame for 10 s, the
+Wii resets the same way (Power too: a restart, not a power off). While frames are
+drawn nothing resets: a dialog, the HOME overlay, the playgrounds and the Mii picker
+close and HBC exits as from the menu. A file transfer or an unzip finishes first, and
+an app that is loading still starts. The count does not run while an app launch or a
+theme is being set up, and a press during start-up is dropped, as before.
+
+The limit: libogc hears both buttons from IOS (STM's event), not from the hardware.
+With IOS wholly silent no press arrives, and only holding the power button helps.
 
 ## Discovery (HBCU)
 

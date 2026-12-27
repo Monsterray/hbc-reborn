@@ -159,12 +159,14 @@ static void reset_cb(u32 irq, void *ctx) {
 	gdb = true;
 #else
 	should_exit = true;
+	leave_pressed();
 #endif
 }
 
 static void power_cb(void) {
 	should_exit = true;
 	shutdown = true;
+	leave_pressed();
 }
 
 bool main_exit_asked(void) {
@@ -288,6 +290,7 @@ static void main_pre(void) {
 		}
 	}
 
+	leave_init();
 	SYS_SetResetCallback(reset_cb);
 	BOOTLOG_VOID("title_init (ES)", title_init());
 	SYS_SetPowerCallback(power_cb);
@@ -429,6 +432,7 @@ static bool network_reload_due(void) {
 static void refresh_theme(view *v, app_entry *app, u8 *data, u32 data_len) {
 	browser_gen_view(BA_REMOVE, NULL);
 	view_fade(v, TEX_LAYER_CURSOR + 1, 0, 0, 0, 0, 32, 8);
+	leave_busy(true);
 	font_clear();
 	theme_deinit();
 	theme_init(data, data_len);
@@ -438,6 +442,7 @@ static void refresh_theme(view *v, app_entry *app, u8 *data, u32 data_len) {
 	view_theme_reinit();
 	browser_theme_reinit();
 	dialogs_theme_reinit();
+	leave_busy(false);
 	view_fade(v, TEX_LAYER_CURSOR + 1, 0xff, 0xff, 0xff, 0xff, 31, -8);
 	browser_gen_view(BA_REFRESH, app);
 	load_text();
@@ -558,10 +563,14 @@ void main_real(void) {
 			{ vu32 *volatile bad = (vu32 *) 10; *bad = 0; }
 #endif
 #ifdef HBC_TEST_MENU_STALL
-		// Test builds only: the main loop stops for 30 s, 10 s into the menu.
+		// Test builds only: the main loop stops for 30 s, 10 s into the menu
+		// (2: with RESET pressed).
 		static bool stalled;
 		if (!stalled && diff_sec(hbc_start, gettime()) >= 10) {
 			stalled = true;
+#if HBC_TEST_MENU_STALL >= 2
+			reset_cb(0, NULL);
+#endif
 			BOOTLOG_VOID("test menu stall", usleep(30 * 1000 * 1000));
 		}
 #endif
@@ -1078,8 +1087,7 @@ void main_real(void) {
 
 	// From here the screen is black and IOS is asked without a limit. An app
 	// launch or BootMii has no limit: loading them may take long.
-	if (network_reload || !(reloced || launch_bootmii))
-		leave_watchdog(LEAVE_CLEANUP_MS);
+	leave_watchdog(network_reload || !(reloced || launch_bootmii) ? LEAVE_CLEANUP_MS : 0);
 
 	WiiDVD_ShutDown();
 	controls_deinit();

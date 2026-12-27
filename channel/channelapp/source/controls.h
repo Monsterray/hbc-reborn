@@ -72,8 +72,9 @@ bool controls_queue_press(u32 buttons);
 // someone at the Wii. The PC's presses above do not count.
 bool controls_local(void);
 
-// The power or reset button was pressed (main.c): the Mii playground and
-// picker close, so main's loop sees it (and an app sent from the PC).
+// The power or reset button was pressed (main.c): every loop but main's own (a
+// dialog, the HOME overlay, the playgrounds, the Mii picker) closes, so main's
+// loop sees it.
 bool main_exit_asked(void);
 
 #endif

@@ -515,8 +515,8 @@ s8 show_message_timed (const view *sub_view, dialog_message_type type,
 
 		widget_scroll_memo_deco (&v->widgets[3], mm);
 
-		// B backs out: the last button (OK, Cancel or No).
-		if (view_back (v, bu)) {
+		// B backs out: the last button (OK, Cancel or No). So does RESET.
+		if (view_back (v, bu) || main_exit_asked ()) {
 			view_set_focus (v, v->widget_count - 1);
 			break;
 		}
@@ -815,7 +815,7 @@ dialog_options_result show_options_dialog(const view *sub_view) {
 		if (bd & PADS_DOWN)
 			dlg_move_row(v, 1);
 
-		if (bd & (PADS_B | PADS_1))
+		if ((bd & (PADS_B | PADS_1)) || main_exit_asked ())
 			break;
 
 		if ((bd & PADS_A) && (v->focus != -1)) {
