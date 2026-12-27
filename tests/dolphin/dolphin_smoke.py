@@ -256,8 +256,13 @@ class Dolphin:
                 and not any(re.search(p, line) for p in expected)]
 
 
+# On a busy PC Dolphin alone can take a minute to start: HBC_TEST_SLOW=4 gives
+# every wait for HBC four times as long.
+SLOW = float(os.environ.get("HBC_TEST_SLOW", "1"))
+
+
 def wait_version(run, seconds):
-    deadline, last = time.monotonic() + seconds, "no reply"
+    deadline, last = time.monotonic() + seconds * SLOW, "no reply"
     while time.monotonic() < deadline and run.running():
         try:
             actual = hbc.version(run.address)

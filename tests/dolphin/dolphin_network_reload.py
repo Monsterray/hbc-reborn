@@ -28,6 +28,7 @@ def log(run):
 
 
 def wait_for(run, text, times, seconds):
+    seconds *= smoke.SLOW
     end = time.monotonic() + seconds
     while time.monotonic() < end:
         if log(run).count(text) >= times:

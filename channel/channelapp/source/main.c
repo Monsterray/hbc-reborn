@@ -389,12 +389,13 @@ static bool network_reload_due(void) {
 	u8 *cfg = NULL;
 	s32 len;
 
-	if (loader_tcp_initialized()) {
+	loader_net_trouble(&t);
+	// A cleanup that hangs still counts as initialized: the worker is in it.
+	if (loader_tcp_initialized() && !t.hung) {
 		if (netreload_valid(&reload_note) && !reload_note.up)
 			reload_note_write(1);
 		return false;
 	}
-	loader_net_trouble(&t);
 	// A reload waits behind a stuck USB drive too: not until it is out.
 	if (!netreload_due(&t, &reload_note, time(NULL)) || usbstart_stuck() ||
 			usbstart_replug_needed())

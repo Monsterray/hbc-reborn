@@ -31,7 +31,7 @@ def main():
     try:
         smoke.wait_version(run, 90)
         assert hbc.status(run.address)["net_starts"] == 1
-        end = time.monotonic() + 90
+        end = time.monotonic() + 90 * smoke.SLOW
         starts = 1
         while starts == 1 and time.monotonic() < end:
             time.sleep(1)
@@ -46,14 +46,14 @@ def main():
 
         for buttons in ("h", "l", "a", "d", "l"):
             hbc.send_keys(run.address, buttons)
-            time.sleep(0.7)
+            time.sleep(0.7 * smoke.SLOW)
         state = hbc.status(run.address)["overlay_ui"]
         assert state["menu"] == 4 and state["focus"] == 204, state   # Exit to System Menu
         before = count(run, STM_OPEN)
         hbc.send_keys(run.address, "a")
         pressed = time.monotonic()
         while count(run, STM_OPEN) == before:
-            assert time.monotonic() - pressed < 45, "no reset: the Wii would stay on a black screen"
+            assert time.monotonic() - pressed < 45 * smoke.SLOW, "no reset: the Wii would stay on a black screen"
             time.sleep(0.25)
         took = time.monotonic() - pressed
         assert took >= 5, f"reset after {took:.1f} s: too early"

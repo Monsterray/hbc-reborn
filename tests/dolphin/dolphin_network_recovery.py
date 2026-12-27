@@ -26,7 +26,7 @@ IOS_START = "Starting IOS 000000010000003a"  # IOS58
 
 def key(wii, buttons):
     hbc.send_keys(wii, buttons)
-    time.sleep(0.7)
+    time.sleep(0.7 * smoke.SLOW)
 
 
 def count(run, text):
@@ -76,7 +76,7 @@ def main():
             passed = True
             return
 
-        deadline = pressed + 90
+        deadline = pressed + 90 * smoke.SLOW
         while time.monotonic() < deadline:
             if count(run, LAUNCH) > launches:
                 break
