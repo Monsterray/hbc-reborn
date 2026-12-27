@@ -11,8 +11,8 @@ The join modes run with Dolphin's AccurateCPUCache, off by default: without it
 a buffer handed to IOS may share a cache line with other data and still work
 (sdk/netjoin 1.0.0 before 278b2d7 hung on a Wii that way, and passed here).
 
-usage: tests/dolphin/dolphin_netprobe.py [watch|info|scan|apply|"join libogc"|"join netjoin" ...]
-(after make -C tests/apps/netprobe)"""
+usage: tests/dolphin/dolphin_netprobe.py [--wait SECONDS] [watch|info|scan|apply|"join libogc"|"join netjoin" ...]
+(after make -C tests/apps/netprobe). A mode gets 40 s; a busy PC needs more."""
 
 import pathlib
 import subprocess
@@ -31,17 +31,18 @@ WANT = {
     "scan": ["scan: 1 networks", "dolphin-emu", "unlock the Wi-Fi driver: 0, 0",
              "RESULT after the scan: joined"],
     "join libogc": ["RESULT join libogc: joined", "a socket: works", "the address stayed", "stop: 0"],
-    "join netjoin": ["RESULT join netjoin: joined", "a socket: works", "the address stayed", "stop: 0"],
+    "join netjoin": ["RESULT join netjoin: joined", "a socket: works", "the address stayed",
+                     "netjoin_lost: no, asked 1 times", "stop: 0"],
     "apply": ["set running settings: 0", "RESULT applied settings: joined"],
 }
 
 
-def check(mode):
+def check(mode, wait):
     files = {"Load/WiiSDSync/netprobe/args.txt": mode + "\n"}
     run = dolphin_smoke.Dolphin(APP, sd=True, net=False, files=files,
                                 extra=dolphin_smoke.CPU_CACHE if mode.startswith("join") else ())
     result = run.profile / "Load" / "WiiSDSync" / "netprobe" / "result.txt"
-    time.sleep(40)
+    time.sleep(wait)
     # A normal close, so Dolphin copies its SD card back to the folder.
     subprocess.run(["taskkill", "/PID", str(run.proc.pid)], capture_output=True)
     try:
@@ -63,7 +64,10 @@ def check(mode):
 def main():
     if not APP.exists():
         sys.exit(f"{APP} is missing: make -C tests/apps/netprobe")
-    bad = [m for m in sys.argv[1:] or list(WANT) if not check(m)]
+    args, wait = sys.argv[1:], 40
+    if args[:1] == ["--wait"]:
+        wait, args = int(args[1]), args[2:]
+    bad = [m for m in args or list(WANT) if not check(m, wait)]
     print("FAIL: " + ", ".join(bad) if bad else "PASS")
     return 1 if bad else 0
 

@@ -468,7 +468,8 @@ static void mode_apply(u32 seconds, int slot) {
 static void mode_join(const char *kind, u32 seconds) {
 	bool patient = !strcmp(kind, "netjoin");
 	netjoin_report r, was;
-	u32 start = now_ms(), ms, i, ip;
+	u32 start = now_ms(), ms, i, ip, asks = 0;
+	bool lost = false;
 	s32 res, s;
 
 	if (!patient && strcmp(kind, "libogc")) {
@@ -502,9 +503,16 @@ static void mode_join(const char *kind, u32 seconds) {
 		say("a socket: %s (%d)\n", s >= 0 ? "works" : "FAILED", (int) s);
 		if (s >= 0)
 			net_close(s);
-		for (i = 0; i < 50 && (ip = net_gethostip()); ++i)
+		for (i = 0; i < 70 && (ip = net_gethostip()); ++i) {
+			u64 asked = netjoin_shared_2.asked_at;
+
+			lost |= netjoin_lost();
+			asks += netjoin_shared_2.asked_at != asked;
 			usleep(100 * 1000);
+		}
 		say("the address %s\n", ip ? "stayed" : "WENT AWAY");
+		if (patient)
+			say("netjoin_lost: %s, asked %u times\n", lost ? "YES" : "no", (unsigned) asks);
 	}
 	if (res == NETJOIN_HUNG || res == -EBUSY)
 		return;                    // the way out reloads IOS
