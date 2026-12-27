@@ -73,6 +73,7 @@ static bool usbstart_remotes_off(void) { return false; }
 static const char *zmem_where(void) { return "mem2"; }
 static unsigned zmem_peak(void) { return 45000; }
 static unsigned zmem_heap_peak(void) { return 300000; }
+static unsigned zmem_mem1_unused(void) { return 2736; }
 #define TCP_CALL(op, expr) (expr)
 static const char *tcp_last_failure(void) { return "none"; }
 static int tcp_longest_json(char *buf, int size) {

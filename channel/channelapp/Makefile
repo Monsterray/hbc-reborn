@@ -150,6 +150,20 @@ $(TARGET_STUB).elf: $(FILES_STUB_OBJ) Makefile
 $(TARGET_APP)_nopax.elf: $(FILES_SRC_OBJ) newrvl.ld $(AGENT)/libhbcagent.a
 	@echo $(@F)
 	@$(CC) $(FILES_SRC_OBJ) $(LDFLAGS_APP) -o $@
+	@$(MEM1_CHECK)
+
+# What .bss, libogc's 64 KiB kernel heap and zlib's pool (zmem.c) leave of
+# MEM1. Without room the pool goes to MEM2, where zlib is slower.
+define MEM1_CHECK
+at() { $(PREFIX)nm $@ | sed -n "s/ . $$1\$$//p"; }; \
+pool=$$(( $$(sed -n 's/^#define ZMEM_SIZE (\(.*\))$$/\1/p' $(DIR_SRC)/zmem.c) )); \
+spare=$$((0x$$(at __Arena1Hi) - 0x$$(at __Arena1Lo) - 65536 - pool)); \
+if [ $$spare -lt 0 ]; then \
+	echo "warning: zlib's pool goes to MEM2, $$((-spare)) bytes too big for the MEM1 left after .bss"; \
+elif [ $$spare -lt 16384 ]; then \
+	echo "warning: only $$spare bytes of MEM1 left after .bss, libogc's heap and zlib's pool"; \
+fi
+endef
 
 # make memmap: each symbol's address, size, section and object file, from
 # the map (tools/memmap.py).

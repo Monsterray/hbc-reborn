@@ -208,8 +208,6 @@ static s32 status_json(char *buf, size_t bufsize) {
 	u32 level;
 	bool mounted[DEVICE_COUNT] = { false };
 	int active = app_entry_get_status(mounted);
-	// newlib's heap spans MEM1 and MEM2, so mallinfo's "used" figure counts
-	// the gap between them; only the free figure is meaningful.
 	struct mallinfo heap = mallinfo();
 	u32 ip = TCP_CALL("address", net_gethostip());
 	int i, n, mark = 0;
@@ -259,8 +257,8 @@ static s32 status_json(char *buf, size_t bufsize) {
 			usbstart_replug_needed() ? "true" : "false",
 			usbstart_remotes_off() ? "true" : "false"));
 	n = whole(&mark, n, size, snprintf(buf + n, size - n, ",\"zlib_mem\":\"%s\",\"zlib_peak\":%u,\"zlib_heap\":%u,"
-			"\"tcp_last_failure\":\"%s\"", zmem_where(), zmem_peak(), zmem_heap_peak(),
-			tcp_last_failure()));
+			"\"mem1_unused\":%u,\"tcp_last_failure\":\"%s\"", zmem_where(), zmem_peak(),
+			zmem_heap_peak(), zmem_mem1_unused(), tcp_last_failure()));
 	n = whole(&mark, n, size, tcp_longest_json(buf + n, size - n));
 	n = grow(n, size, snprintf(buf + n, size - n, ",\"startup\":{"));
 	for (i = 0; i < (int) boot_count; ++i)
