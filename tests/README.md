@@ -123,6 +123,7 @@ test's own docstring: edit the docstring, then run the script.
 | Test | What it covers |
 | --- | --- |
 | [`dolphin_app_badges.py`](dolphin/dolphin_app_badges.py) | Options > App badges in Dolphin: the retail WAD in a throwaway NAND. |
+| [`dolphin_bss_sweep.py`](dolphin/dolphin_bss_sweep.py) | HBC starts wherever its .bss ends (#73). |
 | [`dolphin_exit_menu.py`](dolphin/dolphin_exit_menu.py) | HBC's HOME > Exit > System Menu in Dolphin: the installed WAD, a throwaway NAND with no System Menu. |
 | [`dolphin_mboard.py`](dolphin/dolphin_mboard.py) | sdk/mboard end to end in Dolphin, with the real Wii Menu (4.3U). |
 | [`dolphin_menu_stall.py`](dolphin/dolphin_menu_stall.py) | A menu that stops drawing puts HBC's call list on the TV, and goes on after. |

@@ -175,6 +175,16 @@ title_id.h: FORCE
 
 $(FILES_SRC_OBJ) $(FILES_STUB_OBJ): title_id.h
 
+# make BSS_PAD=N, test builds only: N more bytes of .bss, so a test can move
+# the end of .bss (tests/dolphin/dolphin_bss_sweep.py). The version says so.
+BSS_PAD ?= 0
+$(DIR_BUILD)/bss_pad.h: FORCE
+	@echo '#define BSS_PAD $(BSS_PAD)' > $@.tmp
+	@cmp -s $@.tmp $@ || mv $@.tmp $@
+	@rm -f $@.tmp
+
+$(DIR_BUILD)/main.o: $(DIR_BUILD)/bss_pad.h
+
 # The version HBC reports (CHANNEL_BUILD_STR): the release in config.h, and
 # between releases "+<commits since the release's bump>.g<hash>", ".dirty"
 # for uncommitted changes, so every test build names itself. Rewritten only
@@ -188,6 +198,7 @@ build_tag.h: FORCE
 	tag=$$rel; \
 	if [ -n "$$hash" ] && [ "$$n" != 0 -o $$dirty != 0 ]; then tag="$$rel+$${n:-0}.g$$hash"; fi; \
 	if [ -n "$$hash" ] && [ $$dirty != 0 ]; then tag="$$tag.dirty"; fi; \
+	if [ "$(BSS_PAD)" != 0 ]; then tag="$$tag.pad$(BSS_PAD)"; fi; \
 	echo "#define CHANNEL_BUILD_STR \"$$tag\"" > $@.tmp; \
 	cmp -s $@.tmp $@ || { mv $@.tmp $@; echo "build $$tag"; }; \
 	rm -f $@.tmp

@@ -17,6 +17,7 @@
 
 #include "../config.h"
 #include "../build_tag.h"
+#include "bss_pad.h" // build/, from the Makefile's BSS_PAD
 #include "controls.h"
 #include "keyboard.h"
 #include "appentry.h"
@@ -60,6 +61,10 @@
 #include "../../../sdk/hbc_agent/sysmenu.h"
 #include "xml.h"
 #include "title.h"
+
+#if BSS_PAD
+static u8 bss_pad[BSS_PAD];
+#endif
 
 // Languages
 #include "spanish_mo.h"
@@ -1198,6 +1203,9 @@ void main_real(void) {
 
 int main(int argc, char *argv[]) {
 	panic_install_exception_screen();
+#if BSS_PAD
+	__asm__ volatile ("" :: "r" (bss_pad)); // or the linker drops it
+#endif
 #if defined(HBC_TEST_CRASH) && HBC_TEST_CRASH == 1
 	// Test builds only: a DSI before the video is up.
 	{ vu32 *volatile bad = (vu32 *) 10; *bad = 0; }
