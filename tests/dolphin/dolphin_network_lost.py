@@ -4,8 +4,8 @@
 Requires an image built with HBC_TEST_LOST_ADDRESS and HBC_TEST_STUCK_LEAVE.
 Never put that build on a Wii. The first says after 15 s that the Wii lost its
 address: HBC must start the network again by itself and answer. The second never
-returns from the way to the System Menu: within about 5 s the watchdog must ask
-STM for a reset. Dolphin resets for neither STM nor HW_RESETS, so its log only
+returns from the way to the System Menu: about 15 s later (LEAVE_RESET_MS) the
+watchdog must ask STM for a reset, and not sooner: an ES launch may take 10 s. Dolphin resets for neither STM nor HW_RESETS, so its log only
 shows the attempt; the reset itself needs a Wii.
 Usage: python3 tests/dolphin/dolphin_network_lost.py TEST-IMAGE
 """
@@ -53,10 +53,10 @@ def main():
         hbc.send_keys(run.address, "a")
         pressed = time.monotonic()
         while count(run, STM_OPEN) == before:
-            assert time.monotonic() - pressed < 45 * smoke.SLOW, "no reset: the Wii would stay on a black screen"
+            assert time.monotonic() - pressed < 60 * smoke.SLOW, "no reset: the Wii would stay on a black screen"
             time.sleep(0.25)
         took = time.monotonic() - pressed
-        assert took >= 5, f"reset after {took:.1f} s: too early"
+        assert took >= 15, f"reset after {took:.1f} s: too early"
         assert not run.faults(), run.faults()[:10]
         print(f"PASS: an exit that hangs: a reset asked for {took:.0f} s after Exit to System Menu", flush=True)
         result = 0

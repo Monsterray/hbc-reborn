@@ -83,6 +83,8 @@ static u32 ints_off(void) {
 }
 #endif
 
+#include "way_out.h"
+
 // Set by a test app to make the agent see a failure it cannot cause itself:
 // HBC_WAY_TEST_* bits (tests/apps/agent_app's wayout mode). Never set otherwise.
 u32 hbc_agent_way_out_test;
@@ -106,7 +108,7 @@ enum {
 
 #define ACK_US 500000      // IOS acks in microseconds
 #define REPLY_US 1000000   // a close or an open
-#define LAUNCH_US 10000000 // an ES launch reads the title from NAND
+#define LAUNCH_US (WAY_OUT_LAUNCH_MS * 1000)
 
 typedef struct {
 	u32 cmd;
