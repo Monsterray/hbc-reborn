@@ -901,7 +901,7 @@ class HBCToolTest(unittest.TestCase):
         src = self.tmp / "game"
         self.make_tree(src, {"disc/a.cue": b"cue", "disc/a.bin": b"b" * 4000})
         one = src / "disc" / "a.bin"
-        self.fake.space = {"sd": [10**6, 4500, 4500, 500]}   # 1 + 8 clusters, 1 folder, 1 kept over
+        self.fake.space = {"sd": [10**6, 4500, 4500, 500]}   # 1 + 8 clusters, 2 folders, 1 kept over
         for args in (["sync", str(src), "sd:/iso"], ["put", "-r", str(src), "sd:/iso"]):
             with self.assertRaisesRegex(SystemExit, "sd: not enough room: 2 file.*nothing was written"):
                 self.cli(*args)
@@ -909,7 +909,7 @@ class HBCToolTest(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "not enough room"):
             self.cli("put", str(one), "sd:/a.bin")
         self.assertEqual((self.fake.files, self.fake.dirs), ({}, {"sd:/"}))
-        self.fake.space["sd"][1:3] = [0, 5500]   # noted full, but it is not
+        self.fake.space["sd"][1:3] = [0, 6000]   # noted full, but it is not
         self.cli("sync", str(src), "sd:/iso")
         self.assertEqual(len(self.fake.files), 2)
         # Full now: nothing to do is no reason to refuse.
