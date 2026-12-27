@@ -186,7 +186,11 @@ module is stuck before HBC asked it anything. USB gets no such probe (see
 A call that took 50 ms or more logs a line to DEV > Log and `hbc.py log` as
 it comes back. When the menu is not up 5 s after the start, HBC draws the
 list on the TV (source/bootscreen.c) and redraws it twice a second, calls
-with no answer on red, under the last start-up step and its time.
+with no answer on red, under the last start-up step and its time. The same
+list comes back under "main loop stopped N s" when the menu, or the HOME
+overlay, has drawn no frame for 20 s; the menu's next frame covers it, and
+`hbc.py log` gets a line with how long it stood still. It cannot show when
+every thread has stopped.
 
 #### Stuck USB
 
@@ -242,6 +246,8 @@ Both build with `EXTRA_CFLAGS=-D...` and are for Dolphin or a bench Wii:
   NAND has no IOS80, so the remotes stay off.
 - `HBC_TEST_BOOT_STALL`: a start-up call named `test stall` that takes 12 s,
   so the TV list shows.
+- `HBC_TEST_MENU_STALL` (Dolphin only, `tests/dolphin/dolphin_menu_stall.py`):
+  the main loop stops for 30 s, 10 s into the menu.
 
 ### Files
 

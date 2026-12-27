@@ -275,6 +275,15 @@ def wait_version(run, seconds):
     raise AssertionError(last)
 
 
+def status(run):
+    """HBCS from this run's HBC. While the guest's HBC cannot accept, another
+    project's Dolphin on this PC may answer on its port: an error, not a status."""
+    reply = hbc.status(run.address)
+    if reply.get("version") != expected:
+        raise hbc.HBCError(f"not this run's HBC: {reply.get('version') or reply.get('app')}")
+    return reply
+
+
 def bottom_luma(wii):
     """Mean luma of the bottom tenth of the TV picture."""
     width, height, data = hbc.screen(wii)

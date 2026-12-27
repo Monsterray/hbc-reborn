@@ -11,13 +11,13 @@ needs and is not built yet (mboard_app's Dolphin DOL, agent_app's crash DOLs, th
 other test apps) is built first, in devkitPro's MSYS2 shell on Windows, with
 devkitPPC r41-2 for the libogc2 DOLs (see tests/README.md).
 
---special also builds four fault-injection channels in a temporary git
+--special also builds five fault-injection channels in a temporary git
 worktree of HEAD (EXTRA_CFLAGS=-DHBC_TEST_INIT_FAILURE for a DOL, the same =2
 and -DHBC_TEST_STUCK_NET_CLEANUP for WADs, -DHBC_TEST_LOST_ADDRESS with
--DHBC_TEST_STUCK_LEAVE for a DOL; loader.o and main.o are deleted between the
+-DHBC_TEST_STUCK_LEAVE and -DHBC_TEST_MENU_STALL for DOLs; loader.o and main.o are deleted between the
 builds) and runs dolphin_network_retry.py, dolphin_network_reload.py (default and
 --no-connection), dolphin_network_recovery.py (default and --wait) and
-dolphin_network_lost.py on them. Never put those builds on a Wii. They are built from the
+dolphin_network_lost.py and dolphin_menu_stall.py on them. Never put those builds on a Wii. They are built from the
 last commit, so commit a change first.
 
 usage: tests/dolphin/run_all.py [--only NAME,NAME] [--skip NAME,NAME] [--special]
@@ -212,12 +212,13 @@ SPECIAL = {
     "init_failures-channel.wad": "-DHBC_TEST_INIT_FAILURE=2",
     "stuck_net_cleanup-channel.wad": "-DHBC_TEST_STUCK_NET_CLEANUP",
     "lost_address-channel.dol": "-DHBC_TEST_LOST_ADDRESS -DHBC_TEST_STUCK_LEAVE",
+    "menu_stall-channel.dol": "-DHBC_TEST_MENU_STALL",
 }
 
 
 def build_special(out):
     """The fault-injection channels, built from HEAD in a temporary worktree.
-    Copies the four images (SPECIAL) into `out`."""
+    Copies the images (SPECIAL) into `out`."""
     tree = pathlib.Path(tempfile.mkdtemp(prefix="hbc-special-"))
     tree.rmdir()
     subprocess.run(["git", "-C", str(root), "worktree", "add", "--detach", str(tree), "HEAD"],
@@ -254,7 +255,7 @@ def main():
     if opts.list:
         print("\n".join(t[0] for t in tests) + ("\nnetwork_retry\nnetwork_reload\n"
               "network_reload --no-connection\nnetwork_recovery\nnetwork_recovery --wait\n"
-              "network_lost  (with --special)"))
+              "network_lost\nmenu_stall  (with --special)"))
         return 0
     only = [s.strip() for s in opts.only.split(",") if s.strip()]
     skip = [s.strip() for s in opts.skip.split(",") if s.strip()]
@@ -269,7 +270,7 @@ def main():
     if opts.special:
         if not opts.no_build:
             build_special(out)
-        dol, fails, wad, lost = (str(out / name) for name in SPECIAL)
+        dol, fails, wad, lost, stall = (str(out / name) for name in SPECIAL)
         special = [("network_retry", "dolphin_network_retry.py", [dol], 300),
                    ("network_reload", "dolphin_network_reload.py", [fails], 400),
                    ("network_reload --no-connection", "dolphin_network_reload.py",
@@ -277,7 +278,8 @@ def main():
                    ("network_lost", "dolphin_network_lost.py", [lost], 300),
                    ("network_recovery", "dolphin_network_recovery.py", [wad], 300),
                    ("network_recovery --wait", "dolphin_network_recovery.py",
-                    ["--wait", wad], 300)]
+                    ["--wait", wad], 300),
+                   ("menu_stall", "dolphin_menu_stall.py", [stall], 300)]
         if only:
             special = [s for s in special if any(s[0] == o or s[0].startswith(o + " ") for o in only)]
     if not opts.no_build:

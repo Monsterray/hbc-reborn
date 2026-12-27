@@ -78,7 +78,7 @@ def main():
         for _ in range(30):   # HBC stops answering once it has left
             time.sleep(1)
             try:
-                st = hbc.status(wii)
+                st = dolphin_smoke.status(run)   # another Dolphin may answer once HBC left
                 print("still up:", (st.get("overlay_ui") or {}), flush=True)
             except (OSError, hbc.HBCError):
                 left = True

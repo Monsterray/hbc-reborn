@@ -22,6 +22,7 @@
 
 #include "../config.h"
 #include "../build_tag.h"
+#include "bootscreen.h"
 #include "../../../sdk/hbc_agent/hbc_agent.h"
 #include "controls.h"
 #include "gfx.h"
@@ -147,6 +148,7 @@ static void on_frame(void *user) {
 	u32 down, i, n = 0;
 
 	(void) user;
+	bootscreen_tick();
 	loader_signal_threads();
 
 	keyboard_scan();

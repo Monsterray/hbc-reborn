@@ -19,6 +19,7 @@
 #include "bubbles.h"
 #include "panic.h"
 #include "avatar.h"
+#include "bootscreen.h"
 #include "../../../sdk/hbc_agent/hbc_agent.h"
 #include "view.h"
 
@@ -444,6 +445,7 @@ void view_plot (view *v, u32 alpha, u32 *down, u32 *held, u32 *up) {
 	u32 *ss_buf = NULL;
 #endif
 
+	bootscreen_tick ();
 	controls_scan (&bd, &bh, &bu);
 	rumble_frame (bd);
 	wm = controls_ir (&x, &y, &roll);

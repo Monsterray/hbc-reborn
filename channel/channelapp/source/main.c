@@ -489,6 +489,12 @@ void main_real(void) {
 	mark("browser");
 	BOOTLOG_VOID("home_init (ES)", home_init ());
 	mark("home");
+	// A DOL sent over Wiiload may run as another title: only an installed
+	// channel is started again for its network. Asked while the call list can
+	// still show an ES that does not answer: this stood between the first frame
+	// and the main loop, where a call that never returned left a dead menu.
+	can_reload = BOOTLOG("ES_GetTitleContentsCount",
+						 ES_GetTitleContentsCount(MY_TITLEID, &contents)) >= 0 && contents;
 	// After the last startup IOS call: IOS serves one request at a time, so
 	// the play record's NAND write (about 120 ms) would hold up any IOS call
 	// made meanwhile. The fade-in below makes none.
@@ -523,7 +529,7 @@ void main_real(void) {
 	v_detail = NULL;
 	v_about = NULL;
 
-	bootscreen_stop();
+	bootscreen_menu_up();
 	bootlog_menu_up();
 	view_fade(v_current, TEX_LAYER_CURSOR + 1, 0xff, 0xff, 0xff, 0xff, 31, -8);
 
@@ -531,15 +537,19 @@ void main_real(void) {
 
 	devnet_set_init_ms(ticks_to_millisecs(diff_ticks(hbc_start, gettime())));
 
-	// A DOL sent over Wiiload may run as another title: only an installed
-	// channel is started again after a hung network cleanup.
-	can_reload = ES_GetTitleContentsCount(MY_TITLEID, &contents) >= 0 && contents;
-
 	while (!should_exit) {
 #if defined(HBC_TEST_CRASH) && HBC_TEST_CRASH >= 2
 		// Test builds only: a DSI 8 s into the menu (3: and one in the screen).
 		if (diff_sec(hbc_start, gettime()) >= 8)
 			{ vu32 *volatile bad = (vu32 *) 10; *bad = 0; }
+#endif
+#ifdef HBC_TEST_MENU_STALL
+		// Test builds only: the main loop stops for 30 s, 10 s into the menu.
+		static bool stalled;
+		if (!stalled && diff_sec(hbc_start, gettime()) >= 10) {
+			stalled = true;
+			BOOTLOG_VOID("test menu stall", usleep(30 * 1000 * 1000));
+		}
 #endif
 		// The network failed twice or IOS stopped answering, and nobody is
 		// using the menu: HBC starts itself again, once, for a fresh IOS
@@ -1036,6 +1046,7 @@ void main_real(void) {
 	}
 
 	gprintf ("exiting\n");
+	bootscreen_stop();
 
 	view_enable_cursor (false);
 

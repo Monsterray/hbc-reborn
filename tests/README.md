@@ -125,6 +125,7 @@ test's own docstring: edit the docstring, then run the script.
 | [`dolphin_app_badges.py`](dolphin/dolphin_app_badges.py) | Options > App badges in Dolphin: the retail WAD in a throwaway NAND. |
 | [`dolphin_exit_menu.py`](dolphin/dolphin_exit_menu.py) | HBC's HOME > Exit > System Menu in Dolphin: the installed WAD, a throwaway NAND with no System Menu. |
 | [`dolphin_mboard.py`](dolphin/dolphin_mboard.py) | sdk/mboard end to end in Dolphin, with the real Wii Menu (4.3U). |
+| [`dolphin_menu_stall.py`](dolphin/dolphin_menu_stall.py) | A menu that stops drawing puts HBC's call list on the TV, and goes on after. |
 | [`dolphin_meta.py`](dolphin/dolphin_meta.py) | Every meta.xml option, through HBC's menu in Dolphin. |
 | [`dolphin_mii.py`](dolphin/dolphin_mii.py) | sdk/mii end to end in Dolphin: the database on its NAND and an emulated Wii Remote's Miis, with nobody at a Wii. |
 | [`dolphin_mii_picker.py`](dolphin/dolphin_mii_picker.py) | HBC's Mii picker in Dolphin, driven as a person would: the retail WAD in a throwaway NAND whose Mii Channel database holds 20 Miis (19 in slots 0-18, one in slot 40), and a synthetic RFL_Res.dat on the SD card (no Nintendo data: its heads draw nothing visible, so the coins look plain). |
