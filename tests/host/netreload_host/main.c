@@ -72,6 +72,25 @@ int main(void)
 	assert(!netreload_due(&hang, &note, 5000 + NETRELOAD_AGAIN_S - 1));
 	assert(netreload_due(&hang, &note, 5000 + NETRELOAD_AGAIN_S));
 
+	// 10 s without a button, on a clock that wraps on the way.
+	{
+		u32 t = 0u - 5000;
+		netreload_idle idle = { t, t };
+
+		for (int i = 0; i < 9990; i += 10)
+			assert(!netreload_frame(&idle, t += 10));
+		assert(netreload_frame(&idle, t += 10));
+		idle.input_at = t;                       // a button
+		for (int i = 0; i < 9990; i += 10)
+			assert(!netreload_frame(&idle, t += 10));
+		assert(netreload_frame(&idle, t += 10));
+		// The HOME menu was open for a minute: its closing is use as well.
+		t += 60000;
+		for (int i = 0; i < 10000; i += 10)
+			assert(!netreload_frame(&idle, t + i));
+		assert(netreload_frame(&idle, t + 10000));
+	}
+
 	// Any bit wrong and it is no note.
 	for (int i = 0; i < 128; i++) {
 		netreload_note bad = note;

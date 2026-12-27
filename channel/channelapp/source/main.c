@@ -391,6 +391,10 @@ static void reload_note_came_up(void) {
 	}
 }
 
+static u32 menu_ms(void) {
+	return ticks_to_millisecs(gettime());
+}
+
 // Called each idle frame of the menu: whether to start HBC again for its network.
 static bool network_reload_due(void) {
 	netreload_trouble t;
@@ -461,7 +465,7 @@ void main_real(void) {
 	// Set when a network cleanup hung: HBC leaves through a fresh IOS and
 	// starts the installed channel again (only when there is one).
 	bool network_reload = false;
-	u64 input_at = gettime();
+	netreload_idle idle = { menu_ms(), menu_ms() };
 	bool can_reload;
 	u32 contents = 0;
 
@@ -561,9 +565,10 @@ void main_real(void) {
 		// using the menu: HBC starts itself again, once, for a fresh IOS
 		// (netreload.h; `hbc.py net-hang wait` turns it off). If that did not
 		// help, the TCP thread's own slow retry goes on.
-		if (settings.net_hang_reload && can_reload && v_current == v_browser &&
+		bool unused = netreload_frame(&idle, menu_ms());
+		if (unused && settings.net_hang_reload && can_reload && v_current == v_browser &&
 				!loading && !app_entry_is_loading() && !loader_handshaked() &&
-				diff_sec(input_at, gettime()) >= NETRELOAD_IDLE_S && network_reload_due()) {
+				network_reload_due()) {
 			hlog("Network: does not start, restarting HBC once\n");
 			network_reload = true;
 			should_exit = true;
@@ -668,7 +673,7 @@ void main_real(void) {
 		// Not a held button: one that is stuck, or a remote lying on it, would
 		// put off the network's restart above for ever.
 		if (bd | bu)
-			input_at = gettime();
+			idle.input_at = menu_ms();
 		// hbc.py keeps getting answers while an app's details or About
 		// show (the app list signals below, once it knows nothing loads).
 		if (v_current != v_browser) {

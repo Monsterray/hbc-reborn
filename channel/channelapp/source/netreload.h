@@ -17,6 +17,9 @@
 #define NETRELOAD_AGAIN_S (10 * 60)
 // And no button for this long: nobody is using the menu.
 #define NETRELOAD_IDLE_S 10
+// A frame of the menu this long was something with a loop of its own, such as
+// the HOME menu or a question: it ate the buttons pressed meanwhile.
+#define NETRELOAD_NESTED_MS 1000
 
 // The note of the last reload, kept where a title launch leaves it alone: MEM2,
 // between the crash block's end and the kept log (sdk/hbc_agent/hbc_agent.h).
@@ -35,6 +38,15 @@ typedef struct {
 	bool hung;       // IOS never answered a start or a cleanup
 	bool no_config;  // no connection is set up: nothing a reload could cure
 } netreload_trouble;
+
+// How long nobody has used the menu, on a clock in ms that may wrap.
+typedef struct {
+	u32 frame_at, input_at;
+} netreload_idle;
+
+// At the start of each frame of the menu; true when it has been idle long
+// enough. For a button, set input_at too.
+bool netreload_frame(netreload_idle *i, u32 now_ms);
 
 bool netreload_valid(const netreload_note *n);
 void netreload_fill(netreload_note *n, u32 at, u32 up);

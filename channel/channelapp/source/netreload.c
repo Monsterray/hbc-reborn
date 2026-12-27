@@ -2,6 +2,13 @@
 
 #define NOTE_MAGIC 0x4842524cu   // "HBRL"
 
+bool netreload_frame(netreload_idle *i, u32 now_ms) {
+	if (now_ms - i->frame_at >= NETRELOAD_NESTED_MS)
+		i->input_at = now_ms;
+	i->frame_at = now_ms;
+	return now_ms - i->input_at >= NETRELOAD_IDLE_S * 1000;
+}
+
 bool netreload_valid(const netreload_note *n) {
 	return n->magic == NOTE_MAGIC && n->up <= 1 && n->check == (n->magic ^ n->at ^ ~n->up);
 }

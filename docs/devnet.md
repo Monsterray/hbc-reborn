@@ -559,7 +559,8 @@ address for 30 s, or a call of HBC's network thread has not come back for 30 s (
 send: 5 minutes, since one to a PC that is gone waits until TCP gives up). Only a
 single call counts: a long transfer, or a long job on a drive, is no hang. An
 answer that comes after all takes it back. HBC reloads only in the menu, with
-nothing loading and no button pressed or released for 10 s, and never without a connection
+nothing loading and no button pressed or released for 10 s (counted from the close of
+the HOME menu or a dialog, too), and never without a connection
 in the Wii's settings or with a stuck USB drive. A Wii with a working connection
 but no network in reach restarts once and then goes on trying.
 
