@@ -23,6 +23,15 @@ static const char *longest_op = "";
 static u32 longest_ms;
 static u32 accepts;
 
+// This file is in apps too (sdk/hbc_agent), without HBC's netrecovery.c, whose
+// functions replace these.
+__attribute__ ((weak)) void netrecovery_call_begin (u32 timeout_ms) {
+	(void) timeout_ms;
+}
+
+__attribute__ ((weak)) void netrecovery_call_end (void) {
+}
+
 void tcp_measure_this_thread (void) {
 	net_thread = LWP_GetSelf ();
 }

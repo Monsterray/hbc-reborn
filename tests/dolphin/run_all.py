@@ -7,8 +7,8 @@ somebody else's (another worker's test) and is never killed. Only a Dolphin that
 one of this script's own test processes left behind (after a time-out) is killed
 with that test. A failing test
 runs once more; the table says "FAIL then PASS" for a flaky one. What a test
-needs and is not built yet (mboard_app's Dolphin DOL, agent_app's crash DOLs, the
-other test apps) is built first, in devkitPro's MSYS2 shell on Windows, with
+needs and is not built yet or is older than its sources (mboard_app's Dolphin DOL,
+agent_app's crash DOLs, the other test apps) is built first, in devkitPro's MSYS2 shell on Windows, with
 devkitPPC r41-2 for the libogc2 DOLs (see tests/README.md).
 
 --special also builds seven fault-injection channels in a temporary git
@@ -129,13 +129,15 @@ def make(directory, args, cwd_root=root):
     return py
 
 
-def build_missing(tests):
+def build_apps(tests):
+    done = set()
     for _name, _script, _args, files, _t in tests:
         for rel in files:
-            if (root / "tests" / rel).is_file():
+            if rel in done:
                 continue
+            done.add(rel)
             if rel not in BUILDS:
-                raise SystemExit(f"{rel} is missing and run_all.py does not know how to build it")
+                raise SystemExit(f"run_all.py does not know how to build {rel}")
             folder, margs = BUILDS[rel]
             make(APPS / folder, margs)
             if not (root / "tests" / rel).is_file():
@@ -288,7 +290,7 @@ def main():
         if only:
             special = [s for s in special if any(s[0] == o or s[0].startswith(o + " ") for o in only)]
     if not opts.no_build:
-        build_missing(tests)
+        build_apps(tests)
 
     rows, begun = [], time.monotonic()
     work = [(n, s, a, t) for n, s, a, _f, t in tests] + special
