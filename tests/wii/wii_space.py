@@ -127,7 +127,7 @@ def main():
             except hbc.HBCError as exc:
                 check("nothing was written" in str(exc), f"{dev}: {exc}")
         if opts.app:
-            wii_checks.send_app(wii, str(work / "app.dol"), ["stay", "60"])
+            wii_checks.send_app(wii, str(work / "app.dol"), ["statvfs", "60"])
             deadline = time.monotonic() + 60
             while time.monotonic() < deadline:
                 try:
@@ -144,6 +144,7 @@ def main():
                 off, _ = compare(wii, "sd", "app")
                 check(not off, "app: its number is what a count gives")
                 hbc.put_file(wii, f"sd:/{FOLDER}/b.bin", os.urandom(SIZE))
+                time.sleep(1.5)   # and the app asks once more itself
             else:
                 hbc.put_file(wii, f"sd:/{FOLDER}/a.bin", os.urandom(SIZE))
             print(f"app: {hbc.hardware(wii, ['Storage'])['Storage'].get('SD card')}", flush=True)

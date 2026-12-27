@@ -54,6 +54,10 @@ typedef struct {
 // in any case; when it cannot, counted is false.
 s32 devfile_get_space(const char *path, bool count, devfile_space *out);
 
+// Mends libogc2's and libogc 1.x's libfat for the app's own statvfs calls;
+// the agent calls it once at its start.
+void devfile_keep_free_count(void);
+
 // Set by a host that can read a card past its FAT cache (HBC, for op H):
 // card_open mounts a second, uncached volume of the device path names and
 // writes path's name on it to out, returning 0 or the negative errno op H

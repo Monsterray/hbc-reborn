@@ -1352,6 +1352,7 @@ s32 hbc_agent_init(const hbc_agent_config *config) {
 	start_ticks = gettime();
 	clock_base = (u32) time(NULL) - (u32) ticks_to_secs(start_ticks);
 	note_last_reset();
+	devfile_keep_free_count();
 	exit_requested = agent_exiting = false;
 	agent_listen_enabled = true;
 	state = AGENT_RUNNING;

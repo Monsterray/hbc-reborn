@@ -411,6 +411,27 @@ static void file_space(s32 s, const char *path, bool count) {
 	devfile_reply(s, err, err ? NULL : buf, err ? 0 : n);
 }
 
+// Has libfat's statvfs keep the running count, for an app that calls it
+// itself: its one call of _FAT_partition_readFSinfo becomes a nop. Nothing is
+// changed unless exactly that call is found (never with FatFs).
+void devfile_keep_free_count(void) {
+	extern void _FAT_partition_readFSinfo(void *partition) __attribute__((weak));
+	u32 *op = (u32 *) _FAT_statvfs_r;
+	int i;
+
+	if (!op || !_FAT_partition_readFSinfo)
+		return;
+	for (i = 0; i < 40 && op[i] != 0x4e800020; ++i)   // to its blr
+		if ((op[i] & 0xfc000003) == 0x48000001 &&
+				(const u8 *) &op[i] + ((s32) (op[i] << 6) >> 6 & ~3) ==
+				(const u8 *) _FAT_partition_readFSinfo) {
+			op[i] = 0x60000000;
+			DCFlushRange(&op[i], 4);
+			ICInvalidateRange(&op[i], 4);
+			return;
+		}
+}
+
 // Whether the card has room for size bytes: the upload is written beside
 // the file it replaces, so all of it, and one cluster for the rounding.
 // Refused before any data arrives, so a big upload to a full card fails at
@@ -455,7 +476,7 @@ static s32 file_put_raw(s32 s, const char *path, const char *part, u32 size) {
 			break;
 		}
 		if (!tcp_read(s, chunk, block, NULL, NULL)) {
-			err = -EIO;
+			err = -ECONNRESET;
 			break;
 		}
 		u64 t1 = gettime();

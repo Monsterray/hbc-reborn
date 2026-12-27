@@ -3,6 +3,7 @@
 //
 //   (none)       run until the agent asks it to exit (up to 300 s)
 //   stay N       the same, for up to N seconds
+//   statvfs N    the same, asking the SD card's free space itself every second
 //   crash        a store to address 0x10 after 1 s, in agent_app_crash() (DSI)
 //   trap         a trap instruction after 1 s, in agent_app_trap() (program)
 //   fatal        hbc_agent_fatal(0x81, ...) after 1 s, in agent_app_fatal()
@@ -67,6 +68,7 @@
 
 #include <network.h>
 #include <sdcard/wiisd_io.h>
+#include <sys/statvfs.h>
 
 #include "hbc_netlog.h"
 #include "hbc_agent.h"
@@ -359,7 +361,7 @@ int main(int argc, char **argv) {
 			   read32(0x0d800180) & (1 << 21) ? "off" : "on");
 		return 0;
 	}
-	if (!strcmp(mode, "stay") && argc > 2)
+	if ((!strcmp(mode, "stay") || !strcmp(mode, "statvfs")) && argc > 2)
 		seconds = atoi(argv[2]);
 
 	res = hbc_agent_net_wait(10000);
@@ -467,6 +469,12 @@ int main(int argc, char **argv) {
 		if (flip_every && frames % flip_every == 0) {
 			VIDEO_SetNextFramebuffer(frames / flip_every & 1 ? xfb2 : xfb);
 			VIDEO_Flush();
+		}
+		if (!strcmp(mode, "statvfs") && frames % 60 == 0) {
+			struct statvfs v;
+
+			if (!statvfs("sd:/", &v))
+				printf("agent_app: %u clusters free\n", (unsigned) v.f_bfree);
 		}
 		if (++frames % (60 * 5) == 0)
 			printf("agent_app: running, %u s\n", frames / 60);
