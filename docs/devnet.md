@@ -564,7 +564,8 @@ in the Wii's settings or with a stuck USB drive. A Wii with a working connection
 but no network in reach restarts once and then goes on trying.
 
 The note of the reload is 16 bytes at `0x918000f0` in MEM2: magic `HBRL`, the
-Wii's clock in seconds, 1 once the network has come up since, and a check word.
+Wii's clock in seconds, 1 once the network has come up since (written at once,
+whatever the menu is doing), and a check word.
 While that last field is 0 HBC does not reload again; after it, not within 10
 minutes of the last. A power cut clears it. HBC also starts the network again
 when the Wii loses its address or gets another.

@@ -38,6 +38,9 @@ typedef struct {
 
 bool netreload_valid(const netreload_note *n);
 void netreload_fill(netreload_note *n, u32 at, u32 up);
+// The network has come up (net_starts: how often since HBC started): true when
+// the note did not say so yet and now does, so that it must be written.
+bool netreload_came_up(netreload_note *n, u32 net_starts);
 // Whether to reload now. note: the last reload's, valid or not.
 bool netreload_due(const netreload_trouble *t, const netreload_note *note, u32 now);
 // The Wii Menu's connection settings (/shared2/sys/net/02/config.dat) with none

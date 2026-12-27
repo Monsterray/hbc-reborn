@@ -13,6 +13,13 @@ void netreload_fill(netreload_note *n, u32 at, u32 up) {
 	n->check = n->magic ^ at ^ ~up;
 }
 
+bool netreload_came_up(netreload_note *n, u32 net_starts) {
+	if (!net_starts || !netreload_valid(n) || n->up)
+		return false;
+	netreload_fill(n, n->at, 1);
+	return true;
+}
+
 bool netreload_due(const netreload_trouble *t, const netreload_note *note, u32 now) {
 	if (t->no_config || (!t->hung && t->fails < NETRELOAD_FAILS))
 		return false;

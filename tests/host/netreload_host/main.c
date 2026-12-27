@@ -60,6 +60,18 @@ int main(void)
 	assert(netreload_due(&hang, &note, 5000 + NETRELOAD_AGAIN_S));
 	assert(netreload_due(&two, &note, 4000));   // a clock set back
 
+	// The network coming up is noted once, whatever the menu does, and at once:
+	// a bench job launches its app seconds after the reload.
+	memset(&note, 0xa5, sizeof(note));
+	assert(!netreload_came_up(&note, 1));   // no reload to note it for
+	netreload_fill(&note, 5000, 0);
+	assert(!netreload_came_up(&note, 0) && !note.up);
+	assert(netreload_came_up(&note, 1));
+	assert(netreload_valid(&note) && note.up && note.at == 5000);
+	assert(!netreload_came_up(&note, 1));
+	assert(!netreload_due(&hang, &note, 5000 + NETRELOAD_AGAIN_S - 1));
+	assert(netreload_due(&hang, &note, 5000 + NETRELOAD_AGAIN_S));
+
 	// Any bit wrong and it is no note.
 	for (int i = 0; i < 128; i++) {
 		netreload_note bad = note;

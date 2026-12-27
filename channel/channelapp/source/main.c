@@ -377,10 +377,18 @@ static void reload_note_read(void) {
 	reload_note = *(netreload_note *) NETRELOAD_ADDR;
 }
 
-static void reload_note_write(u32 up) {
-	netreload_fill(&reload_note, up ? reload_note.at : (u32) time(NULL), up);
+static void reload_note_write(void) {
 	*(netreload_note *) NETRELOAD_ADDR = reload_note;
 	DCFlushRange((void *) NETRELOAD_ADDR, sizeof(reload_note));
+}
+
+// Said at once, busy menu or not: an app launched seconds after the reload would
+// otherwise leave a note that forbids every later one.
+static void reload_note_came_up(void) {
+	if (netreload_came_up(&reload_note, loader_net_starts())) {
+		reload_note_write();
+		hlog("Network: up again since HBC started itself again\n");
+	}
 }
 
 // Called each idle frame of the menu: whether to start HBC again for its network.
@@ -391,11 +399,8 @@ static bool network_reload_due(void) {
 
 	loader_net_trouble(&t);
 	// A cleanup that hangs still counts as initialized: the worker is in it.
-	if (loader_tcp_initialized() && !t.hung) {
-		if (netreload_valid(&reload_note) && !reload_note.up)
-			reload_note_write(1);
+	if (loader_tcp_initialized() && !t.hung)
 		return false;
-	}
 	// A reload waits behind a stuck USB drive too: not until it is out.
 	if (!netreload_due(&t, &reload_note, time(NULL)) || usbstart_stuck() ||
 			usbstart_replug_needed())
@@ -551,6 +556,7 @@ void main_real(void) {
 			BOOTLOG_VOID("test menu stall", usleep(30 * 1000 * 1000));
 		}
 #endif
+		reload_note_came_up();
 		// The network failed twice or IOS stopped answering, and nobody is
 		// using the menu: HBC starts itself again, once, for a fresh IOS
 		// (netreload.h; `hbc.py net-hang wait` turns it off). If that did not
@@ -1050,6 +1056,8 @@ void main_real(void) {
 
 	gprintf ("exiting\n");
 	bootscreen_stop();
+	// It may have come up while the HOME menu, left through its Exit, was open.
+	reload_note_came_up();
 
 	view_enable_cursor (false);
 
@@ -1110,7 +1118,8 @@ void main_real(void) {
 		// Skips the network cleanup that hung: the old worker stays parked
 		// with its buffers until the channel starts again.
 		leave_watchdog(LEAVE_RELOAD_MS);
-		reload_note_write(0);
+		netreload_fill(&reload_note, (u32) time(NULL), 0);
+		reload_note_write();
 		s32 result = __IOS_LaunchNewIOS(IOS_GetVersion());
 		gprintf("network recovery IOS reload: %d\n", result);
 		(void) result;

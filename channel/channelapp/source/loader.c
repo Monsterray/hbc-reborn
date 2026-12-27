@@ -382,7 +382,6 @@ static void * ld_tcp_func (void *arg) {
 
 				hlog("Network: up at %s\n", inet_ntoa(ip));
 			}
-			net_starts++;
 
 			mask = TCP_CALL("address", net_gethostip ()) & 0xffff0000;
 
@@ -411,6 +410,7 @@ static void * ld_tcp_func (void *arg) {
 			discover_closed_at = 0;
 			discover_watched(mask);
 
+			net_starts++;
 			net_fails = 0;
 			ta->state = LDTCPS_INITIALIZED;
 			netrecovery_ready_unless(&tcp_restart);
