@@ -233,7 +233,7 @@ s32 devstream_put(s32 s, const char *path, const char *part, u32 size,
 		} else if (job.result) {
 			err = job.result;   // the card failed (full): stop receiving
 		} else if (!tcp_read(s, hdr, FRAME_HDR, NULL, NULL)) {
-			err = -EIO;
+			err = -ECONNRESET;
 		} else {
 			slot->raw_len = get_u32(hdr);
 			slot->wire_len = get_u32(hdr + 4);
@@ -242,7 +242,7 @@ s32 devstream_put(s32 s, const char *path, const char *part, u32 size,
 					!slot->wire_len || slot->wire_len > slot->raw_len)
 				err = -EPROTO;
 			else if (!tcp_read(s, slot->wire, slot->wire_len, NULL, NULL))
-				err = -EIO;
+				err = -ECONNRESET;
 		}
 		stats->net += diff_ticks(t0, gettime());
 

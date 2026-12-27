@@ -77,6 +77,10 @@
 
 #define CYCLE_RETRIES 3
 #define TIMEOUT_S 2
+// A flash stick can be busy with itself for longer in the middle of a write.
+// Only the first write to run out gets this long: a drive that is stuck fails
+// the ones after it in TIMEOUT_S, until one works again.
+#define WRITE_TIMEOUT_S 10
 #define INVALID_LUN -2
 #define MAX_TRANSFER_V0 4096
 #define MAX_TRANSFER_V5 (16 * 1024)
@@ -111,6 +115,13 @@ typedef struct {
 	u16 why_vid, why_pid;
 	s32 why_code;
 	u32 sector_seen;
+	// For HBCS "usb_drives": the slowest write, and the last read or write
+	// that failed (its USBSTORAGE_ or IOS error; 0: none).
+	u32 write_ms;
+	s32 fail_code;
+	u32 fail_ms, fail_sector;
+	bool fail_write;
+	bool write_stuck;    // the last write ran out of time
 } drive;
 
 static drive drives[USBMSD_DRIVES];
@@ -345,17 +356,34 @@ static s32 rw(drive *d, u32 sector, u16 n, u8 *buffer, bool write) {
 	u8 cmd[10] = { write ? SCSI_WRITE_10 : SCSI_READ_10, d->lun << 5, sector >> 24,
 				   sector >> 16, sector >> 8, sector, 0, n >> 8, n, 0 };
 	u8 status = 0;
+	u64 start;
+	u32 ms;
 	s32 retval;
 
+	if (write && !d->write_stuck)
+		d->timeout_s = WRITE_TIMEOUT_S;
 	// Asleep after a minute idle: wake it with the drive's own long timeout.
 	if (ticks_to_secs(gettime() - d->last_used) > 60) {
 		d->timeout_s = 10;
 		mount_lun(d, d->lun);
 	}
+	start = gettime();
 	retval = cycle(d, d->lun, buffer, n * d->sector_size, cmd, sizeof(cmd), write, &status);
 	if (retval > 0 && status)
 		retval = USBSTORAGE_ESTATUS;
 	d->last_used = gettime();
+	ms = ticks_to_millisecs(diff_ticks(start, d->last_used));
+	if (write) {
+		d->write_stuck = retval == USBSTORAGE_ETIMEDOUT;
+		if (ms > d->write_ms)
+			d->write_ms = ms;
+	}
+	if (retval < 0) {
+		d->fail_code = retval;
+		d->fail_ms = ms;
+		d->fail_sector = sector;
+		d->fail_write = write;
+	}
 	d->timeout_s = TIMEOUT_S;
 	return retval;
 }
@@ -571,6 +599,8 @@ static bool is_inserted(int slot) {
 			d->lun = lun;
 			d->mounted = true;
 			note(d, NULL, 0, 0, 0);
+			d->write_ms = d->fail_code = 0;
+			d->write_stuck = false;
 			d->last_used = gettime() - secs_to_ticks(100);
 			usleep(10000);
 			break;
@@ -648,12 +678,18 @@ int usbmsd_json(char *buf, int size) {
 		drive *d = &drives[i];
 
 		if (d->mounted)
-			agent_jcat(buf, &n, size, "%s{\"vid\":\"%04x\",\"pid\":\"%04x\",\"lun\":%u,\"usb2\":%s}",
-					   i ? "," : "", d->vid, d->pid, d->lun, d->usb2 ? "true" : "false");
+			agent_jcat(buf, &n, size, "%s{\"vid\":\"%04x\",\"pid\":\"%04x\",\"lun\":%u,\"usb2\":%s,"
+					   "\"write_ms\":%u", i ? "," : "", d->vid, d->pid, d->lun,
+					   d->usb2 ? "true" : "false", (unsigned) d->write_ms);
 		else
-			agent_jcat(buf, &n, size, "%s{\"why\":\"%s\",\"vid\":\"%04x\",\"pid\":\"%04x\",\"code\":%d}",
+			agent_jcat(buf, &n, size, "%s{\"why\":\"%s\",\"vid\":\"%04x\",\"pid\":\"%04x\",\"code\":%d",
 					   i ? "," : "", d->why ? d->why : "not looked for", d->why_vid, d->why_pid,
 					   (int) d->why_code);
+		if (d->fail_code)
+			agent_jcat(buf, &n, size, ",\"fail\":{\"op\":\"%s\",\"code\":%d,\"ms\":%u,\"sector\":%u}",
+					   d->fail_write ? "write" : "read", (int) d->fail_code, (unsigned) d->fail_ms,
+					   (unsigned) d->fail_sector);
+		agent_jcat(buf, &n, size, "}");
 	}
 	return agent_jcat(buf, &n, size, "]");
 }

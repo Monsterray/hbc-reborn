@@ -134,7 +134,9 @@ shown and `anims` its body's animations (`hbc.py anim`, `HBCD`).
 `usb_drives` has one entry per USB slot (`usb`, then `usb2`): its drive's
 `vid`, `pid`, `lun` and whether it runs at USB 2 speed, or `why` there is
 none ("no mass storage device", "could not open it", "no 512-byte-sector
-LUN", ...). `unmountable` maps a device that was there but held no volume HBC
+LUN", ...). `write_ms` is its slowest write since it was opened, and `fail`,
+once a read or write failed, the last one that did: `op`, `code` (libogc's
+`USBSTORAGE_` error or IOS's), `ms` and `sector`. `unmountable` maps a device that was there but held no volume HBC
 mounts to what its first sector holds, for example `"usb":"GPT: 1 EFI 2
 NTFS"`.
 
@@ -285,6 +287,9 @@ did not mount.
   `counted` is false when the count could not be done and `free` is the note.
 - **The agent on libogc2** saves the running count to the note before it asks,
   so its own answers are right and leave the note right.
+  At its start it also takes the read of the note out of libfat's `statvfs`
+  (`devfile_keep_free_count`), so the app's own calls are right too. An app
+  without the agent still has libfat's bug.
 
 Op `E` takes flags in header byte 5: `0x04` deletes directories with
 everything under them (without it a directory must be empty, else

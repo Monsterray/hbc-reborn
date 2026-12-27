@@ -87,10 +87,14 @@ typedef struct {
 	const char *why;
 	u16 why_vid, why_pid;
 	s32 why_code;
+	u32 write_ms;
+	s32 fail_code;
+	u32 fail_ms, fail_sector;
+	bool fail_write;
 } drive;
 static drive drives[USBMSD_DRIVES] = {
-	{ 0x0781, 0x5567, 0, true, true, NULL, 0, 0, 0 },
-	{ 0, 0, 0, false, false, "no answer to INQUIRY", 0x152d, 0x0578, -7022 },
+	{ 0x0781, 0x5567, 0, true, true, NULL, 0, 0, 0, 1850, -10008, 10003, 4096, true },
+	{ 0, 0, 0, false, false, "no answer to INQUIRY", 0x152d, 0x0578, -7022, 0, 0, 0, 0, false },
 };
 #include "usbmsd_json_part.c"
 static const char *view_transfer_style(void) { return "bar"; }

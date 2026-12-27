@@ -58,7 +58,8 @@ class StatusTest(unittest.TestCase):
         texts = list(self.replies("usbmsd"))
         whole = texts[-1][1]
         self.assertEqual(json.loads("{" + whole[1:] + "}")["usb_drives"],
-                         [{"vid": "0781", "pid": "5567", "lun": 0, "usb2": True},
+                         [{"vid": "0781", "pid": "5567", "lun": 0, "usb2": True, "write_ms": 1850,
+                           "fail": {"op": "write", "code": -10008, "ms": 10003, "sector": 4096}},
                           {"why": "no answer to INQUIRY", "vid": "152d", "pid": "0578", "code": -7022}])
         for size, text in texts:
             self.assertEqual(text, whole[:size - 1], f"size {size}")
