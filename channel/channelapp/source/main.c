@@ -658,7 +658,9 @@ void main_real(void) {
 			app_entry_scan();
 
 		view_plot (v_current, DIALOG_MASK_COLOR, &bd, &bh, &bu);
-		if (bd | bh | bu)
+		// Not a held button: one that is stuck, or a remote lying on it, would
+		// put off the network's restart above for ever.
+		if (bd | bu)
 			input_at = gettime();
 		// hbc.py keeps getting answers while an app's details or About
 		// show (the app list signals below, once it knows nothing loads).
