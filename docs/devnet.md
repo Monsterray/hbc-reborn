@@ -61,7 +61,7 @@ Error numbers are newlib's, not the host's: for example `EBADMSG` is 77 and
 
 ```json
 {"version":"1.4.0","proto":2,"ios":58,"ios_revision":6175,"ahbprot":true,
- "arena1_free":4080,"arena2_free":50599776,"heap_free":116032,
+ "arena1_free":0,"arena2_free":50599776,"heap_free":116032,
  "tcp_stack_used":2824,"tcp_stack_size":8192,"init_ms":968,"scan_ms":300,
  "ip":"192.168.8.213","apps":14,"device":"sd","inserted":["sd"],
  "log":"192.168.8.147:4405",
@@ -83,8 +83,8 @@ Network and SD overlap in framed transfers, so their sum can exceed `ms`.
 still has unclaimed (`SYS_GetArena1Size()`, `SYS_GetArena2Size()`), not free
 memory in an app's own heap: an app that built its heap from the arena shows
 little here with most of its heap free. They were `mem1_free` and
-`mem2_free` before 1.10.7. `heap_free` is newlib's free heap (its "used"
-figure would count the gap between MEM1 and MEM2), `tcp_stack_used` is the
+`mem2_free` before 1.10.7. HBC's own `arena1_free` is 0 since 1.16.15: its
+heap is in MEM2 only. `heap_free` is newlib's free heap, `tcp_stack_used` is the
 loader thread's stack high-water mark, `init_ms` is the time from HBC's
 `main()` to its menu, and `scan_ms` is the last full app scan. `net_starts`
 counts the times the network came up since HBC started (HOME > HBC > Restart
@@ -107,7 +107,9 @@ wait for a new HBC, an app that ran and came back. `calls`, `usb_stuck`,
 [Start-up calls](#start-up-calls) and [Stuck USB](#stuck-usb). `zlib_mem`
 says where the zlib arena landed (see Performance), `zlib_peak` is the most
 of it one stream has used, and `zlib_heap` the largest zlib allocation that
-did not fit and went to the heap (0 if none). `tcp_last_failure` records
+did not fit and went to the heap (0 if none). `mem1_unused` (1.16.15) is the
+MEM1 nothing uses, in bytes: what is left after `.bss`, libogc's 64 KiB kernel
+heap and, when `zlib_mem` is `MEM1`, the arena. `tcp_last_failure` records
 what IOS returned during the last receive that failed: `r<n>` per `net_read`
 result, `p<events>/<result>` per poll, then the reason. `net_longest`
 (1.16.1) is the longest single call HBC's network thread has made into IOS
@@ -498,8 +500,9 @@ difference between 1.3.0 and 1.4.0: ELF downloads 0.89 against 0.88 MB/s,
 uploads 1.44 against 1.46. Single runs vary by 30% or more with Wi-Fi
 conditions, so compare interleaved runs.
 
-zlib's state lives in a 320 KiB MEM1 arena reserved at startup, because by
-the time a transfer runs the menu has filled MEM1 and the heap returns MEM2.
+zlib's state lives in a 320 KiB MEM1 arena reserved at startup, because HBC's
+heap is in MEM2. When `.bss` leaves too little MEM1 the arena goes to MEM2 too;
+the build warns of that, and when under 16 KiB is left.
 `tests/apps/membench` measured, on the Wii:
 
 | | MEM1 | MEM2 | Locked cache, DMA from MEM2 |

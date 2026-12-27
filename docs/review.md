@@ -280,6 +280,20 @@ Trigger: the next Dolphin round on the avatar: play each with `hbc.py anim
 NAME` and look at a frame dump (where the dust is, the feet at a tall Mii's
 Walk and Run).
 
+### MEM1 is nearly full (#73)
+
+At 1.16.14+26 `.bss` ended at 0x8179e540. After libogc's 64 KiB kernel heap and
+zlib's 320 KiB pool that leaves 2736 bytes of MEM1, so the next 3 KiB of code,
+data or `.bss` move the pool to MEM2. HBC still starts then
+(`tests/dolphin/dolphin_bss_sweep.py`), but zlib is slower: on the Wii inflate
+ran 25% and level 1 deflate 14% faster with its state in MEM1. The build warns
+under 16 KiB. Do something when it says the pool goes to MEM2:
+
+- shrink the pool: `zmem.c` says level 1 deflate needs about 262 KiB of the 320,
+  and HBCS `zlib_peak` shows what a transfer really used;
+- or move large `.bss` arrays the CPU seldom touches to MEM2 (`make memmap`
+  lists them). The GX FIFO must stay in MEM1.
+
 ### More keyboard keys
 
 The keyboard works but needs a lot more bindings to feel right (Monty,
