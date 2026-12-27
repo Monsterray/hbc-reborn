@@ -3,6 +3,7 @@
 
 Runs this tree's channel DOL through the installed HBC, then:
 
+  - usb2 asked for before usb: usb still gets the first drive
   - df of sd, usb and usb2: each says its size, or why it cannot; hw's
     Storage page has a row for each drive that is there
   - on sd, and on usb with --usb: the free space the drive notes against a
@@ -92,9 +93,13 @@ def main():
     if opts.app:
         shutil.copy(opts.app, work / "app.dol")
     try:
-        wii_checks.ensure_hbc(wii, str(snap))
+        wii_checks.ensure_hbc(wii, str(snap), fresh=True)
         time.sleep(3)
         print(f"HBC {hbc.version(wii)}", flush=True)
+        hbc.df(wii, ["usb2"])
+        drives = hbc.status(wii)["usb_drives"]
+        check(drives[0]["vid"] != "0000" or drives[1]["vid"] == "0000",
+              f"usb2 asked for first, usb has the first drive: {drives}")
         rows, bad = hbc.df(wii, [])
         page = hbc.hardware(wii, ["Storage"])["Storage"]
         for dev, space, why in rows:

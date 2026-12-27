@@ -82,12 +82,26 @@ LOCKED_DISC(1)
 LOCKED_DISC(2)
 LOCKED_DISC(3)
 LOCKED_DISC(4)
+
+// usbmsd.c gives a slot the first drive no other slot has, so whichever of
+// "usb" and "usb2" was asked for first got the first drive: after an
+// `hbc.py ls usb2:/`, usb:/ was the other stick. usb takes its drive first,
+// always. Every way to a drive starts it (fatMountSimple too). One lock at a
+// time: each call lets go of usb's before usb2's is taken.
+static bool disc_startup_usb2(void) {
+	if (disc_startup_1())
+		disc_inserted_1();
+	return disc_startup_4();
+}
+
 #define LOCKED_FNS(i) { 0, 0, disc_startup_##i, disc_inserted_##i, disc_read_##i, \
 						disc_write_##i, disc_clear_##i, disc_shutdown_##i }
 
 // ioType and features are copied from the drivers' by app_entry_init.
 static DISC_INTERFACE locked_discs[DEVICE_COUNT] = {
-	LOCKED_FNS(0), LOCKED_FNS(1), LOCKED_FNS(2), LOCKED_FNS(3), LOCKED_FNS(4)
+	LOCKED_FNS(0), LOCKED_FNS(1), LOCKED_FNS(2), LOCKED_FNS(3),
+	{ 0, 0, disc_startup_usb2, disc_inserted_4, disc_read_4, disc_write_4, disc_clear_4,
+	  disc_shutdown_4 }
 };
 _Static_assert(DEVICE_COUNT == 5, "one LOCKED_DISC per device");
 
@@ -961,6 +975,8 @@ void app_entry_deinit (void) {
 				dev_unmount(i);
 				dev_shutdown(i);
 				extra_mounted[i] = false;
+			} else if (raw_discs[i] == &usbmsd_disc[0] || raw_discs[i] == &usbmsd_disc[1]) {
+				dev_shutdown(i);   // open without a volume: no FAT on it, or usb2 was asked for
 			}
 		LWP_MutexUnlock(extra_lock);
 
