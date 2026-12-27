@@ -854,7 +854,7 @@ def check_room(wii, remote, changes, freed=(), dirs=0):
                 space = device_space(wii, device, count=True)
             except HBCError:
                 pass
-    except (HBCError, ValueError):
+    except (HBCError, ValueError, OSError):   # OSError: no answer in time
         return
     short = missing(space)
     if short:

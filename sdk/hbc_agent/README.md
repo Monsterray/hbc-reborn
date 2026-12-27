@@ -544,7 +544,8 @@ reuses it.
 | --- | --- | --- |
 | The agent thread | One thread below your main thread, and 22 KiB taken from the top of the MEM2 arena. A file transfer borrows up to about 560 KiB and gives it back. | While the app runs. |
 | The network | The Wii listens on TCP port 4299. **Any PC on your network** can then list, read, write and delete files on the devices your app mounted, and stop the app, just as with HBC itself. | While the app runs. Keep it to development builds on a home network. |
-| Files | Only what the PC asks for, on the devices the app mounted: SD, USB, or the NAND only if your app mounts it. The agent writes nothing by itself. | For good, like any file write. |
+| Files | Only what the PC asks for, on the devices the app mounted: SD, USB, or the NAND only if your app mounts it. By itself it writes one thing, and only on libogc2 or libogc 1.x: when the free space is asked for (opening HOME asks), the drive's own free-space number, which libfat had kept in memory. | For good, like any file write. |
+| libfat's `statvfs` | On libogc2 and libogc 1.x, `hbc_agent_init` takes one call out of it in memory, the one that dropped the running free count (`devfile_keep_free_count`). Your app's own calls are then right too. | While the app runs. |
 | Crash reports | A small record and the app's last output, in MEM2 at `0x91800000`, written only as the app stops (the records span `0x91800000` to `0x91801140`). HBC reads them back. | Until HBC reads or clears them, or the Wii powers off. |
 | Safety tools | They watch the stack, `assert`/`abort`, Reset and Power, and write back the SD and USB caches at exit. Nothing is saved. | While the app runs. |
 

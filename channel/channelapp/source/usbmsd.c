@@ -79,8 +79,9 @@
 #define TIMEOUT_S 2
 // A flash stick can be busy with itself for longer in the middle of a write.
 // Only the first write to run out gets this long: a drive that is stuck fails
-// the ones after it in TIMEOUT_S, until one works again.
-#define WRITE_TIMEOUT_S 10
+// the ones after it in TIMEOUT_S, until one works again. With the reset, and a
+// close and a delete that fail too, it stays under hbc.py's 15 s for an answer.
+#define WRITE_TIMEOUT_S 6
 #define INVALID_LUN -2
 #define MAX_TRANSFER_V0 4096
 #define MAX_TRANSFER_V5 (16 * 1024)
@@ -369,8 +370,16 @@ static s32 rw(drive *d, u32 sector, u16 n, u8 *buffer, bool write) {
 	}
 	start = gettime();
 	retval = cycle(d, d->lun, buffer, n * d->sector_size, cmd, sizeof(cmd), write, &status);
-	if (retval > 0 && status)
-		retval = USBSTORAGE_ESTATUS;
+	if (retval >= 0 && status) {
+		// The drive refused it. Once more after reading why, which clears a
+		// passing "unit attention". libogc's driver takes it as done: it
+		// looks for a result over 0, and USBSTORAGE_OK is 0.
+		clear_errors(d, d->lun);
+		status = 0;
+		retval = cycle(d, d->lun, buffer, n * d->sector_size, cmd, sizeof(cmd), write, &status);
+		if (retval >= 0 && status)
+			retval = USBSTORAGE_ESTATUS;
+	}
 	d->last_used = gettime();
 	ms = ticks_to_millisecs(diff_ticks(start, d->last_used));
 	if (write) {
@@ -667,6 +676,10 @@ DISC_INTERFACE usbmsd_disc[USBMSD_DRIVES] = {
 	{ DEVICE_TYPE_WII_USB, FEATURE_MEDIUM_CANREAD | FEATURE_MEDIUM_CANWRITE | FEATURE_WII_USB,
 	  startup, inserted1, read1, write1, clear_status, shutdown1 },
 };
+
+bool usbmsd_open(int slot) {
+	return inited && drives[slot].fd != -1;
+}
 
 // Appended with agent_jcat: a reply cut here stays inside buf and returns at
 // most size - 1, which status_json takes as a part that did not fit.

@@ -87,9 +87,11 @@ LOCKED_DISC(4)
 // "usb" and "usb2" was asked for first got the first drive: after an
 // `hbc.py ls usb2:/`, usb:/ was the other stick. usb takes its drive first,
 // always. Every way to a drive starts it (fatMountSimple too). One lock at a
-// time: each call lets go of usb's before usb2's is taken.
+// time: each call lets go of usb's before usb2's is taken. Not while usb has
+// a drive: its isInserted says false once for a pulled one, and that answer is
+// for the caller that unmounts it.
 static bool disc_startup_usb2(void) {
-	if (disc_startup_1())
+	if (!usbmsd_open(0) && disc_startup_1())
 		disc_inserted_1();
 	return disc_startup_4();
 }

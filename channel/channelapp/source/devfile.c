@@ -482,6 +482,9 @@ static s32 file_put_raw(s32 s, const char *path, const char *part, u32 size) {
 		u64 t1 = gettime();
 		if (f && !err && fwrite(chunk, 1, block, f) != block)
 			err = errno ? -errno : -ENOSPC;
+		// as devstream_put: a failed upload's file must own what it took
+		if (f && !err && left == size && block < size && (fflush(f) || fsync(fileno(f))))
+			err = errno ? -errno : -EIO;
 		st->net += diff_ticks(t0, t1);
 		st->disk += diff_ticks(t1, gettime());
 		st->wire += block;
