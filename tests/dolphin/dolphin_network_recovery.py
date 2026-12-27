@@ -12,8 +12,6 @@ without the network, with no IOS reload and no second launch for 40 s.
 Usage: python3 tests/dolphin/dolphin_network_recovery.py [--wait] TEST-WAD
 """
 import pathlib
-import shutil
-import subprocess
 import sys
 import time
 
@@ -22,6 +20,7 @@ import dolphin_smoke as smoke
 hbc = smoke.hbc
 LAUNCH = "BootstrapPPC: /title/00010001/4f484243/"
 IOS_START = "Starting IOS 000000010000003a"  # IOS58
+LEAVING = "/cdb.vff"  # the play log: HBC writes it as it leaves
 
 
 def key(wii, buttons):
@@ -39,20 +38,20 @@ def main():
     image = pathlib.Path(sys.argv[-1]).resolve()
     assert image.suffix == ".wad", "requires an installed channel"
     run = smoke.Dolphin(image, extra=smoke.CPU_CACHE)
-    passed = False
     try:
         smoke.wait_version(run, 60)
         time.sleep(2)
         launches, ios_starts = count(run, LAUNCH), count(run, IOS_START)
         assert launches == 1, launches
-        assert hbc.status(run.address)["net_hang"] == "reload"
+        assert smoke.status(run)["net_hang"] == "reload"
         if not reload:
             hbc.set_net_hang(run.address, "wait")
-            assert hbc.status(run.address)["net_hang"] == "wait"
-        for buttons in ("h", "l", "a", "d", "d"):
+            assert smoke.status(run)["net_hang"] == "wait"
+        for buttons in ("h", "l", "a", "d", "d", "r"):
             key(run.address, buttons)
-        state = hbc.status(run.address)["overlay_ui"]
-        assert state["menu"] == 4 and state["focus"] == 207, state  # Restart network
+        state = smoke.status(run)["overlay_ui"]
+        assert state["menu"] == 4 and state["focus"] == 208, state  # Restart network (home.c: 200 + item)
+        leaving = count(run, LEAVING)
         hbc.send_keys(run.address, "a")
         pressed = time.monotonic()
 
@@ -63,17 +62,19 @@ def main():
             raise AssertionError("HBC still answers: the cleanup did not wedge")
         except (OSError, hbc.HBCError):
             pass
+        # Silent because it left (another button, such as Shutdown) proves nothing.
+        assert count(run, LEAVING) == leaving, "HBC left before the watchdog"
         assert count(run, LAUNCH) == launches, "relaunched before the watchdog"
 
         if not reload:
             # No reload: the menu carries on without the network.
             while time.monotonic() - pressed < 40:
+                assert count(run, LEAVING) == leaving, "HBC left with net-hang wait"
                 assert count(run, LAUNCH) == launches, "relaunched with net-hang wait"
                 assert count(run, IOS_START) == ios_starts, "IOS reloaded with net-hang wait"
                 time.sleep(0.5)
             assert not run.faults(), run.faults()[:10]
             print("PASS: wedged cleanup left HBC running, no IOS reload, no relaunch", flush=True)
-            passed = True
             return
 
         deadline = pressed + 90 * smoke.SLOW
@@ -94,15 +95,8 @@ def main():
         assert not run.faults(), run.faults()[:10]
         print(f"PASS: wedged cleanup recovered through a fresh IOS and one channel relaunch "
               f"{relaunched:.0f} s after Restart network; no loop", flush=True)
-        passed = True
     finally:
-        if run.dolphin.endswith(".app"):
-            subprocess.run(["pkill", "-KILL", "-f", str(run.profile)], check=False)
-        run.stop()
-        if passed:
-            shutil.rmtree(run.profile, ignore_errors=True)
-        else:
-            print(f"Retained profile: {run.profile}", flush=True)
+        run.close()   # HBC_KEEP_PROFILE=1 keeps the profile
 
 
 if __name__ == "__main__":
