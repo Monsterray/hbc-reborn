@@ -89,6 +89,12 @@ after 22.5 s, where stock libogc gave up. What more rounds must show:
 | Does it cost anything on a quick join? | the medians |
 | Can the network start again after a stop? | HBC's Restart network, and "stop: 0" |
 
+netjoin 1.1.0 allows WiiConnect24's start-up 60 s, where 30 s called one of 10
+joins on devwii hung (2026-12-26), and `netjoin_lost()` tells of an address that
+went away. Since a start in the same IOS has not cured a drop-off, HBC 1.16.15
+reloads itself once after two failed starts or a hang
+([devnet.md](../devnet.md#a-network-that-does-not-start)); not yet seen on a Wii.
+
 ## The slow HOME menu while the Wii joins
 
 Found and fixed in hbc_agent 1.1.8. libogc's `net_gethostip()` sleeps 100 ms up

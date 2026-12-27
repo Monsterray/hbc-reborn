@@ -91,12 +91,13 @@ counts the times the network came up since HBC started (HOME > HBC > Restart
 network adds one). `transfer_style` is how this start shows a file name too
 long for the on-screen transfer line: `scroll`, `bounce` or `truncate`,
 picked at random; `HBCT` with the name in header bytes 4-15 forces one until
-HBC restarts (`hbc.py transfer-style`). `net_hang` is what a network cleanup
-that never returns inside IOS does: `wait` (the default: the menu carries
-on, the network is off until HBC starts again) or `reload` (HBC reloads the
-installed channel at once, for a developer's Wii); `HBCR` with `r` or `w` in
+HBC restarts (`hbc.py transfer-style`). `net_hang` is what a network that
+fails to start twice in a row, or hangs inside IOS, does: `reload` (the
+default since 1.16.15: HBC reloads the installed channel once, when nobody is
+using the menu) or `wait` (the menu carries on and only tries again; after a
+hang the network is off until HBC starts again); `HBCR` with `r` or `w` in
 header byte 4 sets it, saved when HBC next exits or launches an app (`hbc.py
-net-hang`). `startup` lists the startup steps as `"name":ms`, the time since
+net-hang`). See [A network that does not start](#a-network-that-does-not-start). `startup` lists the startup steps as `"name":ms`, the time since
 `main()` at the end of each, in the order they finished; `playtime_cleared`
 (or `playtime_failed`) is the background write that clears the Wii Menu's
 play record, and `first_frame` the menu's first frame. `uptime_ms` (1.16.1) is the
@@ -518,6 +519,22 @@ therefore writes a copy of the block to MEM2 at `0x91800000`, reads it first
 thing in `main()`, and restores the target from it. An app that happens to
 use that memory costs only the copy, which its check word then rejects.
 
+## A network that does not start
+
+HBC waits up to 60 s for an address, then tries again after 2 s, 4 s, up to
+32 s. Tries in the same IOS have never cured a Wii that dropped off, a fresh HBC
+start has, so after two failed starts in a row, or one that IOS never answers,
+HBC reloads the installed channel, once. It does so only in the menu, with
+nothing loading and no button pressed for 10 s, and never without a connection
+in the Wii's settings or with a stuck USB drive. A Wii with a working connection
+but no network in reach restarts once and then goes on trying.
+
+The note of the reload is 16 bytes at `0x918000f0` in MEM2: magic `HBRL`, the
+Wii's clock in seconds, 1 once the network has come up since, and a check word.
+While that last field is 0 HBC does not reload again; after it, not within 10
+minutes of the last. A power cut clears it. HBC also starts the network again
+when the Wii loses its address or gets another.
+
 ## Discovery (HBCU)
 
 HBC does not answer a scan of the subnet. The menu and the in-app agent also
@@ -593,7 +610,8 @@ time, not by frame, so a slow frame never slows them.
 ### The agent and MEM2
 
 While an app runs the agent writes nothing into its MEM2. HBC's records at
-0x91800000-0x91801140 (the log target's copy, the crash block, the kept log)
+0x91800000-0x91801140 (the log target's copy, the crash block, the kept log;
+and the [reload note](#a-network-that-does-not-start), which only HBC writes)
 are written only as the app stops: an `HBCN` sets the log target in low
 memory, and the agent copies it to MEM2 on the way out, with the kept log.
 So an app may build its heap over all of MEM2 with no gap for them. The

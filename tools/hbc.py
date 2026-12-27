@@ -492,7 +492,7 @@ INFO_PAGES = ["System", "Video", "Storage", "USB", "Network"]
 
 
 def set_net_hang(wii, mode):
-    """What a hung network cleanup does on the Wii: wait or reload (HBCR)."""
+    """What a network that does not start does on the Wii: wait or reload (HBCR)."""
     if mode not in ("wait", "reload"):
         raise SystemExit("hbc.py: net-hang is wait or reload")
     request(wii, b"HBCR" + mode[:1].encode() + bytes(11))
@@ -2236,14 +2236,13 @@ current one (HBCS transfer_style). HBC 1.10.4 on.""",
     "net-hang": """\
 hbc.py net-hang [wait|reload]
 
-What HBC does when a network cleanup never returns inside IOS. libogc cannot
-start the network again until HBC itself starts again, so by default HBC
-waits: the menu and app launches go on, and the network is back the next
-time HBC starts. "reload" has HBC reload the installed channel at once
-instead, for a developer's Wii that must stay reachable; if the network
-hangs on every start, that Wii reloads every few seconds until it is set
-back to "wait". Kept in HBC's settings when HBC next exits or launches an
-app. With no mode it prints the current one (HBCS net_hang).""",
+What HBC does when its network fails to start twice in a row, or hangs inside
+IOS. "reload", the default since 1.16.15: HBC reloads the installed channel
+once, when nobody has pressed a button for 10 s. It does not do so again until
+the network has worked. "wait": the menu and app launches go on, HBC keeps
+trying, and after a hang the network is back the next time HBC starts. Kept in
+HBC's settings when HBC next exits or launches an app. With no mode it prints
+the current one (HBCS net_hang).""",
     "hw": """\
 hbc.py hw [--json] [PAGE ...]
 
