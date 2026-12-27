@@ -191,6 +191,7 @@ Through the bench queue (see [CONTRIBUTING.md](../CONTRIBUTING.md#testing)). Tes
 | [`wii_receive_caption.py`](wii/wii_receive_caption.py) | The Wiiload receive dialog's heading (PR 8), on a Wii, as a queue job: this tree's HBC (channel DOL, through the installed HBC) is sent the agent app as hbctest-recv/boot.dol, padded with 8 MiB so the dialog stays up. |
 | [`wii_replug.py`](wii/wii_replug.py) | ATTENDED test on the dev Wii: pull and replug the SD card and the USB drive while HBC runs. |
 | [`wii_slotled.py`](wii/wii_slotled.py) | The slot light library (sdk/slotled) on the bench Wii, as queue jobs. |
+| [`wii_space.py`](wii/wii_space.py) | A drive's size and free space (`hbc.py df`, op F) on a real Wii. |
 | [`wii_transfer_progress.py`](wii/wii_transfer_progress.py) | HBC's transfer line and Options > Progress on a Wii, as a queue job: this tree's HBC (channel DOL, through the installed HBC). |
 | [`wii_upload_popups.py`](wii/wii_upload_popups.py) | Check that popups an upload raises close themselves and report back. |
 | [`wii_usb2.py`](wii/wii_usb2.py) | Both USB drives through HBC (usbmsd.c): "usb" and "usb2". |

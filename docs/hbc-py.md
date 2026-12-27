@@ -110,6 +110,10 @@ python3 tools/hbc.py status                         # IOS, AHBPROT, memory after
 To install an app permanently, `sync` or `put -r` its folder (with
 `boot.dol` and `meta.xml`) to `sd:/apps/<name>/`, or `send` a ZIP.
 
+`hbc.py df` prints each drive's total and free bytes (`--count` counts them
+instead of believing the drive's own number). `put` and `sync` look first, and
+refuse an upload that cannot fit before they write anything.
+
 `hbc_netlog_init()` gives up within about 6 s (three tries of 2 s) when the PC
 does not answer, and
 `run` and `log` clear HBC's log target when they exit, so a stale target

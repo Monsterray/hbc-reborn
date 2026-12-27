@@ -35,6 +35,24 @@ typedef void (*devfile_change_fn)(const char *path);
 // Set by a host that mounts devices on demand (HBC: a drive other than the
 // one its app list comes from); called with each valid path before use.
 extern void (*devfile_mount_hook)(const char *path);
+// Set by the same host: what is on the drive path names when it is plugged
+// in but could not be mounted ("MBR types 07 (NTFS/exFAT)"), else NULL.
+extern const char *(*devfile_why_hook)(const char *path);
+
+// A mounted device's size, in bytes.
+typedef struct {
+	u64 total, free;
+	u32 cluster;
+	bool counted;   // free was counted from the FAT, not taken from the volume's note
+} devfile_space;
+
+// The size of the device path is on ("sd:/..."): 0, -ENODEV when it is not
+// mounted (this never mounts one), or the file system's own error. Every
+// free-space reading goes through here: a bare statvfs() on libogc2's libfat
+// throws away the running count (see devfile.c). A FAT32 volume whose note
+// says "unknown" is counted, which takes seconds on a big one. count counts
+// in any case; when it cannot, counted is false.
+s32 devfile_get_space(const char *path, bool count, devfile_space *out);
 
 // Set by a host that can read a card past its FAT cache (HBC, for op H):
 // card_open mounts a second, uncached volume of the device path names and

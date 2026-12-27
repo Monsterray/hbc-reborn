@@ -42,7 +42,7 @@ CHECKSUM_BYTES_PER_S = 1 << 20
 PUT_ATTEMPTS = 3
 
 # newlib errno values the client acts on
-ENOENT, EACCES, EEXIST, EXDEV, EISDIR, ENOSYS, ELOOP, ENOTSUP = 2, 13, 17, 18, 21, 88, 92, 134
+ENOENT, EACCES, EEXIST, EXDEV, ENODEV, EISDIR, ENOSYS, ELOOP, ENOTSUP = 2, 13, 17, 18, 19, 21, 88, 92, 134
 
 
 class HBCError(Exception):
@@ -152,7 +152,7 @@ def find_line(wii):
 # the one Wii that answers a find. A command that writes, deletes, sends or
 # launches never guesses: it could land on a Dolphin or on someone else's Wii.
 # log is not one: it points the Wii's log at this PC.
-READ_ONLY = ("status", "version", "hw", "ls", "stat", "get", "find", "wait")
+READ_ONLY = ("status", "version", "hw", "ls", "stat", "df", "get", "find", "wait")
 
 
 def wii_address(arg, auto_find=False):
@@ -752,8 +752,116 @@ def list_dir(wii, remote):
 
 
 def stat_remote(wii, remote):
-    """One remote path's entry dict (op S)."""
-    return parse_entry(file_request(wii, "S", remote).decode("utf-8", "replace").strip())
+    """One remote path's entry dict (op S). A device root has no name of its
+    own: the Wii's line ends after the attributes, and the root names it."""
+    line = file_request(wii, "S", remote).decode("utf-8", "replace").rstrip("\r\n")
+    if remote.endswith(":/") and line.endswith(" "):
+        return dict(parse_entry(line + "root"), name=remote)
+    return parse_entry(line)
+
+
+SPACE_TIMEOUT = 300    # a count reads the whole FAT: a minute or more on a big slow drive
+SPACE_DEVICES = ("sd", "usb", "usb2")   # the SD Gecko slots are opened only from HBC's Options
+
+
+def device_of(remote):
+    """"sd" of "sd:/apps/x" or "sd"."""
+    return remote.partition(":")[0].lower()
+
+
+def device_space(wii, device, count=False):
+    """A mounted device's {total, free, cluster, counted, ms} in bytes (op F,
+    HBC 1.16.15). count has the Wii count the free clusters, slowly, where
+    it otherwise trusts the number the drive keeps of them."""
+    space = json.loads(file_request(wii, "F", f"{device}:/", int(count), timeout=SPACE_TIMEOUT))
+    if count and not space["counted"]:
+        raise HBCError(f"{device}: the free space cannot be counted here, only read")
+    return space
+
+
+def no_space_reason(wii, device, exc):
+    """What to say of a device whose size could not be read, and whether
+    there is a drive at all."""
+    if exc.code == ENOSYS:
+        return "this HBC or app agent cannot say it; update it to HBC 1.16.15 or later", True
+    if exc.code != ENODEV:
+        return str(exc), True
+    st = status(wii)
+    why = st.get("unmountable", {}).get(device)
+    if why is not None:
+        return f"a drive is in, but it has no FAT volume to read ({why or 'unknown contents'})", True
+    if st.get("agent"):
+        return "not mounted by the running app", False
+    return "no drive", False
+
+
+def size_text(n):
+    """1234567890 as "1.23 GB": decimal, as drives are sold and HBC shows."""
+    for unit, div in (("GB", 10**9), ("MB", 10**6), ("KB", 10**3)):
+        if n >= div:
+            return f"{n / div:.2f} {unit}"
+    return f"{n} bytes"
+
+
+def df(wii, devices, count=False):
+    """([(device, space dict or None, reason)], failed): the named devices,
+    or every one there is. A named device that cannot say its size, or none
+    that can, is a failure."""
+    rows, failed = [], False
+    for device in devices or SPACE_DEVICES:
+        try:
+            rows.append((device, device_space(wii, device, count), None))
+        except HBCError as exc:
+            if exc.code is None:
+                raise
+            reason, present = no_space_reason(wii, device, exc)
+            if devices or present:
+                rows.append((device, None, reason))
+            failed |= bool(devices)
+    return rows, failed or not any(space for _, space, _ in rows)
+
+
+def check_room(wii, remote, changes, freed=(), dirs=0):
+    """Raise before an upload that cannot fit. changes: (new, old) sizes of
+    the files to write, in order (old 0 for a new file): each is written
+    beside the one it replaces, which goes only afterwards. freed: sizes of
+    files deleted first; dirs: folders made. Says nothing when the device
+    does not report its free space (an older HBC): each upload is then
+    refused or not by itself. Too little is counted before it is believed,
+    as the number a drive keeps of its free space can be wrong."""
+    device = device_of(remote)
+
+    def missing(space):
+        cluster = space["cluster"]
+
+        def clusters(n):
+            return -(-n // cluster) * cluster
+
+        free = space["free"] + sum(map(clusters, freed)) - dirs * cluster
+        low = free
+        for new, old in changes:
+            free -= clusters(new)
+            low = min(low, free)
+            free += clusters(old)
+        return cluster - low if low < cluster else 0   # the Wii keeps one cluster over
+
+    if not changes:
+        return
+    try:
+        space = device_space(wii, device)
+        if missing(space):
+            try:
+                space = device_space(wii, device, count=True)
+            except HBCError:
+                pass
+    except (HBCError, ValueError):
+        return
+    short = missing(space)
+    if short:
+        total = sum(new for new, _ in changes)
+        raise HBCError(f"{device}: not enough room: {len(changes)} file(s), {size_text(total)}, to write "
+                       f"and {size_text(space['free'])} free ({size_text(short)} short); "
+                       "nothing was written")
 
 
 def wii_clock_offset(wii):
@@ -969,6 +1077,19 @@ def put_tree(wii, local, remote, out=print, verify=True):
     directories need a mkdir."""
     remote = remote_norm(remote)
     dirs, files = local_tree(local)
+    sizes = {rel: os.path.getsize(path) for rel, path in files.items()}
+    try:
+        check_room(wii, remote, [(n, 0) for n in sizes.values()], dirs=len(dirs))
+    except HBCError:
+        # Too little for a new tree; the files it replaces may make up for it.
+        try:
+            rdirs, rfiles = remote_tree(wii, remote)
+        except HBCError as exc:
+            if exc.code != ENOENT:
+                raise
+            rdirs, rfiles = [], {}
+        check_room(wii, remote, [(n, rfiles.get(rel, (0, 0))[0]) for rel, n in sizes.items()],
+                   dirs=len(set(dirs) - set(rdirs)))
     inner = list(files) + dirs
     for rel in dirs if inner else [""]:
         if not any(p.startswith(rel + "/") for p in inner):
@@ -1501,6 +1622,13 @@ def sync(wii, local, remote, delete=False, out=print, checksum_all=False, verify
     uploaded = skipped = deleted = nbytes = 0
     failed = []
     offset = None if checksum_all else wii_clock_offset(wii)
+    # Files of the same size are not counted: most are unchanged.
+    changes = [(size, rfiles.get(rel, (0, 0))[0]) for rel, size in
+               ((rel, os.path.getsize(path)) for rel, path in lfiles.items())
+               if size != rfiles.get(rel, (None, 0))[0]]
+    check_room(wii, remote, changes,
+               [rfiles[rel][0] for rel in rfiles if rel not in lfiles] if delete else (),
+               len(ldirset - rdirset) + (not exists))
     if delete:
         # A folder that is gone from local goes whole, in one request, with
         # what it holds; the rest one entry at a time.
@@ -1867,6 +1995,7 @@ Commands
   Files (sd:/..., usb:/...)
     ls PATH             list a folder (sizes, dates)
     stat PATH           one file or folder: size, date, attributes
+    df [DEVICE...]      total and free bytes of sd, usb, usb2 (--count: exact)
     attrib [+r|-r..] P  show or change attributes (read-only, hidden, ...)
     get PATH [LOCAL]    download (-r for a folder)
     put LOCAL PATH      upload (-r for a folder; missing folders are made)
@@ -1901,7 +2030,8 @@ hbc.py status
 
 Prints what the Wii is running as JSON: the HBC (or agent app) version, the
 IOS and its revision, whether AHBPROT is open, free memory, the mounted
-device and the devices seen, the Wii's IP, the log target, the last file
+device and the devices seen (a drive nobody asked for yet is not listed;
+df looks at each), the Wii's IP, the log target, the last file
 transfer's timing, and any crash an agent app reported. With --json the
 output is one compact line, for scripts.""",
     "find": """\
@@ -1995,6 +2125,23 @@ hbc.py stat PATH
 One file or folder on the Wii: its size, when it was last changed (by the
 Wii's clock) and its attributes (read-only, hidden, system, archive).
 --json for scripts.""",
+    "df": """\
+hbc.py df [--count] [--json] [DEVICE...]
+
+The size and free space of the Wii's drives, in bytes: sd, usb and usb2, or
+only the ones named ("usb" or "usb:/"). HBC mounts a drive to answer; an app
+answers for the drives it mounted. With no name it lists every drive found.
+A named drive that is not there or cannot be read, or finding none at all,
+exits with status 1 and says why (an NTFS or exFAT drive, for one).
+
+The free space is the number the drive keeps of it, which an app that did
+not unmount the drive, or miscounted, leaves wrong. --count has the Wii count
+it instead, which takes from under a second to minutes, and mends the number.
+put and sync look at this first, count when it seems too little, and refuse
+an upload that cannot fit before they write anything. HBC 1.16.15 on.
+
+    hbc.py df
+    hbc.py df usb --count""",
     "attrib": """\
 hbc.py attrib [--recursive] [+r|-r] [+h|-h] [+s|-s] [+a|-a] PATH...
 
@@ -2281,6 +2428,7 @@ COMMAND_FLAGS = {"-r": ("recursive", ("get", "put", "rm")),
                  "--delete": ("delete", ("sync",)),
                  "--checksum": ("checksum", ("sync",)),
                  "--no-verify": ("no_verify", ("put", "sync")),
+                 "--count": ("count", ("df",)),
                  "--clear": ("clear", ("crash", "order")),
                  "--replace": ("replace", ("mv", "rename")),
                  "--force": ("force", ("rm",)),
@@ -2564,6 +2712,24 @@ def main(argv=None):
                       + (f"{e['size']} bytes, " if e["type"] == "f" else "")
                       + f"modified {wii_time_text(e['mtime'])} (the Wii's clock)"
                       + "".join(f", {ATTR_NAMES[c]}" for c in e["attrs"]))
+        elif cmd == "df":
+            names = [device_of(a) for a in args]
+            for a, name in zip(args, names):
+                if name not in DEVICES or a.partition(":")[2].strip("/"):
+                    raise SystemExit(f"hbc.py: df takes a device ({', '.join(DEVICES)}), not {a!r}")
+            rows, bad = df(wii, names, bool(flags.get("count")))
+            if opts.json:
+                print(json.dumps({d: space or {"error": why} for d, space, why in rows}))
+            else:
+                for device, space, why in rows:
+                    print(f"{device + ':':<6} " + (why if not space else
+                          f"{space['total']} bytes total, {space['free']} free "
+                          f"({size_text(space['total'])}, {size_text(space['free'])} free"
+                          f"{', counted' if space['counted'] else ''})"))
+                if not rows:
+                    print("no drive")
+            if bad:
+                raise SystemExit(1)
         elif cmd == "get":
             need(1, "[-r] REMOTE [LOCAL]")
             base = remote_base(args[0]) or "root"
@@ -2593,6 +2759,7 @@ def main(argv=None):
                     raise HBCError(f"{local} is a directory; use put -r")
                 put_tree(wii, local, remote, verify=not flags.get("no_verify"))
             else:
+                check_room(wii, remote, [(os.path.getsize(local), 0)])
                 upload(wii, local, remote, verify=not flags.get("no_verify"))
         elif cmd == "rm":
             need(1, "[-r] [--force] REMOTE")

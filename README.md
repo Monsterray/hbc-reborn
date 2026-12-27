@@ -54,6 +54,7 @@ python3 tools/hbc.py status                        # JSON: version, IOS, AHBPROT
 python3 tools/hbc.py run build/myapp.dol arg1      # send an app and print its output
 python3 tools/hbc.py put assets.bin sd:/apps/myapp/assets.bin
 python3 tools/hbc.py ls sd:/apps/myapp
+python3 tools/hbc.py df                            # total and free bytes of sd, usb, usb2
 ```
 
 Sending the DOL runs it from RAM: nothing is written to NAND, and a power

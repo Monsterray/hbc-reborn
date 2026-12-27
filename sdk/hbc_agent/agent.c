@@ -52,7 +52,7 @@
 #include "hbc_agent.h"
 
 #define AGENT_STACK (12 * 1024)
-#define AGENT_PROTO 4
+#define AGENT_PROTO 5
 #define AGENT_DEFAULT_PRIO 40
 // Transfers run a little above the agent's idle priority, still below the
 // app's main thread.

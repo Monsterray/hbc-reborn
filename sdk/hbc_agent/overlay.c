@@ -12,7 +12,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-#include <sys/statvfs.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -27,6 +26,7 @@
 
 #include "hbc_agent.h"
 #include "agent_int.h"
+#include "devfile.h"
 #include "sideways.h"
 #include "sysmenu.h"
 #include "ogc_flavor.h"
@@ -1144,15 +1144,23 @@ void hbc_agent_toast(const char *msg) {
 }
 
 static void *sd_thread(void *arg) {
-	struct statvfs st;
+	devfile_space sp;
 	ov_run *r = arg;
+	s32 err;
 
-	if (!statvfs("sd:/", &st) && st.f_frsize) {
-		double gb = (double) st.f_bavail * st.f_frsize / 1e9;
+	if (devfile_mount_hook)
+		devfile_mount_hook("sd:/");   // HBC with its apps on USB
+	err = devfile_get_space("sd:/", false, &sp);
+	if (!err && sp.free >= 10000000000ULL) {
+		snprintf(r->sd, sizeof(r->sd), "%.0f GB free", (double) sp.free / 1e9);
+	} else if (!err) {
+		char text[16];
 
-		snprintf(r->sd, sizeof(r->sd), gb >= 10 ? "%.0f GB free" : "%.1f GB free", gb);
+		agent_size_text(text, sizeof(text), sp.free);
+		snprintf(r->sd, sizeof(r->sd), "%s free", text);
 	} else {
-		snprintf(r->sd, sizeof(r->sd), "No card");
+		snprintf(r->sd, sizeof(r->sd), err != -ENODEV ? "Size unknown" :
+				 devfile_mount_hook ? "No card" : "Not mounted");
 	}
 	r->sd_done = true;
 	return NULL;

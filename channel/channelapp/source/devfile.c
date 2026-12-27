@@ -10,6 +10,7 @@
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/iosupport.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <unistd.h>
@@ -90,6 +91,7 @@ bool devfile_reply(s32 s, s32 status, const void *data, u32 len) {
 // Accept only "<device>:/<path>" on a known device, without "..", "//",
 // backslashes, or control characters.
 void (*devfile_mount_hook)(const char *path);
+const char *(*devfile_why_hook)(const char *path);
 s32 (*devfile_card_open)(const char *path, char *out, size_t size);
 void (*devfile_card_close)(void);
 
@@ -160,7 +162,6 @@ int FAT_getAttr(const char *path);
 int FAT_setAttr(const char *path, unsigned attr);   // libfat's takes a uint8_t: the same register
 
 #if __has_include(<tuxedo/ppc/exception.h>)
-#include <sys/iosupport.h>
 int f_chmod(void *fs, const char *path, unsigned char attr, unsigned char mask) __attribute__((weak));
 
 // The offset of the FatFs object in a FAT device's data, or -1.
@@ -259,25 +260,170 @@ static s32 set_attr(const char *path, int value, int mask) {
 	return FAT_getAttr(path) == want ? 0 : -EIO;
 }
 
-// Create each parent directory of path.
+// ---- Free space ------------------------------------------------------------
+// A FAT32 volume keeps its free-cluster count in a note, the FSINFO sector,
+// because counting reads the whole FAT. Both FAT libraries trust the note,
+// and either can be handed a wrong one:
+//
+// libogc2's and libogc 1.x's libfat keep a running count from the mount on,
+// but write it to the note only at the unmount, and their statvfs reads the
+// note again: it answers what was free at the mount, drops the running count,
+// and the unmount then saves that old number, for every later reader of the
+// drive to believe. So the count is written to the note first, under the
+// volume's own lock. The functions are libfat's own (weak: libogc 3's FatFs
+// has none of them); the lock's offset is read from statvfs's code, the first
+// lwz r3,OFF(rX) after it looked the volume up and just before a call.
+//
+// libogc 3's FatFs keeps the count right while mounted, but starts from the
+// note. Marking its count unknown makes the next statvfs count, and FatFs
+// then mends the note at its next write. The two words are checked against
+// what statvfs just said before anything is written.
+
+void *_FAT_partition_getPartitionFromPath(const char *path) __attribute__((weak));
+void _FAT_partition_writeFSinfo(void *partition) __attribute__((weak));
+void _FAT_partition_createFSinfo(void *partition) __attribute__((weak));
+int _FAT_statvfs_r(struct _reent *r, const char *path, struct statvfs *buf) __attribute__((weak));
+
+// The offset of the lock in libfat's volume, or -1.
+static int fat_lock_offset(void) {
+	static int found = -2;
+	const u32 *op = (const u32 *) _FAT_statvfs_r;
+	bool looked_up = false;
+	int i;
+
+	if (found != -2)
+		return found;
+	found = -1;
+	for (i = 0; op && i < 40 && op[i] != 0x4e800020; ++i) {   // to its blr
+		if (looked_up && (op[i] >> 21) == ((32 << 5) | 3) &&      // lwz r3,OFF(rX)
+				(op[i + 1] & 0xfc000003) == 0x48000001) {         // bl
+			u32 off = op[i] & 0xffff;
+
+			if (off < 512 && !(off & 3))
+				found = off;
+			break;
+		}
+		if ((op[i] & 0xfc000003) == 0x48000001) {
+			s32 li = (s32) (op[i] << 6) >> 6 & ~3;
+
+			if (looked_up)
+				break;   // some other call first: not the code this knows
+			if ((const u8 *) &op[i] + li == (const u8 *) _FAT_partition_getPartitionFromPath)
+				looked_up = true;
+		}
+	}
+	return found;
+}
+
+// libfat: put the running count (or, with count, a fresh one) in the note
+// statvfs is about to read. Whether it was counted.
+static bool fat_note(const char *dev, bool count) {
+	int off;
+	void *vol;
+	mutex_t lock;
+
+	if (!_FAT_partition_getPartitionFromPath || !_FAT_partition_writeFSinfo ||
+			!_FAT_partition_createFSinfo || (off = fat_lock_offset()) < 0)
+		return false;
+	vol = _FAT_partition_getPartitionFromPath(dev);
+	if (!vol)
+		return false;
+	lock = *(mutex_t *) ((u8 *) vol + off);
+	if (LWP_MutexLock(lock))
+		return false;
+	if (count)
+		_FAT_partition_createFSinfo(vol);
+	else
+		_FAT_partition_writeFSinfo(vol);
+	LWP_MutexUnlock(lock);
+	return count;
+}
+
+#if __has_include(<tuxedo/ppc/exception.h>)
+#define FATFS_FREE 6      // free_clst and n_fatent, as words of the FatFs object
+#define FATFS_ENTRIES 8   // (libogc 3.1.0's f_getfree: lwz 24(fs), lwz 32(fs))
+
+// FatFs: forget the count v came from, so that the next statvfs counts.
+static bool fatfs_forget(const char *dev, const struct statvfs *v) {
+	const devoptab_t *d = GetDeviceOpTab(dev);
+	int off = fatfs_offset();
+	vu32 *fs;
+
+	if (off < 0 || !d || !d->deviceData)
+		return false;
+	fs = (vu32 *) ((u8 *) d->deviceData + off);
+	if (fs[FATFS_FREE] != (u32) v->f_bfree || fs[FATFS_ENTRIES] - 2 != (u32) v->f_blocks)
+		return false;
+	fs[FATFS_FREE] = 0xffffffff;
+	return true;
+}
+#else
+static bool fatfs_forget(const char *dev, const struct statvfs *v) {
+	(void) dev;
+	(void) v;
+	return false;
+}
+#endif
+
+s32 devfile_get_space(const char *path, bool count, devfile_space *out) {
+	char dev[16];
+	const char *colon = strchr(path, ':');
+	struct statvfs v;
+	bool counted;
+
+	memset(out, 0, sizeof(*out));
+	if (!colon || colon - path + 3 > (int) sizeof(dev))
+		return -EINVAL;
+	memcpy(dev, path, colon - path + 1);
+	strcpy(dev + (colon - path + 1), "/");
+	if (FindDevice(dev) < 0)
+		return -ENODEV;
+	counted = fat_note(dev, count);
+	errno = 0;
+	if (statvfs(dev, &v))
+		return errno ? -errno : -EIO;
+	if (count && !counted && fatfs_forget(dev, &v)) {
+		counted = true;
+		if (statvfs(dev, &v))
+			return errno ? -errno : -EIO;
+	}
+	if (!v.f_frsize || !v.f_blocks)
+		return -EIO;
+	out->cluster = v.f_frsize;
+	out->total = (u64) v.f_blocks * v.f_frsize;
+	out->free = (u64) v.f_bavail * v.f_frsize;
+	out->counted = counted;
+	return 0;
+}
+
+// Op F: the device's size as JSON; count (the header's size, 1) counts.
+static void file_space(s32 s, const char *path, bool count) {
+	char buf[160];
+	devfile_space sp;
+	u64 start = gettime();
+	s32 err = devfile_get_space(path, count, &sp);
+	int n = snprintf(buf, sizeof(buf), "{\"total\":%llu,\"free\":%llu,\"cluster\":%u,"
+					 "\"counted\":%s,\"ms\":%u}", (unsigned long long) sp.total,
+					 (unsigned long long) sp.free, (unsigned) sp.cluster,
+					 sp.counted ? "true" : "false",
+					 (unsigned) ticks_to_millisecs(diff_ticks(start, gettime())));
+
+	devfile_reply(s, err, err ? NULL : buf, err ? 0 : n);
+}
+
 // Whether the card has room for size bytes: the upload is written beside
 // the file it replaces, so all of it, and one cluster for the rounding.
 // Refused before any data arrives, so a big upload to a full card fails at
 // once instead of after the whole transfer. 0, or -ENOSPC.
 static s32 room_for(const char *path, u32 size) {
-	char dev[16];
-	const char *colon = strchr(path, ':');
-	struct statvfs v;
+	devfile_space sp;
 
-	if (!colon || colon - path + 3 > (int) sizeof(dev))
-		return 0;
-	memcpy(dev, path, colon - path + 1);
-	strcpy(dev + (colon - path + 1), "/");
-	if (statvfs(dev, &v) || !v.f_frsize)
+	if (devfile_get_space(path, false, &sp))
 		return 0;   // unknown: the write itself says
-	return (u64) size + v.f_frsize > (u64) v.f_bavail * v.f_frsize ? -ENOSPC : 0;
+	return (u64) size + sp.cluster > sp.free ? -ENOSPC : 0;
 }
 
+// Create each parent directory of path.
 static void make_parents(char *path) {
 	char *p = strchr(path, '/');
 
@@ -1127,6 +1273,9 @@ static void file_request(s32 s, const u8 *hdr, devfile_change_fn changed) {
 		break;
 	case 'S':
 		file_stat(s, path);
+		break;
+	case 'F':
+		file_space(s, path, size & 1);
 		break;
 	case 'D':
 		// FatFs answers a folder that is not empty and a read-only entry

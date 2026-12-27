@@ -84,6 +84,8 @@ void app_entry_card_close(void);
 // The device was there but held no file system HBC can mount: what its
 // first sector says instead; NULL otherwise.
 const char *app_entry_mount_why(int device);
+// The same for the device a path is on ("usb2:/x").
+const char *app_entry_mount_why_for(const char *path);
 bool app_entry_get_filename(char *buf, app_entry *app);
 app_entry *app_entry_find(char *dirname);
 

@@ -14,7 +14,6 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
-#include <sys/statvfs.h>
 #include <sys/iosupport.h>
 #include <unistd.h>
 
@@ -31,6 +30,7 @@
 #include <network.h>
 
 #include "agent_int.h"
+#include "devfile.h"
 #include "ov_ui.h"
 
 static void row(ov_page *pg, const char *label, const char *fmt, ...)
@@ -194,23 +194,38 @@ static void video_page(ov_page *pg, const GXRModeObj *rm) {
 
 // ---- Storage --------------------------------------------------------------
 
-static void volume_row(ov_page *pg, const char *label, const char *dev) {
-	struct statvfs st;
-	double total, avail;
+// "125.1 GB", or "58.7 MB" for a small drive, where GB showed "0.0".
+void agent_size_text(char *buf, size_t size, u64 bytes) {
+	snprintf(buf, size, bytes >= 1000000000ULL ? "%.1f GB" : "%.1f MB",
+			 (double) bytes / (bytes >= 1000000000ULL ? 1e9 : 1e6));
+}
 
-	if (FindDevice(dev) < 0) {
-		row(pg, label, "Not mounted by the app");
+static void volume_row(ov_page *pg, const char *label, const char *dev) {
+	devfile_space sp;
+	char total[16], avail[16];
+	const char *why;
+	s32 err;
+
+	// HBC mounts only the drive its app list is on: mount the others now.
+	if (devfile_mount_hook)
+		devfile_mount_hook(dev);
+	err = devfile_get_space(dev, false, &sp);
+	if (err == -ENODEV) {
+		why = devfile_why_hook ? devfile_why_hook(dev) : NULL;
+		if (why)
+			row(pg, label, "No FAT: %s", why);
+		else if (strcmp(dev, "usb2:/"))   // a second drive only when there is one
+			row(pg, label, devfile_mount_hook ? "None" : "Not mounted by the app");
 		return;
 	}
-	if (statvfs(dev, &st) || !st.f_frsize) {
-		row(pg, label, "Mounted, size unknown");
+	if (err) {
+		row(pg, label, "Mounted, size unknown (error %d)", (int) -err);
 		return;
 	}
-	total = (double) st.f_blocks * st.f_frsize / 1e9;
-	avail = (double) st.f_bavail * st.f_frsize / 1e9;
-	row(pg, label, "%s%.1f GB, %.1f GB free",
-		dev[0] == 's' ? total <= 2.2 ? "SD, " : total <= 34 ? "SDHC, " : "SDXC, " : "",
-		total, avail);
+	agent_size_text(total, sizeof(total), sp.total);
+	agent_size_text(avail, sizeof(avail), sp.free);
+	row(pg, label, "%s%s, %s free", dev[0] != 's' ? "" : sp.total <= 2200000000ULL ? "SD, " :
+		sp.total <= 34000000000ULL ? "SDHC, " : "SDXC, ", total, avail);
 }
 
 static void storage_page(ov_page *pg) {
@@ -219,8 +234,7 @@ static void storage_page(ov_page *pg) {
 
 	volume_row(pg, "SD card", "sd:/");
 	volume_row(pg, "USB drive", "usb:/");
-	if (FindDevice("usb2:/") >= 0)
-		volume_row(pg, "USB drive 2", "usb2:/");
+	volume_row(pg, "USB drive 2", "usb2:/");
 	// NAND: clusters of 16 KiB; the Wii Menu counts blocks of 128 KiB.
 	if (ISFS_Initialize() >= 0 && ISFS_GetStats(stats) >= 0) {
 		u32 cluster = stats[0] ? stats[0] : 0x4000, free_c = stats[1], used_c = stats[2];

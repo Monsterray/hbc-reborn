@@ -18,7 +18,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-#include <sys/statvfs.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -70,13 +69,11 @@ int stub_atexit(void (*fn)(void));
 int stub_usleep(unsigned us);
 int stub_access(const char *path, int mode);
 int stub_mkdir(const char *path, int mode);
-int stub_statvfs(const char *path, struct statvfs *st);
 #define exit(code) stub_exit(code)
 #define atexit(fn) stub_atexit(fn)
 #define usleep(us) stub_usleep(us)
 #define access(path, mode) stub_access(path, mode)
 #define mkdir(path, mode) stub_mkdir(path, mode)
-#define statvfs(path, st) stub_statvfs(path, st)
 
 #define CHECK(cond, ...) do { \
 		if (cond) { printf("  PASS: " __VA_ARGS__); printf("\n"); } \

@@ -230,6 +230,18 @@ class OgcHostTest(unittest.TestCase):
         self.assertEqual(list(whole), ["System", "Video", "Storage", "USB", "Network"])
         self.assertEqual(whole["System"]["Console"], "Wii RVL-001('x/)")
 
+    def test_storage(self):
+        """DEV > Info's drive rows (info.c): a small drive in MB, not "0.0
+        GB"; HBC mounts each drive before it reads, and says what is on one it
+        cannot; an app's own are only the ones it mounted."""
+        got = [line[8:] for line in self.run_host("storage").splitlines() if line.startswith("STORAGE ")]
+        self.assertEqual(got, [
+            "app, none | Not mounted by the app | Not mounted by the app | (no row)",
+            "app, two | SDXC, 125.1 GB, 1000.0 MB free | 49.0 MB, 0.0 MB free | (no row)",
+            "HBC | SDXC, 125.1 GB, 1000.0 MB free | 49.0 MB, 0.0 MB free | No FAT: MBR types 07 (NTFS/exFAT)",
+            "error | " + " | ".join(["Mounted, size unknown (error 5)"] * 3),
+            "HBC, none | None | None | (no row)"])
+
     def test_console(self):
         """DEV > Info's Console row (info.c's System page) names a vWii a Wii
         U in Wii mode by HW_CHIPREVID, or with AHBPROT closed (chip unread) by

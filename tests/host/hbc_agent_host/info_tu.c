@@ -57,3 +57,57 @@ void test_info(void) {
 	CHECK(past < 0, "no size writes past its buffer (first: %d)", past);
 	CHECK(len < 0, "every size answers its text's length, below the size (first wrong: %d)", len);
 }
+
+extern s32 (*stub_space)(const char *path, devfile_space *out);
+
+static s32 space(const char *path, devfile_space *out) {
+	out->cluster = 512;
+	if (!strcmp(path, "sd:/")) {
+		out->total = 125100000000ULL;
+		out->free = 999999999;
+		return 0;
+	}
+	if (!strcmp(path, "usb:/")) {
+		out->total = 49000000;
+		out->free = 0;
+		return 0;
+	}
+	return -ENODEV;
+}
+
+static s32 space_error(const char *path, devfile_space *out) {
+	(void) path;
+	(void) out;
+	return -5;
+}
+
+static char mounted[64];
+
+static void mount(const char *path) { strcat(mounted, path); }
+static const char *why(const char *path) { return strcmp(path, "usb2:/") ? NULL : "MBR types 07 (NTFS/exFAT)"; }
+static const char *why_not(const char *path) { (void) path; return NULL; }
+
+/* The Storage page's drive rows: "STORAGE who | sd | usb | usb2". */
+static void storage_rows(const char *who) {
+	static ov_page pages[OV_INFO_PAGES];
+	const ov_page *pg = &pages[OV_INFO_STORAGE];
+
+	CHECK(info_gather(pages, NULL, 1 << OV_INFO_STORAGE), "gathered");
+	printf("STORAGE %s | %s | %s | %s\n", who, value(pg, "SD card"), value(pg, "USB drive"),
+		   value(pg, "USB drive 2"));
+}
+
+void test_storage(void) {
+	storage_rows("app, none");
+	stub_space = space;
+	storage_rows("app, two");
+	devfile_mount_hook = mount;
+	devfile_why_hook = why;
+	storage_rows("HBC");
+	CHECK(!strcmp(mounted, "sd:/usb:/usb2:/"), "HBC mounts each drive first (%s)", mounted);
+	stub_space = space_error;
+	storage_rows("error");
+	stub_space = NULL;
+	devfile_why_hook = why_not;
+	storage_rows("HBC, none");
+}

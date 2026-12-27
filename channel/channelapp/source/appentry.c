@@ -1,3 +1,4 @@
+#include <stdarg.h>
 #include <malloc.h>
 #include <string.h>
 #include <stdio.h>
@@ -513,14 +514,36 @@ static const u8 efi_system[16] = { 0x28, 0x73, 0x2a, 0xc1, 0x1f, 0xf8, 0xd2, 0x1
 
 static bool extra_mounted[DEVICE_COUNT];
 static bool mount_failed[DEVICE_COUNT];   // inserted, but fatMountSimple failed
-static char mount_why[DEVICE_COUNT][48];  // what its first sector holds instead
+static char mount_why[DEVICE_COUNT][96];  // what its first sector holds instead
+
+// The device a path is on, or -1.
+static int device_of(const char *path) {
+	const char *colon = strchr(path, ':');
+	int i;
+
+	for (i = 0; colon && i < DEVICE_COUNT; ++i)
+		if (strlen(devices[i].name) == (size_t) (colon - path) &&
+				!strncmp(path, devices[i].name, colon - path))
+			return i;
+	return -1;
+}
+
+// Adds to mount_why[i], cut at its end.
+static void __attribute__((format(printf, 2, 3))) why_add(int i, const char *fmt, ...) {
+	size_t n = strlen(mount_why[i]);
+	va_list ap;
+
+	va_start(ap, fmt);
+	vsnprintf(mount_why[i] + n, sizeof(mount_why[i]) - n, fmt, ap);
+	va_end(ap);
+}
 
 // What is on a drive FAT could not mount, from its first sector: a boot
 // sector's file system name, else the MBR's partition types.
 static void probe_fs(int i) {
 	static u8 sector[512] ATTRIBUTE_ALIGN(32);
 	char *out = mount_why[i];
-	int p, n = 0;
+	int p;
 
 	out[0] = 0;
 	if (!devices[i].device->readSectors(0, 1, sector)) {
@@ -541,7 +564,7 @@ static void probe_fs(int i) {
 		static u8 entries[512] ATTRIBUTE_ALIGN(32);
 		u32 lba = le32(sector + 72), size = le32(sector + 84), e;
 
-		n = snprintf(out, sizeof(mount_why[i]), "GPT:");
+		snprintf(out, sizeof(mount_why[i]), "GPT:");
 		if (size >= 128 && size <= 512 && !(512 % size) &&
 				devices[i].device->readSectors(lba, 1, entries))
 			for (e = 0; e < 512 / size; ++e) {
@@ -560,18 +583,18 @@ static void probe_fs(int i) {
 						 !memcmp(sector + 3, "EXFAT", 5) ? "exFAT" :
 						 !memcmp(sector + 0x52, "FAT32", 5) ? "FAT32" :
 						 !memcmp(sector + 0x36, "FAT", 3) ? "FAT" : "other";
-				n += snprintf(out + n, sizeof(mount_why[i]) - n, " %u %s", e + 1, fs);
+				why_add(i, " %u %s", e + 1, fs);
 			}
 		return;
 	}
-	n = snprintf(out, sizeof(mount_why[i]), "MBR types");
+	snprintf(out, sizeof(mount_why[i]), "MBR types");
 	for (p = 0; p < 4; ++p) {
 		u8 type = sector[0x1be + p * 16 + 4];
 
 		if (type)
-			n += snprintf(out + n, sizeof(mount_why[i]) - n, " %02x%s", type,
-						  type == 0x07 ? " (NTFS/exFAT)" : type == 0xee ? " (GPT)" :
-						  type == 0x83 ? " (Linux)" : "");
+			why_add(i, " %02x%s", type,
+					type == 0x07 ? " (NTFS/exFAT)" : type == 0xee ? " (GPT)" :
+					type == 0x83 ? " (Linux)" : "");
 	}
 }
 
@@ -579,6 +602,11 @@ const char *app_entry_mount_why(int device) {
 	return device >= 0 && device < DEVICE_COUNT && mount_failed[device] ? mount_why[device] :
 		NULL;
 }
+
+const char *app_entry_mount_why_for(const char *path) {
+	return app_entry_mount_why(device_of(path));
+}
+
 // extra_mounted, mount_failed and mount_why: the scan thread and the threads
 // that make file requests (network, avatar, Mii resources) both change them.
 // Made by app_entry_init, before any of those threads starts.
@@ -1020,18 +1048,11 @@ void app_entry_set_device(int device) {
 }
 
 void app_entry_mount_for(const char *path) {
-	const char *colon = strchr(path, ':');
-	int i;
+	int i = device_of(path);
 
-	if (!colon)
-		return;
-	for (i = 0; i < DEVICE_COUNT; ++i)
-		if (strlen(devices[i].name) == (size_t) (colon - path) &&
-				!strncmp(path, devices[i].name, colon - path))
-			break;
 	// The active device is the app list's; the SDGecko slots are probed
 	// only from Options.
-	if (i == DEVICE_COUNT || i == device_active || !strncmp(devices[i].name, "card", 4))
+	if (i < 0 || i == device_active || !strncmp(devices[i].name, "card", 4))
 		return;
 	LWP_MutexLock(extra_lock);
 	if (extra_mounted[i] && !dev_inserted(i)) {
@@ -1042,6 +1063,7 @@ void app_entry_mount_for(const char *path) {
 	if (!extra_mounted[i] && i != device_active && dev_startup(i) &&
 			dev_inserted(i)) {
 		extra_mounted[i] = mount_device(i);
+		mount_failed[i] = false;   // a note from an earlier drive is stale
 		if (extra_mounted[i])
 			hlog("Mounted %s: for file requests\n", devices[i].name);
 		else {

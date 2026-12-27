@@ -49,7 +49,6 @@ int stub_usleep(unsigned us) {
 }
 int stub_access(const char *path, int mode) { (void) path; (void) mode; return -1; }
 int stub_mkdir(const char *path, int mode) { (void) path; (void) mode; return -1; }
-int stub_statvfs(const char *path, struct statvfs *st) { (void) path; (void) st; return -1; }
 struct stub_mallinfo stub_mallinfo(void) { struct stub_mallinfo m = { 0, 0 }; return m; }
 
 /* ---- libogc ---- */
@@ -185,6 +184,13 @@ bool devfile_send_all(s32 s, const void *data, u32 len) { (void) s; (void) data;
 bool devfile_reply(s32 s, s32 status, const void *data, u32 len) {
 	(void) s; (void) status; (void) data; (void) len;
 	return true;
+}
+void (*devfile_mount_hook)(const char *path);
+const char *(*devfile_why_hook)(const char *path);
+s32 (*stub_space)(const char *path, devfile_space *out);   /* NULL: nothing mounted */
+s32 devfile_get_space(const char *path, bool count, devfile_space *out) {
+	(void) count;
+	return stub_space ? stub_space(path, out) : -ENODEV;
 }
 void devfile_abort(void) {}
 void devstream_release(void) {}

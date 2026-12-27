@@ -69,7 +69,7 @@ Error numbers are newlib's, not the host's: for example `EBADMSG` is 77 and
          "net_ms":1881,"disk_ms":3292,"cpu_ms":164}}
 ```
 
-`proto` is 10 when the file op `H` (card hash) exists, 9 when the file op `E` (tree and pattern delete) exists, 8 when the file op `A` and every FAT attribute in a listing exist, 7 when the file op `R` (rename and move) exists, 6 when `HBCA` takes flags and `upload` exists, 5 when `HBCA` exists, and 4 when `HBCL` and the crash fields
+`proto` is 11 when the file op `F` (a device's size) exists, 10 when the file op `H` (card hash) exists, 9 when the file op `E` (tree and pattern delete) exists, 8 when the file op `A` and every FAT attribute in a listing exist, 7 when the file op `R` (rename and move) exists, 6 when `HBCA` takes flags and `upload` exists, 5 when `HBCA` exists, and 4 when `HBCL` and the crash fields
 `kind`, `code` and `reason` exist. It is 2 when the framed ops below exist, and 3 when `HBCC`, the
 `crash` field, and the in-app agent's `HBCX` exist. A reply that would not fit
 its 24 KiB buffer ends at its last whole member with `"truncated":true`
@@ -261,12 +261,30 @@ character, and paths of 256 bytes or more.
 | `L` | list a directory | `#list 2`, then a line per entry: `<d\|f> <size> <mtime> <attrs> <name>` (below); a listing that reached 256 KiB ends with `! truncated` |
 | `S` | one file's or directory's entry | the same line, for that path |
 | `C` | checksum a file | u32 size, u32 CRC-32 |
+| `F` | the size of the device `path` is on; `size` bit 0 counts the free clusters (protocol 11, an agent's 5; HBC 1.16.15, below) | JSON: `{"total":BYTES,"free":BYTES,"cluster":BYTES,"counted":BOOL,"ms":N}` |
 | `H` | hash a file, or every file in a folder's tree, as the card holds it (protocol 10, below) | `#hash 1`, then `f <size> <crc32> <rel>` per file and `d <rel>` per folder; `! truncated` at 256 KiB |
 | `D` | delete a file or an empty directory: `ENOTEMPTY` for a folder that is not, `EACCES` for a read-only entry | none |
 | `M` | create a directory and its parents | none |
 | `A` | change FAT attributes: `size` bits 0-7 the values, bits 8-15 the mask of those to change (`r` 0x01, `h` 0x02, `s` 0x04, `a` 0x20; a mask bit outside those, or a `size` of 0x10000 or more, is `EINVAL`, and value bits outside the mask are ignored); a mask of 0 only reads (protocol 8, HBC 1.10.15) | the attributes after, as letters |
 | `R` | rename or move: `path` is the source, `size` the length of the destination path, which follows it; flags bit 1 replaces a file at the destination (protocol 7, HBC 1.10.14) | the destination as it ended up |
 | `E` | delete a tree or a pattern's matches (protocol 9; flags below) | u32 entries deleted; on a failure after deleting began, the status is the error and the payload is u32 deleted, u32 total (HBC 1.15.9) |
+
+Op `F` mounts the drive first, as every op does in HBC. `ENODEV` means no
+drive, or one without a FAT volume: HBCS `unmountable` then says what is on it
+(its keys are devices). An app's agent answers `ENODEV` for a device the app
+did not mount.
+
+- **Where `free` comes from.** A FAT32 volume notes its free-cluster count in
+  its FSINFO sector, and both FAT libraries believe the note when they mount.
+  The note is wrong after an app that wrote and never unmounted, or that ran
+  libogc2's libfat and asked for the free space (its `statvfs` reads the note
+  again and drops its running count, and the unmount saves the old number).
+- **Counting.** `size` bit 0 has the Wii read the whole FAT and answer what is
+  there: 1.7 s for a 125 GB SD card, longer for a big USB drive, during which
+  the Wii answers nothing else. The note is mended at the next write.
+  `counted` is false when the count could not be done and `free` is the note.
+- **The agent on libogc2** saves the running count to the note before it asks,
+  so its own answers are right and leave the note right.
 
 Op `E` takes flags in header byte 5: `0x04` deletes directories with
 everything under them (without it a directory must be empty, else

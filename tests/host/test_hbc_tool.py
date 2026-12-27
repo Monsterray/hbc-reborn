@@ -85,6 +85,10 @@ class FakeHBC:
         self.card_extra = []     # op H lines added to every reply (a file new on the card)
         self.hash_limit = None   # op H lists this many files, then "! truncated"
         self.mii_faces = (0, b"sd:/wiimenu: saved faces, bodies, pointers, keyboard, font")  # HBCM's reply
+        # Protocol 11, op F: device -> [total, free as noted, free as counted, cluster];
+        # None answers ENOSYS as an older HBC.
+        self.space = None
+        self.unmountable = {}
         self.uptime_ms = None    # HBCS "uptime_ms" (1.16.1); None as an older HBC
 
     def serve(self):
@@ -209,7 +213,7 @@ class FakeHBC:
         if magic == b"HBCV":
             conn.sendall(b"1.5.0 agent\0" if self.agent else self.version.encode() + b"\0")
         elif magic == b"HBCS":
-            st = {"version": "1.2.0", "proto": 2, "log": self.log,
+            st = {"version": "1.2.0", "proto": 2, "log": self.log, "unmountable": self.unmountable,
                   "time": int(time.time()) + self.clock}
             if self.next_result is not None:
                 st.update(proto=6, upload=self.upload)
@@ -353,6 +357,15 @@ class FakeHBC:
                     self.reply(conn, 0, self.entry(kind, path).encode())
                 else:
                     self.reply(conn, -ENOENT)
+            elif op == "F" and self.space is not None:
+                sp = self.space.get(path[:-2])
+                if not sp:
+                    self.reply(conn, -19)   # ENODEV
+                    return
+                if size & 1:
+                    sp[1] = sp[2]
+                self.reply(conn, 0, json.dumps({"total": sp[0], "free": sp[1], "cluster": sp[3],
+                                                "counted": bool(size & 1), "ms": 1}).encode())
             elif op == "D":
                 if path in self.dirs and self.children(path):
                     self.reply(conn, -ENOTEMPTY)
@@ -852,6 +865,69 @@ class HBCToolTest(unittest.TestCase):
             self.cli("--timeout", "0.2", "run", str(app))
         self.assertNotEqual(self.fake.log_ports[-2], 0)
         self.assertEqual(self.fake.log_ports[-1], 0)
+
+    def test_df(self):
+        """Every drive there is; a named one that cannot say its size fails."""
+        self.fake.space = {"sd": [10**9, 2000, 1000, 500], "usb": [10**6, 0, 0, 500]}
+        out = self.cli("df")
+        self.assertEqual(out.splitlines(), [
+            "sd:    1000000000 bytes total, 2000 free (1.00 GB, 2.00 KB free)",
+            "usb:   1000000 bytes total, 0 free (1.00 MB, 0 bytes free)"])
+        self.assertIn("1000 free (1.00 GB, 1.00 KB free, counted)", self.cli("df", "sd:/", "--count"))
+        self.assertEqual(json.loads(self.cli("df", "--json", "usb"))["usb"]["cluster"], 500)
+        self.fake.unmountable = {"usb2": "MBR types 07 (NTFS/exFAT)"}
+        self.assertIn("usb2:  a drive is in, but it has no FAT volume to read (MBR types 07 (NTFS/exFAT))",
+                      self.cli("df"))
+        for args in (["usb2"], ["sd", "usb2"]):
+            with self.assertRaises(SystemExit) as stop:
+                self.cli("df", *args)
+            self.assertEqual(stop.exception.code, 1)
+        with self.assertRaisesRegex(SystemExit, "takes a device"):
+            self.cli("df", "sd:/apps")
+        self.fake.space = {}
+        self.fake.unmountable = {}
+        with self.assertRaises(SystemExit):
+            self.cli("df")   # no drive at all
+        self.fake.space = None   # an older HBC
+        self.assertIn("update it", hbc.df(WII, ["sd"])[0][0][2])
+
+    def test_stat_of_a_device_root(self):
+        self.assertIn("folder sd:/", self.cli("stat", "sd:/"))
+        self.assertEqual(hbc.stat_remote(WII, "sd:/")["name"], "sd:/")
+
+    def test_no_room_writes_nothing(self):
+        """sync and put refuse before the first folder or file; a noted free
+        space that is too low is counted before it is believed."""
+        src = self.tmp / "game"
+        self.make_tree(src, {"disc/a.cue": b"cue", "disc/a.bin": b"b" * 4000})
+        one = src / "disc" / "a.bin"
+        self.fake.space = {"sd": [10**6, 4500, 4500, 500]}   # 1 + 8 clusters, 1 folder, 1 kept over
+        for args in (["sync", str(src), "sd:/iso"], ["put", "-r", str(src), "sd:/iso"]):
+            with self.assertRaisesRegex(SystemExit, "sd: not enough room: 2 file.*nothing was written"):
+                self.cli(*args)
+        self.fake.space["sd"][1:3] = [4000, 4000]
+        with self.assertRaisesRegex(SystemExit, "not enough room"):
+            self.cli("put", str(one), "sd:/a.bin")
+        self.assertEqual((self.fake.files, self.fake.dirs), ({}, {"sd:/"}))
+        self.fake.space["sd"][1:3] = [0, 5500]   # noted full, but it is not
+        self.cli("sync", str(src), "sd:/iso")
+        self.assertEqual(len(self.fake.files), 2)
+        # Full now: nothing to do is no reason to refuse.
+        self.fake.space["sd"][1:3] = [0, 0]
+        self.cli("sync", str(src), "sd:/iso")
+
+    def test_room_counts_what_goes(self):
+        """A replaced file's room comes back after it, a deleted one's before."""
+        self.fake.space = {"sd": [10**6, 2000, 2000, 500]}
+        room = lambda *args, **kw: hbc.check_room(WII, "sd:/x", *args, **kw)  # noqa: E731
+        room([(1500, 1500), (1500, 0)])
+        with self.assertRaisesRegex(hbc.HBCError, "500 bytes short"):
+            room([(1500, 0), (500, 0)])
+        room([(1500, 0), (500, 0)], freed=[1])
+        with self.assertRaises(hbc.HBCError):
+            room([(1500, 0)], dirs=1)
+        self.fake.space = None
+        room([(10**9, 0)])   # an older HBC: its own refusal stands
 
     def test_put_to_directory_appends_basename(self):
         local = self.tmp / "boot.dol"
