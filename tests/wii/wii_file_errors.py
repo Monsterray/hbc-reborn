@@ -8,8 +8,9 @@ the same requests:
 
   - `hbc.py ls` of a folder the card does not have: the error names it
   - `hbc.py put` of a local file that does not exist: the error says so
-  - a 400 MB .img, more than the card has free: ENOSPC at once (before
-    the data is sent, not after), and no .part file left behind
+  - a 400 MB .img, more than the card has free: `hbc.py put` refuses it;
+    sent without that check, the Wii says ENOSPC at once (before the data
+    is sent, not after); no .part file left behind
 
 Ends in the installed HBC through tests/apps/agent_app's exit.
 
@@ -62,8 +63,17 @@ def cases(wii, who, big):
     t = time.monotonic()
     code, out = cli(wii, "put", str(big), "sd:/big.img")
     took = time.monotonic() - t
-    check(code and "ENOSPC" in out and took < 20,
+    check(code and "not enough room" in out and took < 20,
           f"put 400 MB to a card without room: {out} ({took:.1f} s)")
+    # The Wii's own refusal, for a sender that does not look at the room first.
+    t = time.monotonic()
+    try:
+        hbc.put_file(wii, "sd:/big.img", big.read_bytes())
+        out = "it was taken"
+    except (OSError, hbc.HBCError) as exc:
+        out = str(exc)
+    took = time.monotonic() - t
+    check("ENOSPC" in out and took < 20, f"the same without hbc.py's check: {out} ({took:.1f} s)")
     names = [n for _, _, n in hbc.list_dir(wii, "sd:/")[0]]
     check(not any(n.startswith("big.img") for n in names), f"nothing left behind: {names}")
     return failed

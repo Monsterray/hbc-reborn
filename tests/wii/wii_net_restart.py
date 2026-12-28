@@ -3,8 +3,9 @@
 
 Runs this tree's channel DOL through the installed HBC, opens its HOME
 overlay with `hbc.py key`, moves to "Restart network" in the HBC slot's
-menu, checking HBCS overlay_ui before every A (menu 4 is the HBC slot's,
-focus 207 its eighth item; a press elsewhere could launch BootMii), presses
+menu, checking HBCS overlay_ui before every A (menu 4 is the HBC slot's, and
+the item's focus number is read from home.c's list; a press elsewhere could
+launch BootMii or shut the Wii down), presses
 A, and waits for HBCS net_starts (times the network came up) to go up: the
 restart can be quicker than a poll can see a gap. Ends
 in the installed HBC through tests/apps/agent_app's exit.
@@ -13,6 +14,7 @@ usage: tests/wii/wii_net_restart.py [WII-IP] [--dolphin]
 """
 
 import pathlib
+import re
 import shutil
 import sys
 import tempfile
@@ -25,7 +27,17 @@ import wii_checks  # noqa: E402
 import dolphin_smoke  # noqa: E402
 import hbc  # noqa: E402
 
-MENU_SLOT0, RESTART = 4, 207   # sdk/hbc_agent/ov_ui.c; home.c's items
+HOME_C = root / "channel/channelapp/source/home.c"
+
+
+def item_focus(label):
+    """The focus number of an item of the HBC slot's menu: 200 + its place in
+    home.c's hbc_items, so an item added above it cannot move the press."""
+    items = HOME_C.read_text(encoding="utf-8").split("hbc_items[] = {")[1].split("\n};")[0]
+    return 200 + re.findall(r'^\t\{ "([^"]+)"', items, re.M).index(label)
+
+
+MENU_SLOT0, RESTART = 4, item_focus("Restart network")   # sdk/hbc_agent/ov_ui.c
 
 
 def ui(wii):
@@ -58,11 +70,12 @@ def main():
             state = ui(wii)
             if state.get("menu") != MENU_SLOT0 or state.get("focus") == RESTART:
                 break
-            # Down a row; where down goes nowhere (the right column above
-            # the last row's single button), left.
-            key(wii, "d")
-            if ui(wii).get("focus") == state.get("focus"):
-                key(wii, "l")
+            # Two columns: first into the item's column, then to its row.
+            focus = state.get("focus", 0)
+            if (focus - RESTART) % 2:
+                key(wii, "l" if RESTART % 2 else "r")   # odd numbers are the left column
+            else:
+                key(wii, "d" if focus < RESTART else "u")
         state = ui(wii)
         print(f"menu: {state}", flush=True)
         if state.get("menu") != MENU_SLOT0 or state.get("focus") != RESTART:
