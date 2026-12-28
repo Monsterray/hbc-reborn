@@ -598,7 +598,8 @@ an app that is loading still starts. The count does not run while an app launch 
 theme is being set up, and a press during start-up is dropped, as before.
 
 The limit: libogc hears both buttons from IOS (STM's event), not from the hardware.
-With IOS wholly silent no press arrives, and only holding the power button helps.
+With IOS hung no press arrives (seen on a Wii, #77), and only holding the power button
+helps.
 
 ## Discovery (HBCU)
 
