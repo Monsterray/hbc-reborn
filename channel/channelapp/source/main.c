@@ -237,6 +237,8 @@ void config_language(void) {
 }
 
 
+static void network_config_read(void);
+
 static void main_pre(void) {
 #ifdef DEBUG_APP
 	if(usb_isgeckoalive(USBGECKO_CHANNEL))
@@ -319,6 +321,7 @@ static void main_pre(void) {
 			IOS_GetVersion(), IOS_GetRevisionMajor(), IOS_GetRevisionMinor());
 
 	BOOTLOG("ISFS_Initialize", ISFS_Initialize());
+	BOOTLOG_VOID("network settings (NAND)", network_config_read());
 	mark("isfs");
 
 	WiiDVD_StopMotorAsync();
@@ -403,11 +406,25 @@ static u32 menu_ms(void) {
 	return ticks_to_millisecs(gettime());
 }
 
-// Called each idle frame of the menu: whether to start HBC again for its network.
+// Whether the Wii has no connection set up, so no restart would help. Read at
+// start-up, before the network's: with IOS hung the NAND does not answer
+// either, and the menu froze on this read, about to restart HBC.
+static bool no_connection;
+
+static void network_config_read(void) {
+	u8 *cfg = NULL;
+	s32 len = isfs_get("/shared2/sys/net/02/config.dat", &cfg, 0, 0x4000, false);
+
+	no_connection = len > 0 && netreload_none_selected(cfg, len);
+	free(cfg);
+	if (no_connection)
+		hlog("Network: no connection is set up, no restart for it\n");
+}
+
+// Called each idle frame of the menu: whether to start HBC again for its
+// network. Makes no IOS call: IOS may be what hangs.
 static bool network_reload_due(void) {
 	netreload_trouble t;
-	u8 *cfg = NULL;
-	s32 len;
 
 	loader_net_trouble(&t);
 	// A cleanup that hangs still counts as initialized: the worker is in it.
@@ -417,15 +434,6 @@ static bool network_reload_due(void) {
 	if (!netreload_due(&t, &reload_note, time(NULL)) || usbstart_stuck() ||
 			usbstart_replug_needed())
 		return false;
-	// Only now, and once: this reads the NAND.
-	static s8 no_connection = -1;
-	if (no_connection < 0) {
-		len = isfs_get("/shared2/sys/net/02/config.dat", &cfg, 0, 0x4000, false);
-		no_connection = len > 0 && netreload_none_selected(cfg, len);
-		free(cfg);
-		if (no_connection)
-			hlog("Network: no connection is set up, no restart for it\n");
-	}
 	return !no_connection;
 }
 
@@ -556,6 +564,10 @@ void main_real(void) {
 
 	devnet_set_init_ms(ticks_to_millisecs(diff_ticks(hbc_start, gettime())));
 
+#ifdef HBC_TEST_SILENT_IOS
+	extern volatile bool isfs_test_silent;
+	isfs_test_silent = true;
+#endif
 	while (!should_exit) {
 #if defined(HBC_TEST_CRASH) && HBC_TEST_CRASH >= 2
 		// Test builds only: a DSI 8 s into the menu (3: and one in the screen).
@@ -1074,6 +1086,9 @@ void main_real(void) {
 	}
 
 	gprintf ("exiting\n");
+#ifdef HBC_TEST_SILENT_IOS
+	isfs_test_silent = false;
+#endif
 	bootscreen_stop();
 	// It may have come up while the HOME menu, left through its Exit, was open.
 	reload_note_came_up();

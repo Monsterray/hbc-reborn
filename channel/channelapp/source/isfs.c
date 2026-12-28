@@ -1,6 +1,7 @@
 #include <malloc.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 #include <gccore.h>
 
@@ -26,11 +27,20 @@ static struct {
 } ATTRIBUTE_ALIGN(32) stats;
 _Static_assert(sizeof(stats) == 32, "IOS's answer must own its cache line");
 
+#ifdef HBC_TEST_SILENT_IOS
+volatile bool isfs_test_silent;
+#endif
+
 s32 isfs_get(const char *path, u8 **buf, u32 expected, u32 maxsize, bool use_blob) {
 	s32 ret;
 	s32 fd;
 	u8 *__buf;
 	
+#ifdef HBC_TEST_SILENT_IOS
+	// Test builds only: with IOS hung the NAND does not answer the menu either.
+	while (isfs_test_silent)
+		usleep(50 * 1000);
+#endif
 	gprintf("reading %s (expecting %u bytes)\n", path, expected);
 	ret = ISFS_Open(path, ISFS_OPEN_READ);
 	if (ret < 0) {

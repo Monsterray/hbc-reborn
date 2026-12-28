@@ -2,7 +2,8 @@
 """IOS that goes silent while the network is up: HBC starts itself again once.
 
 Requires a WAD built with HBC_TEST_SILENT_IOS: from 20 s after the network came
-up, no accept() returns, in every launch. Never put that build on a Wii. HBC
+up, no accept() returns, in every launch, and while the menu runs no NAND read
+does either (a menu that read the NAND froze there on a Wii). Never put that build on a Wii. HBC
 stops answering; 30 s later the menu must call that a hang and Dolphin's log
 show one fresh IOS and one more launch of the installed channel. The HOME menu is
 open meanwhile, which holds that back, and 10 s more once it closes. The new one

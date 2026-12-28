@@ -15,7 +15,7 @@ devkitPPC r41-2 for the libogc2 DOLs (see tests/README.md).
 worktree of HEAD (EXTRA_CFLAGS=-DHBC_TEST_INIT_FAILURE for a DOL, the same =2
 and -DHBC_TEST_STUCK_NET_CLEANUP for WADs, -DHBC_TEST_LOST_ADDRESS with
 -DHBC_TEST_STUCK_LEAVE, -DHBC_TEST_MENU_STALL and the same =2 for DOLs, -DHBC_TEST_SILENT_IOS and
-the same =2 for WADs; loader.o, main.o and tcp.o are deleted between the builds) and runs dolphin_network_retry.py, dolphin_network_reload.py (default and
+the same =2 for WADs; loader.o, main.o, tcp.o and isfs.o are deleted between the builds) and runs dolphin_network_retry.py, dolphin_network_reload.py (default and
 --no-connection), dolphin_network_recovery.py (default and --wait),
 dolphin_network_silent.py (default and --address), dolphin_network_lost.py and
 dolphin_menu_stall.py (default and --reset) on them. Never put those builds on a Wii. They are built from the
@@ -233,7 +233,7 @@ def build_special(out):
         pyarg = f"PYTHON={posix(sys.executable) if msys_bash() else sys.executable}"
         make(tree / "wiipax", [], tree)
         for name, flags in SPECIAL.items():
-            for o in ("loader.o", "main.o", "tcp.o"):
+            for o in ("loader.o", "main.o", "tcp.o", "isfs.o"):
                 for f in (tree / "channel/channelapp").rglob(o):
                     f.unlink()
             make(tree / "channel/channelapp", ["channel", f"EXTRA_CFLAGS={flags}"], tree)
